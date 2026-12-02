@@ -59,3 +59,24 @@ pub fn compact_tab<E: Styled>(element: E, selected: bool) -> E {
         .text_color(rgb(text))
         .bg(background)
 }
+
+pub fn underline_tab<E: Styled>(element: E, selected: bool) -> E {
+    let palette = theme::palette();
+    let (underline, text): (gpui::Hsla, u32) = if selected {
+        (rgb(palette.accent).into(), palette.text)
+    } else {
+        (gpui::transparent_black(), palette.text_secondary)
+    };
+    element
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(theme::CENTRE_TAB_GAP_PX))
+        .px(px(theme::UNDERLINE_TAB_PADDING_X_PX))
+        .py(px(theme::UNDERLINE_TAB_PADDING_Y_PX))
+        .border_b_2()
+        .border_color(underline)
+        .text_size(px(theme::CENTRE_TAB_TEXT_PX))
+        .font_weight(tab_weight(selected))
+        .text_color(rgb(text))
+}

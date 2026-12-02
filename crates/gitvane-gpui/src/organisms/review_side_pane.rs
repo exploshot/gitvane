@@ -2,11 +2,12 @@ use gpui::prelude::*;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, ElementId, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, IconName, TooltipExt, action_click, badge, button, count_badge,
-    icon_badge, meta_text, muted_text, pressable, section_title, text_action, toned_bar,
+    BadgeTone, ButtonKind, CountStyle, IconName, TooltipExt, action_click, badge, button, callout,
+    count_pill, icon_badge, meta_text, muted_text, order_circle, pressable, section_title,
+    side_card, text_action, toned_bar, underline_tab,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,13 +15,13 @@ use crate::element_ids::{
     REVIEW_DISCARD_ID, REVIEW_DRAFTS_ID, REVIEW_GROUPS_TOGGLE_ID, REVIEW_PENDING_EMPTY_SELECTOR,
     REVIEW_PENDING_FOOTER_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
-    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
-    REVIEW_SUBMIT_ID, REVIEW_THREADS_EMPTY_SELECTOR, REVIEW_VERDICT_PREFIX, review_check_bar_id,
-    review_check_browser_id, review_check_id, review_check_jump_id, review_check_open_log_id,
-    review_check_rerun_id, review_group_file_id, review_group_id, review_pending_body_id,
-    review_pending_cancel_id, review_pending_delete_id, review_pending_edit_id,
-    review_pending_field_id, review_pending_recovery_id, review_pending_save_id,
-    review_stack_layer_id, review_thread_id, verdict_id,
+    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
+    REVIEW_STACK_EMPTY_SELECTOR, REVIEW_SUBMIT_ID, REVIEW_THREADS_EMPTY_SELECTOR,
+    REVIEW_VERDICT_PREFIX, review_check_bar_id, review_check_browser_id, review_check_id,
+    review_check_jump_id, review_check_open_log_id, review_check_rerun_id, review_group_file_id,
+    review_group_id, review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
+    review_pending_edit_id, review_pending_field_id, review_pending_recovery_id,
+    review_pending_save_id, review_stack_layer_id, review_thread_id, verdict_id,
 };
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
@@ -29,9 +30,9 @@ use crate::model::{
     ReviewThreadsStatus, ReviewVerdict, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
-    CentreTabView, DraftEditor, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row,
-    disabled_radio_row, draft_editor, empty_state, icon_empty_state, ownership_section,
-    plain_comment_body, radio_row, thread_header,
+    CentreTabView, DraftEditor, ThreadAction, ThreadFace, changed_file_row, disabled_radio_row,
+    draft_editor, empty_state, icon_empty_state, ownership_section, plain_comment_body, radio_row,
+    section_caption, thread_header,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler, VerdictControl};
 use crate::organisms::{ci_insights_content, danger_tint_panel, discard_confirmation};
@@ -103,27 +104,40 @@ fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
     CentreTabView { id, label, count, tone, selected: props.tab == tab }
 }
 
-fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
-    let tabs = ReviewSideTab::ORDERED
-        .iter()
-        .map(|tab| {
-            centre_tab(
-                &tab_view(*tab, props),
-                action_click(on_action, ReviewAction::SelectSideTab(*tab)),
-            )
-            .into_any_element()
-        })
-        .collect();
-    centre_bar(tabs, Vec::new())
+fn side_tab(tab: &CentreTabView, on_action: &ReviewHandler, side_tab: ReviewSideTab) -> AnyElement {
+    let id: ElementId = tab.id.into();
+    let selector = tab.id;
+    let hint = match tab.count {
+        Some(count) => copy::group_count(tab.label, count),
+        None => tab.label.to_owned(),
+    };
+    pressable(
+        underline_tab(div().debug_selector(move || selector.to_owned()), tab.selected)
+            .child(SharedString::from(tab.label))
+            .children(tab.count.map(|count| {
+                count_pill(count.to_string(), tab.tone.map_or(CountStyle::Pill, CountStyle::Tone))
+            })),
+        id,
+        true,
+        action_click(on_action, ReviewAction::SelectSideTab(side_tab)),
+    )
+    .hint(hint)
+    .into_any_element()
 }
 
-fn group_header(title: impl Into<SharedString>, count: usize) -> Div {
+fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> impl IntoElement {
     div()
+        .id(REVIEW_SIDE_TABS_ID)
         .flex()
-        .items_center()
-        .gap_2()
-        .child(section_title(title))
-        .child(count_badge(count.to_string()))
+        .flex_none()
+        .overflow_x_scroll()
+        .border_b_1()
+        .border_color(rgb(theme::palette().panel_border))
+        .children(
+            ReviewSideTab::ORDERED
+                .iter()
+                .map(|tab| side_tab(&tab_view(*tab, props), on_action, *tab)),
+        )
 }
 
 fn thread_location(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {
@@ -142,7 +156,6 @@ fn thread_card(
     ui: &ThreadUi,
     on_action: &ReviewHandler,
 ) -> Div {
-    let palette = theme::palette();
     let on_thread: ThreadAction = {
         let handler = on_action.clone();
         Rc::new(move |intent, cx| handler(ReviewAction::Thread(intent), cx))
@@ -155,13 +168,10 @@ fn thread_card(
         display: &display,
         on_intent: Some(&on_thread),
     };
-    v_flex()
+    side_card()
         .gap_2()
         .p_2()
         .min_h(px(theme::REVIEW_THREAD_MIN_HEIGHT_PX))
-        .border_1()
-        .border_color(rgb(palette.border))
-        .rounded(px(theme::SURFACE_RADIUS_PX))
         .child(thread_location(index, thread, on_action))
         .children(face.comments())
 }
@@ -185,8 +195,9 @@ fn threads_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyEle
     }
     grouped_threads(props.threads)
         .flat_map(|group| {
-            let header = group_header(copy::thread_state_title(group.state), group.members.len())
-                .into_any_element();
+            let header =
+                section_caption(copy::thread_state_title(group.state), Some(group.members.len()))
+                    .into_any_element();
             let rows = group.members.into_iter().map(|(index, thread)| {
                 if props.thread_ui.is_open(thread, index) {
                     thread_card(index, thread, props.thread_ui, on_action).into_any_element()
@@ -386,21 +397,28 @@ fn check_run_section(run: &CheckRun, props: &ReviewSide<'_>, on_action: &ReviewH
         .map(|(index, check)| check_row(index, check, props.rerun, on_action));
     v_flex()
         .gap_2()
-        .child(group_header(run_title(run, props.now_seconds), run.rows.len()))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(section_title(run_title(run, props.now_seconds)))
+                .child(count_pill(run.rows.len().to_string(), CountStyle::Pill)),
+        )
         .child(v_flex().gap_2().children(rows))
 }
 
 fn intent_section(intent: &ReviewIntent) -> Div {
-    v_flex()
-        .gap_1()
-        .child(section_title(copy::REVIEW_ANALYSIS_INTENT))
-        .child(
-            div()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(SharedString::from(intent.intent.clone())),
-        )
-        .child(div().text_sm().child(SharedString::from(intent.summary.clone())))
-        .children(intent.confidence.map(|percent| meta_text(copy::review_confidence(percent))))
+    v_flex().gap_1().child(section_caption(copy::REVIEW_ANALYSIS_INTENT, None)).child(
+        callout()
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(SharedString::from(intent.intent.clone())),
+            )
+            .child(muted_text(SharedString::from(intent.summary.clone())))
+            .children(intent.confidence.map(|percent| meta_text(copy::review_confidence(percent)))),
+    )
 }
 
 fn group_file_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
@@ -442,34 +460,33 @@ fn group_card(
     on_action: &ReviewHandler,
 ) -> Div {
     let palette = theme::palette();
-    let header = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_sm()
-                .child(badge(group.order.to_string(), BadgeTone::Info))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(SharedString::from(group.title.clone())),
-                )
-                .child(meta_text(copy::changed_files(group.paths.len()))),
-        )
-        .child(meta_text(SharedString::from(group.why.clone())));
-    v_flex()
+    let header = div().flex().items_start().gap_2().child(order_circle(group.order)).child(
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(SharedString::from(group.title.clone())),
+                    )
+                    .child(meta_text(copy::changed_files(group.paths.len()))),
+            )
+            .child(meta_text(SharedString::from(group.why.clone()))),
+    );
+    side_card()
         .gap_2()
         .p_2()
-        .border_1()
-        .border_color(rgb(if selected { palette.accent } else { palette.border }))
-        .rounded(px(theme::SURFACE_RADIUS_PX))
+        .when(selected, |card| card.border_color(rgb(palette.accent)))
         .child(pressable(
             header,
             review_group_id(index),
@@ -487,7 +504,7 @@ fn groups_section(
     (!intent.groups.is_empty()).then(|| {
         v_flex()
             .gap_2()
-            .child(group_header(copy::REVIEW_ANALYSIS_GROUPS, intent.groups.len()))
+            .child(section_caption(copy::REVIEW_ANALYSIS_GROUPS, Some(intent.groups.len())))
             .children(intent.visible_groups().iter().enumerate().map(|(index, group)| {
                 let selected = intent.selected_group() == Some(index);
                 group_card(index, group, selected, props, on_action)
@@ -538,7 +555,7 @@ fn stack_section(stack: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Di
             return Some(
                 v_flex()
                     .gap_1()
-                    .child(group_header(copy::REVIEW_STACK_TITLE, layers.len()))
+                    .child(section_caption(copy::REVIEW_STACK_TITLE, Some(layers.len())))
                     .children(
                         layers
                             .iter()
@@ -627,20 +644,14 @@ fn pending_card(
         && props.pending_controls.recovery.is_none()
         && props.pending_edit.is_none();
     let editing = props.pending_edit.as_ref().filter(|edit| edit.index == index);
-    let card = v_flex()
-        .gap_2()
-        .p_2()
-        .border_1()
-        .border_color(rgb(theme::palette().border))
-        .rounded(px(theme::SURFACE_RADIUS_PX))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_1().min_w_0().truncate().child(row.location.clone()))
-                .children(row.stale.then(|| badge(copy::REVIEW_PENDING_STALE, BadgeTone::Warning))),
-        );
+    let card = side_card().gap_2().p_2().child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w_0().truncate().child(row.location.clone()))
+            .children(row.stale.then(|| badge(copy::REVIEW_PENDING_STALE, BadgeTone::Warning))),
+    );
     match editing {
         Some(edit) => {
             card.child(pending_editor(index, edit, props.pending_controls.busy, on_action))

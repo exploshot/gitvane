@@ -2,15 +2,16 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, div, px,
-    relative, rgb,
+    AnyElement, App, ClickEvent, Div, FontWeight, ScrollHandle, SharedString, Stateful, Window,
+    div, px, relative, rgb,
 };
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, action_click, back_action, badge,
-    control_button, heading, icon, icon_button, markdown_text, muted_text, scrolled_rows,
-    section_title, skeleton_line, text_action, virtual_list,
+    ActionHandler, BadgeTone, CountStyle, IconButtonKind, IconName, IconSize, SurfaceVariant,
+    action_click, back_action, badge, control_button, count_pill, heading, icon, icon_button,
+    markdown_text, muted_text, scrolled_rows, side_card, skeleton_line, surface, text_action,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -33,7 +34,7 @@ use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, clamped_content,
     directory_row, dropdown_host, empty_state, icon_empty_state, inspector_field_row,
     inspector_mono_field_row, keyed_hover, labelled_row, menu_row, mode_pill,
-    review_header_controls, review_mark_toggle, timeline_list,
+    review_header_controls, review_mark_toggle, section_caption, timeline_list,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::organisms::review_summary::{mergeability, review_summary};
@@ -521,18 +522,32 @@ fn tree_rows_in_window(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -
 }
 
 pub(super) fn pane(width: f32) -> Div {
-    v_flex().flex_none().w(px(width)).min_h_0()
+    surface(SurfaceVariant::Island).flex_none().w(px(width)).min_h_0()
+}
+
+fn tree_header(props: &ReviewWorkspace<'_>) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .h(px(theme::TREE_HEADER_HEIGHT_PX))
+        .px(px(theme::PANEL_PADDING_X_PX))
+        .border_b_1()
+        .border_color(rgb(theme::palette().border))
+        .child(
+            div()
+                .text_size(px(theme::TREE_TITLE_TEXT_PX))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(copy::REVIEW_TAB_FILES),
+        )
+        .child(count_pill(props.file_count.to_string(), CountStyle::Pill))
 }
 
 fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     pane(props.tree_width)
         .debug_selector(|| REVIEW_TREE_SELECTOR.to_owned())
-        .child(
-            div()
-                .px(px(theme::PANEL_PADDING_X_PX))
-                .py_1()
-                .child(muted_text(copy::REVIEW_TAB_FILES)),
-        )
+        .child(tree_header(props))
         .child(virtual_list(
             REVIEW_TREE_LIST_ID,
             props.tree_scroll,
@@ -545,7 +560,7 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
 
 fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
     let Some(text) = &header.description else {
-        return v_flex().gap_1().child(section_title(copy::REVIEW_SIDE_DESCRIPTION)).child(
+        return v_flex().gap_1().child(section_caption(copy::REVIEW_SIDE_DESCRIPTION, None)).child(
             icon_empty_state(
                 IconName::File,
                 copy::REVIEW_NO_DESCRIPTION,
@@ -565,7 +580,7 @@ fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div 
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(section_title(copy::REVIEW_SIDE_DESCRIPTION))
+                .child(section_caption(copy::REVIEW_SIDE_DESCRIPTION, None))
                 .children(header.description_long.then(|| {
                     text_action(
                         REVIEW_DESCRIPTION_TOGGLE_ID,
@@ -575,10 +590,15 @@ fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div 
                     )
                 })),
         )
-        .child(clamped_content(
-            div().text_sm().child(markdown_text(REVIEW_DESCRIPTION_ID, text.clone())),
-            header.description_long && !header.description_expanded,
-        ))
+        .child(
+            side_card()
+                .px(px(theme::REVIEW_CARD_PADDING_X_PX))
+                .py(px(theme::REVIEW_CARD_PADDING_Y_PX))
+                .child(clamped_content(
+                    div().text_sm().child(markdown_text(REVIEW_DESCRIPTION_ID, text.clone())),
+                    header.description_long && !header.description_expanded,
+                )),
+        )
 }
 
 fn details(header: &ReviewHeader) -> Div {
@@ -589,43 +609,49 @@ fn details(header: &ReviewHeader) -> Div {
                 mergeability(REVIEW_DETAILS_MERGEABILITY_ID, view),
             )
         });
-    v_flex()
-        .debug_selector(|| REVIEW_DETAILS_SELECTOR.to_owned())
-        .gap_1()
-        .child(inspector_field_row(
+    let rows = [
+        Some(inspector_mono_field_row(
             copy::REVIEW_DETAIL_BRANCHES,
             copy::review_branches(&header.source_branch, &header.target_branch),
-            None,
-        ))
-        .children(header.base_short.as_deref().map(|short| {
+        )),
+        header.base_short.as_deref().map(|short| {
             inspector_mono_field_row(copy::REVIEW_DETAIL_BASE, copy::review_base(short))
-        }))
-        .children(
-            header.changed_files.map(|count| {
-                inspector_field_row(copy::REVIEW_DETAIL_FILES, count.to_string(), None)
-            }),
-        )
-        .children(
-            header.commit_count.map(|count| {
-                inspector_field_row(copy::REVIEW_DETAIL_COMMITS, count.to_string(), None)
-            }),
-        )
-        .child(inspector_field_row(copy::REVIEW_SIDE_FETCHED, header.fetched.clone(), None))
-        .children(mergeability_row)
+        }),
+        header
+            .changed_files
+            .map(|count| inspector_field_row(copy::REVIEW_DETAIL_FILES, count.to_string(), None)),
+        header
+            .commit_count
+            .map(|count| inspector_field_row(copy::REVIEW_DETAIL_COMMITS, count.to_string(), None)),
+        Some(inspector_field_row(copy::REVIEW_SIDE_FETCHED, header.fetched.clone(), None)),
+        mergeability_row,
+    ];
+    let rows: Vec<Div> = rows.into_iter().flatten().collect();
+    let count = rows.len();
+    let card = side_card().debug_selector(|| REVIEW_DETAILS_SELECTOR.to_owned()).children(
+        rows.into_iter().enumerate().map(|(index, row)| {
+            row.px(px(theme::REVIEW_DETAIL_ROW_PADDING_X_PX))
+                .py(px(theme::REVIEW_DETAIL_ROW_PADDING_Y_PX))
+                .when(index > 0, |row| {
+                    row.border_t_1().border_color(rgb(theme::palette().panel_border))
+                })
+        }),
+    );
+    v_flex().gap_1().child(section_caption(copy::REVIEW_SIDE_DETAILS, Some(count))).child(card)
 }
 
 fn overview(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
     v_flex()
-        .gap_3()
-        .p_3()
+        .gap(px(theme::REVIEW_BODY_GAP_PX))
+        .px(px(theme::REVIEW_BODY_PADDING_X_PX))
+        .pt(px(theme::REVIEW_BODY_PADDING_TOP_PX))
+        .pb(px(theme::REVIEW_BODY_PADDING_BOTTOM_PX))
         .child(description_section(header, on_action))
-        .child(
-            v_flex().gap_1().child(section_title(copy::REVIEW_SIDE_DETAILS)).child(details(header)),
-        )
+        .child(details(header))
         .children((!header.timeline.is_empty()).then(|| {
             v_flex()
                 .gap_1()
-                .child(section_title(copy::REVIEW_SIDE_TIMELINE))
+                .child(section_caption(copy::REVIEW_SIDE_TIMELINE, Some(header.timeline.len())))
                 .child(timeline_list(&header.timeline))
         }))
 }
@@ -639,7 +665,8 @@ pub(super) fn skeleton_column(lines: usize) -> Div {
 }
 
 fn centre(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) -> Div {
-    let column = v_flex().flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
+    let column =
+        surface(SurfaceVariant::Island).flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
     if props.file_count == 0 {
         return column.children(props.files_empty.then(|| {
             empty_state(copy::REVIEW_FILES_EMPTY, None, REVIEW_FILES_EMPTY_SELECTOR).p_3()
@@ -704,7 +731,7 @@ fn panes(
     gutters: ReviewGutters,
     on_action: &ReviewHandler,
 ) -> Div {
-    let body = div().flex().flex_1().min_h_0();
+    let body = div().flex().flex_1().min_h_0().py(px(theme::ISLAND_GAP_PX));
     if props.diff_focused {
         return body.child(centre(props, diff, on_action));
     }
@@ -731,10 +758,11 @@ pub(super) fn loading_panes(tree_width: f32, side_width: f32, gutters: ReviewGut
         .flex()
         .flex_1()
         .min_h_0()
+        .py(px(theme::ISLAND_GAP_PX))
         .child(pane(tree_width).child(skeleton_column(theme::REVIEW_SKELETON_FILES)))
         .child(gutters.tree)
         .child(
-            div()
+            surface(SurfaceVariant::Island)
                 .flex_1()
                 .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
                 .child(skeleton_column(theme::REVIEW_SKELETON_DIFF_LINES)),

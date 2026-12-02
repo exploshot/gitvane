@@ -103,6 +103,10 @@ pub fn switcher_button(
     let palette = theme::palette();
     let Switcher { id, glyph, label, tooltip, accent, enabled, badge } = switcher;
     let selector = id.clone();
+    let name = match &label {
+        Some(label) => label.clone(),
+        None => tooltip.clone(),
+    };
     let color = if accent { palette.teal } else { palette.text };
     let button = control_chrome(
         named(
@@ -128,7 +132,7 @@ pub fn switcher_button(
                 on_click,
             ),
             Role::Button,
-            tooltip.clone(),
+            name,
         ),
         enabled,
     )

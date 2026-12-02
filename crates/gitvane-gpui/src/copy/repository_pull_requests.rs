@@ -210,7 +210,9 @@ pub const PR_FACET_SORT_UPDATED: &str = "Recently updated";
 pub const PR_FACET_SORT_COMMENTS: &str = "Most commented";
 pub const PR_FACET_SORT_SIZE: &str = "Largest diff";
 pub const PR_FACET_EDIT_REFUSED: &str =
-    "This filter is too long to edit from the menu; edit it in the query box.";
+    "This filter cannot be edited from the menu; edit it in the query box.";
+pub const PR_QUERY_EDIT_REFUSED: &str =
+    "The query changed before the edit could apply; try the edit again.";
 
 pub const PR_VIEW_REVIEW_REQUESTED_NAME: &str = "Review requested";
 pub const PR_VIEW_REVIEW_REQUESTED_QUERY: &str = "review-requested:@me";

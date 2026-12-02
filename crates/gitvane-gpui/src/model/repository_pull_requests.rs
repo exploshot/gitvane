@@ -271,6 +271,10 @@ impl LinkedView {
         filter.parsed.sort(&mut rows);
         rows
     }
+
+    pub fn visible_count(&self, filter: &PullRequestFilter) -> usize {
+        self.rows.iter().filter(|row| filter.matches(row)).count()
+    }
 }
 
 fn has_more(page: &PrPageResponse) -> bool {
@@ -1020,7 +1024,7 @@ impl RepositoryPullRequestsModel {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
             return None;
         };
-        let matched = view.visible(&self.filter).len();
+        let matched = view.visible_count(&self.filter);
         if self.search_pages_left == 0 || matched >= REPOSITORY_PULL_REQUEST_PAGE_SIZE as usize {
             return None;
         }
@@ -1040,9 +1044,7 @@ impl RepositoryPullRequestsModel {
 
     pub fn visible_count(&self) -> usize {
         match &self.body {
-            Some(RepositoryPullRequestsBody::Linked(view)) => {
-                view.rows.iter().filter(|row| self.filter.matches(row)).count()
-            }
+            Some(RepositoryPullRequestsBody::Linked(view)) => view.visible_count(&self.filter),
             _ => 0,
         }
     }

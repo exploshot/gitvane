@@ -284,7 +284,7 @@ pub enum ReviewLookup {
     #[default]
     Absent,
     Unavailable,
-    Open(ReviewTarget),
+    Open(Box<ReviewTarget>),
 }
 
 impl ReviewTarget {

@@ -821,7 +821,9 @@ impl RepositoryPullRequestsModel {
                         .as_ref()
                         .is_some_and(|head| head.branch == head_branch && head.oid == head_oid)
             })
-            .map_or(ReviewLookup::Absent, |row| ReviewLookup::Open(ReviewTarget::from_row(row)))
+            .map_or(ReviewLookup::Absent, |row| {
+                ReviewLookup::Open(Box::new(ReviewTarget::from_row(row)))
+            })
     }
 
     pub fn selected_row(&self) -> Option<&PullRequestRowView> {

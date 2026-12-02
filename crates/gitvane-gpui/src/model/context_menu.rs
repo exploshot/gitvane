@@ -1384,8 +1384,10 @@ fn effect_on_mainline(
                 return Err(OperationRefusal::ActionUnsupported);
             };
             Ok(match command {
-                C::OpenPullRequestInBrowser => ContextEffect::OpenReviewInBrowser(review.clone()),
-                _ => ContextEffect::OpenReview(review.clone()),
+                C::OpenPullRequestInBrowser => {
+                    ContextEffect::OpenReviewInBrowser(ReviewTarget::clone(review))
+                }
+                _ => ContextEffect::OpenReview(ReviewTarget::clone(review)),
             })
         }
         (_, C::ResetSoft | C::ResetMixed | C::ResetHard) => {

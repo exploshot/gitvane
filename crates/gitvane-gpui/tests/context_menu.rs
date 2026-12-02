@@ -110,7 +110,7 @@ fn feature() -> ContextTarget {
 fn tipped_context() -> BranchContext {
     let context = BranchContext::inspecting(None, RefView::default());
     BranchContext {
-        review: ReviewLookup::Open(ReviewTarget {
+        review: ReviewLookup::Open(Box::new(ReviewTarget {
             connection_id: "connection".to_owned(),
             remote_id: "remote".to_owned(),
             full_path: "owner/repo".to_owned(),
@@ -121,7 +121,7 @@ fn tipped_context() -> BranchContext {
             title: "Feature".to_owned(),
             state: None,
             summary: None,
-        }),
+        })),
         ..context
     }
     .with_tip(Some(TipCommit {

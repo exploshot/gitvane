@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::{App, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div};
 
-use crate::atoms::{ActionHandler, action_click, pressable};
+use crate::atoms::{ActionHandler, action_click, press, pressable};
 use crate::copy;
 use crate::element_ids::FILE_LIST_TRUNCATED_SELECTOR;
 use crate::molecules::empty_state;
@@ -35,8 +35,7 @@ pub fn file_selector<'a, A: Clone + 'static>(
                     pressable(
                         div().truncate().child(title.clone()),
                         id,
-                        true,
-                        action_click(on_select, action_for(index)),
+                        press(action_click(on_select, action_for(index))),
                     )
                     .debug_selector(move || selector_id.to_string()),
                 )

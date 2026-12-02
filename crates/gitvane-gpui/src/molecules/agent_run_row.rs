@@ -4,7 +4,7 @@ use shared_types::agent_run_metrics::RunProgress;
 use shared_types::{AgentRun, RunState};
 
 use crate::atoms::{
-    BadgeTone, IconName, IconSize, badge, hover_reveal, icon_sized, muted_text, pressable,
+    BadgeTone, IconName, IconSize, badge, hover_reveal, icon_sized, muted_text, press, pressable,
     progress_bar,
 };
 use crate::element_ids::agent_run_row_id;
@@ -84,5 +84,5 @@ pub fn agent_run_row(
                 .child(badge(run_state_label(run.state), run_state_tone(run.state)))
                 .children(progress.percent().map(progress_bar)),
         );
-    pressable(body, id, true, on_click)
+    pressable(body, id, press(on_click))
 }

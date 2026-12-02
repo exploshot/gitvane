@@ -7,7 +7,7 @@ use gpui_base::v_flex;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, SurfaceVariant, action_click, button, dialog_actions, edit_action,
-    muted_text, secondary_button, section_title, surface, text_input,
+    muted_text, press_if, secondary_button, section_title, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -138,8 +138,7 @@ fn task_panel(
                 ButtonKind::Primary,
                 AGENT_TASK_START_ID,
                 copy::AGENT_TASK_START,
-                draft.can_start(),
-                action_click(on_action, AgentRunAction::SubmitTask),
+                press_if(draft.can_start(), action_click(on_action, AgentRunAction::SubmitTask)),
             ),
         ))
 }

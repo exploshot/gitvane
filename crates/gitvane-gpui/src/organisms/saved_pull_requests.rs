@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, TextInput, action_click, button, edit_action, muted_text,
+    ActionHandler, ButtonKind, TextInput, action_click, button, edit_action, muted_text, press_if,
     secondary_button, text_action, text_input, toggle,
 };
 use crate::copy;
@@ -61,7 +61,7 @@ fn link(
     on_action: &SavedHandler,
 ) -> Stateful<Div> {
     let id: SharedString = id.into();
-    text_action(id, label, enabled, action_click(on_action, action))
+    text_action(id, label, press_if(enabled, action_click(on_action, action)))
 }
 
 type Pill = (&'static str, &'static str, bool, SavedAction);
@@ -308,8 +308,7 @@ fn view_editor(editor: &ViewEditor, on_action: &SavedHandler) -> Div {
                 ButtonKind::Secondary,
                 SAVED_EDITOR_SAVE_ID,
                 copy::SAVED_SAVE,
-                editor.can_save(),
-                action_click(on_action, SavedAction::SaveView),
+                press_if(editor.can_save(), action_click(on_action, SavedAction::SaveView)),
             ),
             secondary_button(
                 SAVED_EDITOR_CANCEL_ID,
@@ -359,15 +358,13 @@ pub fn filter_popover(
                     ButtonKind::Secondary,
                     PR_FILTER_SAVE_VIEW_ID,
                     copy::PR_SAVE_AS_VIEW,
-                    filtered,
-                    action_click(on_action, SavedAction::SaveFilterAsView),
+                    press_if(filtered, action_click(on_action, SavedAction::SaveFilterAsView)),
                 ),
                 button(
                     ButtonKind::Secondary,
                     PR_FILTER_CLEAR_ID,
                     copy::SAVED_CLEAR_FILTER,
-                    filtered,
-                    action_click(on_action, SavedAction::ClearFilter),
+                    press_if(filtered, action_click(on_action, SavedAction::ClearFilter)),
                 ),
             ]))
             .into_any_element()

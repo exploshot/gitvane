@@ -7,7 +7,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    IconName, IconSize, TooltipExt, count_badge, hover_reveal, icon_sized, pressable,
+    IconName, IconSize, TooltipExt, count_badge, hover_reveal, icon_sized, press, press_if,
+    pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -43,7 +44,7 @@ pub fn ref_folder_row(
         .child(icon_sized(IconName::Folder, IconSize::Nav, muted))
         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(folder.name.clone())))
         .child(count_badge(folder.count.to_string()));
-    pressable(row, ref_folder_id(&folder.key), true, on_toggle)
+    pressable(row, ref_folder_id(&folder.key), press(on_toggle))
 }
 
 pub fn branch_drag_source(row: Stateful<Div>, id: &str, label: &str) -> Stateful<Div> {
@@ -97,8 +98,7 @@ pub fn remote_fetch_button(
             .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
             .child(icon_sized(IconName::Download, IconSize::Nav, theme::palette().text_secondary)),
         remote_fetch_id(remote),
-        enabled,
-        on_fetch,
+        press_if(enabled, on_fetch),
     )
     .debug_selector(move || selector)
     .hint(copy::sidebar_fetch_remote(remote))
@@ -122,8 +122,7 @@ fn row_button(
             .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
             .child(icon_sized(icon, IconSize::Nav, theme::palette().text_secondary)),
         id,
-        true,
-        on_click,
+        press(on_click),
     )
     .debug_selector(move || selector)
     .hint(tooltip)

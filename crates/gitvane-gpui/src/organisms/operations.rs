@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, TextInput, action_click, badge, button, edit_action,
-    muted_text, secondary_button, section_title, text_action, text_input,
+    muted_text, press, press_if, secondary_button, section_title, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -92,8 +92,13 @@ pub fn integration_dialog(
                     } else {
                         integration_label(option.operation).to_owned()
                     },
-                    option.enabled,
-                    action_click(on_action, OperationAction::ChooseIntegration(option.operation)),
+                    press_if(
+                        option.enabled,
+                        action_click(
+                            on_action,
+                            OperationAction::ChooseIntegration(option.operation),
+                        ),
+                    ),
                 ))
                 .children(reason.map(|line| muted_text(SharedString::from(line))))
         }))
@@ -106,14 +111,15 @@ pub fn integration_dialog(
                     ButtonKind::Secondary,
                     INTEGRATION_CONFIRM_ID,
                     copy::OPS_CONFIRM,
-                    dialog.chosen().is_some(),
-                    action_click(on_action, OperationAction::ConfirmIntegration),
+                    press_if(
+                        dialog.chosen().is_some(),
+                        action_click(on_action, OperationAction::ConfirmIntegration),
+                    ),
                 ))
                 .child(text_action(
                     INTEGRATION_CANCEL_ID,
                     copy::OPS_CANCEL,
-                    true,
-                    action_click(on_action, OperationAction::CloseIntegration),
+                    press(action_click(on_action, OperationAction::CloseIntegration)),
                 )),
         )
 }
@@ -139,8 +145,7 @@ fn moved_commits(dialog: &IntegrationDialog, on_action: &ActionHandler<Operation
             text_action(
                 INTEGRATION_MORE_ID,
                 SharedString::from(copy::integration_more(remaining)),
-                true,
-                action_click(on_action, OperationAction::MoreCommits),
+                press(action_click(on_action, OperationAction::MoreCommits)),
             )
         }))
 }
@@ -158,8 +163,7 @@ pub fn recovered_sessions(rows: &[SessionRow], on_action: &ActionHandler<Operati
                     text_action(
                         session_resume_id(row.index),
                         copy::RESUME,
-                        true,
-                        action_click(on_action, OperationAction::Resume(row.index)),
+                        press(action_click(on_action, OperationAction::Resume(row.index))),
                     )
                     .into_any_element()
                 } else {
@@ -260,17 +264,18 @@ fn hunk_rows(
                 .child(text_action(
                     conflict_hunk_id(index, CONFLICT_PANE_OURS_SLUG),
                     copy::CONFLICT_HUNK_OURS,
-                    true,
-                    action_click(on_action, OperationAction::ChooseHunk(index, ConflictSide::Ours)),
+                    press(action_click(
+                        on_action,
+                        OperationAction::ChooseHunk(index, ConflictSide::Ours),
+                    )),
                 ))
                 .child(text_action(
                     conflict_hunk_id(index, CONFLICT_PANE_THEIRS_SLUG),
                     copy::CONFLICT_HUNK_THEIRS,
-                    true,
-                    action_click(
+                    press(action_click(
                         on_action,
                         OperationAction::ChooseHunk(index, ConflictSide::Theirs),
-                    ),
+                    )),
                 )),
         )
     })
@@ -296,15 +301,19 @@ fn recovery_block(
         text_action(
             recovery_continue_id(row.index),
             copy::OPS_CONTINUE,
-            row.can_continue,
-            action_click(on_action, OperationAction::RecoverContinue(row.index)),
+            press_if(
+                row.can_continue,
+                action_click(on_action, OperationAction::RecoverContinue(row.index)),
+            ),
         )
         .into_any_element(),
         text_action(
             recovery_abort_id(row.index),
             copy::OPS_ABORT,
-            row.can_abort,
-            action_click(on_action, OperationAction::RecoverAbort(row.index)),
+            press_if(
+                row.can_abort,
+                action_click(on_action, OperationAction::RecoverAbort(row.index)),
+            ),
         )
         .into_any_element(),
     ];
@@ -313,8 +322,7 @@ fn recovery_block(
             text_action(
                 recovery_close_id(row.index),
                 copy::OPS_CLOSE,
-                true,
-                action_click(on_action, OperationAction::CloseRecovery(row.index)),
+                press(action_click(on_action, OperationAction::CloseRecovery(row.index))),
             )
             .into_any_element(),
         );
@@ -351,8 +359,7 @@ pub fn integration_undo(offer: &UndoOffer, on_action: &ActionHandler<OperationAc
             text_action(
                 UNDO_INTEGRATION_ID,
                 copy::OPS_UNDO,
-                true,
-                action_click(on_action, OperationAction::UndoIntegration),
+                press(action_click(on_action, OperationAction::UndoIntegration)),
             ),
         ),
     )
@@ -378,14 +385,15 @@ pub fn conflicts_panel(
             ButtonKind::Secondary,
             CONFLICTS_SUBMIT_ID,
             copy::CONFLICT_SUBMIT,
-            !model.files().is_empty(),
-            action_click(on_action, OperationAction::SubmitConflicts),
+            press_if(
+                !model.files().is_empty(),
+                action_click(on_action, OperationAction::SubmitConflicts),
+            ),
         ))
         .child(text_action(
             CONFLICTS_CLOSE_ID,
             copy::OPS_CLOSE,
-            true,
-            action_click(on_action, OperationAction::CloseConflicts),
+            press(action_click(on_action, OperationAction::CloseConflicts)),
         ));
     let Some(selected) = model.selected() else {
         return panel_frame(CONFLICTS_PANEL_SELECTOR)
@@ -408,8 +416,7 @@ pub fn conflicts_panel(
             div().child(text_action(
                 conflict_file_id(index),
                 SharedString::from(label),
-                true,
-                action_click(on_action, OperationAction::SelectConflict(index)),
+                press(action_click(on_action, OperationAction::SelectConflict(index))),
             ))
         }),
     );
@@ -486,8 +493,7 @@ pub fn conflicts_panel(
                 .child(text_action(
                     CONFLICT_ANCESTOR_TOGGLE_ID,
                     ancestor_label,
-                    true,
-                    action_click(on_action, OperationAction::ToggleAncestor),
+                    press(action_click(on_action, OperationAction::ToggleAncestor)),
                 )),
         )
         .child(footer)
@@ -533,8 +539,7 @@ fn replacement_bar(on_action: &ActionHandler<OperationAction>) -> Div {
         .child(text_action(
             REBASE_KEEP_ID,
             copy::REBASE_KEEP_DRAFT,
-            true,
-            action_click(on_action, OperationAction::KeepDraft),
+            press(action_click(on_action, OperationAction::KeepDraft)),
         ))
         .child(secondary_button(
             REBASE_REPLACE_ID,
@@ -550,15 +555,19 @@ fn step_pager(draft: &RebaseDraft, on_action: &ActionHandler<OperationAction>) -
         .child(text_action(
             REBASE_PREVIOUS_ID,
             copy::REBASE_PREVIOUS_STEPS,
-            draft.page() > 0,
-            action_click(on_action, OperationAction::PageSteps(PageMove::Previous)),
+            press_if(
+                draft.page() > 0,
+                action_click(on_action, OperationAction::PageSteps(PageMove::Previous)),
+            ),
         ))
         .child(muted_text(SharedString::from(copy::rebase_page(draft.page(), draft.page_count()))))
         .child(text_action(
             REBASE_NEXT_ID,
             copy::REBASE_NEXT_STEPS,
-            draft.page() + 1 < draft.page_count(),
-            action_click(on_action, OperationAction::PageSteps(PageMove::Next)),
+            press_if(
+                draft.page() + 1 < draft.page_count(),
+                action_click(on_action, OperationAction::PageSteps(PageMove::Next)),
+            ),
         ))
 }
 pub fn rebase_panel(
@@ -656,8 +665,7 @@ pub fn rebase_panel(
                         ButtonKind::Primary,
                         REBASE_APPLY_ID,
                         copy::REBASE_APPLY,
-                        true,
-                        action_click(on_action, OperationAction::ExecuteRebase),
+                        press(action_click(on_action, OperationAction::ExecuteRebase)),
                     )
                     .debug_selector(|| REBASE_APPLY_ID.to_owned()),
                 )

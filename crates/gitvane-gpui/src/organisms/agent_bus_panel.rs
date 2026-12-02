@@ -8,7 +8,7 @@ use shared_types::agent_bus::{
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconName, action_click, badge, button, input_field,
-    meta_text, secondary_button,
+    meta_text, press_if, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -95,8 +95,7 @@ pub fn agent_bus_panel(
         ButtonKind::Primary,
         AGENT_BUS_STEER_SEND_ID,
         copy::AGENT_BUS_STEER_SEND,
-        model.draft_ready(),
-        action_click(on_action, ChannelAction::SendSteer),
+        press_if(model.draft_ready(), action_click(on_action, ChannelAction::SendSteer)),
     ));
     let snapshot = model.bus_snapshot();
     let question = model.question().map(|entry| {

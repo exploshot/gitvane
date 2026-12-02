@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
 use crate::atoms::{
-    ActionHandler, IconName, IconSize, TooltipExt, action_click, count_badge, icon_sized,
+    ActionHandler, IconName, IconSize, TooltipExt, action_click, count_badge, icon_sized, press,
     pressable, tab_pill,
 };
 use crate::element_ids::{
@@ -40,8 +40,7 @@ pub fn dependency_facet_row(
     pressable(
         body,
         dependencies_facet_id(&row.value.slug()),
-        true,
-        action_click(on_action, DependencyAction::ToggleFacet(row.value)),
+        press(action_click(on_action, DependencyAction::ToggleFacet(row.value))),
     )
 }
 
@@ -60,7 +59,6 @@ pub fn dependency_facet_chip(
     pressable(
         tab_pill(body, row.selected),
         dependencies_chip_id(&row.value.slug()),
-        true,
-        action_click(on_action, DependencyAction::ToggleFacet(row.value)),
+        press(action_click(on_action, DependencyAction::ToggleFacet(row.value))),
     )
 }

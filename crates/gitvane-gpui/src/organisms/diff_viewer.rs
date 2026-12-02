@@ -11,8 +11,8 @@ use shared_types::{DiffLineOrigin, DiffSide};
 use crate::atoms::{
     ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow, TokenHover,
     TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top, flow_width_px, flow_window,
-    focus_ring, icon_button, jump_to_row, line_background, muted_text, pressable, scrolled_rows,
-    secondary_button, text_input, virtual_list,
+    focus_ring, icon_button, jump_to_row, line_background, muted_text, press, pressable,
+    scrolled_rows, secondary_button, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -141,8 +141,7 @@ fn agent_marker(
         pressable(
             div().px_1().text_color(rgb(theme::palette().accent)).child(copy::DIFF_AGENT_MARKER),
             diff_agent_marker_id(&suggestion.id),
-            true,
-            move |_, _, cx| on_open(cx),
+            press(move |_, _, cx| on_open(cx)),
         )
         .hint(copy::DIFF_AGENT_MARKER_LABEL),
     )
@@ -210,11 +209,15 @@ fn block_slice(slice: usize, rows: usize, content: impl IntoElement) -> Div {
 fn ranged(body: Div, anchor: LineAnchor, action: &RangeAction) -> Stateful<Div> {
     let on_key = Rc::clone(action);
     let on_down = Rc::clone(action);
-    pressable(body, diff_line_id(anchor), true, move |event, _, cx| {
-        if event.is_keyboard() {
-            on_key(RangeGesture::Activate(anchor), cx);
-        }
-    })
+    pressable(
+        body,
+        diff_line_id(anchor),
+        press(move |event, _, cx| {
+            if event.is_keyboard() {
+                on_key(RangeGesture::Activate(anchor), cx);
+            }
+        }),
+    )
     .debug_selector(|| diff_line_selector(anchor))
     .on_mouse_down(MouseButton::Left, move |event, _, cx| {
         on_down(RangeGesture::Begin { anchor, extend: event.modifiers.shift }, cx);
@@ -231,7 +234,7 @@ fn selectable(body: Div, view: &DiffLineView, props: &DiffViewer) -> AnyElement 
     match props.line_action {
         Some(action) => {
             let action = Rc::clone(action);
-            pressable(body, diff_line_id(anchor), true, move |_, _, cx| action(anchor, cx))
+            pressable(body, diff_line_id(anchor), press(move |_, _, cx| action(anchor, cx)))
                 .debug_selector(|| diff_line_selector(anchor))
                 .into_any_element()
         }
@@ -565,7 +568,7 @@ fn whitespace_toggle(model: &DiffModel, on_whitespace: &FocusAction) -> Stateful
         IconName::EyeOff,
         copy::DIFF_IGNORE_WHITESPACE,
         IconButtonKind::Toggle { pressed },
-        move |_, _, cx| toggle(cx),
+        press(move |_, _, cx| toggle(cx)),
     )
 }
 
@@ -614,8 +617,8 @@ fn toolbar(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div {
                         DIFF_LESS_ALL_ID,
                         IconName::ChevronsUp,
                         copy::DIFF_CONTEXT_LESS,
-                        IconButtonKind::Compact { enabled: true },
-                        move |_, _, cx| less(cx),
+                        IconButtonKind::Compact,
+                        press(move |_, _, cx| less(cx)),
                     )
                 }))
                 .children(props.tools.map(inspect_toggles))
@@ -631,8 +634,8 @@ fn toolbar(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div {
                     DIFF_FOCUS_ID,
                     focus_glyph,
                     focus_label,
-                    IconButtonKind::Compact { enabled: true },
-                    move |_, _, cx| focus(cx),
+                    IconButtonKind::Compact,
+                    press(move |_, _, cx| focus(cx)),
                 )),
         )
 }
@@ -666,8 +669,8 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
                         DIFF_CLOSE_ID,
                         IconName::X,
                         copy::DIFF_CLOSE,
-                        IconButtonKind::Compact { enabled: true },
-                        move |_, window, cx| close(window, cx),
+                        IconButtonKind::Compact,
+                        press(move |_, window, cx| close(window, cx)),
                     ),
                     props.close_focus,
                 )),

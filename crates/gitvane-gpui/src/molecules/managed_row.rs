@@ -5,7 +5,7 @@ use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Window, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, TooltipExt, badge, button, icon_button,
-    muted_text, provider_icon, section_title, text_action,
+    muted_text, press_if, provider_icon, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{managed_action_id, managed_menu_id, managed_row_selector};
@@ -55,8 +55,10 @@ fn menu_control(
         id.clone(),
         IconName::Ellipsis,
         copy::MODEL_MENU_LABEL,
-        IconButtonKind::Compact { enabled },
-        move |_, _, cx| toggle(ManagedCommand::SetModelMenu(toggled.clone()), cx),
+        IconButtonKind::Compact,
+        press_if(enabled, move |_, _, cx| {
+            toggle(ManagedCommand::SetModelMenu(toggled.clone()), cx)
+        }),
     );
     let panel = (open && enabled).then(|| {
         v_flex()
@@ -110,9 +112,14 @@ pub fn managed_row(
         match action.command {
             ManagedCommand::RemoveAllGuestLayers => div()
                 .ml_4()
-                .child(button(ButtonKind::Danger, id, action.label.clone(), enabled, click))
+                .child(button(
+                    ButtonKind::Danger,
+                    id,
+                    action.label.clone(),
+                    press_if(enabled, click),
+                ))
                 .into_any_element(),
-            _ => text_action(id, action.label.clone(), enabled, click)
+            _ => text_action(id, action.label.clone(), press_if(enabled, click))
                 .when_some(reason, |button, reason| button.hint(reason))
                 .into_any_element(),
         }

@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div};
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, action_click, chord_badges, icon_button, muted_text,
-    text_action,
+    press, press_if, text_action,
 };
 use crate::copy;
 use crate::element_ids::setting_control_id;
@@ -33,8 +33,8 @@ fn action(
         setting_control_id(entry.id, label),
         glyph,
         label,
-        IconButtonKind::Compact { enabled: true },
-        action_click(handler, command),
+        IconButtonKind::Compact,
+        press(action_click(handler, command)),
     )
     .into_any_element()
 }
@@ -102,7 +102,6 @@ pub fn shortcut_editor(
         .child(text_action(
             setting_control_id(SHORTCUT_RESET_ALL_SCOPE, copy::SETTINGS_SHORTCUT_RESET_ALL),
             copy::SETTINGS_SHORTCUT_RESET_ALL,
-            any_changed,
-            action_click(handler, ShortcutCommand::ResetAll),
+            press_if(any_changed, action_click(handler, ShortcutCommand::ResetAll)),
         ))
 }

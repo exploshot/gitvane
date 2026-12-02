@@ -6,7 +6,8 @@ use gpui::{
 
 use crate::atoms::{
     ClickHandler, FocusWire, IconName, IconSize, TooltipExt, control_chrome, count_badge,
-    focus_ring, icon_sized, muted_text, named, pressable, section_title, toolbar_tab,
+    focus_ring, icon_sized, muted_text, named, press, press_if, pressable, section_title,
+    toolbar_tab,
 };
 use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
 use crate::molecules::{DropdownAlign, dropdown_host, muted_row, tab_track};
@@ -77,8 +78,7 @@ fn segment(segment: Segment) -> AnyElement {
                 toolbar_tab(div().debug_selector(move || selector.to_string()), active)
                     .child(label.clone()),
                 id,
-                enabled,
-                on_click,
+                press_if(enabled, on_click),
             ),
             Role::Button,
             label,
@@ -128,8 +128,7 @@ pub fn switcher_button(
                     .children(badge.map(|count| count_badge(count.to_string())))
                     .child(icon_sized(IconName::ChevronDown, IconSize::Chip, palette.text_muted)),
                 id,
-                enabled,
-                on_click,
+                press_if(enabled, on_click),
             ),
             Role::Button,
             name,
@@ -177,8 +176,7 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
             )
             .children(meta.map(muted_text)),
         id,
-        true,
-        on_click,
+        press(on_click),
     )
     .hint(tooltip)
     .into_any_element()

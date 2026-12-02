@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, IconButtonKind, IconName, TooltipExt, badge, icon, icon_button, muted_text,
+    BadgeTone, IconButtonKind, IconName, TooltipExt, badge, icon, icon_button, muted_text, press,
     secondary_button,
 };
 use crate::copy;
@@ -84,8 +84,8 @@ pub fn dependency_hovercard(
                 DEPENDENCY_CARD_CLOSE_ID,
                 IconName::X,
                 copy::DEPENDENCY_DETAIL_CLOSE,
-                IconButtonKind::Compact { enabled: true },
-                on_close,
+                IconButtonKind::Compact,
+                press(on_close),
             ),
         );
     hovercard_frame(DEPENDENCY_CARD_SELECTOR).child(header).child(

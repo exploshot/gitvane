@@ -11,8 +11,8 @@ use workspace_runtime::signing_rows::SigningRow;
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, SliderRange, TooltipExt, action_click, color_swatch,
-    icon_button, muted_text, pressable, slider_state, stepper, sync_slider, tab_pill, text_action,
-    text_input, toggle, value_slider,
+    icon_button, muted_text, press, press_if, pressable, slider_state, stepper, sync_slider,
+    tab_pill, text_action, text_input, toggle, value_slider,
 };
 use crate::copy;
 use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
@@ -99,8 +99,7 @@ fn choice_control(
             Some(color) => pressable(
                 color_swatch(color, selected),
                 id,
-                enabled,
-                typed_click(&handlers.typed, key, Some(option.value.to_owned())),
+                press_if(enabled, typed_click(&handlers.typed, key, Some(option.value.to_owned()))),
             )
             .hint(option.label)
             .into_any_element(),
@@ -110,8 +109,10 @@ fn choice_control(
                     selected,
                 ),
                 id,
-                gate.enabled && enabled,
-                set_click(&handlers.edit, key, SettingValue::Choice(option.value.to_owned())),
+                press_if(
+                    gate.enabled && enabled,
+                    set_click(&handlers.edit, key, SettingValue::Choice(option.value.to_owned())),
+                ),
             )
             .into_any_element(),
         }
@@ -233,8 +234,7 @@ fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div
     div().flex().items_center().gap_2().child(muted_text(value)).child(text_action(
         setting_control_id(key, label),
         label,
-        true,
-        set_click(&handlers.edit, key, SettingValue::Toggle(on)),
+        press(set_click(&handlers.edit, key, SettingValue::Toggle(on))),
     ))
 }
 
@@ -243,8 +243,7 @@ fn add_rule_button(key: &'static str, handlers: &SettingRowHandlers) -> AnyEleme
     text_action(
         setting_control_id(key, copy::SETTINGS_RULE_ADD),
         copy::SETTINGS_RULE_ADD,
-        true,
-        move |_, _, cx| begin(key, cx),
+        press(move |_, _, cx| begin(key, cx)),
     )
     .into_any_element()
 }
@@ -324,8 +323,8 @@ pub fn setting_row(
             setting_reset_id(key),
             IconName::Undo2,
             copy::reset_label(scope),
-            IconButtonKind::Compact { enabled: true },
-            action_click(&handlers.edit, SettingEdit { key, change: SettingChange::Reset }),
+            IconButtonKind::Compact,
+            press(action_click(&handlers.edit, SettingEdit { key, change: SettingChange::Reset })),
         )
         .into_any_element()
     });

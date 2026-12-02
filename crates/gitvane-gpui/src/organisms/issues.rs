@@ -11,8 +11,8 @@ use super::commit_graph::CardHover;
 use super::pull_request_states::skeleton_rows;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
-    icon_button, muted_text, scrolled_rows, secondary_button, section_title, text_action,
-    virtual_list,
+    icon_button, muted_text, press, press_if, scrolled_rows, secondary_button, section_title,
+    text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -167,22 +167,19 @@ fn jira_section(
         .child(text_action(
             JIRA_PREPARE_FLOW_ID,
             copy::JIRA_PREPARE_FLOW,
-            true,
-            action_click(on_action, IssuesAction::PrepareFlow(index)),
+            press(action_click(on_action, IssuesAction::PrepareFlow(index))),
         ))
         .child(text_action(
             JIRA_TRANSITIONS_ID,
             copy::JIRA_LOAD_TRANSITIONS,
-            !busy,
-            action_click(on_action, IssuesAction::LoadTransitions),
+            press_if(!busy, action_click(on_action, IssuesAction::LoadTransitions)),
         ))
         .child(div().flex().flex_wrap().gap_2().children(transitions.iter().enumerate().map(
             |(index, transition)| {
                 text_action(
                     jira_transition_id(index),
                     transition.name.clone(),
-                    !busy,
-                    action_click(on_action, IssuesAction::ApplyTransition(index)),
+                    press_if(!busy, action_click(on_action, IssuesAction::ApplyTransition(index))),
                 )
             },
         )))
@@ -190,16 +187,14 @@ fn jira_section(
         .child(text_action(
             JIRA_COMMENT_ID,
             copy::JIRA_COMMENT,
-            !busy && can_comment,
-            action_click(on_action, IssuesAction::PostComment),
+            press_if(!busy && can_comment, action_click(on_action, IssuesAction::PostComment)),
         ))
         .child(pull_request_url)
         .child(pull_request_title)
         .child(text_action(
             JIRA_LINK_PR_ID,
             copy::JIRA_LINK_PR,
-            !busy && can_link,
-            action_click(on_action, IssuesAction::LinkPullRequest),
+            press_if(!busy && can_link, action_click(on_action, IssuesAction::LinkPullRequest)),
         ))
 }
 
@@ -235,8 +230,8 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
                     ISSUE_DETAIL_CLOSE_ID,
                     IconName::X,
                     copy::ISSUE_DETAILS_CLOSE,
-                    IconButtonKind::Compact { enabled: true },
-                    action_click(on_action, IssuesAction::CloseDetail),
+                    IconButtonKind::Compact,
+                    press(action_click(on_action, IssuesAction::CloseDetail)),
                 )),
         )
         .child(
@@ -252,8 +247,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
                     ButtonKind::Primary,
                     ISSUE_DETAIL_START_ID,
                     copy::ISSUE_START_WORK,
-                    true,
-                    action_click(on_action, IssuesAction::StartWork(index)),
+                    press(action_click(on_action, IssuesAction::StartWork(index))),
                 )),
         )
         .child(
@@ -291,8 +285,8 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
                     ISSUES_REFRESH_ID,
                     IconName::RefreshCw,
                     copy::ISSUES_REFRESH,
-                    IconButtonKind::Compact { enabled: true },
-                    action_click(on_action, IssuesAction::Refresh),
+                    IconButtonKind::Compact,
+                    press(action_click(on_action, IssuesAction::Refresh)),
                 )),
         )
         .child(
@@ -374,8 +368,7 @@ pub fn issues_panel(
             .child(div().flex().justify_center().child(text_action(
                 ISSUES_RETRY_ID,
                 copy::ISSUES_RETRY,
-                true,
-                action_click(on_action, IssuesAction::Refresh),
+                press(action_click(on_action, IssuesAction::Refresh)),
             )))
             .into_any_element(),
         IssuesBody::Unconnected => div()
@@ -383,8 +376,7 @@ pub fn issues_panel(
             .child(text_action(
                 ISSUES_CONNECT_ID,
                 copy::ISSUES_CONNECT,
-                true,
-                action_click(on_action, IssuesAction::OpenAccounts),
+                press(action_click(on_action, IssuesAction::OpenAccounts)),
             ))
             .into_any_element(),
         IssuesBody::Rows(rows) => {

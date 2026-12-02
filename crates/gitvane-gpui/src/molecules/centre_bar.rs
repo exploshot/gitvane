@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, div, px, rgb};
 
-use crate::atoms::{BadgeTone, TooltipExt, compact_tab, pressable};
+use crate::atoms::{BadgeTone, TooltipExt, compact_tab, press, pressable};
 use crate::copy;
 use crate::element_ids::CENTRE_BAR_SELECTOR;
 use crate::theme;
@@ -38,8 +38,7 @@ pub fn centre_tab(
             .child(label)
             .children(count),
         id,
-        true,
-        on_click,
+        press(on_click),
     )
     .hint(hint)
 }

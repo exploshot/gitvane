@@ -1,7 +1,9 @@
 use gpui::prelude::*;
 use gpui::{Div, div};
 
-use crate::atoms::{ActionHandler, ButtonKind, action_click, button, meta_text, section_title};
+use crate::atoms::{
+    ActionHandler, ButtonKind, action_click, button, meta_text, press_if, section_title,
+};
 use crate::copy;
 use crate::element_ids::{CI_PANEL_SELECTOR, CI_REFRESH_ID};
 use crate::model::{CiCard, CiInsightsBody, RepositoryPullRequestsAction};
@@ -36,8 +38,10 @@ pub fn ci_insights_panel(
             ButtonKind::Ghost,
             CI_REFRESH_ID,
             copy::CI_REFRESH,
-            !matches!(body, CiInsightsBody::Loading),
-            action_click(on_action, RepositoryPullRequestsAction::RefreshCi),
+            press_if(
+                !matches!(body, CiInsightsBody::Loading),
+                action_click(on_action, RepositoryPullRequestsAction::RefreshCi),
+            ),
         )))
         .child(ci_insights_content(body))
 }

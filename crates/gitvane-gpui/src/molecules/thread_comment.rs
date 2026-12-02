@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, IconName, action_click, badge, icon, meta_text, pressable, text_action,
+    BadgeTone, IconName, action_click, badge, icon, meta_text, press, pressable, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -33,7 +33,7 @@ pub fn intent_button(
 ) -> AnyElement {
     match on_intent {
         Some(action) => {
-            pressable(content, id, true, action_click(action, intent)).into_any_element()
+            pressable(content, id, press(action_click(action, intent))).into_any_element()
         }
         None => content.into_any_element(),
     }
@@ -95,8 +95,7 @@ impl ThreadFace<'_> {
             Some(action) => text_action(
                 thread_control_id(self.side_pane, self.id, comment, name),
                 label.to_owned(),
-                true,
-                action_click(action, intent),
+                press(action_click(action, intent)),
             )
             .into_any_element(),
             None => meta_text(label.to_owned()).into_any_element(),

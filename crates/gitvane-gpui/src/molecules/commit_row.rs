@@ -12,7 +12,7 @@ use workspace_runtime::graph_rows::RowRail;
 use crate::atoms::{
     ActionHandler, AvatarSource, ClickHandler, CountStyle, HoverHandler, IconName, IconSize,
     MouseDownHandler, MoveHandler, TooltipExt, avatar, count_pill, edit_action, icon_sized,
-    lane_canvas, named, pressable, ref_chip, text_input,
+    lane_canvas, named, press, pressable, ref_chip, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -93,10 +93,14 @@ fn worktree_marker(sha: &str, paths: &[String]) -> Stateful<Div> {
 }
 
 fn menu_trigger(sha: &str, refs: Div, on_click: ClickHandler) -> Stateful<Div> {
-    pressable(refs, commit_overflow_id(sha), true, move |event, window, cx| {
-        cx.stop_propagation();
-        on_click(event, window, cx)
-    })
+    pressable(
+        refs,
+        commit_overflow_id(sha),
+        press(move |event, window, cx| {
+            cx.stop_propagation();
+            on_click(event, window, cx)
+        }),
+    )
 }
 
 fn text_cell(cell: Div, size: f32, color: u32, text: impl Into<SharedString>) -> Div {
@@ -269,9 +273,11 @@ pub fn commit_row(
     let name = copy::commit_row_name(&view.short, &view.summary, &view.author);
     graph_row_states(
         named(
-            pressable(base, commit_row_id(&view.sha), true, move |event, window, cx| {
-                select(event, window, cx)
-            }),
+            pressable(
+                base,
+                commit_row_id(&view.sha),
+                press(move |event, window, cx| select(event, window, cx)),
+            ),
             Role::ListBoxOption,
             name,
         )

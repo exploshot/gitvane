@@ -4,7 +4,7 @@ use shared_types::{FeedbackAttachment, FeedbackAttachmentKind};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, FocusRing, action_click, button, dialog_panel, edit_action, log_row,
-    meta_text, muted_text, scrolled_rows, section_title, text_action, text_input, toggle,
+    meta_text, muted_text, press_if, scrolled_rows, section_title, text_action, text_input, toggle,
     virtual_list,
 };
 use crate::copy;
@@ -100,8 +100,10 @@ fn kind_row(form: &FeedbackForm, props: &FeedbackDialogProps, cx: &App) -> Div {
                 .child(text_action(
                     FEEDBACK_RELOAD_ID,
                     copy::FEEDBACK_RELOAD,
-                    form.pending() == FeedbackPending::Idle,
-                    action_click(props.on_action, FeedbackAction::Reload),
+                    press_if(
+                        form.pending() == FeedbackPending::Idle,
+                        action_click(props.on_action, FeedbackAction::Reload),
+                    ),
                 )),
         )
         .child(segmented_control(segments))
@@ -132,8 +134,10 @@ fn attachment_rows(form: &FeedbackForm, props: &FeedbackDialogProps) -> Vec<AnyE
                 .child(text_action(
                     feedback_remove_id(index),
                     copy::FEEDBACK_REMOVE,
-                    !form.locked(),
-                    action_click(props.on_action, FeedbackAction::Remove(index)),
+                    press_if(
+                        !form.locked(),
+                        action_click(props.on_action, FeedbackAction::Remove(index)),
+                    ),
                 ))
                 .into_any_element()
         })
@@ -180,8 +184,7 @@ fn attachments_section(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div 
                 .child(text_action(
                     FEEDBACK_IMAGES_ID,
                     copy::FEEDBACK_ADD_IMAGES,
-                    can_add,
-                    action_click(props.on_action, FeedbackAction::AddImages),
+                    press_if(can_add, action_click(props.on_action, FeedbackAction::AddImages)),
                 ))
                 .child(meta_text(copy::FEEDBACK_IMAGE_HINT)),
         )
@@ -232,8 +235,7 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
                 .child(text_action(
                     FEEDBACK_CLOSE_ID,
                     copy::FEEDBACK_CLOSE,
-                    !form.locked(),
-                    action_click(props.on_action, FeedbackAction::Close),
+                    press_if(!form.locked(), action_click(props.on_action, FeedbackAction::Close)),
                 )),
         )
         .child(muted_text(copy::FEEDBACK_PRIVACY))
@@ -247,7 +249,6 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
             ButtonKind::Primary,
             FEEDBACK_SEND_ID,
             send_label(form),
-            form.can_send(),
-            action_click(props.on_action, FeedbackAction::Submit),
+            press_if(form.can_send(), action_click(props.on_action, FeedbackAction::Submit)),
         )))
 }

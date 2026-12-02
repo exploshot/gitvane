@@ -5,7 +5,7 @@ use gpui::{Div, MouseButton, MouseDownEvent, SharedString, Stateful, div, px, rg
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, TooltipExt, action_click, badge, button,
-    edit_action, secondary_button, section_title, text_action, text_input, toggle,
+    edit_action, press, press_if, secondary_button, section_title, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -50,8 +50,7 @@ pub fn management_toolbar(
                 ButtonKind::Secondary,
                 management_tab_id(tab.slug()),
                 label,
-                enabled,
-                action_click(on_action, ManagementAction::Open(tab)),
+                press_if(enabled, action_click(on_action, ManagementAction::Open(tab))),
             )
         }))
 }
@@ -81,8 +80,7 @@ pub fn management_panel(
                     .child(text_action(
                         MANAGEMENT_CLOSE_ID,
                         copy::MANAGE_CLOSE,
-                        true,
-                        action_click(on_action, ManagementAction::Close),
+                        press(action_click(on_action, ManagementAction::Close)),
                     )),
             ),
         )
@@ -100,14 +98,12 @@ fn section_action(
         ManagementTab::Submodules => Some(text_action(
             MANAGEMENT_REFRESH_ID,
             copy::MANAGEMENT_REFRESH,
-            true,
-            action_click(on_action, ManagementAction::RefreshSubmodules),
+            press(action_click(on_action, ManagementAction::RefreshSubmodules)),
         )),
         ManagementTab::Subtrees => Some(text_action(
             MANAGEMENT_SUBTREE_FORM_ID,
             if form_open { copy::ACTION_CANCEL } else { copy::ACTION_ADD_SUBTREE },
-            true,
-            action_click(on_action, ManagementAction::ToggleSubtreeForm),
+            press(action_click(on_action, ManagementAction::ToggleSubtreeForm)),
         )),
         _ => None,
     }
@@ -230,8 +226,10 @@ fn worktree_row(
     let remove = text_action(
         id,
         worktree.remove_label,
-        worktree.remove_refusal.is_none(),
-        action_click(on_action, ManagementAction::RemoveWorktree(index)),
+        press_if(
+            worktree.remove_refusal.is_none(),
+            action_click(on_action, ManagementAction::RemoveWorktree(index)),
+        ),
     )
     .when_some(worktree.remove_refusal, |remove, reason| remove.hint(reason));
     let row = row.child(remove);

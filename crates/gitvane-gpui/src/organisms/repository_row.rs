@@ -5,7 +5,7 @@ use workspace_runtime::dashboard_actions::RecentAction;
 
 use crate::atoms::{
     BadgeTone, ClickHandler, FocusWire, IconButtonKind, IconName, TooltipExt, badge, icon_badge,
-    icon_button, meta_text, muted_text, outline_chip, text_action,
+    icon_button, meta_text, muted_text, outline_chip, press, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -104,11 +104,10 @@ fn remove_action(path: &str, remove: ClickHandler, (ring, cx): FocusWire<'_>) ->
     let action = text_action(
         id.clone(),
         copy::REMOVE_FROM_RECENTS,
-        true,
-        move |event: &ClickEvent, window, cx| {
+        press(move |event: &ClickEvent, window, cx| {
             cx.stop_propagation();
             remove(event, window, cx)
-        },
+        }),
     )
     .opacity(theme::REVEAL_HIDDEN_OPACITY)
     .group_hover(REPOSITORY_ROW_GROUP, |style| style.opacity(theme::REVEAL_VISIBLE_OPACITY))
@@ -150,10 +149,10 @@ fn pin_toggle(
         IconName::Pin,
         label,
         IconButtonKind::Toggle { pressed: pinned },
-        move |event: &ClickEvent, window, cx| {
+        press(move |event: &ClickEvent, window, cx| {
             cx.stop_propagation();
             toggle(event, window, cx)
-        },
+        }),
     );
     ring.wrap(button, &id, cx)
 }

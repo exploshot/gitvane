@@ -1,7 +1,9 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
 
-use crate::atoms::{ActionHandler, BadgeTone, ButtonKind, IconName, action_click, badge, button};
+use crate::atoms::{
+    ActionHandler, BadgeTone, ButtonKind, IconName, action_click, badge, button, press_if,
+};
 use crate::copy;
 use crate::element_ids::{
     AGENT_ENV_APPROVAL, AGENT_ENV_APPROVE_ID, AGENT_ENV_PANEL_SELECTOR, AGENT_ENV_PRUNE_ID,
@@ -25,7 +27,7 @@ fn toolbar(model: &AgentEnvironmentModel, on_action: &Handler) -> Div {
         (ButtonKind::Danger, AGENT_ENV_PRUNE_ID, copy::AGENT_ENV_PRUNE, Action::Prune),
     ];
     div().flex().gap_2().children(buttons.map(|(kind, id, label, action)| {
-        button(kind, id, label, model.enabled(action), action_click(on_action, action))
+        button(kind, id, label, press_if(model.enabled(action), action_click(on_action, action)))
     }))
 }
 
@@ -34,8 +36,13 @@ fn badges(model: &AgentEnvironmentModel, approved: bool, on_action: &Handler) ->
     let approve = model.approval_digest().map(|_| {
         let enabled = model.enabled(Action::RequestApproval);
         let click = action_click(on_action, Action::RequestApproval);
-        button(ButtonKind::Primary, AGENT_ENV_APPROVE_ID, copy::CONSENT_APPROVE, enabled, click)
-            .into_any_element()
+        button(
+            ButtonKind::Primary,
+            AGENT_ENV_APPROVE_ID,
+            copy::CONSENT_APPROVE,
+            press_if(enabled, click),
+        )
+        .into_any_element()
     });
     let state = badge(copy::agent_env_approval(approved), tone).into_any_element();
     [state].into_iter().chain(approve).collect()

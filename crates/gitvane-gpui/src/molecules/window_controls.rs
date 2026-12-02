@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Decorations, Div, Stateful, Window, div, px, rgb, transparent_black};
 
-use crate::atoms::{IconName, TooltipExt, icon, pressable};
+use crate::atoms::{IconName, TooltipExt, icon, press, pressable};
 use crate::copy;
 use crate::element_ids::{WINDOW_CLOSE_ID, WINDOW_MAXIMIZE_ID, WINDOW_MINIMIZE_ID};
 use crate::model::WindowControlAction;
@@ -33,8 +33,7 @@ fn control(
             .border_color(transparent_black())
             .child(icon(name, palette.text)),
         id,
-        true,
-        move |_, window, cx| on_control(action, window, cx),
+        press(move |_, window, cx| on_control(action, window, cx)),
     )
     .debug_selector(move || id.to_owned())
     .hint(label)

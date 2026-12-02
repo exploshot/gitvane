@@ -3,8 +3,8 @@ use gpui::{Div, ScrollHandle, SharedString, Stateful, div};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, FocusWire, TooltipExt, action_click, button, edit_action, mono_text,
-    muted_text, pressable, scrolled_rows, secondary_button, section_title, status_dot, text_action,
-    text_input, virtual_list,
+    muted_text, press, press_if, pressable, scrolled_rows, secondary_button, section_title,
+    status_dot, text_action, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -94,8 +94,7 @@ fn local_row(
     pressable(
         local_row_body(row),
         id,
-        true,
-        action_click(on_action, RepositoryPullRequestsAction::OpenLocal(row.id.clone())),
+        press(action_click(on_action, RepositoryPullRequestsAction::OpenLocal(row.id.clone()))),
     )
     .debug_selector(move || selector.to_string())
 }
@@ -193,14 +192,18 @@ fn local_form(
                 .child(text_action(
                     REPO_PR_LOCAL_CREATE_ID,
                     copy::REPO_PR_LOCAL_CREATE,
-                    !form.creating(),
-                    action_click(on_action, RepositoryPullRequestsAction::CreateLocal),
+                    press_if(
+                        !form.creating(),
+                        action_click(on_action, RepositoryPullRequestsAction::CreateLocal),
+                    ),
                 ))
                 .child(text_action(
                     REPO_PR_LOCAL_CANCEL_ID,
                     copy::REPO_PR_LOCAL_CANCEL,
-                    !form.creating(),
-                    action_click(on_action, RepositoryPullRequestsAction::CancelLocal),
+                    press_if(
+                        !form.creating(),
+                        action_click(on_action, RepositoryPullRequestsAction::CancelLocal),
+                    ),
                 )),
         )
 }
@@ -268,17 +271,21 @@ fn filtered_out(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHa
                 .child(text_action(
                     REPO_PR_CLEAR_FILTERS_ID,
                     copy::REPO_PR_CLEAR_FILTERS,
-                    !filter.query.is_empty(),
-                    action_click(on_action, RepositoryPullRequestsAction::SetQuery(String::new())),
+                    press_if(
+                        !filter.query.is_empty(),
+                        action_click(
+                            on_action,
+                            RepositoryPullRequestsAction::SetQuery(String::new()),
+                        ),
+                    ),
                 ))
                 .child(text_action(
                     REPO_PR_SHOW_OPEN_ONLY_ID,
                     copy::REPO_PR_SHOW_OPEN_ONLY,
-                    true,
-                    action_click(
+                    press(action_click(
                         on_action,
                         RepositoryPullRequestsAction::SetQuery(open_only_query()),
-                    ),
+                    )),
                 )),
         )
 }
@@ -372,8 +379,7 @@ fn sync_control(
             ButtonKind::Secondary,
             REPO_PR_SYNC_ID,
             label,
-            !syncing,
-            action_click(on_action, RepositoryPullRequestsAction::Sync),
+            press_if(!syncing, action_click(on_action, RepositoryPullRequestsAction::Sync)),
         )
         .hint(SharedString::from(tooltip)),
     )
@@ -437,8 +443,7 @@ pub fn pr_view_bar(
                 text_action(
                     repo_pr_view_remove_id(index),
                     copy::PR_VIEW_REMOVE,
-                    true,
-                    action_click(on_action, RepositoryPullRequestsAction::RemoveView(id)),
+                    press(action_click(on_action, RepositoryPullRequestsAction::RemoveView(id))),
                 )
             });
             let tab = tab.children(chip.teams_unknown.then(|| {
@@ -452,8 +457,7 @@ pub fn pr_view_bar(
     let save = text_action(
         REPO_PR_VIEW_SAVE_ID,
         copy::PR_VIEW_SAVE,
-        true,
-        action_click(on_action, RepositoryPullRequestsAction::StartViewNaming),
+        press(action_click(on_action, RepositoryPullRequestsAction::StartViewNaming)),
     );
     let prompt = model.view_naming().map(|text| {
         name_prompt(

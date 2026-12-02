@@ -3,8 +3,8 @@ use gpui::{ClickEvent, Context, Div, KeyDownEvent, SharedString, Stateful, Windo
 
 use super::{DashboardEvent, DashboardView};
 use crate::atoms::{
-    SurfaceVariant, badge, count_badge, icon, meta_text, secondary_button, surface, tab_pill,
-    text_action,
+    SurfaceVariant, badge, count_badge, icon, meta_text, press, secondary_button, surface,
+    tab_pill, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -199,8 +199,9 @@ impl DashboardView {
             .child(text_action(
                 QUEUE_FOOTER_ID,
                 copy::QUEUE_ACTION_INBOX,
-                true,
-                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(DashboardEvent::ShowPullRequests)),
+                press(cx.listener(|_, _: &ClickEvent, _, cx| {
+                    cx.emit(DashboardEvent::ShowPullRequests)
+                })),
             ))
     }
 

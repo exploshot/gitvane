@@ -9,7 +9,7 @@ use gpui::{
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, IconSize, TooltipExt, action_click, icon, icon_button,
-    icon_sized, named, pressable,
+    icon_sized, named, press, press_if, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -144,15 +144,15 @@ fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div 
             NAV_BACK_ID,
             IconName::ChevronLeft,
             copy::NAV_BACK,
-            IconButtonKind::Chrome { enabled: props.can_go_back },
-            action_click(on_action, ChromeAction::Back),
+            IconButtonKind::Chrome,
+            press_if(props.can_go_back, action_click(on_action, ChromeAction::Back)),
         ))
         .child(icon_button(
             NAV_FORWARD_ID,
             IconName::ChevronRight,
             copy::NAV_FORWARD,
-            IconButtonKind::Chrome { enabled: props.can_go_forward },
-            action_click(on_action, ChromeAction::Forward),
+            IconButtonKind::Chrome,
+            press_if(props.can_go_forward, action_click(on_action, ChromeAction::Forward)),
         ))
 }
 
@@ -211,8 +211,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
             .child(icon(IconName::Folder, palette.text_secondary))
             .child(copy::SOURCE_OPEN),
         SOURCE_OPEN_ID,
-        !opening,
-        action_click(on_action, ChromeAction::OpenRepository),
+        press_if(!opening, action_click(on_action, ChromeAction::OpenRepository)),
     )
     .debug_selector(|| SOURCE_OPEN_ID.to_owned());
     let chevron = pressable(
@@ -225,8 +224,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
             .bg(rgb(palette.surface_raised))
             .child(icon(IconName::ChevronDown, palette.text_secondary)),
         SOURCE_MENU_ID,
-        true,
-        action_click(on_action, ChromeAction::ToggleSourceMenu),
+        press(action_click(on_action, ChromeAction::ToggleSourceMenu)),
     )
     .debug_selector(|| SOURCE_MENU_ID.to_owned())
     .hint(copy::SOURCE_MENU);
@@ -265,8 +263,7 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
                     div().flex_none().font_family(theme::MONO_FONT_FAMILY).child(hint)
                 })),
             SEARCH_TRIGGER_ID,
-            true,
-            |_, window, cx| window.dispatch_action(Box::new(OpenCommandPalette), cx),
+            press(|_, window, cx| window.dispatch_action(Box::new(OpenCommandPalette), cx)),
         ),
         Role::Button,
         copy::SEARCH_TRIGGER,
@@ -339,8 +336,8 @@ pub fn tab_strip(
             TAB_NEW_ID,
             IconName::Plus,
             copy::TAB_NEW,
-            IconButtonKind::Chrome { enabled: !props.opening },
-            action_click(on_action, ChromeAction::OpenRepository),
+            IconButtonKind::Chrome,
+            press_if(!props.opening, action_click(on_action, ChromeAction::OpenRepository)),
         )))
         .child(window_drag_exempt(search_trigger(props.search_hint.clone())))
         .child(window_drag_exempt(open_button(props.source_menu_open, props.opening, on_action)))

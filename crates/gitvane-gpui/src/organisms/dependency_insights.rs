@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, SurfaceVariant, action_click, icon_button, muted_text,
-    secondary_button, surface, virtual_list,
+    press, secondary_button, surface, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -54,7 +54,7 @@ fn toolbar(search: Div, sidebar_open: bool, on_action: &ActionHandler<Dependency
             IconName::ListFilter,
             copy::DEPENDENCY_SIDEBAR_TOGGLE,
             IconButtonKind::Toggle { pressed: sidebar_open },
-            action_click(on_action, DependencyAction::ToggleSidebar),
+            press(action_click(on_action, DependencyAction::ToggleSidebar)),
         ))
         .child(div().flex_1().min_w_0().child(search))
 }

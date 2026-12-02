@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Axis, Div, FontWeight, MouseDownEvent, SharedString, div, px, rgb};
 
-use crate::atoms::{IconButtonKind, IconName, icon_button, split_pane_handle};
+use crate::atoms::{IconButtonKind, IconName, icon_button, press, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{GRAPH_HEADER_SELECTOR, GRAPH_INSIGHTS_TOGGLE_ID, graph_column_handle_id};
 use crate::model::{GraphColumn, GraphColumns};
@@ -32,7 +32,7 @@ fn insights_button(toggle: &InsightsToggle) -> Div {
         IconName::Clock,
         label,
         IconButtonKind::Toggle { pressed: toggle.pressed },
-        move |_, _, cx| action(cx),
+        press(move |_, _, cx| action(cx)),
     );
     div()
         .absolute()

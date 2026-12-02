@@ -2,7 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, TooltipExt, action_click, meta_text, muted_text, pressable, text_action,
+    ActionHandler, TooltipExt, action_click, meta_text, muted_text, press, press_if, pressable,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -140,10 +141,12 @@ pub fn heat_calendar(
                             heat_fill(cell.selected, cell.opacity, theme::palette().success)
                                 .debug_selector(|| INSIGHTS_CALENDAR_CELL_SELECTOR.to_owned()),
                             insights_day_id(cell.day),
-                            cell.commits > 0,
-                            action_click(
-                                on_action,
-                                InsightsAction::Pick(InsightsPick::Day(cell.day)),
+                            press_if(
+                                cell.commits > 0,
+                                action_click(
+                                    on_action,
+                                    InsightsAction::Pick(InsightsPick::Day(cell.day)),
+                                ),
                             ),
                         )
                         .when_some(day_label(cell.day), |element, label| {
@@ -192,13 +195,15 @@ pub fn punch_grid(cells: &[PunchCell], hours: usize, on_action: &InsightsHandler
                             pressable(
                                 heat_fill(cell.selected, cell.opacity, theme::palette().accent),
                                 insights_punch_id(cell.weekday, cell.hour),
-                                cell.commits > 0,
-                                action_click(
-                                    on_action,
-                                    InsightsAction::Pick(InsightsPick::Punch {
-                                        weekday: cell.weekday,
-                                        hour: cell.hour,
-                                    }),
+                                press_if(
+                                    cell.commits > 0,
+                                    action_click(
+                                        on_action,
+                                        InsightsAction::Pick(InsightsPick::Punch {
+                                            weekday: cell.weekday,
+                                            hour: cell.hour,
+                                        }),
+                                    ),
                                 ),
                             )
                             .hint(copy::insights_slot_tooltip(
@@ -320,8 +325,10 @@ fn bar_column(
                     theme::palette().border
                 })),
             insights_period_id(bar.start_day),
-            true,
-            action_click(on_action, InsightsAction::Pick(InsightsPick::Period(bar.start_day))),
+            press(action_click(
+                on_action,
+                InsightsAction::Pick(InsightsPick::Period(bar.start_day)),
+            )),
         )
         .hint(bar_tooltip(kind, bar)),
     )
@@ -407,8 +414,7 @@ fn commit_row(
                 group_thousands(line.deletions)
             ))),
         insights_commit_id(section, &line.oid),
-        true,
-        action_click(on_action, InsightsAction::OpenCommit(line.oid.clone())),
+        press(action_click(on_action, InsightsAction::OpenCommit(line.oid.clone()))),
     )
 }
 
@@ -422,6 +428,6 @@ pub fn commit_lines(
         .gap_1()
         .children(lines.iter().map(|line| commit_row(line, more_id, on_action)))
         .children(more.map(|(label, action)| {
-            text_action(more_id, label, true, action_click(on_action, action))
+            text_action(more_id, label, press(action_click(on_action, action)))
         }))
 }

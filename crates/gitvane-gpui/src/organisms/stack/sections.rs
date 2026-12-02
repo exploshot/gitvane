@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, FontWeight, div, px};
 
 use super::StackHandler;
 use crate::atoms::{
-    IconName, IconSize, action_click, badge, icon_sized, lane_canvas, muted_text, pressable,
+    IconName, IconSize, action_click, badge, icon_sized, lane_canvas, muted_text, press, pressable,
     section_title, text_action,
 };
 use crate::copy;
@@ -106,15 +106,18 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
                                 .children(row.actions.iter().map(|(action, label)| {
                                     let id = stack_branch_action_id(index, label);
                                     let click = action_click(on_action, *action);
-                                    text_action(id, *label, true, move |event, window, cx| {
-                                        cx.stop_propagation();
-                                        click(event, window, cx)
-                                    })
+                                    text_action(
+                                        id,
+                                        *label,
+                                        press(move |event, window, cx| {
+                                            cx.stop_propagation();
+                                            click(event, window, cx)
+                                        }),
+                                    )
                                 })),
                         ),
                     stack_branch_row_id(index),
-                    true,
-                    action_click(on_action, row.select),
+                    press(action_click(on_action, row.select)),
                 ))
                 .child(
                     div()
@@ -140,8 +143,7 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
                         .child(text_action(
                             stack_commit_action_id(index, position),
                             copy::STACK_ACTION_HISTORY,
-                            true,
-                            action_click(on_action, commit.action),
+                            press(action_click(on_action, commit.action)),
                         ))
                         .debug_selector({
                             let id = stack_commit_id(index, position);

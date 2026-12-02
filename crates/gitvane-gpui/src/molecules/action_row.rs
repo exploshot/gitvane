@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div};
 
-use crate::atoms::{ActionHandler, action_click, muted_text, text_action};
+use crate::atoms::{ActionHandler, action_click, muted_text, press, text_action};
 use crate::molecules::name_column;
 
 pub fn action_cells<A: Clone + 'static>(
@@ -12,7 +12,7 @@ pub fn action_cells<A: Clone + 'static>(
     actions
         .iter()
         .map(|(action, label)| {
-            text_action(action_id(label), *label, true, action_click(on_action, action.clone()))
+            text_action(action_id(label), *label, press(action_click(on_action, action.clone())))
         })
         .collect()
 }

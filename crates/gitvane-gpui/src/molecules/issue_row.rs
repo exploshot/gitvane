@@ -6,7 +6,7 @@ use shared_types::{TrackerIssuePreview, TrackerStateCategory};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, TooltipExt, action_click, avatar, badge,
-    hover_reveal, icon_badge, icon_button, muted_text, pressable, status_dot,
+    hover_reveal, icon_badge, icon_button, muted_text, press, pressable, status_dot,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -163,8 +163,7 @@ pub fn issue_row(
             .children(style.show_source.then(|| source_cell(source)))
             .child(updated_cell),
         issue_action_id(index, copy::DEPENDENCY_DETAILS),
-        true,
-        action_click(on_action, IssuesAction::SelectIssue(index)),
+        press(action_click(on_action, IssuesAction::SelectIssue(index))),
     )
     .flex_1()
     .min_w_0();
@@ -185,22 +184,22 @@ pub fn issue_row(
                 issue_action_id(index, copy::ISSUE_OPEN),
                 IconName::ExternalLink,
                 copy::ISSUE_OPEN,
-                IconButtonKind::Compact { enabled: true },
-                action_click(on_action, IssuesAction::OpenIssue(index)),
+                IconButtonKind::Compact,
+                press(action_click(on_action, IssuesAction::OpenIssue(index))),
             ))
             .child(icon_button(
                 issue_action_id(index, copy::ISSUE_START_WORK),
                 IconName::GitBranch,
                 copy::ISSUE_START_WORK,
-                IconButtonKind::Compact { enabled: true },
-                action_click(on_action, IssuesAction::StartWork(index)),
+                IconButtonKind::Compact,
+                press(action_click(on_action, IssuesAction::StartWork(index))),
             ))
             .child(icon_button(
                 issue_action_id(index, ISSUE_MENU_SLUG),
                 IconName::Ellipsis,
                 copy::ISSUE_MORE_ACTIONS,
-                IconButtonKind::Compact { enabled: true },
-                move |event, _, cx| menu(index, event.position(), cx),
+                IconButtonKind::Compact,
+                press(move |event, _, cx| menu(index, event.position(), cx)),
             )),
         )
 }

@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    IconButtonKind, IconName, IconSize, SurfaceVariant, icon_button, icon_sized, muted_text,
-    pressable, scrolled_rows, surface, virtual_list,
+    IconButtonKind, IconName, IconSize, SurfaceVariant, icon_button, icon_sized, muted_text, press,
+    press_if, pressable, scrolled_rows, surface, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -70,8 +70,7 @@ fn bulk_button(
             .text_color(rgb(color))
             .child(group.bulk_label(filtered)),
         working_bulk_id(group.label()),
-        enabled,
-        move |_, _, cx| on_bulk(group, cx),
+        press_if(enabled, move |_, _, cx| on_bulk(group, cx)),
     )
     .when(enabled, |button| button.hover(move |hover| hover.bg(rgb(palette.wash_hover))))
 }
@@ -106,8 +105,7 @@ fn header_row(
                 .child(icon_sized(chevron, IconSize::Tiny, palette.text_muted))
                 .child(muted_text(SharedString::from(copy::group_count(group.label(), count)))),
             working_group_id(group.label()),
-            true,
-            move |_, _, cx| collapse(group, cx),
+            press(move |_, _, cx| collapse(group, cx)),
         ))
         .children(
             (group != WorkingGroup::Untracked)
@@ -133,11 +131,11 @@ fn row_action(
             working_action_id(index),
             glyph,
             group.action_label(),
-            IconButtonKind::Tinted { enabled, color },
-            move |_, _, cx| {
+            IconButtonKind::Tinted { color },
+            press_if(enabled, move |_, _, cx| {
                 cx.stop_propagation();
                 toggle(index, cx)
-            },
+            }),
         )
         .into_any_element()
     })

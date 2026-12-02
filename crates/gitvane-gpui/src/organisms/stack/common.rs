@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px};
 
 use super::StackHandler;
-use crate::atoms::{ButtonKind, badge, button, section_title, status_dot};
+use crate::atoms::{ButtonKind, badge, button, press_if, section_title, status_dot};
 use crate::model::{StackChip, StackEntry};
 use crate::molecules::action_row;
 use crate::organisms::pull_request_states::skeleton_rows;
@@ -42,7 +42,7 @@ pub fn kind_button(
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    button(kind, id, label, enabled, on_click).debug_selector(move || id.to_owned())
+    button(kind, id, label, press_if(enabled, on_click)).debug_selector(move || id.to_owned())
 }
 
 pub fn stack_button(

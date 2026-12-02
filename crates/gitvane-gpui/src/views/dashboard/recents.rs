@@ -3,7 +3,7 @@ use gpui::{ClickEvent, Context, Div, Stateful, div, px};
 use workspace_runtime::dashboard::RowFailureSource;
 use workspace_runtime::dashboard_filter::EmptyReason;
 
-use crate::atoms::{SurfaceVariant, surface, text_action};
+use crate::atoms::{SurfaceVariant, press, press_if, surface, text_action};
 use crate::copy;
 use crate::element_ids::{
     DASHBOARD_ROWS_SELECTOR, RECENTS_EMPTY_SELECTOR, REPOSITORIES_PANEL_SELECTOR,
@@ -42,8 +42,7 @@ impl DashboardView {
             text_action(
                 SHOW_ALL_ACTION_ID,
                 label,
-                true,
-                cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_show_all(cx)),
+                press(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_show_all(cx))),
             )
         })
     }
@@ -53,11 +52,13 @@ impl DashboardView {
             text_action(
                 id,
                 label,
-                self.repository_sort != sort,
-                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.repository_sort = sort;
-                    cx.notify();
-                }),
+                press_if(
+                    self.repository_sort != sort,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.repository_sort = sort;
+                        cx.notify();
+                    }),
+                ),
             )
         };
         div()

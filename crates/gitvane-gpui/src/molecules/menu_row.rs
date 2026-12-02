@@ -6,7 +6,7 @@ use gpui::{
     px, rgb,
 };
 
-use crate::atoms::{TooltipExt, named, pressable};
+use crate::atoms::{TooltipExt, named, press_if, pressable};
 use crate::theme;
 
 pub type ContextRequest = Rc<dyn Fn(&str, Point<Pixels>, &mut App)>;
@@ -42,7 +42,7 @@ pub fn menu_row(
 ) -> Stateful<Div> {
     let label = label.into();
     named(
-        pressable(menu_body(label.clone(), None, destructive), id, enabled, on_click),
+        pressable(menu_body(label.clone(), None, destructive), id, press_if(enabled, on_click)),
         Role::MenuItem,
         label,
     )
@@ -65,8 +65,7 @@ pub fn icon_menu_row(
         pressable(
             menu_body(icon_label(glyph, label.clone()), None, destructive),
             id,
-            enabled,
-            on_click,
+            press_if(enabled, on_click),
         ),
         Role::MenuItem,
         label,
@@ -88,7 +87,7 @@ pub fn reason_menu_row(
     let enabled = reason.is_none();
     let label = label.into();
     named(
-        pressable(menu_body(label.clone(), shortcut, destructive), id, enabled, on_click),
+        pressable(menu_body(label.clone(), shortcut, destructive), id, press_if(enabled, on_click)),
         Role::MenuItem,
         label,
     )

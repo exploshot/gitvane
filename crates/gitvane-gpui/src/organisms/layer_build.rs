@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, text_action,
+    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, text_action,
     text_input,
 };
 use crate::copy;
@@ -35,7 +35,7 @@ fn layer_action(
     action: LayerAction,
     on_action: &ActionHandler<LayerAction>,
 ) -> AnyElement {
-    text_action(id, label, true, action_click(on_action, action)).into_any_element()
+    text_action(id, label, press(action_click(on_action, action))).into_any_element()
 }
 
 pub fn layer_build(
@@ -72,8 +72,7 @@ pub fn layer_build(
                         ButtonKind::Primary,
                         LAYER_BUILD_ID,
                         copy::LAYER_BUILD,
-                        true,
-                        action_click(on_action, LayerAction::Build),
+                        press(action_click(on_action, LayerAction::Build)),
                     ))
                     .into_any_element()]),
         )

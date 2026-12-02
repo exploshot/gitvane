@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, SharedString, div, px};
 use workspace_runtime::dashboard_view::DashboardSummary;
 
-use crate::atoms::{ButtonKind, button, heading, input_field, meta_text};
+use crate::atoms::{ButtonKind, button, heading, input_field, meta_text, press, press_if};
 use crate::copy;
 use crate::element_ids::{OPEN_REPOSITORY_ID, REFRESH_ACTION_ID, SEARCH_FIELD_SELECTOR};
 use crate::theme;
@@ -43,18 +43,19 @@ impl DashboardView {
                         ButtonKind::Secondary,
                         REFRESH_ACTION_ID,
                         copy::DASHBOARD_FETCH_ALL,
-                        !refreshing,
-                        cx.listener(|this, _: &ClickEvent, _, _| {
-                            this.user_refresh = true;
-                            this.runtime.refresh();
-                        }),
+                        press_if(
+                            !refreshing,
+                            cx.listener(|this, _: &ClickEvent, _, _| {
+                                this.user_refresh = true;
+                                this.runtime.refresh();
+                            }),
+                        ),
                     ))
                     .child(button(
                         ButtonKind::Primary,
                         OPEN_REPOSITORY_ID,
                         copy::OPEN_REPOSITORY,
-                        true,
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.pick_and_open(cx)),
+                        press(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_and_open(cx))),
                     )),
             )
     }

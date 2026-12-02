@@ -19,16 +19,27 @@ pub type ActionHandler<A> = Rc<dyn Fn(A, &mut App)>;
 pub fn pressable(
     element: Div,
     id: impl Into<ElementId>,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
-    element
-        .id(id)
-        .when(enabled, |element| element.cursor_pointer().on_click(on_click))
-        .when(!enabled, |element| element.opacity(theme::DISABLED_OPACITY))
+    let element = element.id(id);
+    match on_click {
+        Some(handler) => element.cursor_pointer().on_click(handler),
+        None => element.opacity(theme::DISABLED_OPACITY),
+    }
 }
 
-pub fn ignore_click(_: &ClickEvent, _: &mut Window, _: &mut App) {}
+pub fn press(
+    handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Option<ClickHandler> {
+    Some(Box::new(handler))
+}
+
+pub fn press_if(
+    enabled: bool,
+    handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Option<ClickHandler> {
+    enabled.then(|| Box::new(handler) as ClickHandler)
+}
 
 pub fn named(element: Stateful<Div>, role: Role, name: impl Into<SharedString>) -> Stateful<Div> {
     element.role(role).aria_label(name)

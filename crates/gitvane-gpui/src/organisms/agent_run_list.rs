@@ -5,7 +5,7 @@ use shared_types::{AgentRun, AgentRunId};
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, SurfaceVariant, action_click, icon_button,
-    input_field, skeleton_line, surface,
+    input_field, press, skeleton_line, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -41,8 +41,8 @@ fn row_controls(run: &AgentRun, on_action: &ActionHandler<AgentRunAction>) -> Ve
                 agent_run_control_id(&id, control),
                 control_icon(control),
                 control.label(),
-                IconButtonKind::Compact { enabled: true },
-                action_click(on_action, AgentRunAction::Control(id, control)),
+                IconButtonKind::Compact,
+                press(action_click(on_action, AgentRunAction::Control(id, control))),
             )
         })
         .collect()

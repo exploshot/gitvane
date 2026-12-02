@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, rgb};
 use shared_types::HistorySearchHit;
 
-use crate::atoms::pressable;
+use crate::atoms::{press, pressable};
 use crate::element_ids::{code_search_hit_id, code_search_hit_selector};
 use crate::model::short_oid;
 use crate::theme;
@@ -32,7 +32,6 @@ pub fn code_search_hit(
                 div().flex_1().min_w_0().truncate().child(SharedString::from(hit.summary.clone())),
             ),
         code_search_hit_id(&hit.sha),
-        true,
-        on_click,
+        press(on_click),
     )
 }

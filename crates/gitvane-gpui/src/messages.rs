@@ -10,7 +10,7 @@ use gpui::{
 };
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 
-use crate::atoms::text_action;
+use crate::atoms::{press, text_action};
 use crate::copy;
 use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, toast_action_selector};
 use crate::jobs::{is_endpoint_unsupported, is_superseded};
@@ -887,11 +887,10 @@ impl MessageCentre {
             text_action(
                 (TOAST_ACTION_ID, id as usize),
                 action.label,
-                true,
-                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                press(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     handler(window, cx);
                     this.dismiss_toast(id, cx);
-                }),
+                })),
             )
             .debug_selector(move || toast_action_selector(id))
         });

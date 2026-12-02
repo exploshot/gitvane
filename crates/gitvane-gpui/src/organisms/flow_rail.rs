@@ -6,7 +6,7 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, SurfaceVariant, action_click, icon_sized,
-    input_field, status_dot, surface, text_action,
+    input_field, press_if, status_dot, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -150,8 +150,7 @@ pub fn flow_rail(
                 .child(text_action(
                     FLOW_IMPORT_ID,
                     copy::FLOWS_IMPORT,
-                    !model.pending(),
-                    action_click(on_action, FlowAction::OpenImport),
+                    press_if(!model.pending(), action_click(on_action, FlowAction::OpenImport)),
                 )),
         )
         .child(

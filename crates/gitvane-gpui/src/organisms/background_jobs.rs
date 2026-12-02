@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use crate::atoms::{
-    IconName, icon, pressable, progress_bar, progress_bar_indeterminate, text_action,
+    IconName, icon, press, pressable, progress_bar, progress_bar_indeterminate, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -81,8 +81,7 @@ pub fn jobs_trigger(
     let trigger = pressable(
         div().debug_selector(|| FOOTER_JOBS_SELECTOR.to_owned()).min_w_0().flex_shrink_1(),
         FOOTER_JOBS_ID,
-        true,
-        toggle,
+        press(toggle),
     )
     .track_focus(&props.focus)
     .child(content);
@@ -134,7 +133,7 @@ fn cancel_control(
     let handler = Rc::clone(on_cancel);
     let selector = job_cancel_selector(id);
     jobs.cancellable(id).then(|| {
-        text_action(job_cancel_id(id), copy::JOB_CANCEL, true, move |_, _, cx| handler(id, cx))
+        text_action(job_cancel_id(id), copy::JOB_CANCEL, press(move |_, _, cx| handler(id, cx)))
             .debug_selector(move || selector)
     })
 }
@@ -147,7 +146,7 @@ fn action_controls(job: &ActiveJob, jobs: &BackgroundJobs) -> Vec<Stateful<Div>>
         .map(|(index, action)| {
             let run = Rc::clone(&action.run);
             let selector = job_action_selector(id, index);
-            text_action(job_action_id(id, index), action.label, true, move |_, _, cx| run(cx))
+            text_action(job_action_id(id, index), action.label, press(move |_, _, cx| run(cx)))
                 .debug_selector(move || selector)
         })
         .collect()
@@ -178,9 +177,11 @@ fn open_control(job: &FinishedJob, on_open: &JobOpener) -> Option<Stateful<Div>>
     let selector = job_open_selector(id);
     job.openable.clone().map(|destination| {
         let handler = Rc::clone(on_open);
-        text_action(job_open_id(id), copy::JOB_OPEN, true, move |_, _, cx| {
-            handler(destination.clone(), cx)
-        })
+        text_action(
+            job_open_id(id),
+            copy::JOB_OPEN,
+            press(move |_, _, cx| handler(destination.clone(), cx)),
+        )
         .debug_selector(move || selector)
     })
 }

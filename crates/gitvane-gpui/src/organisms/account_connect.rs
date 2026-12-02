@@ -3,8 +3,8 @@ use gpui::{AnyElement, Div, div};
 use shared_types::provider::{ProviderKind, ProviderSignInStatus};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, provider_descriptor,
-    section_title, text_action, text_input,
+    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, press_if,
+    provider_descriptor, section_title, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -70,14 +70,12 @@ fn prefix_panel(form: &AccountForm, on_action: &ActionHandler<AccountAction>) ->
                 .child(text_action(
                     ACCOUNT_BIND_PREFIXES_ID,
                     copy::ACCOUNT_BIND_PREFIXES,
-                    true,
-                    action_click(on_action, AccountAction::BindPrefixes),
+                    press(action_click(on_action, AccountAction::BindPrefixes)),
                 ))
                 .child(text_action(
                     ACCOUNT_CLEAR_PREFIXES_ID,
                     copy::ACCOUNT_CLEAR_PREFIXES,
-                    true,
-                    action_click(on_action, AccountAction::ClearPrefixes),
+                    press(action_click(on_action, AccountAction::ClearPrefixes)),
                 )),
         )
 }
@@ -107,8 +105,10 @@ fn sign_in_panel(
             text_action(
                 id,
                 label,
-                availability.startable(),
-                action_click(on_action, AccountAction::SignIn(kind)),
+                press_if(
+                    availability.startable(),
+                    action_click(on_action, AccountAction::SignIn(kind)),
+                ),
             )
         });
         return panel
@@ -137,16 +137,14 @@ fn sign_in_panel(
         text_action(
             ACCOUNT_SIGN_IN_OPEN_ID,
             copy::ACCOUNT_SIGN_IN_OPEN_VERIFICATION,
-            true,
-            action_click(on_action, AccountAction::OpenVerification),
+            press(action_click(on_action, AccountAction::OpenVerification)),
         )
     });
     let copy_code = status.user_code.is_some().then(|| {
         text_action(
             ACCOUNT_SIGN_IN_COPY_ID,
             copy::ACCOUNT_SIGN_IN_COPY_CODE,
-            true,
-            action_click(on_action, AccountAction::CopyCode),
+            press(action_click(on_action, AccountAction::CopyCode)),
         )
     });
     panel
@@ -160,8 +158,7 @@ fn sign_in_panel(
         .child(div().flex().gap_3().children(copy_code).children(verification).child(text_action(
             ACCOUNT_SIGN_IN_CANCEL_ID,
             copy::MODEL_ACTION_CANCEL,
-            true,
-            action_click(on_action, AccountAction::CancelSignIn),
+            press(action_click(on_action, AccountAction::CancelSignIn)),
         )))
 }
 
@@ -223,8 +220,7 @@ fn connection_form(
         text_action(
             ACCOUNT_CANCEL_EDIT_ID,
             if editing { copy::ACCOUNT_CANCEL_EDIT } else { copy::ACCOUNT_CLOSE_FORM },
-            true,
-            action_click(on_action, AccountAction::CancelEdit),
+            press(action_click(on_action, AccountAction::CancelEdit)),
         )
     });
     let submit_label = if editing { copy::ACCOUNT_REPLACE_TOKEN } else { copy::ACCOUNT_CONNECT };
@@ -248,8 +244,7 @@ fn connection_form(
                 .child(text_action(
                     ACCOUNT_SUBMIT_ID,
                     submit_label,
-                    true,
-                    action_click(on_action, AccountAction::Submit),
+                    press(action_click(on_action, AccountAction::Submit)),
                 ))
                 .children(cancel),
         )
@@ -278,8 +273,7 @@ pub fn account_connect(
         ButtonKind::Primary,
         ACCOUNT_TOGGLE_ID,
         if visible { copy::ACCOUNT_CLOSE_FORM } else { copy::ACCOUNT_ADD },
-        true,
-        action_click(on_action, AccountAction::Toggle),
+        press(action_click(on_action, AccountAction::Toggle)),
     );
     settings_group(
         copy::ACCOUNT_CONNECTED_TITLE,
@@ -304,8 +298,7 @@ pub fn tracker_connect(
         ButtonKind::Primary,
         ACCOUNT_CONNECT_TRACKER_ID,
         copy::ACCOUNT_CONNECT_TRACKER,
-        true,
-        action_click(on_action, AccountAction::ConnectTracker),
+        press(action_click(on_action, AccountAction::ConnectTracker)),
     );
     let body = (form.integration().is_tracker() && form.visible(false))
         .then(|| form_row(connection_form(form, prefix_actions, on_action)));
@@ -313,8 +306,7 @@ pub fn tracker_connect(
         text_action(
             ACCOUNT_REMOVE_REMAINING_ID,
             copy::ACCOUNT_REMOVE_REMAINING,
-            true,
-            action_click(on_action, AccountAction::RemoveRemaining),
+            press(action_click(on_action, AccountAction::RemoveRemaining)),
         )
         .into_any_element()
     });

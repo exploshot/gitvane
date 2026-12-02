@@ -8,7 +8,7 @@ use shared_types::agent_tooling::{
 use super::consequence_confirmation;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, meta_text, muted_text,
-    toggle,
+    press_if, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -135,15 +135,16 @@ fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
                     ButtonKind::Secondary,
                     AGENT_TOOLING_PREVIEW_ID,
                     copy::AGENT_TOOLING_PREVIEW,
-                    model.live(),
-                    action_click(on_action, ChannelAction::PreviewGrant),
+                    press_if(model.live(), action_click(on_action, ChannelAction::PreviewGrant)),
                 ))
                 .child(button(
                     ButtonKind::Primary,
                     AGENT_TOOLING_APPROVE_ID,
                     copy::AGENT_TOOLING_APPROVE,
-                    model.live() && !model.selected_tools().is_empty(),
-                    action_click(on_action, ChannelAction::ApproveGrant),
+                    press_if(
+                        model.live() && !model.selected_tools().is_empty(),
+                        action_click(on_action, ChannelAction::ApproveGrant),
+                    ),
                 )),
         )
 }

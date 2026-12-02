@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Window, div, px, rgb};
 
-use crate::atoms::{IconButtonKind, IconName, TooltipExt, icon_button};
+use crate::atoms::{ClickHandler, IconButtonKind, IconName, TooltipExt, icon_button, press};
 use crate::copy;
 use crate::element_ids::{
     SIDEBAR_FETCH_ALL_ID, SIDEBAR_HEADER_SELECTOR, SIDEBAR_MORE_ID, SIDEBAR_NAME_ID,
@@ -9,13 +9,6 @@ use crate::element_ids::{
     SIDEBAR_RAIL_WORKTREES_ID, SIDEBAR_TOGGLE_ID,
 };
 use crate::theme;
-
-pub type HeaderClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-
-pub struct HeaderButton {
-    pub enabled: bool,
-    pub on_click: HeaderClick,
-}
 
 pub struct SidebarHeader<'a> {
     pub name: Option<&'a str>,
@@ -26,9 +19,9 @@ pub struct SidebarHeader<'a> {
 pub fn sidebar_header(
     view: SidebarHeader,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    new_branch: HeaderButton,
-    fetch_all: HeaderButton,
-    more: HeaderButton,
+    new_branch: Option<ClickHandler>,
+    fetch_all: Option<ClickHandler>,
+    more: Option<ClickHandler>,
 ) -> Div {
     let SidebarHeader { name, path, collapsed } = view;
     let (chevron, label) = if collapsed {
@@ -50,8 +43,8 @@ pub fn sidebar_header(
             SIDEBAR_TOGGLE_ID,
             chevron,
             label,
-            IconButtonKind::Compact { enabled: true },
-            on_toggle,
+            IconButtonKind::Compact,
+            press(on_toggle),
         ))
         .when(!collapsed, |header| {
             header
@@ -93,21 +86,15 @@ fn header_button(
     id: &'static str,
     name: IconName,
     label: &'static str,
-    button: HeaderButton,
+    on_click: Option<ClickHandler>,
 ) -> impl IntoElement {
-    icon_button(
-        id,
-        name,
-        label,
-        IconButtonKind::Compact { enabled: button.enabled },
-        button.on_click,
-    )
+    icon_button(id, name, label, IconButtonKind::Compact, on_click)
 }
 
 pub fn sidebar_rail(
-    reveal_head: HeaderButton,
-    stashes: HeaderButton,
-    worktrees: HeaderButton,
+    reveal_head: Option<ClickHandler>,
+    stashes: Option<ClickHandler>,
+    worktrees: Option<ClickHandler>,
 ) -> Div {
     div()
         .debug_selector(|| SIDEBAR_RAIL_SELECTOR.to_owned())

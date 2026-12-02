@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Window, div};
 
-use crate::atoms::{IconButtonKind, IconName, icon_button, muted_text};
+use crate::atoms::{IconButtonKind, IconName, icon_button, muted_text, press_if};
 
 pub struct HunkStep {
     pub id: &'static str,
@@ -28,15 +28,15 @@ pub fn hunk_stepper(
             props.previous.id,
             IconName::ChevronUp,
             props.previous.label,
-            IconButtonKind::Compact { enabled: props.previous.enabled },
-            on_previous,
+            IconButtonKind::Compact,
+            press_if(props.previous.enabled, on_previous),
         ))
         .child(icon_button(
             props.next.id,
             IconName::ChevronDown,
             props.next.label,
-            IconButtonKind::Compact { enabled: props.next.enabled },
-            on_next,
+            IconButtonKind::Compact,
+            press_if(props.next.enabled, on_next),
         ))
         .child(muted_text(props.position))
 }

@@ -5,7 +5,7 @@ use shared_types::agent_history::AgentArtifact;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, SurfaceVariant, action_click, badge, button, muted_text,
-    pressable, progress_bar, secondary_button, section_title, surface,
+    press, pressable, progress_bar, secondary_button, section_title, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -78,8 +78,7 @@ fn toolbar(run: &AgentRun, on_action: &Handler) -> Div {
                 if control.destructive() { ButtonKind::Danger } else { ButtonKind::Secondary },
                 agent_run_toolbar_id(&id, control),
                 control.label(),
-                true,
-                action_click(on_action, AgentRunAction::Control(id, control)),
+                press(action_click(on_action, AgentRunAction::Control(id, control))),
             )
         }))
 }
@@ -175,8 +174,7 @@ fn artifact_row(
             )
             .child(muted_text(meta)),
         agent_run_artifact_id(&artifact.id),
-        true,
-        action_click(on_action, AgentRunAction::OpenArtifact(artifact.id.clone())),
+        press(action_click(on_action, AgentRunAction::OpenArtifact(artifact.id.clone()))),
     )
 }
 

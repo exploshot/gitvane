@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, ElementId, KeyDownEvent, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, text_input,
+    ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, press_if, text_input,
 };
 use crate::element_ids::KEY_ESCAPE;
 use gpui_base::v_flex;
@@ -61,8 +61,10 @@ pub fn draft_editor<A: Clone + 'static>(
                         ButtonKind::Primary,
                         editor.save_id,
                         editor.save_label,
-                        editor.blocked.is_none() && !busy,
-                        action_click(on_action, editor.save),
+                        press_if(
+                            editor.blocked.is_none() && !busy,
+                            action_click(on_action, editor.save),
+                        ),
                     )
                     .when_some(editor.blocked.filter(|_| !busy), |save, reason| save.hint(reason)),
                 )
@@ -70,8 +72,7 @@ pub fn draft_editor<A: Clone + 'static>(
                     ButtonKind::Secondary,
                     editor.cancel_id,
                     editor.cancel_label,
-                    !busy,
-                    action_click(on_action, editor.cancel),
+                    press_if(!busy, action_click(on_action, editor.cancel)),
                 )),
         )
 }

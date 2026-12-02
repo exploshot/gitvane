@@ -4,8 +4,8 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb, transparent_black};
 
 use crate::atoms::{
-    Avatar, BadgeTone, ClickHandler, TooltipExt, avatar, badge, inline_row, meta_text, pressable,
-    secondary_button, selected_wash, status_dot,
+    Avatar, BadgeTone, ClickHandler, TooltipExt, avatar, badge, inline_row, meta_text, press,
+    pressable, secondary_button, selected_wash, status_dot,
 };
 use crate::element_ids::{MULTIPLAN_ROW_ID_SUFFIX, multiplan_row_selector};
 use crate::model::MultiplanRowView;
@@ -60,8 +60,7 @@ pub fn multiplan_queue_row(
             selected,
         ),
         row_id,
-        true,
-        move |event, window, cx| on_row(event, window, cx),
+        press(move |event, window, cx| on_row(event, window, cx)),
     )
     .when_some(row.repository.path.clone(), |host, path| host.hint(path))
     .child(content)

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, div};
 
-use crate::atoms::{ActionHandler, ButtonKind, action_click, badge, button};
+use crate::atoms::{ActionHandler, ButtonKind, action_click, badge, button, press};
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_CHIPS_SELECTOR, DEPENDENCIES_CLEAR_ID, DEPENDENCIES_DELTA_SUMMARY_SELECTOR,
@@ -48,8 +48,7 @@ pub fn dependency_chips(
                 ButtonKind::Ghost,
                 DEPENDENCIES_CLEAR_ID,
                 copy::DEPENDENCY_CLEAR_FILTERS,
-                true,
-                action_click(on_action, DependencyAction::ClearFilters),
+                press(action_click(on_action, DependencyAction::ClearFilters)),
             ))
         })
 }

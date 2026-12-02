@@ -5,7 +5,7 @@ use gpui::{Div, div, px, rgb};
 use shared_types::provider::ProviderKind;
 
 use crate::atoms::{
-    ActionHandler, IconName, TooltipExt, action_click, avatar, control_chrome, pressable,
+    ActionHandler, IconName, TooltipExt, action_click, avatar, control_chrome, press, pressable,
     provider_icon, rail_item,
 };
 use crate::copy;
@@ -32,8 +32,7 @@ fn account_menu(
                 .rounded_full()
                 .child(avatar(copy::ANONYMOUS_INITIALS, theme::ACCOUNT_AVATAR_PX)),
             RAIL_ACCOUNT_ID,
-            true,
-            action_click(on_chrome, ChromeAction::ToggleAccountMenu),
+            press(action_click(on_chrome, ChromeAction::ToggleAccountMenu)),
         ),
         true,
     )

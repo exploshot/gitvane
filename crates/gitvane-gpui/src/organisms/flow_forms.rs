@@ -2,7 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, Stateful, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, edit_action, secondary_button, text_input,
+    ActionHandler, ButtonKind, action_click, button, edit_action, press_if, secondary_button,
+    text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -51,8 +52,7 @@ fn new_flow_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>
                 ButtonKind::Primary,
                 FLOW_CREATE_ID,
                 copy::FLOW_CREATE,
-                model.can_create(),
-                action_click(on_action, FlowAction::Create),
+                press_if(model.can_create(), action_click(on_action, FlowAction::Create)),
             ),
         ],
     )
@@ -77,16 +77,14 @@ fn import_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) 
                 ButtonKind::Secondary,
                 FLOW_IMPORT_FILE_ID,
                 copy::FLOWS_IMPORT_FILE,
-                !model.pending(),
-                action_click(on_action, FlowAction::PickImportFile),
+                press_if(!model.pending(), action_click(on_action, FlowAction::PickImportFile)),
             ),
             cancel_button(FlowAction::CloseImport, on_action),
             button(
                 ButtonKind::Primary,
                 FLOW_IMPORT_SUBMIT_ID,
                 copy::FLOWS_IMPORT,
-                model.can_import(),
-                action_click(on_action, FlowAction::SubmitImport),
+                press_if(model.can_import(), action_click(on_action, FlowAction::SubmitImport)),
             ),
         ],
     )

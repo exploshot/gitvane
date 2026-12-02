@@ -3,7 +3,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, SharedString, Window, div, px, rgb,
 };
 
-use crate::atoms::{IconName, IconSize, TooltipExt, icon_sized, pressable};
+use crate::atoms::{IconName, IconSize, TooltipExt, icon_sized, press, pressable};
 use crate::copy;
 use crate::theme;
 use gpui_base::v_flex;
@@ -81,8 +81,7 @@ pub fn message_dismiss(
             .size(px(theme::MESSAGE_DISMISS_PX))
             .rounded(px(theme::MESSAGE_DISMISS_RADIUS_PX)),
         id,
-        true,
-        on_dismiss,
+        press(on_dismiss),
     )
     .hover(|hover| hover.bg(rgb(palette.wash_hover)))
     .hint(tooltip)

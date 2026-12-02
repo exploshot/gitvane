@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Window, div, px, rgb};
 
-use crate::atoms::{ButtonKind, IconName, IconSize, button, icon_sized, muted_text};
+use crate::atoms::{ButtonKind, IconName, IconSize, button, icon_sized, muted_text, press_if};
 use crate::copy;
 use crate::element_ids::{REVIEW_PREVIEW_CARD_SELECTOR, REVIEW_PREVIEW_INSTALL_ID};
 use crate::model::PreviewRuntimeState;
@@ -46,8 +46,7 @@ pub fn preview_runtime_hovercard(
             ButtonKind::Primary,
             REVIEW_PREVIEW_INSTALL_ID,
             label,
-            !installing,
-            on_install,
+            press_if(!installing, on_install),
         ))
     };
     hovercard_frame(REVIEW_PREVIEW_CARD_SELECTOR)

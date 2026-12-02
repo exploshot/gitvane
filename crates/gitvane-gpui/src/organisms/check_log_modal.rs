@@ -11,8 +11,8 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     ButtonKind, HScroll, IconButtonKind, IconName, LineFlow, action_click, button,
-    counted_input_field, flow_list, flow_width_px, flow_window, icon_button, mono_text, pressable,
-    secondary_button, section_title, status_dot, wrapped_styled,
+    counted_input_field, flow_list, flow_width_px, flow_window, icon_button, mono_text, press,
+    press_if, pressable, secondary_button, section_title, status_dot, wrapped_styled,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -113,15 +113,14 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
             ButtonKind::Secondary,
             REVIEW_CHECK_LOG_BROWSER_ID,
             copy::REPO_PR_OPEN_BROWSER,
-            log.url().is_some(),
-            action_click(on_action, ReviewAction::OpenCheckLogUrl),
+            press_if(log.url().is_some(), action_click(on_action, ReviewAction::OpenCheckLogUrl)),
         ))
         .child(icon_button(
             REVIEW_CHECK_LOG_CLOSE_ID,
             IconName::X,
             copy::REVIEW_CHECK_LOG_CLOSE,
-            IconButtonKind::Chrome { enabled: true },
-            action_click(on_action, ReviewAction::CloseCheckLog),
+            IconButtonKind::Chrome,
+            press(action_click(on_action, ReviewAction::CloseCheckLog)),
         ))
 }
 
@@ -132,7 +131,7 @@ fn toggle(
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> Stateful<Div> {
     let kind = if pressed { ButtonKind::Pressed } else { ButtonKind::Secondary };
-    button(kind, id, label, true, on_click)
+    button(kind, id, label, press(on_click))
 }
 
 fn error_navigator(log: &CheckLog, on_action: &ReviewHandler) -> Div {
@@ -152,15 +151,15 @@ fn error_navigator(log: &CheckLog, on_action: &ReviewHandler) -> Div {
             REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID,
             IconName::ChevronUp,
             copy::REVIEW_CHECK_LOG_PREVIOUS_ERROR,
-            IconButtonKind::Compact { enabled: stepping },
-            action_click(on_action, ReviewAction::PreviousCheckLogError),
+            IconButtonKind::Compact,
+            press_if(stepping, action_click(on_action, ReviewAction::PreviousCheckLogError)),
         ))
         .child(icon_button(
             REVIEW_CHECK_LOG_NEXT_ERROR_ID,
             IconName::ChevronDown,
             copy::REVIEW_CHECK_LOG_NEXT_ERROR,
-            IconButtonKind::Compact { enabled: stepping },
-            action_click(on_action, ReviewAction::NextCheckLogError),
+            IconButtonKind::Compact,
+            press_if(stepping, action_click(on_action, ReviewAction::NextCheckLogError)),
         ))
 }
 
@@ -264,8 +263,7 @@ fn outline(log: &CheckLog, on_action: &ReviewHandler) -> Stateful<Div> {
                 .child(div().flex_1().min_w_0().child(group.name.clone()))
                 .child(div().flex_none().child(mono_text(count, count_color))),
             review_check_log_step_id(index),
-            true,
-            action_click(on_action, ReviewAction::SelectCheckLogGroup(index)),
+            press(action_click(on_action, ReviewAction::SelectCheckLogGroup(index))),
         )
     });
     div()
@@ -403,8 +401,7 @@ fn log_row(
         Some(group) if line.kind == CheckLogLineKind::GroupStart => pressable(
             frame,
             review_check_log_group_id(group),
-            true,
-            action_click(on_action, ReviewAction::ToggleCheckLogGroup(group)),
+            press(action_click(on_action, ReviewAction::ToggleCheckLogGroup(group))),
         )
         .into_any_element(),
         _ => frame.into_any_element(),

@@ -2,7 +2,9 @@ use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{AvatarSource, BadgeTone, IconName, avatar, badge, icon, pressable, ref_chip};
+use crate::atoms::{
+    AvatarSource, BadgeTone, IconName, avatar, badge, icon, press, pressable, ref_chip,
+};
 use crate::copy;
 use crate::element_ids::{
     COMMIT_CARD_BODY_ID, COMMIT_CARD_ID, COMMIT_CARD_ISSUE_COPY_SELECTOR,
@@ -95,8 +97,7 @@ pub fn issue_pill(
                     .debug_selector(|| COMMIT_CARD_ISSUE_SELECTOR.to_owned())
                     .child(badge(key, BadgeTone::Accent)),
                 COMMIT_CARD_ISSUE_OPEN_ID,
-                true,
-                move |_, window, cx| open(&opened, window.mouse_position(), cx),
+                press(move |_, window, cx| open(&opened, window.mouse_position(), cx)),
             )
             .on_hover(move |entered, window, cx| {
                 hover(&hovered_key, *entered, window.mouse_position(), cx)
@@ -152,8 +153,7 @@ fn refs(card: &CommitCardView, on_copy: &HashAction) -> Option<Div> {
                                 entry.kind,
                             )),
                         SharedString::from(selector),
-                        true,
-                        move |_, _, cx| action(&target, cx),
+                        press(move |_, _, cx| action(&target, cx)),
                     )
                 }),
             ),

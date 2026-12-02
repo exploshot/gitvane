@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, SurfaceVariant, action_click, secondary_button, section_title, surface,
+    ActionHandler, SurfaceVariant, action_click, press, secondary_button, section_title, surface,
     text_action,
 };
 use crate::copy;
@@ -147,8 +147,7 @@ fn prompt(field: AnyElement, on_action: &ContextHandler) -> Div {
                 .child(text_action(
                     CONTEXT_PROMPT_CANCEL_ID,
                     copy::PROMPT_CANCEL,
-                    true,
-                    action_click(on_action, ContextAction::Cancel),
+                    press(action_click(on_action, ContextAction::Cancel)),
                 )),
         )
 }

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::pressable;
+use crate::atoms::{press, pressable};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -50,5 +50,5 @@ pub fn flow_rail_row(
                 .text_color(rgb(palette.text_muted))
                 .child(meta)
         }));
-    pressable(body, view.selector, true, on_click)
+    pressable(body, view.selector, press(on_click))
 }

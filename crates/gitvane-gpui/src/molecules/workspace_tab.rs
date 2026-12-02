@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use crate::atoms::{
-    BadgeTone, IconName, TooltipExt, badge, health_dot, icon, icon_badge, pressable,
+    BadgeTone, IconName, TooltipExt, badge, health_dot, icon, icon_badge, press, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -113,8 +113,7 @@ pub fn workspace_tab(
             .child(icon(props.icon, color))
             .child(div().min_w_0().truncate().child(props.label)),
         id,
-        true,
-        on_select,
+        press(on_select),
     )
     .when(unavailable, |member| member.opacity(theme::DISABLED_OPACITY))
     .debug_selector(move || selector.clone());
@@ -164,8 +163,7 @@ pub fn workspace_tab(
                         })
                         .child(icon(IconName::X, color)),
                     close_id,
-                    true,
-                    on_close,
+                    press(on_close),
                 )
                 .group_hover(GROUP, |hover| hover.opacity(theme::REVEAL_VISIBLE_OPACITY))
                 .hint(close_label)

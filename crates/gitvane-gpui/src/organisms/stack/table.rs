@@ -5,7 +5,7 @@ use super::StackHandler;
 use super::common::{pill, status_word};
 use crate::atoms::{
     BadgeTone, IconButtonKind, IconName, action_click, badge, icon_button, lane_canvas, meta_text,
-    muted_text, pressable,
+    muted_text, press, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -58,11 +58,11 @@ fn fold_toggle(index: usize, fold: &StackFold, on_action: &StackHandler) -> impl
         stack_lane_toggle_id(index),
         glyph,
         label,
-        IconButtonKind::Compact { enabled: true },
-        move |event, window, cx| {
+        IconButtonKind::Compact,
+        press(move |event, window, cx| {
             cx.stop_propagation();
             toggle(event, window, cx);
-        },
+        }),
     )
 }
 
@@ -116,8 +116,7 @@ fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div
     div().debug_selector(move || selector).child(pressable(
         body,
         stack_table_row_id(index),
-        true,
-        action_click(on_action, row.select),
+        press(action_click(on_action, row.select)),
     ))
 }
 

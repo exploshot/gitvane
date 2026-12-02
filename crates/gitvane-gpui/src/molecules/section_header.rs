@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{
-    ClickHandler, IconButtonKind, IconName, IconSize, count_badge, icon_button, icon_sized,
+    ClickHandler, IconButtonKind, IconName, IconSize, count_badge, icon_button, icon_sized, press,
     pressable,
 };
 use crate::element_ids::{section_action_selector, section_selector};
@@ -49,13 +49,13 @@ pub fn section_header(
                 section_action_selector(prefix, index),
                 action.icon,
                 action.label,
-                IconButtonKind::Compact { enabled: true },
-                move |event, window, cx| {
+                IconButtonKind::Compact,
+                press(move |event, window, cx| {
                     cx.stop_propagation();
                     (action.on_click)(event, window, cx)
-                },
+                }),
             )
         }));
-    pressable(frame, (prefix, index), true, on_toggle)
+    pressable(frame, (prefix, index), press(on_toggle))
         .debug_selector(move || section_selector(prefix, index))
 }

@@ -10,7 +10,7 @@ use gpui_component::scroll::ScrollableElement;
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
-use crate::atoms::{IconName, TooltipExt, hover_wash, icon, pressable, scrolling_diff_line};
+use crate::atoms::{IconName, TooltipExt, hover_wash, icon, press, pressable, scrolling_diff_line};
 use crate::copy;
 use crate::element_ids::{
     CONSTELLATION_CODE_PREFIX, CONSTELLATION_RESIZE_PREFIXES, constellation_card_id,
@@ -153,8 +153,7 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
                 hover_wash(pressable(
                     row.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
                     constellation_line_id(props.index, position),
-                    true,
-                    move |_, _, cx| comment(position, cx),
+                    press(move |_, _, cx| comment(position, cx)),
                 ))
                 .into_any_element()
             }

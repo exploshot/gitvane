@@ -10,8 +10,8 @@ use super::commit_graph::CardHover;
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, SurfaceVariant, TooltipExt,
     action_click, back_action, badge, control_button, heading, icon, icon_button, markdown_text,
-    meta_text, muted_text, scrolled_rows, side_card, skeleton_line, surface, text_action,
-    virtual_list,
+    meta_text, muted_text, press, press_if, scrolled_rows, side_card, skeleton_line, surface,
+    text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -298,8 +298,8 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             id,
             glyph,
             tooltip,
-            IconButtonKind::Chrome { enabled },
-            action_click(on_action, action),
+            IconButtonKind::Chrome,
+            press_if(enabled, action_click(on_action, action)),
         )
         .into_any_element()
     };
@@ -593,8 +593,7 @@ fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div 
                     text_action(
                         REVIEW_DESCRIPTION_TOGGLE_ID,
                         toggle_label,
-                        true,
-                        action_click(on_action, ReviewAction::ToggleDescription),
+                        press(action_click(on_action, ReviewAction::ToggleDescription)),
                     )
                 })),
         )
@@ -849,8 +848,7 @@ pub fn review_workspace(
         text_action(
             NODE_CANVAS_MORE_STACKS_ID,
             copy::constellation_show_more_stacks(hidden),
-            true,
-            action_click(on_action, ReviewAction::ShowMoreStacks),
+            press(action_click(on_action, ReviewAction::ShowMoreStacks)),
         )
     });
     review_frame(

@@ -7,8 +7,8 @@ use shared_types::PolicyKind;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, action_click, badge, count_badge,
-    hollow_dot, icon_button, icon_sized, meta_text, mono_text, outline_chip, pressable, status_dot,
-    tinted_badge,
+    hollow_dot, icon_button, icon_sized, meta_text, mono_text, outline_chip, press, pressable,
+    status_dot, tinted_badge,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -243,8 +243,8 @@ fn menu_trigger(
         dependencies_part_id(DEPENDENCIES_PART_MENU, key),
         IconName::Ellipsis,
         copy::DEPENDENCY_ROW_MENU_LABEL,
-        IconButtonKind::Compact { enabled: true },
-        move |_, _, cx| {
+        IconButtonKind::Compact,
+        press(move |_, _, cx| {
             cx.stop_propagation();
             let action = if open {
                 DependencyAction::CloseRowMenu
@@ -252,7 +252,7 @@ fn menu_trigger(
                 DependencyAction::OpenRowMenu(key)
             };
             toggle(action, cx)
-        },
+        }),
     ))
 }
 
@@ -272,8 +272,7 @@ pub fn dependency_inventory_row(
     let pressed = pressable(
         body,
         dependencies_row_id(key),
-        true,
-        action_click(on_action, DependencyAction::SelectRow(key)),
+        press(action_click(on_action, DependencyAction::SelectRow(key))),
     );
     let dismiss = Rc::clone(on_action);
     dropdown_host(
@@ -309,8 +308,7 @@ pub fn dependency_table_header(
             pressable(
                 cell,
                 dependencies_part_id(DEPENDENCIES_PART_HEADER, spec.column as usize),
-                true,
-                action_click(on_action, DependencyAction::SortBy(spec.column)),
+                press(action_click(on_action, DependencyAction::SortBy(spec.column))),
             )
         }))
         .child(div().w(px(theme::DEPENDENCY_COLUMN_ACTION_PX)).flex_none())
@@ -332,8 +330,7 @@ pub fn dependency_group_row(
     pressable(
         body,
         dependencies_part_id(DEPENDENCIES_PART_GROUP, group.group as usize),
-        true,
-        action_click(on_action, DependencyAction::ToggleGroup(group.group)),
+        press(action_click(on_action, DependencyAction::ToggleGroup(group.group))),
     )
 }
 
@@ -385,8 +382,7 @@ pub fn dependency_delta_row(
     let pressed = pressable(
         body,
         dependencies_row_id(row.key),
-        true,
-        action_click(on_action, DependencyAction::SelectRow(row.key)),
+        press(action_click(on_action, DependencyAction::SelectRow(row.key))),
     );
     graph_row_states(pressed, row.selected, false, false, false)
 }

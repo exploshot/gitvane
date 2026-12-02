@@ -5,7 +5,7 @@ use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, deferred, div, p
 
 use crate::atoms::{
     ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, avatar, badge, caps_title,
-    icon_button, label_badge, markdown_text, meta_text, muted_text, surface,
+    icon_button, label_badge, markdown_text, meta_text, muted_text, press, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -75,13 +75,13 @@ fn header(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -
                     REPO_PR_OPEN_BROWSER_ID,
                     IconName::ExternalLink,
                     copy::REPO_PR_OPEN_BROWSER,
-                    IconButtonKind::Compact { enabled: true },
-                    action_click(
+                    IconButtonKind::Compact,
+                    press(action_click(
                         on_action,
                         RepositoryPullRequestsAction::Bar(PullRequestBarAction::OpenInBrowser(
                             ReviewTarget::from_row(row),
                         )),
-                    ),
+                    )),
                 ))
                 .children(state.map(|pill| badge(pill.label, pill.tone)))
                 .children(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone)))

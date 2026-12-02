@@ -5,7 +5,7 @@ use workspace_runtime::settings_document::{SettingChange, SettingEdit};
 use workspace_runtime::signing_rows::SigningKey;
 
 use super::SettingsView;
-use crate::atoms::{ButtonKind, button, muted_text, section_title};
+use crate::atoms::{ButtonKind, button, muted_text, press, section_title};
 use crate::copy;
 use crate::element_ids::{DANGER_RESET_CONFIRMATION, DANGER_RESET_ID, DANGER_ZONE_SELECTOR};
 use crate::molecules::{danger_group, settings_row_frame};
@@ -59,11 +59,10 @@ impl SettingsView {
                 ButtonKind::Danger,
                 DANGER_RESET_ID,
                 copy::SETTINGS_DANGER_ACTION,
-                true,
-                cx.listener(|this, _: &ClickEvent, _, cx| {
+                press(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.danger_confirming = true;
                     cx.notify();
-                }),
+                })),
             )
             .into_any_element()],
         );

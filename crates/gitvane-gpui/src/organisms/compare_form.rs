@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Div, div, rgb};
 
-use crate::atoms::{ButtonKind, button};
+use crate::atoms::{ButtonKind, button, press_if};
 use crate::copy;
 use crate::element_ids::{COMPARE_FORM_SELECTOR, COMPARE_LOAD_ID};
 use crate::model::CompareForm;
@@ -28,7 +28,6 @@ pub fn compare_form_panel(old: Div, new: Div, model: &CompareForm, run: &Compare
             ButtonKind::Secondary,
             COMPARE_LOAD_ID,
             copy::COMPARE_LOAD,
-            model.request().is_some(),
-            move |_, _, cx| run(cx),
+            press_if(model.request().is_some(), move |_, _, cx| run(cx)),
         ))
 }

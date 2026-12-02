@@ -4,7 +4,8 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, dialog_actions,
-    dialog_panel, muted_text, pressable, secondary_button, section_title, tab_pill,
+    dialog_panel, muted_text, press, press_if, pressable, secondary_button, section_title,
+    tab_pill,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,8 +26,7 @@ fn tabs(dialog: &DependencyConfigDialog, on_action: &ActionHandler<DependencyAct
             pressable(
                 tab_pill(div().child(config_tool_label(section.tool)), index == dialog.tab()),
                 dependencies_config_tab_id(index),
-                true,
-                action_click(on_action, DependencyAction::PickConfigTab(index)),
+                press(action_click(on_action, DependencyAction::PickConfigTab(index))),
             )
         },
     ))
@@ -122,8 +122,7 @@ pub fn dependency_config_dialog(
                 ButtonKind::Primary,
                 DEPENDENCIES_CONFIG_WRITE_ID,
                 copy::DEPENDENCY_CONFIG_WRITE,
-                ready,
-                action_click(on_action, DependencyAction::WriteConfig),
+                press_if(ready, action_click(on_action, DependencyAction::WriteConfig)),
             ),
         ))
 }

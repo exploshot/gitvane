@@ -4,7 +4,8 @@ use gpui::{Div, FontWeight, SharedString, Stateful, div};
 use super::StackHandler;
 use super::common::{entry_section, pill, scroll_column, stack_button};
 use crate::atoms::{
-    BadgeTone, action_click, badge, caps_title, meta_text, muted_text, pressable, text_action,
+    BadgeTone, action_click, badge, caps_title, meta_text, muted_text, press, press_if, pressable,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -89,7 +90,7 @@ fn merge_order(inspector: &StackInspector, on_action: &StackHandler) -> Div {
                 .children(
                     row.selected.then(|| badge(copy::STACK_ORDER_SELECTED, BadgeTone::Accent)),
                 );
-            pressable(body, stack_order_row_id(index), true, action_click(on_action, row.select))
+            pressable(body, stack_order_row_id(index), press(action_click(on_action, row.select)))
         }),
     )
 }
@@ -136,8 +137,10 @@ fn branch_details(inspector: &StackInspector, on_action: &StackHandler) -> Div {
                 .child(text_action(
                     STACK_WALK_PREVIOUS_ID,
                     copy::STACK_WALK_PREVIOUS,
-                    inspector.can_previous,
-                    action_click(on_action, StackAction::WalkPrevious),
+                    press_if(
+                        inspector.can_previous,
+                        action_click(on_action, StackAction::WalkPrevious),
+                    ),
                 ))
                 .child(
                     div()
@@ -147,8 +150,7 @@ fn branch_details(inspector: &StackInspector, on_action: &StackHandler) -> Div {
                 .child(text_action(
                     STACK_WALK_NEXT_ID,
                     copy::STACK_WALK_NEXT,
-                    inspector.can_next,
-                    action_click(on_action, StackAction::WalkNext),
+                    press_if(inspector.can_next, action_click(on_action, StackAction::WalkNext)),
                 )),
         )
 }
@@ -175,8 +177,7 @@ fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) ->
             text_action(
                 stack_restore_action_id(index, label),
                 *label,
-                true,
-                action_click(on_action, *action),
+                press(action_click(on_action, *action)),
             )
         },
     ));
@@ -195,8 +196,7 @@ fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) ->
         .child(text_action(
             stack_restore_branches_action_id(index, copy::STACK_RESTORE_BRANCHES_SLUG),
             row.disclosure.clone(),
-            true,
-            action_click(on_action, StackAction::ToggleRestore(index)),
+            press(action_click(on_action, StackAction::ToggleRestore(index))),
         ))
         .children(row.expanded.then(|| {
             div()
@@ -228,8 +228,7 @@ fn restore_section(sections: &StackSections, on_action: &StackHandler) -> Div {
             text_action(
                 STACK_RESTORE_OVERFLOW_ID,
                 label.clone(),
-                true,
-                action_click(on_action, StackAction::ToggleRestoreOverflow),
+                press(action_click(on_action, StackAction::ToggleRestoreOverflow)),
             )
         }))
 }

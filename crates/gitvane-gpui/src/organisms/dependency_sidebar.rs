@@ -3,7 +3,7 @@ use gpui::{Div, SharedString, Stateful, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
-    muted_text, toggle,
+    muted_text, press_if, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -61,8 +61,8 @@ fn data_row(
             id,
             IconName::RefreshCw,
             tooltip,
-            IconButtonKind::Compact { enabled },
-            action_click(on_action, action),
+            IconButtonKind::Compact,
+            press_if(enabled, action_click(on_action, action)),
         )),
     )
 }
@@ -139,8 +139,8 @@ fn refs_section(refs: &DependencyRefsView, on_action: &ActionHandler<DependencyA
                 DEPENDENCIES_REF_SWAP_ID,
                 IconName::GitCompareArrows,
                 copy::DEPENDENCY_REF_SWAP,
-                IconButtonKind::Compact { enabled: refs.base.is_some() },
-                action_click(on_action, DependencyAction::SwapRefs),
+                IconButtonKind::Compact,
+                press_if(refs.base.is_some(), action_click(on_action, DependencyAction::SwapRefs)),
             )),
         ],
     )
@@ -209,8 +209,7 @@ fn config_section(available: bool, on_action: &ActionHandler<DependencyAction>) 
             ButtonKind::Secondary,
             DEPENDENCIES_CONFIG_OPEN_ID,
             copy::DEPENDENCY_CONFIG_OPEN,
-            available,
-            action_click(on_action, DependencyAction::OpenConfig),
+            press_if(available, action_click(on_action, DependencyAction::OpenConfig)),
         ))],
     )
 }

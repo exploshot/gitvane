@@ -7,7 +7,7 @@ use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, TextInput, action_click, badge, chevron_action,
-    muted_text, section_title, text_action,
+    muted_text, press, section_title, text_action,
 };
 use crate::element_ids::{choice_id, select_trigger_selector};
 use crate::theme;
@@ -99,7 +99,7 @@ pub fn cycle_row(
     settings_row_frame(
         selector.to_owned(),
         [section_title(label).into_any_element()],
-        [text_action(selector, value, true, on_click).into_any_element()],
+        [text_action(selector, value, press(on_click)).into_any_element()],
     )
 }
 

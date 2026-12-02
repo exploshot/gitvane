@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{muted_text, text_action};
+use crate::atoms::{muted_text, press_if, text_action};
 use crate::copy;
 use crate::element_ids::{
     FILE_VIEW_SELECTOR, SOURCE_CANCEL_ID, SOURCE_EDITOR_SELECTOR, SOURCE_RELOAD_ID, SOURCE_SAVE_ID,
@@ -35,7 +35,7 @@ fn action(
     run: &SourceAction,
 ) -> Stateful<Div> {
     let run = Rc::clone(run);
-    text_action(id, label, enabled, move |_, _, cx| run(cx))
+    text_action(id, label, press_if(enabled, move |_, _, cx| run(cx)))
 }
 
 pub fn source_editor(props: SourceEditor) -> Div {

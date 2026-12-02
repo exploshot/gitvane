@@ -30,8 +30,9 @@ use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
     SearchInput, SurfaceVariant, TextInput, flow_width_px, icon_button, icon_sized, jump_to_row,
-    keep_top, muted_text, reveal_row, scrolled_rows, scrolled_top, secondary_button, split_gutter,
-    split_pane_handle, surface, text_action, text_input, toolbar_divider, viewport_rows,
+    keep_top, muted_text, press, reveal_row, scrolled_rows, scrolled_top, secondary_button,
+    split_gutter, split_pane_handle, surface, text_action, text_input, toolbar_divider,
+    viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -3839,7 +3840,7 @@ impl RepositoryView {
                 IconName::Ellipsis,
                 copy::HISTORY_ACTIONS,
                 IconButtonKind::Toggle { pressed: self.history_menu_open },
-                cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_history_menu(cx)),
+                press(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_history_menu(cx))),
             ),
             panel,
             theme::HISTORY_MENU_WIDTH_PX,
@@ -4637,10 +4638,9 @@ impl RepositoryView {
                 .child(text_action(
                     BACK_TO_PARENT_ID,
                     copy::back_to_parent(&name),
-                    true,
-                    cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    press(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.emit(RepositoryEvent::Open(target.clone()))
-                    }),
+                    })),
                 ))
                 .into_any_element(),
         )
@@ -4896,10 +4896,10 @@ impl RepositoryView {
             IconName::ScanSearch,
             copy::CODE_SEARCH_IDLE,
             IconButtonKind::Toggle { pressed: self.code_search.is_open() },
-            cx.listener(|this, _: &ClickEvent, _, cx| {
+            press(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.code_search.toggle();
                 cx.notify();
-            }),
+            })),
         );
         let on_commit_context: ContextRequest = {
             let entity = entity.clone();

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, div, rgb};
 
-use crate::atoms::{IconName, action_click, muted_text, text_action};
+use crate::atoms::{IconName, action_click, muted_text, press, text_action};
 use crate::copy;
 use crate::element_ids::{
     SUBMODULE_INSPECTOR_CLOSE_ID, SUBMODULE_INSPECTOR_SELECTOR, submodule_inspector_action_id,
@@ -36,8 +36,7 @@ pub fn submodule_inspector(view: &SubmoduleInspectorView, on_action: &Management
         .child(panel_header(view.path.clone()).child(text_action(
             SUBMODULE_INSPECTOR_CLOSE_ID,
             copy::MANAGE_CLOSE,
-            true,
-            action_click(on_action, ManagementAction::CloseInspection),
+            press(action_click(on_action, ManagementAction::CloseInspection)),
         )))
         .child(
             v_flex()
@@ -56,8 +55,7 @@ pub fn submodule_inspector(view: &SubmoduleInspectorView, on_action: &Management
                         div().flex_shrink_0().child(text_action(
                             submodule_inspector_action_id(label),
                             *label,
-                            true,
-                            action_click(on_action, *action),
+                            press(action_click(on_action, *action)),
                         ))
                     },
                 )))

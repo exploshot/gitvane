@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Div, SharedString, Stateful, div, px};
 
-use crate::atoms::{IconName, TooltipExt, icon, pressable};
+use crate::atoms::{IconName, TooltipExt, icon, press_if, pressable};
 use crate::copy;
 use crate::element_ids::{diff_context_id, diff_context_selector};
 use crate::model::{ContextDirection, ContextIntent, GapRow};
@@ -18,8 +18,7 @@ fn control(row: &GapRow, intent: ContextIntent, body: Div, on_intent: &GapAction
     pressable(
         body.flex().items_center(),
         diff_context_id(intent, file, gap),
-        !row.loading,
-        move |_, _, cx| action(file, gap, intent, cx),
+        press_if(!row.loading, move |_, _, cx| action(file, gap, intent, cx)),
     )
     .debug_selector(move || diff_context_selector(intent, file, gap))
 }

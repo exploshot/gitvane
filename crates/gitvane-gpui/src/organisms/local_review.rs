@@ -7,8 +7,8 @@ use super::provider_review::{
 };
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, action_click,
-    badge, button, edit_action, muted_text, pressable, section_title, surface, text_action,
-    text_input,
+    badge, button, edit_action, muted_text, press, press_if, pressable, section_title, surface,
+    text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -60,8 +60,10 @@ fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Di
                     pressable(
                         div().child(SharedString::from(view.location.clone())),
                         id,
-                        true,
-                        action_click(on_action, LocalReviewAction::SelectThread(view.id.clone())),
+                        press(action_click(
+                            on_action,
+                            LocalReviewAction::SelectThread(view.id.clone()),
+                        )),
                     )
                     .debug_selector(move || selector_id.to_string()),
                 )
@@ -79,11 +81,10 @@ fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Di
                             text_action(
                                 resolve_id,
                                 resolve_label,
-                                true,
-                                action_click(
+                                press(action_click(
                                     on_action,
                                     LocalReviewAction::ToggleResolved(view.id.clone()),
-                                ),
+                                )),
                             )
                             .debug_selector(move || selector_id.to_string())
                         }),
@@ -246,7 +247,7 @@ fn button_row(buttons: Vec<ActionButton>, busy: bool, on_action: &LocalReviewHan
     div().flex().items_center().gap_2().children(buttons.into_iter().map(|(id, label, action)| {
         let enabled = !busy || matches!(action, LocalReviewAction::CancelAgentRun);
         let selector = id.clone();
-        button(ButtonKind::Secondary, id, label, enabled, action_click(on_action, action))
+        button(ButtonKind::Secondary, id, label, press_if(enabled, action_click(on_action, action)))
             .debug_selector(move || selector.to_string())
     }))
 }

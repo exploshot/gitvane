@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{TooltipExt, hover_wash, pressable, reveal_spring, status_code};
+use crate::atoms::{TooltipExt, hover_wash, press, pressable, reveal_spring, status_code};
 use crate::copy;
 use crate::element_ids::{CHANGED_FILE_STATS_SELECTOR, CHANGED_FILE_STATUS_SELECTOR};
 use crate::model::{FileEntry, FileStats};
@@ -137,8 +137,7 @@ pub fn changed_file_row(
             )
             .children(trailing_slot(file, reveal, &row_id)),
         row_id,
-        true,
-        on_click,
+        press(on_click),
     );
     if selected { row } else { hover_wash(row) }
 }

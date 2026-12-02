@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, IntoElement, div, px, rgb};
 use shared_types::settings_schema::{SettingCategory, SettingGroup};
 
 use crate::atoms::{
-    ActionHandler, IconName, IconSize, action_click, icon_sized, pressable, selected_row,
+    ActionHandler, IconName, IconSize, action_click, icon_sized, press, pressable, selected_row,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -101,8 +101,7 @@ pub fn settings_tree(
                         settings_tree_row(label, active, Some(category_icon(category)))
                             .debug_selector(|| settings_category_selector(label)),
                         settings_category_id(label),
-                        true,
-                        action_click(on_select, category),
+                        press(action_click(on_select, category)),
                     )
                     .into_any_element()
                 },
@@ -113,8 +112,7 @@ pub fn settings_tree(
                 pressable(
                     settings_tree_row(label, managed == Some(page), Some(page_icon(page))),
                     managed_page_id(label),
-                    true,
-                    action_click(on_managed, page),
+                    press(action_click(on_managed, page)),
                 )
                 .into_any_element()
             });

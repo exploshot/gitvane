@@ -4,7 +4,9 @@ use gpui::prelude::*;
 use gpui::{App, Div, div, px, rgb};
 use shared_types::HistorySearchMode;
 
-use crate::atoms::{ButtonKind, IconButtonKind, IconName, button, icon_button, muted_text};
+use crate::atoms::{
+    ButtonKind, IconButtonKind, IconName, button, icon_button, muted_text, press, press_if,
+};
 use crate::copy;
 use crate::element_ids::{
     CODE_SEARCH_CLOSE_ID, CODE_SEARCH_HITS_ID, CODE_SEARCH_MODE_REGEX_ID,
@@ -79,15 +81,14 @@ pub fn code_search_panel(
                     ButtonKind::Secondary,
                     CODE_SEARCH_RUN_ID,
                     copy::CODE_SEARCH_RUN,
-                    model.can_search(history_ready),
-                    move |_, _, cx| run(cx),
+                    press_if(model.can_search(history_ready), move |_, _, cx| run(cx)),
                 ))
                 .child(icon_button(
                     CODE_SEARCH_CLOSE_ID,
                     IconName::X,
                     copy::CODE_SEARCH_CLOSE,
-                    IconButtonKind::Compact { enabled: true },
-                    move |_, _, cx| close(cx),
+                    IconButtonKind::Compact,
+                    press(move |_, _, cx| close(cx)),
                 )),
         )
         .child(

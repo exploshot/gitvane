@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
 
 use crate::atoms::{
-    ActionHandler, action_click, edit_action, muted_text, section_title, stepper, text_action,
-    text_input,
+    ActionHandler, action_click, edit_action, muted_text, press, press_if, section_title, stepper,
+    text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -48,14 +48,12 @@ fn rename_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> 
                 .child(text_action(
                     MODEL_RENAME_SAVE_ID,
                     copy::MODEL_RENAME_SUBMIT,
-                    true,
-                    action_click(on_action, ModelFormAction::Submit),
+                    press(action_click(on_action, ModelFormAction::Submit)),
                 ))
                 .child(text_action(
                     MODEL_RENAME_CANCEL_ID,
                     copy::MODEL_RENAME_CANCEL,
-                    true,
-                    action_click(on_action, ModelFormAction::Cancel),
+                    press(action_click(on_action, ModelFormAction::Cancel)),
                 )),
         )
 }
@@ -113,8 +111,7 @@ fn add_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div
         .child(text_action(
             MODEL_ADD_SUBMIT_ID,
             copy::MODEL_ADD_SUBMIT,
-            true,
-            action_click(on_action, ModelFormAction::Submit),
+            press(action_click(on_action, ModelFormAction::Submit)),
         ))
 }
 
@@ -132,8 +129,7 @@ pub fn model_provider_form(form: &ModelForm, on_action: &ActionHandler<ModelForm
         } else {
             copy::MODEL_ADD_OPEN
         },
-        !form.account_scoped(),
-        action_click(on_action, ModelFormAction::Toggle),
+        press_if(!form.account_scoped(), action_click(on_action, ModelFormAction::Toggle)),
     );
     v_flex()
         .gap_3()

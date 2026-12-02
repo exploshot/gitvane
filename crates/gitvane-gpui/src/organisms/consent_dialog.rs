@@ -4,7 +4,8 @@ use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 
 use crate::atoms::ClickHandler;
 use crate::atoms::{
-    ButtonKind, button, dialog_actions, dialog_panel, muted_text, section_title, text_action,
+    ButtonKind, button, dialog_actions, dialog_panel, muted_text, press, press_if, section_title,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -97,9 +98,13 @@ fn digest_detail(id: (&'static str, usize), sha256: &str) -> Div {
                 .child(SharedString::from(sha256.to_owned())),
         )
         .child(
-            text_action(id, copy::CONSENT_COPY_DIGEST, true, move |_, _, cx: &mut App| {
-                cx.write_to_clipboard(ClipboardItem::new_string(digest.clone()))
-            })
+            text_action(
+                id,
+                copy::CONSENT_COPY_DIGEST,
+                press(move |_, _, cx: &mut App| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(digest.clone()))
+                }),
+            )
             .flex_none(),
         )
 }
@@ -126,15 +131,13 @@ pub fn consent_dialog(
                 ButtonKind::Secondary,
                 CONSENT_DECLINE_ID,
                 copy::CONSENT_DECLINE,
-                declinable,
-                move |event, window, cx| on_decline(event, window, cx),
+                press_if(declinable, move |event, window, cx| on_decline(event, window, cx)),
             ),
             button(
                 ButtonKind::Primary,
                 CONSENT_APPROVE_ID,
                 copy::CONSENT_APPROVE,
-                approvable,
-                move |event, window, cx| on_approve(event, window, cx),
+                press_if(approvable, move |event, window, cx| on_approve(event, window, cx)),
             ),
         ))
 }

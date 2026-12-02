@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, Stateful, Window, div, px, rgb};
 
-use crate::atoms::pressable;
+use crate::atoms::{press_if, pressable};
 use crate::theme;
 
 pub fn toggle(
@@ -23,7 +23,6 @@ pub fn toggle(
     pressable(
         if on { track_row.justify_end() } else { track_row }.child(knob),
         id,
-        enabled,
-        on_click,
+        press_if(enabled, on_click),
     )
 }

@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, SharedString, div};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, action_click, back_action, badge, button, muted_text,
-    pressable, section_title, text_action, toggle,
+    press, press_if, pressable, section_title, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -37,8 +37,7 @@ fn tree(active: RepositorySettingsTab, on_action: &RepositorySettingsHandler) ->
                 settings_tree_row(tab.label(), active == tab, None)
                     .debug_selector(move || selector),
                 id,
-                true,
-                action_click(on_action, RepositorySettingsAction::Select(tab)),
+                press(action_click(on_action, RepositorySettingsAction::Select(tab))),
             )
             .into_any_element()
         }),
@@ -59,7 +58,7 @@ fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettin
                 let click = action_click(on_action, action.clone());
                 match entry.toggled {
                     Some(on) => toggle(id, on, true, click).into_any_element(),
-                    None => text_action(id, *label, true, click).into_any_element(),
+                    None => text_action(id, *label, press(click)).into_any_element(),
                 }
             }))
             .into_any_element()
@@ -120,8 +119,10 @@ fn grant_row(
         [text_action(
             repo_settings_action_id(index, copy::ACTION_REVOKE),
             copy::ACTION_REVOKE,
-            true,
-            action_click(on_action, RepositorySettingsAction::RevokeGrant(grant.identity.clone())),
+            press(action_click(
+                on_action,
+                RepositorySettingsAction::RevokeGrant(grant.identity.clone()),
+            )),
         )
         .into_any_element()],
     )
@@ -137,8 +138,7 @@ fn access(body: &RepositoryAccessBody, on_action: &RepositorySettingsHandler) ->
         ButtonKind::Primary,
         AUTHORIZE_GRANT_ID,
         label,
-        !body.authorizing,
-        action_click(on_action, RepositorySettingsAction::Authorize),
+        press_if(!body.authorizing, action_click(on_action, RepositorySettingsAction::Authorize)),
     );
     let help = div().py_3().child(muted_text(copy::REPO_SETTINGS_ACCESS_HELP)).into_any_element();
     let grants: Vec<AnyElement> = match &body.grants {

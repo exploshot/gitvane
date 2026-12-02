@@ -8,7 +8,7 @@ use shared_types::RebaseAction;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ClickHandler, IconButtonKind, IconName, MouseDownHandler, badge,
-    edit_action, icon_button, muted_text, secondary_button, text_input,
+    edit_action, icon_button, muted_text, press_if, secondary_button, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -147,21 +147,21 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                     rebase_up_id(row.index),
                     IconName::ChevronUp,
                     copy::REBASE_MOVE_UP,
-                    IconButtonKind::Compact { enabled: row.can_up },
-                    move |event, window, cx| {
+                    IconButtonKind::Compact,
+                    press_if(row.can_up, move |event, window, cx| {
                         cx.stop_propagation();
                         on_up(event, window, cx)
-                    },
+                    }),
                 ))
                 .child(icon_button(
                     rebase_down_id(row.index),
                     IconName::ChevronDown,
                     copy::REBASE_MOVE_DOWN,
-                    IconButtonKind::Compact { enabled: row.can_down },
-                    move |event, window, cx| {
+                    IconButtonKind::Compact,
+                    press_if(row.can_down, move |event, window, cx| {
                         cx.stop_propagation();
                         on_down(event, window, cx)
-                    },
+                    }),
                 )),
         )
         .children(row.message.as_deref().map(|message| {

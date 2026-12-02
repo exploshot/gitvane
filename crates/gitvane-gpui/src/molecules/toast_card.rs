@@ -3,7 +3,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb,
 };
 
-use crate::atoms::{IconName, IconSize, icon_sized, pressable, secondary_button};
+use crate::atoms::{IconName, IconSize, icon_sized, press, pressable, secondary_button};
 use crate::copy;
 use crate::element_ids::{
     MESSAGE_TOAST_SELECTOR, TOAST_DETAILS_TEXT_ID, TOAST_MORE_ID, toast_card_id, toast_details_id,
@@ -70,8 +70,7 @@ fn technical_details(
                     .child(icon_sized(IconName::ChevronRight, IconSize::Tiny, color))
                     .child(copy::TOAST_DETAILS),
                 toast_details_id(props.id),
-                true,
-                on_toggle,
+                press(on_toggle),
             )
             .debug_selector(move || toast_details_selector(id)),
         )

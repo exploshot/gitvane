@@ -3,8 +3,8 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use shared_types::repository_insights::ActivityGrouping;
 
 use crate::atoms::{
-    IconName, action_click, compact_tab, meta_text, pressable, secondary_button, section_title,
-    text_action,
+    IconName, action_click, compact_tab, meta_text, press, pressable, secondary_button,
+    section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -69,8 +69,7 @@ fn segment(
     pressable(
         compact_tab(div().debug_selector(move || selector.clone()), selected).child(label),
         id,
-        true,
-        action_click(on_action, action),
+        press(action_click(on_action, action)),
     )
     .into_any_element()
 }
@@ -373,8 +372,7 @@ fn matches_panel(frame: &Frame, ready: &InsightsReady, label: String) -> Div {
                 text_action(
                     INSIGHTS_CLEAR_ID,
                     copy::INSIGHTS_CLEAR_SELECTION,
-                    true,
-                    action_click(frame.on_action, InsightsAction::ClearPick),
+                    press(action_click(frame.on_action, InsightsAction::ClearPick)),
                 )
                 .into_any_element(),
             ],

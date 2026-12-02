@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, div};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, SurfaceVariant, action_click, button, edit_action, muted_text,
-    secondary_button, section_title, surface, text_action, text_input,
+    press, press_if, secondary_button, section_title, surface, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -85,8 +85,7 @@ fn repository_choices(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAc
                 ButtonKind::Primary,
                 (FLOW_RUN_REPOSITORY_ID, index),
                 choice.label.clone(),
-                true,
-                on_click,
+                press(on_click),
             )
             .into_any_element()
         } else {
@@ -113,8 +112,7 @@ fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
         .child(text_action(
             FLOW_RUN_PLAN_TOGGLE_ID,
             copy::FLOW_RUN_ADD_PLAN,
-            true,
-            action_click(on_action, FlowAction::TogglePlan),
+            press(action_click(on_action, FlowAction::TogglePlan)),
         ))
         .children(plan_open.then(|| run_field(&PLAN_FIELD, model, on_action)))
         .children(model.start_blocker().map(muted_text))
@@ -132,8 +130,7 @@ fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
                     ButtonKind::Primary,
                     FLOW_RUN_START_ID,
                     copy::FLOW_RUN_START,
-                    model.can_start(),
-                    action_click(on_action, FlowAction::StartRun),
+                    press_if(model.can_start(), action_click(on_action, FlowAction::StartRun)),
                 )),
         )
 }

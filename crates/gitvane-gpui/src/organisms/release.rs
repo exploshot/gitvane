@@ -3,8 +3,8 @@ use gpui::{Div, Stateful, div};
 use shared_types::{ChangelogEntry, ChangelogReport};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconName, action_click, button, muted_text, secondary_button,
-    section_title, text_action, toggle,
+    ActionHandler, ButtonKind, IconName, action_click, button, muted_text, press, press_if,
+    secondary_button, section_title, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -55,8 +55,7 @@ fn entry_row(
             text_action(
                 release_key_id(section_slug, &entry.oid, key),
                 key.clone(),
-                true,
-                action_click(on_action, ReleaseAction::OpenKey(key.clone())),
+                press(action_click(on_action, ReleaseAction::OpenKey(key.clone()))),
             )
         }))
 }
@@ -118,8 +117,7 @@ pub fn release_panel(model: &ReleaseModel, on_action: &ReleaseHandler) -> Statef
                 .child(text_action(
                     RELEASE_CLOSE_ID,
                     copy::RELEASE_CLOSE,
-                    true,
-                    action_click(on_action, ReleaseAction::Close),
+                    press(action_click(on_action, ReleaseAction::Close)),
                 )),
         )
         .children(model.tags().filter(|tags| tags.len() < RELEASE_MINIMUM_TAGS).map(|_| {
@@ -141,8 +139,10 @@ pub fn release_panel(model: &ReleaseModel, on_action: &ReleaseHandler) -> Statef
             ButtonKind::Secondary,
             RELEASE_BUILD_ID,
             copy::RELEASE_BUILD,
-            range.is_some() && !model.building(),
-            action_click(on_action, ReleaseAction::Build),
+            press_if(
+                range.is_some() && !model.building(),
+                action_click(on_action, ReleaseAction::Build),
+            ),
         ))
         .children(model.report().map(|report| report_sections(report, on_action)))
 }

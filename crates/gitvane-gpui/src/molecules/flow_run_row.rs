@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{badge, pressable};
+use crate::atoms::{badge, press, pressable};
 use crate::copy;
 use crate::element_ids::flow_run_row_id;
 use crate::model::ExecutionRow;
@@ -60,5 +60,5 @@ pub fn flow_run_row(
         .child(fixed(theme::FLOW_RUN_COLUMN_TIME_PX, text(row.duration.clone())))
         .child(flexible().children(row.subtitle.clone().map(text)))
         .child(flexible().child(text(package)));
-    pressable(body, id, true, on_click)
+    pressable(body, id, press(on_click))
 }

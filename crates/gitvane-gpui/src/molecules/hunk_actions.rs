@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, Stateful, Window, div};
 
-use crate::atoms::{ButtonKind, ClickHandler, button};
+use crate::atoms::{ButtonKind, ClickHandler, button, press};
 
 fn hunk_button(
     kind: ButtonKind,
@@ -9,7 +9,7 @@ fn hunk_button(
     label: &'static str,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    button(kind, id, label, true, on_click).min_h_0()
+    button(kind, id, label, press(on_click)).min_h_0()
 }
 
 pub fn hunk_actions(

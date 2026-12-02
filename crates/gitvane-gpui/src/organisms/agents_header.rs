@@ -2,7 +2,9 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
 use gpui_base::v_flex;
 
-use crate::atoms::{ActionHandler, ButtonKind, action_click, button, caps_title, meta_text};
+use crate::atoms::{
+    ActionHandler, ButtonKind, action_click, button, caps_title, meta_text, press_if,
+};
 use crate::copy;
 use crate::element_ids::{
     AGENT_MODE_FLOWS_ID, AGENT_MODE_MAP_ID, AGENT_MODE_METRICS_ID, AGENT_MODE_RUNS_ID,
@@ -44,8 +46,7 @@ pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<Agent
                 ButtonKind::Primary,
                 AGENT_RUNS_NEW_ID,
                 copy::AGENT_RUNS_NEW,
-                !model.unavailable(),
-                action_click(on_action, AgentRunAction::NewTask),
+                press_if(!model.unavailable(), action_click(on_action, AgentRunAction::NewTask)),
             )
         }));
     v_flex()

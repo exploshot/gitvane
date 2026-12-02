@@ -5,7 +5,7 @@ use gpui::{App, Div, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{
     ButtonKind, ClickHandler, IconName, IconSize, SurfaceVariant, TextInput, button,
-    chevron_action, muted_text, surface, text_action, toggle,
+    chevron_action, muted_text, press_if, surface, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -86,9 +86,12 @@ fn primary_action(
     enabled: bool,
     on_click: ClickHandler,
 ) -> Stateful<Div> {
-    button(ButtonKind::Primary, id, label, enabled, move |event, window, cx| {
-        on_click(event, window, cx)
-    })
+    button(
+        ButtonKind::Primary,
+        id,
+        label,
+        press_if(enabled, move |event, window, cx| on_click(event, window, cx)),
+    )
     .justify_center()
 }
 
@@ -205,8 +208,9 @@ pub fn commit_composer(
                             .child(text_action(
                                 COMPOSER_AUTHOR_TOGGLE_ID,
                                 author_label,
-                                !props.committing,
-                                move |event, window, cx| on_author(event, window, cx),
+                                press_if(!props.committing, move |event, window, cx| {
+                                    on_author(event, window, cx)
+                                }),
                             ))
                     }));
             v_flex()
@@ -223,8 +227,9 @@ pub fn commit_composer(
                     text_action(
                         COMPOSER_RETARGET_ID,
                         copy::COMPOSER_AMEND_RETARGET,
-                        !props.committing,
-                        move |event, window, cx| on_retarget(event, window, cx),
+                        press_if(!props.committing, move |event, window, cx| {
+                            on_retarget(event, window, cx)
+                        }),
                     )
                 }))
                 .children(props.suggestion.clone().map(|line| {
@@ -237,8 +242,9 @@ pub fn commit_composer(
                         .child(div().flex_shrink_0().child(text_action(
                             COMPOSER_SUGGESTION_ID,
                             copy::COMPOSER_SUGGESTION_APPLY,
-                            !props.committing,
-                            move |event, window, cx| on_suggestion(event, window, cx),
+                            press_if(!props.committing, move |event, window, cx| {
+                                on_suggestion(event, window, cx)
+                            }),
                         )))
                 }))
                 .child(options)

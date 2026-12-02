@@ -8,7 +8,7 @@ use super::sections::{
 };
 use super::table::branch_table;
 use crate::atoms::{
-    ButtonKind, IconName, action_click, compact_tab, meta_text, muted_text, pressable,
+    ButtonKind, IconName, action_click, compact_tab, meta_text, muted_text, press, pressable,
     secondary_button, text_action,
 };
 use crate::copy;
@@ -43,8 +43,7 @@ fn mode_tabs(tabs: &[StackModeTab], on_action: &StackHandler) -> Div {
         div().debug_selector(move || id.clone()).child(pressable(
             compact_tab(div().child(tab.mode.label()), tab.selected),
             stack_mode_id(index),
-            true,
-            action_click(on_action, StackAction::SetMode(tab.mode)),
+            press(action_click(on_action, StackAction::SetMode(tab.mode))),
         ))
     }))
 }
@@ -78,8 +77,7 @@ fn toolbar(title: &StackTitle, sections: &StackSections, on_action: &StackHandle
                         .child(text_action(
                             STACK_RENAME_ID,
                             copy::STACK_ACTION_RENAME,
-                            true,
-                            action_click(on_action, StackAction::OpenRename),
+                            press(action_click(on_action, StackAction::OpenRename)),
                         )),
                 )
                 .child(

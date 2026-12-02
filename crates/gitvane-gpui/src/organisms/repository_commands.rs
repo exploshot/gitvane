@@ -9,8 +9,8 @@ use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, FocusRing, IconName, TooltipExt, action_click, button,
-    caps_title, control_button, icon_badge, meta_text, muted_text, ref_chip, secondary_button,
-    section_title, text_action, toggle, toolbar_divider,
+    caps_title, control_button, icon_badge, meta_text, muted_text, press, ref_chip,
+    secondary_button, section_title, text_action, toggle, toolbar_divider,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -390,8 +390,7 @@ fn command_panel(
                         ButtonKind::Primary,
                         COMMAND_SUBMIT_ID,
                         copy::command_submit(kind.label(), submit_remote),
-                        true,
-                        action_click(on_action, CommandAction::Submit),
+                        press(action_click(on_action, CommandAction::Submit)),
                     ),
                     COMMAND_SUBMIT_ID,
                 )),
@@ -449,8 +448,7 @@ fn remote_group(
                         text_action(
                             COMMAND_RETRY_ID,
                             copy::MANAGED_RETRY,
-                            true,
-                            action_click(handlers.command, CommandAction::Retry),
+                            press(action_click(handlers.command, CommandAction::Retry)),
                         ),
                         COMMAND_RETRY_ID,
                     )

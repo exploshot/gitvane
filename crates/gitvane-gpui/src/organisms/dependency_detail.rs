@@ -5,7 +5,7 @@ use super::dependency_package_facts::{comparison_section, dependency_package_fac
 use super::dependency_policy_form::PolicyHost;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
-    icon_button, mono_text, muted_text, outline_chip, pressable, section_title,
+    icon_button, mono_text, muted_text, outline_chip, press, press_if, pressable, section_title,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -30,8 +30,7 @@ fn origin_row(origin: &DependencyOriginView, on_action: &ActionHandler<Dependenc
         pressable(
             div().text_sm().text_color(rgb(theme::palette().accent)).child(line),
             DEPENDENCIES_ORIGIN_ID,
-            true,
-            action_click(on_action, DependencyAction::OpenOrigin),
+            press(action_click(on_action, DependencyAction::OpenOrigin)),
         )
         .into_any_element()
     } else {
@@ -61,8 +60,8 @@ fn close_button(on_action: &ActionHandler<DependencyAction>) -> impl IntoElement
         DEPENDENCY_DETAIL_CLOSE_ID,
         IconName::X,
         copy::DEPENDENCY_DETAIL_CLOSE,
-        IconButtonKind::Compact { enabled: true },
-        action_click(on_action, DependencyAction::CloseDetail),
+        IconButtonKind::Compact,
+        press(action_click(on_action, DependencyAction::CloseDetail)),
     )
 }
 
@@ -121,8 +120,8 @@ pub fn dependency_detail_pane(
                     DEPENDENCY_SETTINGS_ID,
                     IconName::Settings,
                     copy::DEPENDENCY_SETTINGS,
-                    IconButtonKind::Compact { enabled: true },
-                    action_click(on_action, DependencyAction::OpenSettings),
+                    IconButtonKind::Compact,
+                    press(action_click(on_action, DependencyAction::OpenSettings)),
                 ))
                 .child(close_button(on_action)),
         );
@@ -133,7 +132,12 @@ pub fn dependency_detail_pane(
             (DEPENDENCY_SYNC_ID, copy::DEPENDENCY_SYNC, view.online, DependencyAction::SyncCorpus),
         ]
         .map(|(id, label, enabled, action)| {
-            button(ButtonKind::Secondary, id, label, enabled, action_click(on_action, action))
+            button(
+                ButtonKind::Secondary,
+                id,
+                label,
+                press_if(enabled, action_click(on_action, action)),
+            )
         }),
     );
     let version = view.row.as_ref().map(|row| row.version.as_str());

@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, IconName, IconSize, TooltipExt, button, icon_sized, ref_glyph,
-    tone_colors,
+    ButtonKind, ClickHandler, IconName, IconSize, TooltipExt, button, icon_sized, press_if,
+    ref_glyph, tone_colors,
 };
 use crate::copy;
 use crate::element_ids::{graph_ref_action_id, graph_ref_row_id, graph_ref_row_selector};
@@ -84,11 +84,10 @@ pub fn ref_menu_row(
                     ButtonKind::Secondary,
                     graph_ref_action_id(&entry.id),
                     label,
-                    !pending,
-                    move |event, window, cx| {
+                    press_if(!pending, move |event, window, cx| {
                         cx.stop_propagation();
                         on_act(event, window, cx)
-                    },
+                    }),
                 )
                 .when(pending, |button| button.hint(copy::GRAPH_REF_MENU_BUSY)),
             )

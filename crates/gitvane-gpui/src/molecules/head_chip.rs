@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, IconSize, icon_sized, pressable};
+use crate::atoms::{IconName, IconSize, icon_sized, press, pressable};
 use crate::copy;
 use crate::element_ids::SIDEBAR_HEAD_CHIP_ID;
 use crate::model::HeadChip;
@@ -70,5 +70,5 @@ pub fn head_chip(
                 })
                 .child(SharedString::from(status)),
         );
-    pressable(frame, SIDEBAR_HEAD_CHIP_ID, true, on_click)
+    pressable(frame, SIDEBAR_HEAD_CHIP_ID, press(on_click))
 }

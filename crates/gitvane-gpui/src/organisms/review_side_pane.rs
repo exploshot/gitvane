@@ -5,9 +5,9 @@ use std::sync::Arc;
 use gpui::{AnyElement, Div, ElementId, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, ClickHandler, CountStyle, IconName, TooltipExt, action_click, badge,
-    button, callout, count_pill, icon_badge, ignore_click, meta_text, muted_text, order_circle,
-    pressable, section_title, side_card, text_action, toned_bar, underline_tab,
+    BadgeTone, ButtonKind, CountStyle, IconName, TooltipExt, action_click, badge, button, callout,
+    count_pill, icon_badge, meta_text, muted_text, order_circle, press, press_if, pressable,
+    section_title, side_card, text_action, toned_bar, underline_tab,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -119,8 +119,7 @@ fn side_tab(tab: &CentreTabView, on_action: &ReviewHandler, side_tab: ReviewSide
                 count_pill(count.to_string(), tab.tone.map_or(CountStyle::Pill, CountStyle::Tone))
             })),
         id,
-        true,
-        action_click(on_action, ReviewAction::SelectSideTab(side_tab)),
+        press(action_click(on_action, ReviewAction::SelectSideTab(side_tab))),
     )
     .hint(hint)
     .into_any_element()
@@ -157,8 +156,7 @@ fn thread_location(index: usize, thread: &ReviewThread, on_action: &ReviewHandle
     pressable(
         thread_header(thread),
         review_thread_id(index),
-        thread.path.is_some(),
-        action_click(on_action, ReviewAction::RevealThread(index)),
+        press_if(thread.path.is_some(), action_click(on_action, ReviewAction::RevealThread(index))),
     )
     .into_any_element()
 }
@@ -249,15 +247,13 @@ fn check_actions(
             text_action(
                 review_check_open_log_id(index),
                 copy::REVIEW_CHECK_OPEN_LOG,
-                true,
-                action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
+                press(action_click(on_action, ReviewAction::OpenCheck(job_id.clone()))),
             )
             .into_any_element(),
             text_action(
                 review_check_jump_id(index),
                 copy::REVIEW_CHECK_JUMP_TO_ERROR,
-                true,
-                action_click(on_action, ReviewAction::JumpToCheckError(job_id.clone())),
+                press(action_click(on_action, ReviewAction::JumpToCheckError(job_id.clone()))),
             )
             .into_any_element(),
         ]
@@ -266,8 +262,10 @@ fn check_actions(
             text_action(
                 review_check_rerun_id(index),
                 copy::REVIEW_CHECK_RERUN,
-                !rerun.in_flight,
-                action_click(on_action, ReviewAction::RerunCheckJob(job_id.clone())),
+                press_if(
+                    !rerun.in_flight,
+                    action_click(on_action, ReviewAction::RerunCheckJob(job_id.clone())),
+                ),
             )
             .into_any_element()
         }))
@@ -280,8 +278,7 @@ fn check_actions(
                 text_action(
                     review_check_browser_id(index),
                     copy::REPO_PR_OPEN_BROWSER,
-                    true,
-                    action_click(on_action, ReviewAction::OpenCheckUrl(url)),
+                    press(action_click(on_action, ReviewAction::OpenCheckUrl(url))),
                 )
                 .into_any_element()
             })
@@ -336,8 +333,7 @@ fn check_row(
         (Some(job_id), false) => pressable(
             head,
             review_check_id(index),
-            true,
-            action_click(on_action, ReviewAction::OpenCheck(job_id.clone())),
+            press(action_click(on_action, ReviewAction::OpenCheck(job_id.clone()))),
         )
         .into_any_element(),
         _ => head.into_any_element(),
@@ -501,8 +497,7 @@ fn group_card(
         .child(pressable(
             header,
             review_group_id(index),
-            true,
-            action_click(on_action, ReviewAction::SelectGroup(index)),
+            press(action_click(on_action, ReviewAction::SelectGroup(index))),
         ))
         .children(selected.then(|| group_file_rows(props, on_action)).into_iter().flatten())
 }
@@ -524,8 +519,7 @@ fn groups_section(
                 text_action(
                     REVIEW_GROUPS_TOGGLE_ID,
                     label,
-                    true,
-                    action_click(on_action, ReviewAction::ToggleGroups),
+                    press(action_click(on_action, ReviewAction::ToggleGroups)),
                 )
             }))
     })
@@ -551,8 +545,10 @@ fn stack_layer_row(
     pressable(
         row,
         review_stack_layer_id(index),
-        !layer.current && layer.number.is_some(),
-        action_click(on_action, ReviewAction::OpenStackLayer(index)),
+        press_if(
+            !layer.current && layer.number.is_some(),
+            action_click(on_action, ReviewAction::OpenStackLayer(index)),
+        ),
     )
     .into_any_element()
 }
@@ -634,15 +630,13 @@ fn pending_actions(index: usize, enabled: bool, on_action: &ReviewHandler) -> Di
             ButtonKind::Secondary,
             review_pending_edit_id(index),
             copy::REVIEW_PENDING_EDIT,
-            enabled,
-            action_click(on_action, ReviewAction::BeginDraftEdit(index)),
+            press_if(enabled, action_click(on_action, ReviewAction::BeginDraftEdit(index))),
         ))
         .child(button(
             ButtonKind::Danger,
             review_pending_delete_id(index),
             copy::REVIEW_PENDING_DELETE,
-            enabled,
-            action_click(on_action, ReviewAction::DeleteDraftComment(index)),
+            press_if(enabled, action_click(on_action, ReviewAction::DeleteDraftComment(index))),
         ))
 }
 
@@ -679,10 +673,8 @@ fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let controls = &props.pending_controls;
     let verdict = props.verdict;
     let open = verdict.filter(|_| props.pending_edit.is_none() && !controls.busy);
-    let on_submit: ClickHandler = match open {
-        Some(verdict) => Box::new(action_click(on_action, ReviewAction::OpenSubmit(verdict))),
-        None => Box::new(ignore_click),
-    };
+    let on_submit =
+        open.and_then(|verdict| press(action_click(on_action, ReviewAction::OpenSubmit(verdict))));
     let radios = props.verdicts.iter().map(|control| {
         let id = verdict_id(REVIEW_VERDICT_PREFIX, control.verdict.slug());
         match control.blocked {
@@ -705,8 +697,10 @@ fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
             ButtonKind::Danger,
             REVIEW_DISCARD_ID,
             controls.discard_label(),
-            controls.discardable,
-            action_click(on_action, ReviewAction::RecoverDraft(DraftRecoveryAction::Discard)),
+            press_if(
+                controls.discardable,
+                action_click(on_action, ReviewAction::RecoverDraft(DraftRecoveryAction::Discard)),
+            ),
         )
     });
     v_flex()
@@ -735,7 +729,6 @@ fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
                         ButtonKind::Primary,
                         REVIEW_SUBMIT_ID,
                         copy::REVIEW_SUBMIT_REVIEW,
-                        open.is_some(),
                         on_submit,
                     )
                     .when(props.pending_edit.is_some(), |submit_button| {
@@ -761,8 +754,7 @@ fn recovery_button(
         kind,
         review_pending_recovery_id(index),
         label,
-        !controls.busy,
-        action_click(on_action, ReviewAction::RecoverDraft(action)),
+        press_if(!controls.busy, action_click(on_action, ReviewAction::RecoverDraft(action))),
     )
 }
 

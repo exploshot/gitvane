@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 use gpui_base::h_flex;
 
-use crate::atoms::{ActionHandler, action_click, mono_text, text_action};
+use crate::atoms::{ActionHandler, action_click, mono_text, press, text_action};
 use crate::copy;
 use crate::element_ids::REPO_PR_QUERY_FIX_ID;
 use crate::model::{HintProblem, QueryHint};
@@ -37,11 +37,10 @@ pub fn query_hint<A: Clone + 'static>(
             .child(text_action(
                 REPO_PR_QUERY_FIX_ID,
                 fix.replacement.clone(),
-                true,
-                action_click(
+                press(action_click(
                     on_action,
                     replace(fix.span.clone(), fix.original.clone(), fix.replacement.clone()),
-                ),
+                )),
             ))
             .child(hint_text(copy::PR_QUERY_HINT_QUESTION))
     });

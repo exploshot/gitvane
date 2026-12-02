@@ -7,8 +7,8 @@ use gpui_component::input::InputState;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconButtonKind, IconName, MouseDownHandler,
     SurfaceVariant, TextEditHandler, TooltipExt, badge, button, count_badge, heading, icon_button,
-    inline_row, input_field, meta_text, muted_text, secondary_button, skeleton_line, surface,
-    text_input, toggle,
+    inline_row, input_field, meta_text, muted_text, press, press_if, secondary_button,
+    skeleton_line, surface, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -128,8 +128,7 @@ fn do_next(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div {
                 ButtonKind::Primary,
                 prefixed_id(MULTIPLAN_NEXT_OPEN_PREFIX, id),
                 next.action,
-                true,
-                tap(on, MultiplanAction::Pick(id.clone())),
+                press(tap(on, MultiplanAction::Pick(id.clone()))),
             )))
     });
     let then = view.next.iter().skip(1).take(theme::MULTIPLAN_THEN_ROWS).map(|next| {
@@ -158,8 +157,7 @@ fn critical_path(line: &str, on_show: ClickHandler) -> Div {
             ButtonKind::Ghost,
             MULTIPLAN_SHOW_DEPENDENCIES_ID,
             copy::MULTIPLAN_SHOW_DEPENDENCIES,
-            true,
-            on_show,
+            press(on_show),
         )),
     )
 }
@@ -177,8 +175,7 @@ fn repositories(tab: &MultiplanTab, on: &Act) -> Div {
                 kind,
                 prefixed_id(MULTIPLAN_REPOSITORY_FILTER_PREFIX, &label.name),
                 copy::multiplan_dotted(&label.name, &count.to_string()),
-                true,
-                tap(on, MultiplanAction::RepositoryFilter(label.name.clone())),
+                press(tap(on, MultiplanAction::RepositoryFilter(label.name.clone()))),
             )
             .when_some(label.path, |chip, path| chip.hint(path))
         }),
@@ -195,8 +192,7 @@ fn goal_line(tab: &MultiplanTab, on: &Act) -> Div {
             ButtonKind::Ghost,
             MULTIPLAN_GOAL_OPEN_ID,
             label,
-            !busy,
-            tap(on, MultiplanAction::ToggleGoal),
+            press_if(!busy, tap(on, MultiplanAction::ToggleGoal)),
         ));
     }
     row.child(div().flex_1().min_w_0().child(text_input(
@@ -209,15 +205,13 @@ fn goal_line(tab: &MultiplanTab, on: &Act) -> Div {
         ButtonKind::Secondary,
         MULTIPLAN_GOAL_APPLY_ID,
         copy::MULTIPLAN_GOAL_ACTION,
-        !busy && tab.goal_changed(),
-        tap(on, MultiplanAction::ApplyGoal),
+        press_if(!busy && tab.goal_changed(), tap(on, MultiplanAction::ApplyGoal)),
     ))
     .child(button(
         ButtonKind::Ghost,
         MULTIPLAN_GOAL_CANCEL_ID,
         copy::MULTIPLAN_CANCEL,
-        true,
-        tap(on, MultiplanAction::ToggleGoal),
+        press(tap(on, MultiplanAction::ToggleGoal)),
     ))
 }
 
@@ -265,10 +259,11 @@ fn programme_page(
             MULTIPLAN_REFRESH_ID,
             IconName::RefreshCw,
             copy::MULTIPLAN_REFRESH_ACTION,
-            IconButtonKind::Compact {
-                enabled: tab.approval().is_some_and(|status| status.can_refresh),
-            },
-            tap(on, MultiplanAction::Refresh),
+            IconButtonKind::Compact,
+            press_if(
+                tab.approval().is_some_and(|status| status.can_refresh),
+                tap(on, MultiplanAction::Refresh),
+            ),
         ));
     let body = match tab.section {
         MultiplanSection::Overview if empty => empty_programme(on_stack.map(|on_stack| {
@@ -426,8 +421,7 @@ fn create_form(tab: &MultiplanTab, on: &Act) -> Div {
             },
             MULTIPLAN_CREATE_ID,
             copy::MULTIPLAN_ADD_PRS_ACTION,
-            !tab.title.trim().is_empty() && !tab.busy(),
-            tap(on, MultiplanAction::Create),
+            press_if(!tab.title.trim().is_empty() && !tab.busy(), tap(on, MultiplanAction::Create)),
         ))
         .child(stack_button(tap(on, MultiplanAction::StackOpen)))
 }
@@ -479,16 +473,17 @@ fn stack_picker(tab: &MultiplanTab, on: &Act) -> Div {
                 ButtonKind::Secondary,
                 prefixed_id(MULTIPLAN_STACK_CHOICE_PREFIX, stack.id.as_str()),
                 stack_label(stack),
-                !tab.busy(),
-                tap(on, MultiplanAction::StackPick(stack.id.as_str().to_owned())),
+                press_if(
+                    !tab.busy(),
+                    tap(on, MultiplanAction::StackPick(stack.id.as_str().to_owned())),
+                ),
             )
         }))
         .child(button(
             ButtonKind::Ghost,
             MULTIPLAN_STACK_CANCEL_ID,
             copy::MULTIPLAN_CANCEL,
-            true,
-            tap(on, MultiplanAction::StackCancel),
+            press(tap(on, MultiplanAction::StackCancel)),
         ))
 }
 
@@ -547,8 +542,7 @@ fn window_editor(tab: &MultiplanTab, on: &Act) -> Div {
             ButtonKind::Secondary,
             MULTIPLAN_WINDOW_APPLY_ID,
             copy::MULTIPLAN_WINDOW_ACTION,
-            !busy && tab.window_ready(),
-            tap(on, MultiplanAction::ApplyWindow),
+            press_if(!busy && tab.window_ready(), tap(on, MultiplanAction::ApplyWindow)),
         ))
 }
 
@@ -574,8 +568,7 @@ fn window_chip(
             ButtonKind::Ghost,
             MULTIPLAN_WINDOW_CHIP_ID,
             copy::MULTIPLAN_SET_WINDOW,
-            true,
-            on_open,
+            press(on_open),
         ),
     };
     dropdown_host(
@@ -624,8 +617,10 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, on: &Act) -> Div {
                 ButtonKind::Secondary,
                 MULTIPLAN_ADD_SELECTED_ID,
                 copy::MULTIPLAN_ADD_SELECTED_ACTION,
-                !tab.busy() && tab.nearby_selected_count() > 0,
-                tap(on, MultiplanAction::AddSelected),
+                press_if(
+                    !tab.busy() && tab.nearby_selected_count() > 0,
+                    tap(on, MultiplanAction::AddSelected),
+                ),
             ))
             .into_any_element()
     });
@@ -635,8 +630,7 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, on: &Act) -> Div {
             kind,
             MULTIPLAN_ADD_PRS_ID,
             copy::MULTIPLAN_ADD_PRS_ACTION,
-            true,
-            tap(on, MultiplanAction::Popover(MultiplanPopover::Add)),
+            press(tap(on, MultiplanAction::Popover(MultiplanPopover::Add))),
         ),
         panel,
         theme::MULTIPLAN_POPOVER_WIDTH_PX,

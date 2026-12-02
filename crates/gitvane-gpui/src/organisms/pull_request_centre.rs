@@ -4,7 +4,8 @@ use gpui::{AnyElement, App, Div, Entity, MouseDownEvent, ScrollHandle, Window, d
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, button, count_badge, input_field, muted_text, secondary_button,
+    ButtonKind, ClickHandler, button, count_badge, input_field, muted_text, press_if,
+    secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -157,8 +158,7 @@ fn toolbar(inputs: Toolbar<'_>) -> Div {
             ButtonKind::Secondary,
             PR_SYNC_ACTION_ID,
             if syncing { copy::PR_SYNCING } else { copy::PR_REFRESH },
-            !syncing,
-            move |event, window, cx| on_sync(event, window, cx),
+            press_if(!syncing, move |event, window, cx| on_sync(event, window, cx)),
         ))
 }
 

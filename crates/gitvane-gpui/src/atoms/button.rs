@@ -6,7 +6,10 @@ use gpui::{
     Stateful, Transformation, Window, div, percentage, px, rgb,
 };
 
-use crate::atoms::{IconName, IconSize, TooltipExt, control_chrome, icon_sized, named, pressable};
+use crate::atoms::{
+    ClickHandler, IconName, IconSize, TooltipExt, control_chrome, icon_sized, named, press,
+    press_if, pressable,
+};
 use crate::theme;
 
 const SPINNER_ANIMATION: &str = "spinner";
@@ -24,8 +27,7 @@ pub fn button(
     kind: ButtonKind,
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let palette = theme::palette();
     let id: ElementId = id.into();
@@ -56,7 +58,6 @@ pub fn button(
                 })
                 .child(label.clone()),
             id,
-            enabled,
             on_click,
         ),
         Role::Button,
@@ -70,14 +71,13 @@ pub fn secondary_button(
     label: impl Into<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    button(ButtonKind::Secondary, id, label, true, on_click)
+    button(ButtonKind::Secondary, id, label, press(on_click))
 }
 
 pub fn text_action(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let id: ElementId = id.into();
     let selector = id.clone();
@@ -86,7 +86,6 @@ pub fn text_action(
         pressable(
             div().text_sm().text_color(rgb(theme::palette().accent)).child(label.clone()),
             id,
-            enabled,
             on_click,
         ),
         Role::Button,
@@ -119,7 +118,7 @@ pub fn chevron_action(
     } else {
         body.child(label.into()).child(chevron)
     };
-    pressable(body, id, enabled, on_click)
+    pressable(body, id, press_if(enabled, on_click))
 }
 
 pub fn control_button(
@@ -154,8 +153,7 @@ pub fn control_button_bare(
                 .child(control_glyph(&id, glyph))
                 .children(label),
             id,
-            enabled,
-            on_click,
+            press_if(enabled, on_click),
         ),
         enabled,
     )

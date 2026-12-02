@@ -1,15 +1,15 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, Rgba, Role, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{Div, Rgba, Role, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{IconName, TooltipExt, icon, named, pressable};
+use crate::atoms::{ClickHandler, IconName, TooltipExt, icon, named, pressable};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconButtonKind {
-    Chrome { enabled: bool },
-    Compact { enabled: bool },
+    Chrome,
+    Compact,
     Toggle { pressed: bool },
-    Tinted { enabled: bool, color: u32 },
+    Tinted { color: u32 },
 }
 
 pub fn icon_button(
@@ -17,28 +17,23 @@ pub fn icon_button(
     name: IconName,
     label: &'static str,
     kind: IconButtonKind,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let id: SharedString = id.into();
     let palette = theme::palette();
-    let (frame, color, enabled, hoverable) = match kind {
-        IconButtonKind::Chrome { enabled } => (
+    let hoverable = on_click.is_some() && !matches!(kind, IconButtonKind::Toggle { .. });
+    let (frame, color) = match kind {
+        IconButtonKind::Chrome => (
             div().size(px(theme::CHROME_BUTTON_PX)).rounded(px(theme::CHROME_RADIUS_PX)),
             palette.text_secondary,
-            enabled,
-            enabled,
         ),
-        IconButtonKind::Compact { enabled } => (
+        IconButtonKind::Compact => (
             div().size(px(theme::SIDEBAR_ACTION_PX)).rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX)),
             palette.text_secondary,
-            enabled,
-            enabled,
         ),
-        IconButtonKind::Tinted { enabled, color } => (
+        IconButtonKind::Tinted { color } => (
             div().size(px(theme::SIDEBAR_ACTION_PX)).rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX)),
             color,
-            enabled,
-            enabled,
         ),
         IconButtonKind::Toggle { pressed } => {
             let (background, color): (Rgba, u32) = if pressed {
@@ -50,14 +45,13 @@ pub fn icon_button(
                 .p(px(theme::ICON_BUTTON_PADDING_PX))
                 .rounded(px(theme::CENTRE_TAB_RADIUS_PX))
                 .bg(background);
-            (frame, color, true, false)
+            (frame, color)
         }
     };
     named(
         pressable(
             frame.flex().flex_none().items_center().justify_center().child(icon(name, color)),
             id.clone(),
-            enabled,
             on_click,
         ),
         Role::Button,

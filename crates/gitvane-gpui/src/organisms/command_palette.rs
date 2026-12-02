@@ -5,7 +5,9 @@ use gpui::{AnyElement, App, Div, Entity, Role, SharedString, Stateful, Window, d
 
 use gpui_component::input::InputState;
 
-use crate::atoms::{BadgeTone, badge, input_field, muted_text, named, pressable, section_title};
+use crate::atoms::{
+    BadgeTone, badge, input_field, muted_text, named, press_if, pressable, section_title,
+};
 use crate::copy;
 use crate::element_ids::{
     PALETTE_EMPTY_SELECTOR, PALETTE_FILTER_ID, PALETTE_FILTER_SELECTOR, PALETTE_LIST_ID,
@@ -55,12 +57,11 @@ fn palette_row(entry: &PaletteEntry, active: bool, on_pick: &PickHandler) -> imp
                         })),
                 ),
             selector,
-            enabled,
-            {
+            press_if(enabled, {
                 let on_pick = Rc::clone(on_pick);
                 let target = entry.target.clone();
                 move |_, window, cx| on_pick(target.clone(), window, cx)
-            },
+            }),
         );
     named(row, Role::ListBoxOption, entry.label.clone())
         .aria_selected(active)

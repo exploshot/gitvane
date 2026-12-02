@@ -6,7 +6,7 @@ use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
     BadgeTone, ClickHandler, IconName, IconSize, TooltipExt, badge, hover_reveal, icon_sized,
-    lane_canvas, pressable,
+    lane_canvas, press, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -105,13 +105,12 @@ fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> Stateful<Div
             .child(SharedString::from(copy::GRAPH_WIP_OPEN_WORKTREE))
             .child(icon_sized(IconName::ExternalLink, IconSize::Tiny, palette.accent)),
         uncommitted_open_id(path),
-        true,
-        move |event, window, cx| {
+        press(move |event, window, cx| {
             cx.stop_propagation();
             if !pending {
                 on_open(event, window, cx)
             }
-        },
+        }),
     )
     .when(pending, |button| {
         button
@@ -238,6 +237,6 @@ pub fn uncommitted_row(
         .child(graph_cell(columns, GraphColumn::Sha, false));
     let select = handlers.select;
     let id = uncommitted_row_id(path);
-    let row = pressable(base, id, true, move |event, window, cx| select(event, window, cx));
+    let row = pressable(base, id, press(move |event, window, cx| select(event, window, cx)));
     graph_row_states(row, state.selected, false, false, state.cursor)
 }

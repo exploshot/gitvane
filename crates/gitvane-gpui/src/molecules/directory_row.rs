@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{muted_text, pressable};
+use crate::atoms::{muted_text, press, pressable};
 use crate::copy;
 use crate::theme;
 
@@ -39,7 +39,6 @@ pub fn directory_row(
                 None => files.to_string(),
             }))),
         id,
-        true,
-        on_click,
+        press(on_click),
     )
 }

@@ -6,7 +6,7 @@ use gpui::{App, ClickEvent, Div, SharedString, Stateful, Svg, Window, div, px, r
 
 use crate::atoms::{
     ClickHandler, IconButtonKind, IconName, IconSize, SurfaceVariant, action_click, control_chrome,
-    count_badge, icon_button, icon_sized, pressable, selected_row, surface,
+    count_badge, icon_button, icon_sized, press, press_if, pressable, selected_row, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -73,7 +73,7 @@ fn node(
         .children(leading)
         .child(div().flex_1().min_w_0().truncate().child(label))
         .children(count.map(count_badge));
-    control_chrome(pressable(frame, id, enabled, on_click), enabled)
+    control_chrome(pressable(frame, id, press_if(enabled, on_click)), enabled)
         .debug_selector(move || selector)
 }
 
@@ -104,8 +104,8 @@ fn programmes(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_
         MULTIPLAN_NEW_ID,
         IconName::Plus,
         copy::MULTIPLAN_NEW_PROGRAMME,
-        IconButtonKind::Compact { enabled: true },
-        handlers.on_compose,
+        IconButtonKind::Compact,
+        press(handlers.on_compose),
     );
     let opener = view.programmes.is_empty().then(|| {
         node(
@@ -175,8 +175,8 @@ fn saved_node(
             saved_row_action_id(slug, &row.id, label),
             icon,
             label,
-            IconButtonKind::Compact { enabled: true },
-            action_click(on_action, action),
+            IconButtonKind::Compact,
+            press(action_click(on_action, action)),
         )
     });
     let leading = row
@@ -226,16 +226,16 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
         SAVED_SAVE_CURRENT_ID,
         IconName::Plus,
         copy::SAVED_SAVE_CURRENT,
-        IconButtonKind::Compact { enabled: saved.naming().is_none() },
-        action_click(on_action, SavedAction::BeginNaming),
+        IconButtonKind::Compact,
+        press_if(saved.naming().is_none(), action_click(on_action, SavedAction::BeginNaming)),
     );
     let add_view = saved.account_id().map(|_| {
         icon_button(
             SAVED_NEW_VIEW_ID,
             IconName::Plus,
             copy::SAVED_NEW_VIEW,
-            IconButtonKind::Compact { enabled: saved.editor().is_none() },
-            action_click(on_action, SavedAction::NewView),
+            IconButtonKind::Compact,
+            press_if(saved.editor().is_none(), action_click(on_action, SavedAction::NewView)),
         )
     });
     let filters =

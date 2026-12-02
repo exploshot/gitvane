@@ -2,7 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, badge, button, muted_text, section_title, text_action,
+    ActionHandler, ButtonKind, action_click, badge, button, muted_text, press, section_title,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -36,8 +37,7 @@ fn run_body(
             if decision.destructive() { ButtonKind::Danger } else { ButtonKind::Secondary },
             flow_decision_id(&execution.id, decision),
             decision.label(),
-            true,
-            action_click(on_action, FlowAction::Decide(decision)),
+            press(action_click(on_action, FlowAction::Decide(decision))),
         )
     });
     v_flex()
@@ -65,8 +65,7 @@ fn run_body(
         .child(h_flex().flex_wrap().gap_2().children(decisions).child(text_action(
             FLOW_RUNS_REFRESH_ID,
             copy::FLOW_RUNS_REFRESH,
-            true,
-            action_click(on_action, FlowAction::RefreshRuns),
+            press(action_click(on_action, FlowAction::RefreshRuns)),
         )))
 }
 
@@ -116,8 +115,7 @@ pub fn flow_side_panel(
     let toggle = text_action(
         FLOW_PANEL_TOGGLE_ID,
         if layout.is_collapsed() { copy::FLOW_PANEL_EXPAND } else { copy::FLOW_PANEL_COLLAPSE },
-        true,
-        action_click(on_action, FlowAction::ToggleInspector),
+        press(action_click(on_action, FlowAction::ToggleInspector)),
     );
     let scrolled = div()
         .id(FLOW_PANEL_SELECTOR)

@@ -10,8 +10,8 @@ use super::popover::{DropdownAlign, dropdown_host};
 use super::query_hint::query_hint;
 use super::switcher::{SwitcherChoice, choice_row};
 use crate::atoms::{
-    ActionHandler, action_click, avatar, color_swatch, muted_text, status_dot, status_square,
-    text_action,
+    ActionHandler, action_click, avatar, color_swatch, muted_text, press, status_dot,
+    status_square, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -93,8 +93,7 @@ fn chip_row<A: Clone + 'static>(
     .child(text_action(
         REPO_PR_QUERY_CLEAR_ID,
         copy::PR_QUERY_CLEAR_ALL,
-        true,
-        action_click(on_action, clear),
+        press(action_click(on_action, clear)),
     ))
 }
 

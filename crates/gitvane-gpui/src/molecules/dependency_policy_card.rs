@@ -3,7 +3,9 @@ use gpui::{Div, SharedString, div, rgb};
 use shared_types::PolicyKind;
 
 use super::dependency_policy_row::policy_header;
-use crate::atoms::{ActionHandler, ButtonKind, action_click, button, meta_text, muted_text};
+use crate::atoms::{
+    ActionHandler, ButtonKind, action_click, button, meta_text, muted_text, press, press_if,
+};
 use crate::copy;
 use crate::element_ids::{dependency_policy_extend_id, dependency_policy_remove_id};
 use crate::model::{DependencyAction, PolicyCardView};
@@ -22,15 +24,16 @@ fn card_actions(card: &PolicyCardView, on_action: &ActionHandler<DependencyActio
             ButtonKind::Secondary,
             dependency_policy_extend_id(card.index),
             copy::DEPENDENCY_POLICY_EXTEND,
-            card.extendable,
-            action_click(on_action, DependencyAction::ExtendPolicy(card.index)),
+            press_if(
+                card.extendable,
+                action_click(on_action, DependencyAction::ExtendPolicy(card.index)),
+            ),
         ))
         .child(button(
             ButtonKind::Danger,
             dependency_policy_remove_id(card.index),
             copy::DEPENDENCY_POLICY_REMOVE,
-            true,
-            action_click(on_action, DependencyAction::RemovePolicy(card.index)),
+            press(action_click(on_action, DependencyAction::RemovePolicy(card.index))),
         ))
 }
 

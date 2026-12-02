@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, section_title,
+    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, section_title,
     text_action, text_input,
 };
 use crate::copy;
@@ -83,14 +83,13 @@ fn edges(
                 .child(text_action(
                     flow_action_id(&format!("{}-{}", node.id, edge.outcome), DISCONNECT_ACTION),
                     copy::FLOW_INSPECTOR_DISCONNECT,
-                    true,
-                    action_click(
+                    press(action_click(
                         on_action,
                         FlowAction::Disconnect {
                             from: edge.from.clone(),
                             outcome: edge.outcome.clone(),
                         },
-                    ),
+                    )),
                 ))
         })
         .collect();
@@ -120,8 +119,7 @@ pub fn flow_step_inspector(
             Some(text_action(
                 FLOW_PROVIDER_ID,
                 copy::FLOW_INSPECTOR_PROVIDER_CHANGE,
-                true,
-                action_click(on_action, FlowAction::CycleProvider),
+                press(action_click(on_action, FlowAction::CycleProvider)),
             )),
         )
     });
@@ -162,8 +160,7 @@ pub fn flow_step_inspector(
             ButtonKind::Danger,
             FLOW_DELETE_STEP_ID,
             copy::FLOW_DELETE_STEP,
-            true,
-            action_click(on_action, FlowAction::DeleteSelected),
+            press(action_click(on_action, FlowAction::DeleteSelected)),
         ))
 }
 

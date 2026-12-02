@@ -8,8 +8,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ClickHandler, IconName, SurfaceVariant, icon, muted_text, scrolled_rows, surface, text_action,
-    virtual_list,
+    ClickHandler, IconName, SurfaceVariant, icon, muted_text, press, press_if, scrolled_rows,
+    surface, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -183,8 +183,7 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
         .child(text_action(
             DETAIL_VIEW_TOGGLE_ID,
             if model.is_tree() { copy::DETAIL_VIEW_LIST } else { copy::DETAIL_VIEW_TREE },
-            !model.is_empty(),
-            intent_handler(on_intent, DetailIntent::ToggleTree),
+            press_if(!model.is_empty(), intent_handler(on_intent, DetailIntent::ToggleTree)),
         ))
         .children(model.truncation().map(|truncation| {
             muted_text(SharedString::from(copy::stats_truncated(
@@ -249,8 +248,7 @@ pub fn inspector_panel(
     let toggle = text_action(
         INSPECTOR_TOGGLE_ID,
         if layout.is_collapsed() { copy::INSPECTOR_EXPAND } else { copy::INSPECTOR_COLLAPSE },
-        true,
-        intent_handler(on_intent, DetailIntent::ToggleInspector),
+        press(intent_handler(on_intent, DetailIntent::ToggleInspector)),
     );
     side_panel(layout, title, toggle, body).debug_selector(|| INSPECTOR_SELECTOR.to_owned())
 }

@@ -5,7 +5,7 @@ use super::StackHandler;
 use super::common::{entry_rows, stack_button};
 use crate::atoms::{
     BadgeTone, IconButtonKind, IconName, IconSize, action_click, caps_title, count_badge,
-    icon_button, icon_sized,
+    icon_button, icon_sized, press,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -101,8 +101,8 @@ pub fn stack_rail(sections: &StackSections, on_action: &StackHandler) -> Div {
                     STACK_REFRESH_ID,
                     IconName::RefreshCw,
                     copy::STACK_REFRESH,
-                    IconButtonKind::Compact { enabled: true },
-                    action_click(on_action, StackAction::Refresh),
+                    IconButtonKind::Compact,
+                    press(action_click(on_action, StackAction::Refresh)),
                 )),
         )
         .children(entry_rows(

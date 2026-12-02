@@ -1,7 +1,7 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{ClickHandler, hover_wash, ignore_click, meta_text, pressable, selected_wash};
+use crate::atoms::{ClickHandler, hover_wash, meta_text, press, pressable, selected_wash};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -27,10 +27,10 @@ fn row(
     label: impl Into<SharedString>,
     detail: Option<SharedString>,
     selected: bool,
-    enabled: bool,
-    on_click: ClickHandler,
+    on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let selector = id.clone();
+    let enabled = on_click.is_some();
     let row = pressable(
         selected_wash(
             div()
@@ -51,12 +51,13 @@ fn row(
                 .children(detail.map(meta_text)),
         ),
         id,
-        enabled,
-        move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
-            if !selected {
-                on_click(event, window, cx);
-            }
-        },
+        on_click.and_then(|handler| {
+            press(move |event, window, cx| {
+                if !selected {
+                    handler(event, window, cx);
+                }
+            })
+        }),
     )
     .debug_selector(move || selector.to_string());
     if enabled { hover_wash(row) } else { row }
@@ -69,7 +70,7 @@ pub fn radio_row(
     selected: bool,
     on_click: ClickHandler,
 ) -> Stateful<Div> {
-    row(id, label, detail, selected, true, on_click)
+    row(id, label, detail, selected, Some(on_click))
 }
 
 pub fn disabled_radio_row(
@@ -77,5 +78,5 @@ pub fn disabled_radio_row(
     label: impl Into<SharedString>,
     reason: SharedString,
 ) -> Stateful<Div> {
-    row(id, label, Some(reason), false, false, Box::new(ignore_click))
+    row(id, label, Some(reason), false, None)
 }

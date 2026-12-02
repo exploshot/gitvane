@@ -3,8 +3,8 @@ use gpui::{AnyElement, App, ClickEvent, ClipboardItem, Div, SharedString, Window
 
 use crate::atoms::{
     ButtonKind, ClickHandler, IconButtonKind, IconName, TextEditHandler, badge, button,
-    icon_button, inline_row, meta_text, mono_text, muted_text, secondary_button, section_title,
-    text_input, toggle,
+    icon_button, inline_row, meta_text, mono_text, muted_text, press, press_if, secondary_button,
+    section_title, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -160,8 +160,7 @@ fn ask_form(
             ButtonKind::Secondary,
             MULTIPLAN_ASK_SUBMIT_ID,
             copy::MULTIPLAN_ASK_SUBMIT_ACTION,
-            enabled,
-            on_ask(AskAction::Submit),
+            press_if(enabled, on_ask(AskAction::Submit)),
         ))
 }
 
@@ -222,7 +221,7 @@ fn links(
 ) -> Option<Div> {
     (!items.is_empty()).then(|| {
         inline_row().flex_wrap().child(muted_text(title)).children(items.iter().map(|(id, key)| {
-            button(ButtonKind::Ghost, prefixed_id(prefix, id), key.clone(), true, on_pick(id))
+            button(ButtonKind::Ghost, prefixed_id(prefix, id), key.clone(), press(on_pick(id)))
         }))
     })
 }
@@ -271,8 +270,7 @@ fn state_body(
                 ButtonKind::Primary,
                 MULTIPLAN_APPROVE_ID,
                 copy::MULTIPLAN_APPROVE_ACTION,
-                approval.can_approve,
-                on_approve,
+                press_if(approval.can_approve, on_approve),
             )),
         MultiplanDetailState::Verify => {
             column.children(group(copy::MULTIPLAN_VERIFICATION, &panel.checks, verify_check))
@@ -288,7 +286,7 @@ fn state_body(
     body.child(
         inline_row()
             .children(startable.then(|| {
-                button(ButtonKind::Primary, MULTIPLAN_START_ID, start_label, true, on_start)
+                button(ButtonKind::Primary, MULTIPLAN_START_ID, start_label, press(on_start))
             }))
             .child(button(
                 ButtonKind::Ghost,
@@ -297,8 +295,7 @@ fn state_body(
                     Some(_) => copy::MULTIPLAN_CANCEL,
                     None => copy::MULTIPLAN_ASK_ACTION,
                 },
-                panel.can_ask,
-                on_ask(AskAction::Toggle),
+                press_if(panel.can_ask, on_ask(AskAction::Toggle)),
             )),
     )
     .children(panel.ask.as_ref().map(|ask| ask_form(ask, panel.can_ask, on_ask, on_ask_edit)))
@@ -317,7 +314,7 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
         handlers;
     let (on_action, on_note) = (actions.on_action, actions.on_note);
     let nav = |id, icon, label, (target, enabled): (String, bool)| {
-        icon_button(id, icon, label, IconButtonKind::Compact { enabled }, on_pick(&target))
+        icon_button(id, icon, label, IconButtonKind::Compact, press_if(enabled, on_pick(&target)))
     };
     let render_question = |item: &MultiplanQuestionView| question(item, on_action, on_note);
     let toolbar = inline_row()
@@ -334,8 +331,8 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
             MULTIPLAN_CLOSE_ID,
             IconName::X,
             copy::MULTIPLAN_PANEL_CLOSE,
-            IconButtonKind::Compact { enabled: true },
-            on_close,
+            IconButtonKind::Compact,
+            press(on_close),
         ));
     let body = div()
         .debug_selector(|| MULTIPLAN_PANEL_SELECTOR.to_owned())
@@ -372,8 +369,7 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
             ButtonKind::Ghost,
             MULTIPLAN_MARK_READ_ID,
             copy::MULTIPLAN_MARK_READ_ACTION,
-            panel.can_mark_read,
-            on_mark_read,
+            press_if(panel.can_mark_read, on_mark_read),
         )));
     detail_frame(div().child(toolbar), body).into_any_element()
 }

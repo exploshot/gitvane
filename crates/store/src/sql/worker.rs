@@ -3284,6 +3284,20 @@ impl SqlStore {
         .await
     }
 
+    pub async fn find_provider_account_teams(
+        &self,
+        provider_account_id: RecordId,
+    ) -> Result<Option<ViewerTeams>> {
+        let durable = self.durable_handle();
+        self.read(move || {
+            provider_account_teams::find_provider_account_teams(
+                &durable.snapshot()?,
+                &provider_account_id,
+            )
+        })
+        .await
+    }
+
     pub async fn upsert_conditional_validator(
         &self,
         record: ConditionalValidatorRecord,

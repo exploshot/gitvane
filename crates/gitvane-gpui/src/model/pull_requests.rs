@@ -7,6 +7,7 @@ use gitvane_core::dashboard_pull_requests::{
 };
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{ErrorClass, error_class_for_code};
+use shared_types::ViewerTeams;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderMergeMethod;
 use shared_types::pull_request_inbox::PrInboxBucket;
@@ -14,6 +15,7 @@ use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrReviewDecision, PullRequestDisplay, PullRequestMergeability,
     PullRequestReviewerDisplay, PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
+use store::team_organizations;
 
 use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
@@ -262,6 +264,14 @@ pub struct PullRequestRowView {
     pub facts: RowFacts,
 }
 
+fn is_team_of_viewer(teams: &ViewerTeams, repository_path: &str, team_slug: &str) -> bool {
+    team_organizations(repository_path).iter().any(|organization| {
+        teams
+            .iter()
+            .any(|team| team.organization_login() == organization && team.team_slug() == team_slug)
+    })
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ViewerSignals {
     pub review_requested: bool,
@@ -271,16 +281,27 @@ pub struct ViewerSignals {
 }
 
 impl ViewerSignals {
-    pub(super) fn of(pull_request: &NormalizedPullRequest, viewer: Option<&str>) -> Self {
+    pub(super) fn of(
+        pull_request: &NormalizedPullRequest,
+        viewer: Option<&str>,
+        repository_path: &str,
+        teams: Option<&ViewerTeams>,
+    ) -> Self {
         let Some(viewer) = viewer else {
             return Self::default();
         };
         let is_viewer = |login: &str| login.eq_ignore_ascii_case(viewer);
         Self {
             review_requested: pull_request.display.reviewers.iter().flatten().any(|reviewer| {
-                reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
-                    && is_viewer(&reviewer.login)
-                    && reviewer.state == Some(PullRequestReviewerDisplayState::Requested)
+                reviewer.state == Some(PullRequestReviewerDisplayState::Requested)
+                    && match reviewer.kind {
+                        Some(PullRequestReviewerDisplayKind::Team) => teams.is_some_and(|teams| {
+                            is_team_of_viewer(teams, repository_path, &reviewer.login)
+                        }),
+                        Some(PullRequestReviewerDisplayKind::User) | None => {
+                            is_viewer(&reviewer.login)
+                        }
+                    }
             }),
             authored: pull_request.author.as_deref().is_some_and(is_viewer),
             reviewed: pull_request.display.reviewers.iter().flatten().any(|reviewer| {

@@ -360,12 +360,12 @@ static REVIEW_FIXED_KEYS: [ReviewFixedKey; 9] = [
     fixed_key::<ReviewMarkRead>("mark-read", &["m"], copy::SHORTCUT_REVIEW_MARK_READ_LABEL),
     fixed_key::<ReviewNextCheckError>(
         "next-check-error",
-        &["e", "f8"],
+        &["e"],
         copy::SHORTCUT_REVIEW_NEXT_CHECK_ERROR_LABEL,
     ),
     fixed_key::<ReviewPreviousCheckError>(
         "previous-check-error",
-        &["shift-e", "shift-f8"],
+        &["shift-e"],
         copy::SHORTCUT_REVIEW_PREVIOUS_CHECK_ERROR_LABEL,
     ),
     fixed_key::<ReviewToggleCheckWrap>(

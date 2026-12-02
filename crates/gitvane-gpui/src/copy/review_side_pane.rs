@@ -117,10 +117,12 @@ pub const REVIEW_CHECK_LOG_COLLAPSE_ALL: &str = "Collapse all";
 pub const REVIEW_CHECK_LOG_EXPAND_ALL: &str = "Expand all";
 pub const REVIEW_CHECK_DURATION_UNAVAILABLE: &str = "Duration unavailable";
 pub const REVIEW_CHECK_LOG_SANITISED: &str = "ANSI colours \u{b7} control characters stripped";
+const FIRST_ERROR_POSITION: usize = 1;
 pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {
-    match rank {
-        Some(at) => format!("Error {} of {total}", at + 1),
-        None => format!("{total} errors"),
+    match (rank, total) {
+        (_, 0) => format!("{total} errors"),
+        (Some(at), _) => format!("Error {} of {total}", at + 1),
+        (None, _) => format!("Error {FIRST_ERROR_POSITION} of {total}"),
     }
 }
 pub fn review_check_log_lines(count: usize) -> String {

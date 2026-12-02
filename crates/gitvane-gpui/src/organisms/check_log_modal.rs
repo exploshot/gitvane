@@ -10,9 +10,9 @@ use gpui_base::v_flex;
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ButtonKind, HScroll, IconButtonKind, IconName, LineFlow, action_click, button, flow_list,
-    flow_width_px, flow_window, icon_button, input_field, mono_text, pressable, secondary_button,
-    section_title, status_dot, wrapped_styled,
+    ButtonKind, HScroll, IconButtonKind, IconName, LineFlow, action_click, button,
+    counted_input_field, flow_list, flow_width_px, flow_window, icon_button, mono_text, pressable,
+    secondary_button, section_title, status_dot, wrapped_styled,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -26,7 +26,7 @@ use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
     GROUP_SUFFIX_SEPARATOR, GroupHeader, ReviewCheckState, group_thousands,
 };
-use crate::molecules::{FindBarHandlers, empty_state, find_bar};
+use crate::molecules::empty_state;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::review_side_pane::check_badge;
 use crate::organisms::{FocusTrap, modal_frame_sized};
@@ -157,29 +157,20 @@ fn error_navigator(log: &CheckLog, on_action: &ReviewHandler) -> Div {
 fn find_control(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
     let log = props.log;
     let escape = Rc::clone(on_action);
-    let input = input_field(props.find).flex_1().min_w_0().on_key_down(
-        move |event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == KEY_ESCAPE {
-                cx.stop_propagation();
-                escape(ReviewAction::CloseCheckLogFind, cx)
-            }
-        },
-    );
+    let query_empty = log.find().query().is_empty();
     let counter: SharedString = if log.query_pending() {
         SharedString::default()
     } else {
         copy::find_counter(log.position(), log.hit_count()).into()
     };
-    div().flex().flex_1().min_w_0().child(find_bar(
-        input,
-        counter,
-        log.hit_count() > 0,
-        FindBarHandlers {
-            previous: Box::new(action_click(on_action, ReviewAction::StepCheckLogFind(false))),
-            next: Box::new(action_click(on_action, ReviewAction::StepCheckLogFind(true))),
-            close: Box::new(action_click(on_action, ReviewAction::CloseCheckLogFind)),
+    counted_input_field(props.find, counter).flex_1().min_w_0().on_key_down(
+        move |event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == KEY_ESCAPE && !query_empty {
+                cx.stop_propagation();
+                escape(ReviewAction::CloseCheckLogFind, cx)
+            }
         },
-    ))
+    )
 }
 
 fn toolbar(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {

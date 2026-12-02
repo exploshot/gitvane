@@ -75,7 +75,6 @@ pub enum ReviewAction {
     OpenCheckLogUrl,
     OpenCheckLogFind,
     CloseCheckLogFind,
-    StepCheckLogFind(bool),
     NextCheckLogError,
     PreviousCheckLogError,
     ToggleCheckLogWrap,

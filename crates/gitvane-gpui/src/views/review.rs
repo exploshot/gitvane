@@ -1945,7 +1945,6 @@ impl ReviewView {
             }
             ReviewAction::OpenCheckLogFind => self.open_check_log_find(),
             ReviewAction::CloseCheckLogFind => self.close_check_log_find(),
-            ReviewAction::StepCheckLogFind(forward) => self.submit_check_log_find(forward, cx),
             ReviewAction::NextCheckLogError => self.with_check_log(|log| log.step_error(true)),
             ReviewAction::PreviousCheckLogError => self.with_check_log(|log| log.step_error(false)),
             ReviewAction::ToggleCheckLogWrap => self.toggle_check_log_wrap(),

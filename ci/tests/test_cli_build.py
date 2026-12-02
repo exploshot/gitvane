@@ -15,6 +15,7 @@ from tools.ci import install_cli
 ROOT = Path(__file__).resolve().parents[2]
 
 
+REVISION = '38cdc59638cdc59638cdc59638cdc59638cdc596'
 DARWIN_TARGET = 'aarch64-apple-darwin'
 LINUX_TARGET = 'x86_64-unknown-linux-gnu'
 MUSL_TARGET = 'x86_64-unknown-linux-musl'
@@ -55,6 +56,10 @@ class CliBuildMakeTests(unittest.TestCase):
         git.write_text('#!/bin/sh\n'
                        'if [ "$1" = rev-parse ] && [ "$2" = --git-path ]; then '
                        'printf "%s/%s\\n" "$PWD" "$3"; exit 0; fi\n'
+                       'if [ "$#" -eq 2 ] && [ "$1" = status ] && '
+                       '[ "$2" = --porcelain ]; then exit 0; fi\n'
+                       'if [ "$#" -eq 2 ] && [ "$1" = rev-parse ] && '
+                       f'[ "$2" = HEAD ]; then echo {REVISION}; exit 0; fi\n'
                        'if [ "$#" -eq 2 ] && [ "$1" = rev-parse ] && '
                        '[ "$2" = --git-common-dir ]; then '
                        f'exec {shlex.quote(git_binary)} "$@"; fi\n'
@@ -138,6 +143,7 @@ class CliBuildMakeTests(unittest.TestCase):
         arguments = json.loads(capture.read_text())
         self.assertTrue(arguments)
         self.assertEqual(arguments[0], 'cli-build')
+        self.assertIn(f'--build-commit={REVISION}', arguments)
         self.assertIn(f'--macos-sdk={sdk}', arguments)
         self.assertEqual((artifact.parent / install_cli.RELEASES / install_cli.CURRENT / 'gv').read_bytes(),
                          b'new fixture binary')
@@ -166,6 +172,7 @@ class CliBuildMakeTests(unittest.TestCase):
         arguments = json.loads(capture.read_text())
         self.assertEqual(arguments[0], 'cli-build-linux')
         self.assertIn(f'--target={LINUX_TARGET}', arguments)
+        self.assertIn(f'--build-commit={REVISION}', arguments)
         self.assertFalse([argument for argument in arguments if argument.startswith('--macos-sdk')])
         self.assertEqual((artifact.parent / install_cli.RELEASES / install_cli.CURRENT / 'gv').read_bytes(),
                          b'new fixture binary')

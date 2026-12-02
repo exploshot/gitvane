@@ -11,17 +11,18 @@ use shared_types::{
 };
 use workspace_runtime::blocking::run_blocking;
 
-use crate::provider_adapter::{resolve_sync_scope, sync_pull_requests_for_adapter};
+use crate::provider_adapter::{resolve_sync_scope, sync_pull_requests_for_adapter_with_progress};
 use crate::provider_commands::{
     LinkedRepositoryRequest, map_linked_provider_repository_impl,
     map_provider_repository_and_cache_impl, repository_identity,
 };
 use crate::provider_environment::ProviderEnvironment;
+use crate::pull_request_sync::SyncProgressSender;
 use crate::pull_requests::list_cached_pull_requests_for_scope;
 use crate::repository_provider_links::{self, resolve_forward_link};
 
 pub const REPOSITORY_PULL_REQUEST_PAGE_SIZE: u32 = 50;
-const FIRST_PAGE: u32 = 0;
+pub const FIRST_PAGE: u32 = 0;
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const LINK_DISCOVERY_OPERATION: &str = "repository_pull_requests_link";
 const CANDIDATE_NOT_VISIBLE_STATUS_CODES: [u16; 2] = [403, 404];
@@ -368,14 +369,16 @@ pub async fn load_repository_pull_requests_page(
 pub async fn sync_repository_pull_requests(
     environment: &ProviderEnvironment,
     repository: ProviderRepository,
+    progress: Option<SyncProgressSender>,
 ) -> Result<PrSyncSummary> {
     let connection = environment.provider().connection(&repository.connection_id).await?;
-    sync_pull_requests_for_adapter(
+    sync_pull_requests_for_adapter_with_progress(
         environment.store(),
         &connection.adapter,
         &connection.account,
         &repository,
         &SystemClock,
+        progress,
     )
     .await
 }

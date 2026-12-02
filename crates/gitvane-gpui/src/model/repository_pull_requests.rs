@@ -373,6 +373,7 @@ pub struct RepositoryPullRequestsModel {
     body: Option<RepositoryPullRequestsBody>,
     repository: Option<ProviderRepository>,
     syncing: bool,
+    sync_refresh_failed: bool,
     sync_wanted: bool,
     sync_backoff: bool,
     search_pages_left: u32,
@@ -852,6 +853,51 @@ impl RepositoryPullRequestsModel {
         self.gate.begin()
     }
 
+    pub fn sync_refresh_target(&self) -> Option<(u64, ProviderRepository)> {
+        match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(_)) if !self.loading => {
+                Some((self.gate.current(), self.repository.clone()?))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn first_sync_refresh_failure(&mut self) -> bool {
+        !std::mem::replace(&mut self.sync_refresh_failed, true)
+    }
+
+    pub fn apply_sync_refresh(
+        &mut self,
+        generation: u64,
+        page: &PrPageResponse,
+        now_seconds: i64,
+    ) -> Result<()> {
+        let (true, false, Some(repository), Some(RepositoryPullRequestsBody::Linked(view))) =
+            (self.gate.admits(generation), self.loading, &self.repository, &mut self.body)
+        else {
+            return Ok(());
+        };
+        let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
+        let teams = known_teams(&self.viewer_teams, &repository.connection_id);
+        let origin = Self::avatar_origin(&self.provider_kinds, repository);
+        let mut fresh = Vec::new();
+        for item in &page.items {
+            let row = linked_row(item, repository, viewer, teams, &origin, now_seconds)?;
+            match view.rows.iter().position(|held| i32::try_from(held.number) == Ok(item.number)) {
+                Some(index) => view.rows[index] = row,
+                None => fresh.push(row),
+            }
+        }
+        view.rows.splice(0..0, fresh);
+        view.freshness = freshness_view(&page.freshness);
+        let (targets, bases) = preview_inputs(&page.items)?;
+        self.preview.extend_targets(targets);
+        self.comparison.bases.extend(bases);
+        self.refresh_counts();
+        self.measure_match();
+        Ok(())
+    }
+
     pub fn begin_focus_reload(&mut self) -> Option<(u64, bool)> {
         if self.loading
             || !matches!(self.body, Some(RepositoryPullRequestsBody::Linked(_)))
@@ -916,6 +962,7 @@ impl RepositoryPullRequestsModel {
 
     pub fn finish_sync(&mut self) -> Option<ProviderRepository> {
         self.syncing = false;
+        self.sync_refresh_failed = false;
         if !std::mem::take(&mut self.resync) {
             return None;
         }

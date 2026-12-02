@@ -11,13 +11,13 @@ use crate::contract::{
     capability::{Capability, CapabilityOutcome},
     identity::{AccountScope, RemoteRepositoryId, RepositoryIdentity},
     sync::{
-        FullDatabaseId, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
-        ParseFailure, ParsedPullRequest, ParsedSyncPage, PullRequestLabel,
-        PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
+        FullDatabaseId, HISTORY_PASS_CHECKPOINT_PREFIX, MAX_PULL_REQUESTS_PER_PAGE,
+        MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS, ParseFailure, ParsedPullRequest, ParsedSyncPage,
+        PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
         PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem,
-        PullRequestSyncPage, PullRequestSyncState, SkipReason, SkippedPullRequest, bounded_title,
-        checked_labels, checked_pr_number, checked_reviewers, resolve_parsed, skippable,
-        split_parsed,
+        PullRequestSyncPage, PullRequestSyncPass, PullRequestSyncState, SkipReason,
+        SkippedPullRequest, SyncPageBudget, bounded_title, checked_labels, checked_pr_number,
+        checked_reviewers, resolve_parsed, skippable, split_parsed,
     },
     time::{MIN_EPOCH_SECONDS, Timestamp},
 };
@@ -86,24 +86,25 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         cursor: PullRequestSyncCursor,
     ) -> Result<CapabilityOutcome<PullRequestSyncPage>> {
+        self.sync_pull_requests_budgeted(repository, cursor, &SyncPageBudget::unbounded()).await
+    }
+
+    pub async fn sync_pull_requests_budgeted(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PullRequestSyncCursor,
+        budget: &SyncPageBudget,
+    ) -> Result<CapabilityOutcome<PullRequestSyncPage>> {
         if !self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN)? {
             return Ok(CapabilityOutcome::unavailable(Capability::ChangeRequestSync));
         }
         cursor.verify(self.scope(), repository.remote_id())?;
         let (owner, name) = repository.locator().require_flat()?;
-        let prefix = crate::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX;
-        let (open_only, remote_cursor) = match cursor.end_cursor() {
-            Some(value) => match value.strip_prefix(prefix) {
-                Some(rest) => (true, Some(rest)),
-                None => (false, Some(value)),
-            },
-            None => (false, None),
-        };
-        let remote_cursor = remote_cursor.filter(|value| !value.is_empty());
-        let request = GitHubSyncRequest::new(owner, name, remote_cursor)?.open_only(open_only);
-        let response = self.client().execute_github_sync(&request).await?;
+        let (pass, remote_cursor) = PullRequestSyncPass::from_checkpoint(cursor.end_cursor());
+        let request = GitHubSyncRequest::new(owner, name, remote_cursor, pass)?;
+        let response = self.client().execute_github_sync(&request, budget).await?;
         let (items, skipped, next) =
-            parse_sync_page(&response.value, self.scope(), repository, &cursor, open_only)?;
+            parse_sync_page(&response.value, self.scope(), repository, &cursor, pass)?;
         Ok(CapabilityOutcome::Available(PullRequestSyncPage {
             items,
             skipped,
@@ -583,7 +584,7 @@ fn parse_sync_page(
     scope: &AccountScope,
     repository: &RepositoryIdentity,
     cursor: &PullRequestSyncCursor,
-    open_only: bool,
+    pass: PullRequestSyncPass,
 ) -> Result<ParsedSyncPage> {
     let data = required(value, "data")?;
     let repository_value =
@@ -607,10 +608,9 @@ fn parse_sync_page(
         .map(|value| {
             let end_cursor =
                 value.as_str().ok_or_else(|| wire::rejected("pullRequests.pageInfo.endCursor"))?;
-            let checkpoint = if open_only {
-                format!("{}{end_cursor}", crate::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX)
-            } else {
-                end_cursor.to_owned()
+            let checkpoint = match pass.checkpoint_prefix() {
+                Some(prefix) => format!("{prefix}{end_cursor}"),
+                None => end_cursor.to_owned(),
             };
             if has_next {
                 cursor.next_page(scope, repository.remote_id(), &checkpoint)
@@ -621,6 +621,8 @@ fn parse_sync_page(
         .transpose()?;
     let next = if has_next {
         Some(parsed_cursor.ok_or_else(|| wire::rejected("pullRequests.pageInfo.endCursor"))?)
+    } else if pass == PullRequestSyncPass::Open {
+        Some(cursor.next_page(scope, repository.remote_id(), HISTORY_PASS_CHECKPOINT_PREFIX)?)
     } else {
         None
     };

@@ -12,10 +12,11 @@ use shared_types::provider::{
     ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile, ProviderCheck,
     ProviderCommentKind, ProviderCommentPage, ProviderCommentPermissions,
     ProviderDeleteCommentRequest, ProviderEditCommentRequest, ProviderMinimizeChange,
-    ProviderMinimizeRequest, ProviderMinimizedReason, ProviderReactRequest, ProviderReactionGroup,
-    ProviderReplyRequest, ProviderRepository, ProviderRequestState, ProviderResolveThreadRequest,
-    ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail,
-    ProviderReviewDiagnosticKind, ProviderReviewSubmit,
+    ProviderMinimizeRequest, ProviderMinimizedReason, ProviderPullRequestEvent,
+    ProviderReactRequest, ProviderReactionGroup, ProviderReplyRequest, ProviderRepository,
+    ProviderRequestState, ProviderResolveThreadRequest, ProviderReviewAction,
+    ProviderReviewComment, ProviderReviewDetail, ProviderReviewDiagnosticKind,
+    ProviderReviewSubmit,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{DiffFile, DiffFileStatus, DiffLine, ReviewAnalysisScope, WorkspaceReview};
@@ -33,6 +34,7 @@ use crate::model::rebase::short_oid;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
 use crate::model::review_drafts::line_in;
+use crate::model::review_timeline::{TimelineEntry, TimelineRow, timeline_entries, timeline_rows};
 use crate::model::times::{epoch_seconds, relative_short};
 use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
@@ -381,6 +383,7 @@ pub struct ProviderReviewModel {
     side_tab: ReviewSideTab,
     threads: Vec<ReviewThread>,
     threads_status: ReviewThreadsStatus,
+    timeline: Vec<TimelineEntry>,
     checks: Vec<ReviewCheck>,
     check_runs: Vec<CheckRun>,
     checks_unavailable: bool,
@@ -429,6 +432,7 @@ impl ProviderReviewModel {
             side_tab: ReviewSideTab::default(),
             threads: Vec::new(),
             threads_status: ReviewThreadsStatus::default(),
+            timeline: Vec::new(),
             checks: Vec::new(),
             check_runs: Vec::new(),
             checks_unavailable: false,
@@ -900,6 +904,17 @@ impl ProviderReviewModel {
         self.threads_status = status;
     }
 
+    pub fn apply_events(
+        &mut self,
+        generation: u64,
+        events: &[ProviderPullRequestEvent],
+    ) -> Result<()> {
+        if self.gate.admits(generation) {
+            self.timeline = timeline_entries(events)?;
+        }
+        Ok(())
+    }
+
     pub fn fail_comments(&mut self, generation: u64) -> bool {
         let admitted = self.gate.admits(generation);
         if admitted {
@@ -973,6 +988,7 @@ impl ProviderReviewModel {
         self.offered = detail.actions;
         self.description_long = is_long_description(&detail.request.body);
         self.request = Some(detail.request);
+        self.timeline.clear();
         self.fetched_at = epoch_seconds(SystemTime::now());
         self.collapsed = collapsed;
         self.marks.clear();
@@ -1082,6 +1098,8 @@ impl ProviderReviewModel {
             web_url: request.web_url.clone(),
             repository: self.target.full_path.clone(),
             changed_files: request.changed_files,
+            commit_count: request.commit_count,
+            timeline: timeline_rows(&self.timeline, epoch_seconds(SystemTime::now())),
             base_short: request.base_oid.as_deref().map(short_oid),
             fetched: relative_short(self.fetched_at, epoch_seconds(SystemTime::now())),
             description_long: self.description_long,
@@ -1109,6 +1127,8 @@ pub struct ReviewHeader {
     pub web_url: String,
     pub repository: String,
     pub changed_files: Option<u64>,
+    pub commit_count: Option<u32>,
+    pub timeline: Vec<TimelineRow>,
     pub base_short: Option<String>,
     pub fetched: String,
     pub description_long: bool,

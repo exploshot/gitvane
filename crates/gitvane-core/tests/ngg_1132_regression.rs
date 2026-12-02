@@ -949,6 +949,7 @@ impl FakeConnection {
             head_oid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
             base_oid: None,
             changed_files: None,
+            commit_count: None,
             web_url: "https://github.com/example/project/pull/18".to_string(),
             created_at: timestamp.clone(),
             updated_at: timestamp,
@@ -1041,6 +1042,14 @@ impl ProviderCommandConnection for FakeConnection {
         _number: u64,
     ) -> ProviderFuture<'a, Option<PrReviewDecision>> {
         Box::pin(async { Ok(Some(PrReviewDecision::Approved)) })
+    }
+
+    fn pull_request_events<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _number: u64,
+    ) -> ProviderFuture<'a, Vec<shared_types::provider::ProviderPullRequestEvent>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn files<'a>(

@@ -151,6 +151,7 @@ fn request(number: u64, branch: &str, oid: &str, base: &str) -> ChangeRequest {
         head_oid: oid.to_owned(),
         base_oid: None,
         changed_files: None,
+        commit_count: None,
         web_url: format!("https://example.invalid/pull/{number}"),
         created_at: timestamp.clone(),
         updated_at: timestamp,

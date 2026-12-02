@@ -79,6 +79,7 @@ pub const REVIEW_LINK_REQUIRED: &str = "Link a local repository to see its stack
 pub const REVIEW_STACK_LOAD_FAILED: &str = "Could not read the stacks of the linked repository";
 pub const REVIEW_REPOSITORY_LOAD_FAILED: &str = "Could not find the linked local repository";
 pub const JOB_RESOLVING_PREVIEW_TAB: &str = "Finding the repository tab";
+pub const JOB_LOADING_REVIEW_TIMELINE: &str = "Loading pull request timeline";
 pub const JOB_LOADING_REVIEW_COMMENTS: &str = "Loading pull request comments";
 pub const JOB_LOADING_REVIEW_REPOSITORY: &str = "Finding the linked repository";
 pub const JOB_LOADING_REVIEW_STACK: &str = "Loading the review stack";

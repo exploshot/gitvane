@@ -86,6 +86,11 @@ pub trait ProviderCommandConnection: Send + Sync {
         repository: &'a identity::RepositoryIdentity,
         number: u64,
     ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>>;
+    fn pull_request_events<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, Vec<shared_types::provider::ProviderPullRequestEvent>>;
     fn files<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -349,6 +354,7 @@ fn request_dto(value: domain::ChangeRequest) -> ProviderChangeRequest {
         head_oid: value.head_oid,
         base_oid: value.base_oid,
         changed_files: value.changed_files,
+        commit_count: value.commit_count,
         from_fork: value.from_fork,
         web_url: value.web_url,
         updated_at: value.updated_at.as_str().into(),
@@ -924,6 +930,15 @@ pub async fn load_provider_review_comments_impl(
 ) -> Result<ProviderCommentPage, Error> {
     let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
     connection.comments(&repository, number, PageCursor::First).await
+}
+
+pub async fn load_provider_review_events_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<Vec<shared_types::provider::ProviderPullRequestEvent>, Error> {
+    let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
+    connection.pull_request_events(&repository, number).await
 }
 
 pub async fn get_provider_review_overview_impl(

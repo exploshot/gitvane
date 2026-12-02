@@ -36,6 +36,7 @@ pub struct ChangeRequest {
     pub head_oid: String,
     pub base_oid: Option<String>,
     pub changed_files: Option<u64>,
+    pub commit_count: Option<u32>,
     pub web_url: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

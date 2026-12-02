@@ -260,6 +260,7 @@ impl ReviewView {
                             view.reconcile_constellation_head(cx);
                             view.load_remaining_files(generation, cx);
                             view.load_comments(generation, cx);
+                            view.load_events(generation, cx);
                             view.load_review_marks(false, cx);
                             view.load_linked_repository(cx);
                         }
@@ -752,6 +753,25 @@ impl ReviewView {
                     if view.model.fail_comments(generation) {
                         view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
                     }
+                }
+            },
+        );
+    }
+
+    fn load_events(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_EVENTS_FAILED, cx) else {
+            return;
+        };
+        let loading = self.runtime.provider_review_events(repository, self.model.target().number);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_TIMELINE,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if let Err(error) =
+                    outcome.and_then(|events| view.model.apply_events(generation, &events))
+                {
+                    view.report(copy::REVIEW_EVENTS_FAILED, &error, cx);
                 }
             },
         );

@@ -1677,6 +1677,9 @@ pub fn parse_change_request(
         head_oid,
         base_oid: target.commit_oid.clone(),
         changed_files: wire::optional_count(value, "changed_files")?,
+        commit_count: crate::pull_request_events::commit_count(wire::optional_count(
+            value, "commits",
+        )?)?,
         source,
         target,
         web_url: web_url_within(

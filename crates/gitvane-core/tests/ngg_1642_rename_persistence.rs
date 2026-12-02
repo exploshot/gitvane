@@ -171,6 +171,14 @@ impl ProviderCommandConnection for RenamedProject {
         unavailable()
     }
 
+    fn pull_request_events<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _number: u64,
+    ) -> ProviderFuture<'a, Vec<shared_types::provider::ProviderPullRequestEvent>> {
+        unavailable()
+    }
+
     fn files<'a>(
         &'a self,
         _repository: &'a RepositoryIdentity,

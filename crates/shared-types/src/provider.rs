@@ -309,9 +309,28 @@ pub struct ProviderChangeRequest {
     pub head_oid: String,
     pub base_oid: Option<String>,
     pub changed_files: Option<u64>,
+    pub commit_count: Option<u32>,
     pub from_fork: bool,
     pub web_url: String,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderPullRequestEventKind {
+    Opened,
+    CommitsPushed,
+    ReviewRequested,
+    Reviewed,
+    Labeled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderPullRequestEvent {
+    pub kind: ProviderPullRequestEventKind,
+    pub actor: ProviderActor,
+    pub at: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

@@ -2010,6 +2010,12 @@ pub fn review_directory_id(path: &str) -> SharedString {
 pub const REVIEW_DESCRIPTION_ID: &str = "review-description";
 pub const REVIEW_DESCRIPTION_TOGGLE_ID: &str = "review-description-toggle";
 pub const REVIEW_DESCRIPTION_EMPTY_SELECTOR: &str = "review-description-empty";
+const REVIEW_TIMELINE_ROW_PREFIX: &str = "review-timeline-row-";
+
+pub fn review_timeline_row_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_TIMELINE_ROW_PREFIX}{index}"))
+}
+
 pub const REVIEW_DETAILS_SELECTOR: &str = "review-details";
 pub const REVIEW_DETAILS_MERGEABILITY_ID: &str = "review-details-mergeability";
 pub const REVIEW_TREE_LIST_ID: &str = "review-tree-list";

@@ -35,7 +35,7 @@ use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, clamped_content,
     directory_row, dropdown_host, empty_state, icon_empty_state, inspector_field_row,
     inspector_mono_field_row, keyed_hover, labelled_row, menu_row, mode_pill,
-    review_header_controls, review_mark_toggle,
+    review_header_controls, review_mark_toggle, timeline_list,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::organisms::review_summary::{mergeability, review_summary};
@@ -637,14 +637,29 @@ fn details(header: &ReviewHeader) -> Div {
                 inspector_field_row(copy::REVIEW_DETAIL_FILES, count.to_string(), None)
             }),
         )
+        .children(
+            header.commit_count.map(|count| {
+                inspector_field_row(copy::REVIEW_DETAIL_COMMITS, count.to_string(), None)
+            }),
+        )
         .child(inspector_field_row(copy::REVIEW_SIDE_FETCHED, header.fetched.clone(), None))
         .children(mergeability_row)
 }
 
 fn overview(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
-    v_flex().gap_3().p_3().child(description_section(header, on_action)).child(
-        v_flex().gap_1().child(section_title(copy::REVIEW_SIDE_DETAILS)).child(details(header)),
-    )
+    v_flex()
+        .gap_3()
+        .p_3()
+        .child(description_section(header, on_action))
+        .child(
+            v_flex().gap_1().child(section_title(copy::REVIEW_SIDE_DETAILS)).child(details(header)),
+        )
+        .children((!header.timeline.is_empty()).then(|| {
+            v_flex()
+                .gap_1()
+                .child(section_title(copy::REVIEW_SIDE_TIMELINE))
+                .child(timeline_list(&header.timeline))
+        }))
 }
 
 pub(super) fn skeleton_column(lines: usize) -> Div {

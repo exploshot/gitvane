@@ -39,6 +39,14 @@ class ConsolidatedTargetSelection(unittest.TestCase):
         ])
         self.assertIn('stack_restack::representative::measure_project_histories', selected[0])
 
+    def test_lib_and_integration_targets_remain_separate(self):
+        selected = targets.commands([
+            'test', '-p', 'store', '--lib', '--test', 'commit_index',
+        ])
+        self.assertEqual(len(selected), 2)
+        self.assertIn('--lib', selected[0])
+        self.assertIn('store_integration', selected[1])
+
     def test_missing_source_target_fails_closed(self):
         with self.assertRaises(ValueError):
             targets.commands(['test', '-p', 'store', '--test', 'not_a_test'])

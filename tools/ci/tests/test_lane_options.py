@@ -91,7 +91,6 @@ class LaneOptionTests(unittest.TestCase):
 class LaneTargetTests(unittest.TestCase):
     WORKSPACE = {
         'gitvane-cli': [{'name': 'gitvane_cli_integration', 'kind': ['test']}, {'name': 'gitvane_cli', 'kind': ['lib']}],
-        'ngg': [{'name': 'ngg_integration', 'kind': ['test']}],
         'bare': [{'name': 'bare', 'kind': ['bin']}],
     }
 
@@ -107,10 +106,10 @@ class LaneTargetTests(unittest.TestCase):
 
     def test_unknown_target_is_refused_listing_the_valid_targets(self):
         with chdir(ROOT):
-            valid = lane_targets.valid_targets('ngg', self.WORKSPACE)
-        self.assertGreater(len(valid), len(self.WORKSPACE['ngg']))
-        message = self.refusal('ngg', ['local_command_support'])
-        self.assertIn('local_command_support is not a test target of ngg', message)
+            valid = lane_targets.valid_targets('gitvane-cli', self.WORKSPACE)
+        self.assertGreater(len(valid), len(self.WORKSPACE['gitvane-cli']))
+        message = self.refusal('gitvane-cli', ['no_such_target'])
+        self.assertIn('no_such_target is not a test target of gitvane-cli', message)
         for target in valid:
             self.assertIn(target, message)
 

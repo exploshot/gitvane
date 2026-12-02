@@ -210,7 +210,6 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         parser = module.source_parser()
         found = []
         sources = sorted((root / 'crates').rglob('*.rs'))
-        sources.extend(sorted((root / 'src-tauri').rglob('*.rs')))
         packages = {}
         features = {}
         for source in sources:

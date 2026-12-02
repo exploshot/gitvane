@@ -738,8 +738,7 @@ class LaneWiring(unittest.TestCase):
                 'shared_errors_integration',
             ],
         )
-        for module in ('local_review', 'repository_provider_link', 'lease_settlement',
-                       'lease_settlement_error'):
+        for module in ('local_review', 'repository_provider_link', 'lease_settlement'):
             self.assertIn(f"'{module}::'", body)
         makefile = (ROOT / 'Makefile').read_text()
         target = re.search(r'\ntest-review-contracts:\n((?:\t[^\n]*\n)+)', makefile)

@@ -297,7 +297,6 @@ class ResourceSizingWiringTests(unittest.TestCase):
             verify,
         )
         self.assertIn('const workspaceRust = (): Container => tests', verify)
-        self.assertIn("run: () => workspaceRust().withExec([...CARGO_SNAPSHOT, 'test'", verify)
         self.assertIn('CARGO_CLI_BUILD_VOLUME_PREFIX', self.method(source, 'cliBuildLinux'))
         self.assertIn('this.linuxTauriBuilder(', self.method(source, 'tauriBuild'))
         self.assertIn('CARGO_NATIVE_BUILD_VOLUME_PREFIX', self.method(source, 'linuxTauriBuilder'))

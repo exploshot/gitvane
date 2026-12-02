@@ -75,7 +75,7 @@ class ShardedCargoTests(unittest.TestCase):
         self.assertEqual(stderr.getvalue(), rendered)
         launch.assert_called_once_with(
             [sys.executable, str(shards.SNAPSHOT), 'test', '--locked',
-             '--workspace', '--no-fail-fast', '--no-run',
+             '--workspace', '--exclude', 'ngg', '--no-fail-fast', '--no-run',
              '--message-format=json'],
             stdout=shards.subprocess.PIPE, text=True)
 

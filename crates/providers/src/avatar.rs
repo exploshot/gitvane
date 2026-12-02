@@ -55,18 +55,18 @@ impl AvatarHosts {
             ProviderKind::GitHub if connection_host == GITHUB_INSTANCE_HOST => {
                 Some(GITHUB_AVATAR_HOST.to_owned())
             }
-            ProviderKind::GitHub => Some(format!("{GHES_AVATAR_HOST_PREFIX}{connection_host}")),
-            ProviderKind::GitLab => None,
+            ProviderKind::GitHub | ProviderKind::GitLab => None,
         };
-        let avatar_hosts = match &github_avatar_host {
-            Some(host) => vec![host.clone()],
-            None => GITLAB_GRAVATAR_HOSTS.iter().map(|host| (*host).to_owned()).collect(),
+        let avatar_hosts = match kind {
+            ProviderKind::GitHub if github_avatar_host.is_none() => {
+                vec![format!("{GHES_AVATAR_HOST_PREFIX}{connection_host}")]
+            }
+            ProviderKind::GitHub => vec![GITHUB_AVATAR_HOST.to_owned()],
+            ProviderKind::GitLab => {
+                GITLAB_GRAVATAR_HOSTS.iter().map(|host| (*host).to_owned()).collect()
+            }
         };
         Self { connection_host, github_avatar_host, avatar_hosts }
-    }
-
-    fn noreply_domain(&self) -> String {
-        format!("{NOREPLY_DOMAIN_PREFIX}{}", self.connection_host)
     }
 
     pub fn connection_host(&self) -> &str {
@@ -83,7 +83,7 @@ impl AvatarHosts {
     }
 }
 
-const NOREPLY_DOMAIN_PREFIX: &str = "users.noreply.";
+const GITHUB_NOREPLY_DOMAIN: &str = "users.noreply.github.com";
 const USER_ID_SEGMENT: &str = "u";
 const NOREPLY_ID_SEPARATOR: char = '+';
 const LOGIN_SEPARATOR: char = '-';
@@ -113,21 +113,19 @@ pub enum AvatarOrigin {
 }
 
 impl AvatarOrigin {
-    fn github_hosts(&self) -> Option<(&AvatarHosts, &str)> {
+    fn github_avatar_host(&self) -> Option<&str> {
         match self {
-            Self::Permitted(hosts) => {
-                hosts.github_avatar_host.as_deref().map(|avatar_host| (hosts, avatar_host))
-            }
+            Self::Permitted(hosts) => hosts.github_avatar_host.as_deref(),
             Self::Unavailable(_) => None,
         }
     }
 
     pub fn is_github(&self) -> bool {
-        self.github_hosts().is_some()
+        self.github_avatar_host().is_some()
     }
 
     pub fn github_login_picture(&self, login: &str) -> PictureLookup {
-        let Some((_, avatar_host)) = self.github_hosts() else {
+        let Some(avatar_host) = self.github_avatar_host() else {
             return PictureLookup::NotGithub;
         };
         if !valid_login(login) {
@@ -137,13 +135,13 @@ impl AvatarOrigin {
     }
 
     pub fn github_noreply_picture(&self, email: &str) -> PictureLookup {
-        let Some((hosts, avatar_host)) = self.github_hosts() else {
+        let Some(avatar_host) = self.github_avatar_host() else {
             return PictureLookup::NotGithub;
         };
         let Some((local, domain)) = email.rsplit_once('@') else {
             return PictureLookup::NotNoreply;
         };
-        if !domain.eq_ignore_ascii_case(&hosts.noreply_domain()) {
+        if !domain.eq_ignore_ascii_case(GITHUB_NOREPLY_DOMAIN) {
             return PictureLookup::NotNoreply;
         }
         match local.split_once(NOREPLY_ID_SEPARATOR) {

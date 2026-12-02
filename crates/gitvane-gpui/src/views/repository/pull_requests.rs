@@ -179,8 +179,9 @@ impl RepositoryView {
                     }
                 }
                 Err(error) => {
-                    view.graph.set_picture_origin(generation, None);
-                    view.report_operation_error(copy::PROVIDER_LINK_FAILURE, &error, cx);
+                    if view.graph.set_picture_origin(generation, None) {
+                        view.report_operation_error(copy::PROVIDER_LINK_FAILURE, &error, cx);
+                    }
                 }
             }
         });

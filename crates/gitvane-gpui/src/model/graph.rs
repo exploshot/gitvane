@@ -193,7 +193,7 @@ pub struct GraphModel {
     refs: HashMap<String, Vec<GraphRefView>>,
     initials: RefCell<HashMap<String, SharedString>>,
     picture_origin: Option<AvatarOrigin>,
-    picture_origin_generation: u64,
+    picture_gate: LoadGate,
     pictures: RefCell<HashMap<String, Option<AvatarSource>>>,
     pinned_ref: Option<String>,
     pinned_sha: Option<String>,
@@ -934,12 +934,11 @@ impl GraphModel {
     }
 
     pub fn begin_picture_origin(&mut self) -> u64 {
-        self.picture_origin_generation += 1;
-        self.picture_origin_generation
+        self.picture_gate.begin()
     }
 
     pub fn set_picture_origin(&mut self, generation: u64, origin: Option<AvatarOrigin>) -> bool {
-        if generation != self.picture_origin_generation {
+        if !self.picture_gate.admits(generation) {
             return false;
         }
         self.picture_origin = origin;

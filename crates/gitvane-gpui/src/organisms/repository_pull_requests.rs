@@ -14,8 +14,8 @@ use crate::element_ids::{
     REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_RESULTS_SELECTOR,
     REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID, REPO_PR_VIEW_NAME_ID,
     REPO_PR_VIEW_NAMING_CANCEL_ID, REPO_PR_VIEW_NAMING_SELECTOR, REPO_PR_VIEW_NAMING_SUBMIT_ID,
-    REPO_PR_VIEW_SAVE_ID, local_pull_request_row_id, repo_pr_density_id, repo_pr_facet_id,
-    repo_pr_facet_option_id, repo_pr_state_id, repo_pr_view_id, repo_pr_view_remove_id,
+    REPO_PR_VIEW_SAVE_ID, local_pull_request_row_id, repo_pr_facet_id, repo_pr_facet_option_id,
+    repo_pr_state_id, repo_pr_view_id, repo_pr_view_remove_id,
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
@@ -244,31 +244,16 @@ fn filter_toolbar(
     )))
 }
 
-fn results_bar(
-    results: ResultsLine,
-    density: PrDensity,
-    on_action: &RepositoryPullRequestsHandler,
-) -> Div {
-    h_flex()
-        .justify_between()
-        .items_center()
-        .gap_2()
-        .child(div().debug_selector(|| REPO_PR_RESULTS_SELECTOR.to_owned()).child(muted_text(
+fn results_bar(results: ResultsLine) -> Div {
+    h_flex().items_center().gap_2().child(
+        div().debug_selector(|| REPO_PR_RESULTS_SELECTOR.to_owned()).child(muted_text(
             SharedString::from(copy::repo_pr_results(
                 results.matched,
                 results.total,
                 results.millis,
             )),
-        )))
-        .child(h_flex().gap_1().children(filter_tabs(
-            PrDensity::ORDERED,
-            density,
-            repo_pr_density_id,
-            PrDensity::label,
-            on_action,
-            RepositoryPullRequestsAction::SetDensity,
-            &[],
-        )))
+        )),
+    )
 }
 
 fn filtered_out(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHandler) -> Div {
@@ -313,7 +298,7 @@ fn linked(
         .gap_1()
         .children(view.stale_remote.clone().map(|line| muted_text(SharedString::from(line))))
         .child(filter_toolbar(filter, &view.counts, search, on_action))
-        .child(results_bar(results, density, on_action))
+        .child(results_bar(results))
         .child(if (view.loading || view.paging) && visible.is_empty() {
             skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()
         } else if view.rows.is_empty() {

@@ -138,7 +138,10 @@ impl PrSavedViews {
         self.counts = built_in
             .chain(custom)
             .map(|(query, state)| {
-                let scope = state.unwrap_or(active);
+                let scope = match state {
+                    Some(fixed) => fixed,
+                    None => active,
+                };
                 let parsed = PrListQuery::parse(query);
                 loaded.iter().find(|(loaded_state, _)| *loaded_state == scope).map(|(_, source)| {
                     let count = source.rows.iter().filter(|row| parsed.admits(row)).count();

@@ -21,32 +21,33 @@ pub const MAX_TOKEN_CHARS: usize = 128;
 pub const SUGGESTION_MAX_DISTANCE: usize = 3;
 pub const MAX_VALUE_SUGGESTIONS: usize = 8;
 
-const VIEWER_ALIAS: &str = "@me";
+pub(super) const VIEWER_ALIAS: &str = "@me";
 const HANDLE_PREFIX: char = '@';
-const NEGATION_PREFIX: char = '-';
-const KEY_SEPARATOR: char = ':';
-const VALUE_SEPARATOR: char = ',';
-const QUOTE: char = '"';
+pub(super) const NEGATION_PREFIX: char = '-';
+pub(super) const KEY_SEPARATOR: char = ':';
+pub(super) const VALUE_SEPARATOR: char = ',';
+pub(super) const QUOTE: char = '"';
 const REFERENCE_PREFIX: char = '#';
 const TEXT_SEPARATOR: &str = " ";
 
-const KEY_IS: &str = "is";
-const KEY_AUTHOR: &str = "author";
+pub(super) const KEY_IS: &str = "is";
+pub(super) const KEY_AUTHOR: &str = "author";
 const KEY_ASSIGNEE: &str = "assignee";
-const KEY_REVIEW_REQUESTED: &str = "review-requested";
+pub(super) const KEY_REVIEW_REQUESTED: &str = "review-requested";
 const KEY_TEAM_REVIEW_REQUESTED: &str = "team-review-requested";
 const KEY_REVIEWED_BY: &str = "reviewed-by";
-const KEY_LABEL: &str = "label";
-const KEY_CI: &str = "ci";
+pub(super) const KEY_LABEL: &str = "label";
+pub(super) const KEY_CI: &str = "ci";
 const KEY_REVIEW: &str = "review";
 const KEY_BASE: &str = "base";
 const KEY_HEAD: &str = "head";
 const KEY_STACK: &str = "stack";
 const KEY_SORT: &str = "sort";
 
-const IS_OPEN: &str = "open";
-const IS_CLOSED: &str = "closed";
-const IS_MERGED: &str = "merged";
+pub(super) const IS_OPEN: &str = "open";
+pub(super) const IS_CLOSED: &str = "closed";
+pub(super) const IS_MERGED: &str = "merged";
+const STATE_VALUES: [&str; 3] = [IS_OPEN, IS_CLOSED, IS_MERGED];
 const IS_DRAFT: &str = "draft";
 
 const CI_SUCCESS: &str = "success";
@@ -609,6 +610,12 @@ impl QueryTerm {
         }
     }
 
+    fn is_state_filter(&self) -> bool {
+        self.key == TermKey::Is
+            && !self.values.is_empty()
+            && self.values.iter().all(|value| STATE_VALUES.contains(&value.as_str()))
+    }
+
     fn constrains(&self) -> bool {
         self.validity == Validity::Valid && !self.values.is_empty() && self.key != TermKey::Sort
     }
@@ -735,6 +742,16 @@ impl PrListQuery {
     pub fn admits(&self, row: &PullRequestRowView) -> bool {
         self.required.iter().all(|group| group.iter().any(|term| term.matches(row)))
             && self.excluded.iter().all(|term| !term.matches(row))
+    }
+
+    pub fn without_state(&self) -> Self {
+        let kept: Vec<&str> = self
+            .terms
+            .iter()
+            .filter(|term| !term.is_state_filter())
+            .map(|term| term.text.as_str())
+            .collect();
+        Self::parse(&kept.join(TEXT_SEPARATOR))
     }
 
     pub fn sort(&self, rows: &mut [&PullRequestRowView]) {

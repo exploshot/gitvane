@@ -1393,6 +1393,14 @@ pub fn repo_pr_state_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_STATE_PREFIX}{index}"))
 }
 
+pub fn repo_pr_view_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REPO_PR_VIEW_PREFIX}{index}"))
+}
+
+pub fn repo_pr_view_remove_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REPO_PR_VIEW_REMOVE_PREFIX}{index}"))
+}
+
 pub fn repo_pr_density_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_DENSITY_PREFIX}{index}"))
 }
@@ -2233,7 +2241,13 @@ pub const REPO_PR_SHOW_OPEN_ONLY_ID: &str = "repo-pr-show-open-only";
 const REPO_PR_QUERY_SUGGESTION_PREFIX: &str = "repo-pr-query-suggestion-";
 pub const REPO_PR_FACET_FILTER_ID: &str = "repo-pr-facet-filter";
 const REPO_PR_FACET_PREFIX: &str = "repo-pr-facet-";
-pub const REPO_PR_SHOW_ALL_ID: &str = "repo-pr-show-all";
+const REPO_PR_VIEW_PREFIX: &str = "repo-pr-view-";
+const REPO_PR_VIEW_REMOVE_PREFIX: &str = "repo-pr-view-remove-";
+pub const REPO_PR_VIEW_SAVE_ID: &str = "repo-pr-view-save";
+pub const REPO_PR_VIEW_NAMING_SELECTOR: &str = "repo-pr-view-naming";
+pub const REPO_PR_VIEW_NAME_ID: &str = "repo-pr-view-name";
+pub const REPO_PR_VIEW_NAMING_SUBMIT_ID: &str = "repo-pr-view-naming-submit";
+pub const REPO_PR_VIEW_NAMING_CANCEL_ID: &str = "repo-pr-view-naming-cancel";
 pub const REPO_PR_LOCAL_TITLE_ID: &str = "repo-pr-local-title";
 pub const REPO_PR_LOCAL_CANCEL_ID: &str = "repo-pr-local-cancel";
 pub const REPO_PR_LOCAL_BASE_ID: &str = "repo-pr-local-base";

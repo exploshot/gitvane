@@ -14,6 +14,7 @@ use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrStaleReason, PrSyncStatus,
     PrSyncSummary,
 };
+use shared_types::saved_pr_view_ipc::SavedPrViewInput;
 use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl};
 
 use super::ci_insights::CiInsightsBody;
@@ -23,6 +24,7 @@ use super::pr_list_query::{
     FacetKey, FacetOption, PrFacet, PrListQuery, RowFacts, Suggestion, TermKey, splice_token,
     suggestions,
 };
+use super::pr_saved_views::{AccountViews, PrSavedViews, ViewChipView};
 use super::preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::pull_request_actions::PullRequestBarState;
@@ -42,11 +44,11 @@ use crate::theme;
 pub const SEARCH_WALK_MAX_PAGES: u32 = 8;
 const MILLIS_PER_SECOND_F64: f64 = 1000.0;
 
-fn search_budget(has_free_text: bool, state: PullRequestStateFilter) -> u32 {
-    if !has_free_text && !state.is_client_side() { 0 } else { SEARCH_WALK_MAX_PAGES }
+fn search_budget(has_free_text: bool) -> u32 {
+    if has_free_text { SEARCH_WALK_MAX_PAGES } else { 0 }
 }
 
-fn count_text(count: usize, partial: bool) -> String {
+pub(super) fn count_text(count: usize, partial: bool) -> String {
     if partial {
         format!("{count}{}", copy::REPO_PR_COUNT_PARTIAL_SUFFIX)
     } else {
@@ -171,14 +173,11 @@ impl PrDensity {
 pub enum PullRequestStateFilter {
     #[default]
     Open,
-    ReviewRequested,
-    Mine,
     Closed,
     Merged,
-    All,
 }
 
-pub const STATE_FILTER_COUNT: usize = 6;
+pub const STATE_FILTER_COUNT: usize = 3;
 
 pub type StateCounts = [Option<String>; STATE_FILTER_COUNT];
 
@@ -187,52 +186,25 @@ const NO_COUNT: Option<String> = None;
 pub const NO_COUNTS: StateCounts = [NO_COUNT; STATE_FILTER_COUNT];
 
 impl PullRequestStateFilter {
-    pub const ORDERED: [Self; STATE_FILTER_COUNT] =
-        [Self::Open, Self::ReviewRequested, Self::Mine, Self::Closed, Self::Merged, Self::All];
-
-    fn view_key(self) -> Self {
-        match self {
-            Self::ReviewRequested | Self::Mine => Self::Open,
-            other => other,
-        }
-    }
-
-    fn is_client_side(self) -> bool {
-        self != self.view_key()
-    }
-
-    fn admits(self, row: &PullRequestRowView) -> bool {
-        match self {
-            Self::ReviewRequested => row.viewer.review_requested,
-            Self::Mine => row.viewer.authored,
-            Self::Open | Self::Closed | Self::Merged | Self::All => true,
-        }
-    }
+    pub const ORDERED: [Self; STATE_FILTER_COUNT] = [Self::Open, Self::Closed, Self::Merged];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Open => copy::REPO_PR_STATE_OPEN,
-            Self::ReviewRequested => copy::REPO_PR_STATE_REVIEW_REQUESTED,
-            Self::Mine => copy::REPO_PR_STATE_MINE,
             Self::Closed => copy::REPO_PR_STATE_CLOSED,
             Self::Merged => copy::REPO_PR_STATE_MERGED,
-            Self::All => copy::REPO_PR_STATE_ALL,
         }
     }
 
     pub fn empty_detail(self) -> String {
-        match self {
-            Self::All => copy::REPO_PR_EMPTY_ALL.to_owned(),
-            _ => copy::repo_pr_empty(self.label()),
-        }
+        copy::repo_pr_empty(self.label())
     }
 
-    pub fn query_state(self) -> Option<PrQueryState> {
+    pub fn query_state(self) -> PrQueryState {
         match self {
-            Self::Open | Self::ReviewRequested | Self::Mine => Some(PrQueryState::Open),
-            Self::Closed => Some(PrQueryState::Closed),
-            Self::Merged => Some(PrQueryState::Merged),
-            Self::All => None,
+            Self::Open => PrQueryState::Open,
+            Self::Closed => PrQueryState::Closed,
+            Self::Merged => PrQueryState::Merged,
         }
     }
 }
@@ -246,7 +218,7 @@ pub struct PullRequestFilter {
 
 impl PullRequestFilter {
     fn matches(&self, row: &PullRequestRowView) -> bool {
-        self.state.admits(row) && self.parsed.admits(row)
+        self.parsed.admits(row)
     }
 }
 
@@ -321,6 +293,11 @@ pub enum RepositoryPullRequestsAction {
     RefreshCi,
     EditLocal(LocalPullRequestField, String),
     SetStateFilter(PullRequestStateFilter),
+    StartViewNaming,
+    EditViewName(String),
+    SubmitViewName,
+    CancelViewName,
+    RemoveView(String),
     SetDensity(PrDensity),
     CreateLocal,
     CancelLocal,
@@ -406,6 +383,7 @@ pub struct RepositoryPullRequestsModel {
     facet_filter: String,
     facet_options: Vec<FacetOption>,
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
+    views: PrSavedViews,
     viewers: HashMap<String, String>,
     provider_kinds: HashMap<String, ProviderKind>,
 }
@@ -460,8 +438,7 @@ impl RepositoryPullRequestsModel {
 
     fn apply_query(&mut self, query: String) {
         self.filter.parsed = PrListQuery::parse(&query);
-        self.search_pages_left =
-            search_budget(self.filter.parsed.has_free_text(), self.filter.state);
+        self.search_pages_left = search_budget(self.filter.parsed.has_free_text());
         self.page_failed = false;
         self.filter.query = query;
         self.measure_match();
@@ -612,11 +589,11 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn set_state_filter(&mut self, state: PullRequestStateFilter) -> bool {
-        let previous_state = self.filter.state.view_key();
-        let changed = previous_state != state.view_key();
+        let previous_state = self.filter.state;
+        let changed = previous_state != state;
         self.filter.state = state;
         if let (true, Some(RepositoryPullRequestsBody::Linked(view))) = (changed, &mut self.body) {
-            let mut next = match self.state_views.remove(&state.view_key()) {
+            let mut next = match self.state_views.remove(&state) {
                 Some(cached) => cached,
                 None => LinkedView {
                     rows: Vec::new(),
@@ -638,7 +615,7 @@ impl RepositoryPullRequestsModel {
             self.ci = None;
             self.page_failed = false;
         }
-        self.search_pages_left = search_budget(self.filter.parsed.has_free_text(), state);
+        self.search_pages_left = search_budget(self.filter.parsed.has_free_text());
         self.page_failed = false;
         self.refresh_counts();
         self.measure_match();
@@ -652,17 +629,69 @@ impl RepositoryPullRequestsModel {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body else {
             return;
         };
-        let active = self.filter.state.view_key();
-        view.counts = PullRequestStateFilter::ORDERED.map(|option| {
-            let key = option.view_key();
-            let source = if key == active { Some(&*view) } else { self.state_views.get(&key) };
-            source.filter(|source| !source.loading).map(|source| {
-                let count = source.rows.iter().filter(|row| option.admits(row)).count();
+        let segment_query = self.filter.parsed.without_state();
+        let active = self.filter.state;
+        let loaded: Vec<(PullRequestStateFilter, &LinkedView)> = PullRequestStateFilter::ORDERED
+            .iter()
+            .filter_map(|option| {
+                let source =
+                    if *option == active { Some(&*view) } else { self.state_views.get(option) };
+                source.filter(|source| !source.loading).map(|source| (*option, source))
+            })
+            .collect();
+        let segments: StateCounts = PullRequestStateFilter::ORDERED.map(|option| {
+            loaded.iter().find(|(state, _)| *state == option).map(|(_, source)| {
+                let count = source.rows.iter().filter(|row| segment_query.admits(row)).count();
                 count_text(count, source.has_more)
             })
         });
+        let rows: Vec<&PullRequestRowView> =
+            loaded.iter().flat_map(|(_, source)| source.rows.iter()).collect();
+        let partial = loaded.iter().any(|(_, source)| source.has_more);
+        self.views.recount(&rows, partial);
+        view.counts = segments;
         self.refresh_suggestions();
         self.refresh_facet();
+    }
+
+    fn viewer_login(&self) -> Option<&str> {
+        let repository = self.repository.as_ref()?;
+        self.viewers.get(&repository.connection_id).map(String::as_str)
+    }
+
+    pub fn view_chips(&self) -> Vec<ViewChipView> {
+        self.views.chips(&self.filter.query)
+    }
+
+    pub fn view_naming(&self) -> Option<&str> {
+        self.views.naming()
+    }
+
+    pub fn begin_view_naming(&mut self) -> Result<()> {
+        let login = self.viewer_login().map(str::to_owned);
+        self.views.begin_naming(&self.filter.parsed, login.as_deref())
+    }
+
+    pub fn edit_view_name(&mut self, text: String) {
+        self.views.edit_name(text);
+    }
+
+    pub fn cancel_view_naming(&mut self) {
+        self.views.cancel_naming();
+    }
+
+    pub fn prepare_view_save(&self) -> Result<(String, SavedPrViewInput)> {
+        self.views.prepare_save(&self.filter.parsed, self.viewer_login())
+    }
+
+    pub fn view_account(&self) -> Result<String> {
+        self.views.account()
+    }
+
+    pub fn apply_account_views(&mut self, loaded: AccountViews) -> Option<Vec<String>> {
+        let skipped = self.views.apply(loaded);
+        self.refresh_counts();
+        skipped
     }
 
     pub fn set_viewers(&mut self, accounts: &[ProviderAccount]) {
@@ -915,8 +944,7 @@ impl RepositoryPullRequestsModel {
             }
             RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds)?,
         });
-        self.search_pages_left =
-            search_budget(self.filter.parsed.has_free_text(), self.filter.state);
+        self.search_pages_left = search_budget(self.filter.parsed.has_free_text());
         self.refresh_counts();
         self.measure_match();
         self.retain_selection();
@@ -1016,8 +1044,7 @@ impl RepositoryPullRequestsModel {
             && !view.paging
             && !view.loading
             && !self.page_failed
-            && ((!self.filter.parsed.has_free_text() && !self.filter.state.is_client_side())
-                || self.search_pages_left > 0)
+            && (!self.filter.parsed.has_free_text() || self.search_pages_left > 0)
     }
 
     pub fn begin_scroll_page(&mut self) -> Option<(u64, ProviderRepository, u32)> {

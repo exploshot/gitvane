@@ -5,6 +5,7 @@ use gpui::{
     App, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent, MouseButton,
     MouseDownEvent, ParentElement, Styled, Window,
 };
+use shared_errors::Result;
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, RefKind};
 
@@ -19,16 +20,16 @@ use crate::jobs::retry_superseded;
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardMove, EscapeStep, HighlightStep, PrFacet, PreviewAction, PreviewSide, PullRequestBarAction,
-    PullRequestBarEffect, PullRequestCommand, PullRequestKey, RepositoryPullRequestsAction,
-    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
-    sync_outcome,
+    AccountViews, CardMove, EscapeStep, HighlightStep, PrFacet, PreviewAction, PreviewSide,
+    PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositorySettingsTab,
+    RepositorySubview, escape_step, near_end, sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, pr_query_box};
 use crate::organisms::{
     PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView, ResultsLine,
-    pr_facet_bar, pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
-    repository_pull_requests_panel,
+    pr_facet_bar, pr_view_bar, pull_request_detail, pull_request_detail_empty,
+    pull_request_detail_pane, repository_pull_requests_panel,
 };
 use crate::pull_requests::now_seconds;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
@@ -73,6 +74,19 @@ impl RepositoryView {
                     self.walk_repository_pull_request_search(cx);
                 }
             }
+            RepositoryPullRequestsAction::StartViewNaming => {
+                if let Err(error) = self.repository_pull_requests.begin_view_naming() {
+                    self.report_operation_error(copy::SAVED_INVALID, &error, cx);
+                }
+            }
+            RepositoryPullRequestsAction::EditViewName(text) => {
+                self.repository_pull_requests.edit_view_name(text);
+            }
+            RepositoryPullRequestsAction::CancelViewName => {
+                self.repository_pull_requests.cancel_view_naming();
+            }
+            RepositoryPullRequestsAction::SubmitViewName => self.submit_pull_request_view(cx),
+            RepositoryPullRequestsAction::RemoveView(id) => self.remove_pull_request_view(id, cx),
             RepositoryPullRequestsAction::SetDensity(density) => {
                 self.repository_pull_requests.set_density(density);
                 self.pull_requests_scroll.set_offset(Default::default());
@@ -172,12 +186,14 @@ impl RepositoryView {
         let path = self.path.clone();
         let state = self.repository_pull_requests.filter().state;
         let loading = retry_superseded(move || {
-            runtime.repository_pull_requests(path.clone(), state.query_state())
+            runtime.repository_pull_requests(path.clone(), Some(state.query_state()))
         });
         let accounts = self.runtime.provider_accounts();
-        let work = async move { Ok((loading.await?, accounts.await, now_seconds()?)) };
+        let views = self.runtime.pr_views();
+        let work = async move { Ok((loading.await?, accounts.await, now_seconds()?, views.await)) };
         self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
-            let applied = outcome.and_then(|(loaded, accounts, now)| {
+            let applied = outcome.and_then(|(loaded, accounts, now, views)| {
+                view.apply_pull_request_views(views, cx);
                 match &accounts {
                     Ok(viewers) => view.repository_pull_requests.set_viewers(viewers),
                     Err(error) => {
@@ -207,6 +223,61 @@ impl RepositoryView {
                 }
             }
         });
+    }
+
+    fn apply_pull_request_views(&mut self, outcome: Result<AccountViews>, cx: &mut Context<Self>) {
+        match outcome {
+            Ok(loaded) => {
+                if let Some(skipped) = self.repository_pull_requests.apply_account_views(loaded) {
+                    push_note(&self.messages, copy::pr_views_not_shown(&skipped), None, cx);
+                }
+            }
+            Err(error) => self.report_operation_error(copy::SAVED_LOAD_FAILED, &error, cx),
+        }
+    }
+
+    fn reload_pull_request_views(&mut self, cx: &mut Context<Self>) {
+        let loading = self.runtime.pr_views();
+        self.spawn_tracked(copy::JOB_LOADING_SAVED, loading, cx, |view, outcome, cx| {
+            view.apply_pull_request_views(outcome, cx);
+        });
+    }
+
+    fn submit_pull_request_view(&mut self, cx: &mut Context<Self>) {
+        match self.repository_pull_requests.prepare_view_save() {
+            Ok((account, input)) => {
+                let saving = self.runtime.save_pr_view(account, input);
+                self.spawn_tracked(copy::JOB_SAVING_VIEW, saving, cx, |view, outcome, cx| {
+                    match outcome {
+                        Ok(()) => {
+                            view.repository_pull_requests.cancel_view_naming();
+                            view.reload_pull_request_views(cx);
+                        }
+                        Err(error) => {
+                            view.report_operation_error(copy::SAVED_SAVE_FAILED, &error, cx)
+                        }
+                    }
+                });
+            }
+            Err(error) => self.report_operation_error(copy::SAVED_INVALID, &error, cx),
+        }
+    }
+
+    fn remove_pull_request_view(&mut self, id: String, cx: &mut Context<Self>) {
+        match self.repository_pull_requests.view_account() {
+            Ok(account) => {
+                let deleting = self.runtime.delete_pr_view(account, id);
+                self.spawn_tracked(copy::JOB_DELETING_SAVED, deleting, cx, |view, outcome, cx| {
+                    match outcome {
+                        Ok(()) => view.reload_pull_request_views(cx),
+                        Err(error) => {
+                            view.report_operation_error(copy::SAVED_DELETE_FAILED, &error, cx)
+                        }
+                    }
+                });
+            }
+            Err(error) => self.report_operation_error(copy::SAVED_INVALID, &error, cx),
+        }
     }
 
     pub fn open_preview(&mut self, number: u64, cx: &mut Context<Self>) {
@@ -285,7 +356,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let state = self.repository_pull_requests.filter().state.query_state();
-        let loading = self.runtime.repository_pull_requests_page(repository, state, page);
+        let loading = self.runtime.repository_pull_requests_page(repository, Some(state), page);
         let work = async move { Ok((loading.await?, now_seconds()?)) };
         self.spawn_tracked(copy::JOB_LOADING_MORE_REPO_PRS, work, cx, move |view, outcome, cx| {
             let applied = outcome.and_then(|(loaded, now)| {
@@ -523,6 +594,7 @@ impl RepositoryView {
                     },
                     &handler,
                 ))
+                .child(pr_view_bar(model, &handler))
                 .child(pr_facet_bar(
                     model,
                     self.search_field(REPO_PR_FACET_FILTER_ID),

@@ -22,12 +22,20 @@ use crate::model::{
     Clause, ClauseField, InvalidClause, InvalidLabel, SavedAction, SavedField, SavedPullRequests,
     ViewEditor,
 };
-use crate::molecules::{DropdownAlign, dropdown_host, labeled_input, menu_row, mode_pill};
+use crate::molecules::{
+    DropdownAlign, NamePromptIds, dropdown_host, labeled_input, menu_row, mode_pill, name_prompt,
+};
 use crate::organisms::discard_confirmation;
 use crate::theme;
 use gpui_base::v_flex;
 
 const CLAUSE_MENU_WIDTH_PX: f32 = 220.0;
+const SAVED_NAMING_IDS: NamePromptIds = NamePromptIds {
+    selector: SAVED_NAMING_SELECTOR,
+    input: SAVED_FILTER_NAME_ID,
+    submit: SAVED_NAMING_SUBMIT_ID,
+    cancel: SAVED_NAMING_CANCEL_ID,
+};
 const INVALID_CLAUSE_PART: &str = "remove";
 const INVALID_CLAUSE_REPAIR_PART: &str = "repair";
 const INVALID_CLAUSE_VALUE_PART: &str = "value";
@@ -82,41 +90,8 @@ fn field(
         placeholder,
         edit_action(on_action, move |text| SavedAction::Type(field, text)),
     );
-    let input = if field == SavedField::FilterName {
-        input.on_enter_action(on_action, SavedAction::SubmitNaming)
-    } else {
-        input
-    };
-    let input = input.autofocus(matches!(field, SavedField::FilterName | SavedField::ViewName));
+    let input = input.autofocus(field == SavedField::ViewName);
     labeled_input(label, input).debug_selector(move || id.to_owned())
-}
-
-fn naming_prompt(text: &str, on_action: &SavedHandler) -> Div {
-    div()
-        .debug_selector(|| SAVED_NAMING_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(field(
-            SAVED_FILTER_NAME_ID,
-            copy::SAVED_NAME_LABEL,
-            SavedField::FilterName,
-            text,
-            copy::SAVED_NAME_PLACEHOLDER,
-            on_action,
-        ))
-        .child(button_row([
-            secondary_button(
-                SAVED_NAMING_SUBMIT_ID,
-                copy::SAVED_SAVE,
-                action_click(on_action, SavedAction::SubmitNaming),
-            ),
-            secondary_button(
-                SAVED_NAMING_CANCEL_ID,
-                copy::SAVED_CANCEL,
-                action_click(on_action, SavedAction::CancelNaming),
-            ),
-        ]))
 }
 
 fn clause_menu(index: usize, on_action: &SavedHandler) -> AnyElement {
@@ -413,7 +388,15 @@ pub fn saved_forms(saved: &SavedPullRequests, on_action: &SavedHandler) -> Optio
             )
         })
     });
-    let naming = saved.naming().map(|text| naming_prompt(text, on_action));
+    let naming = saved.naming().map(|text| {
+        name_prompt(
+            SAVED_NAMING_IDS,
+            text,
+            on_action,
+            |text| SavedAction::Type(SavedField::FilterName, text),
+            (SavedAction::SubmitNaming, SavedAction::CancelNaming),
+        )
+    });
     let editor = saved.editor().map(|editor| view_editor(editor, on_action));
     (naming.is_some() || editor.is_some() || confirmation.is_some()).then(|| {
         div()

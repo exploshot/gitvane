@@ -79,6 +79,7 @@ mod node_canvas;
 mod operations;
 mod ownership_gaps;
 mod pr_list_query;
+mod pr_saved_views;
 mod preview_comparison;
 mod preview_runtime;
 mod provider_card;
@@ -369,6 +370,7 @@ pub use pr_list_query::{
     QueryChip, QueryHint, QueryTerm, ReviewBucket, RowFacts, Suggestion, TermKey, TokenFix,
     Validity, open_only_query, suggestions,
 };
+pub use pr_saved_views::{AccountViews, ViewChipView};
 pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};

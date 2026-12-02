@@ -3,13 +3,13 @@ use gpui::{Div, SharedString, div};
 
 use crate::atoms::{ActionHandler, action_click, count_badge, tab_pill, text_action};
 
-pub fn filter_tabs<'a, T: Copy + PartialEq + 'a, A: Clone + 'static>(
+pub fn filter_tabs<'a, T: Copy + 'a, A: Clone + 'static, L: Into<SharedString> + 'a>(
     options: impl IntoIterator<Item = T> + 'a,
-    selected: T,
-    id: fn(usize) -> SharedString,
-    label: fn(T) -> &'static str,
+    is_selected: impl Fn(T) -> bool + 'a,
+    id: impl Fn(usize) -> SharedString + 'a,
+    label: impl Fn(T) -> L + 'a,
     on_action: &'a ActionHandler<A>,
-    action: fn(T) -> A,
+    action: impl Fn(T) -> A + 'a,
     counts: &'a [Option<String>],
 ) -> impl Iterator<Item = Div> + 'a {
     options.into_iter().enumerate().map(move |(index, option)| {
@@ -21,7 +21,7 @@ pub fn filter_tabs<'a, T: Copy + PartialEq + 'a, A: Clone + 'static>(
                 .gap_1()
                 .child(text_action(id(index), label(option), true, click))
                 .children(count.map(count_badge)),
-            selected == option,
+            is_selected(option),
         )
     })
 }

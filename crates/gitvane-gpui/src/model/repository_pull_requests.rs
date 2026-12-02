@@ -82,6 +82,23 @@ fn stale_remote_line(stale: &StaleRemoteUrl) -> String {
     )
 }
 
+fn loaded_state_views<'a>(
+    body: &'a Option<RepositoryPullRequestsBody>,
+    state_views: &'a HashMap<PullRequestStateFilter, LinkedView>,
+    active: PullRequestStateFilter,
+) -> Vec<(PullRequestStateFilter, &'a LinkedView)> {
+    let Some(RepositoryPullRequestsBody::Linked(view)) = body else {
+        return Vec::new();
+    };
+    PullRequestStateFilter::ORDERED
+        .iter()
+        .filter_map(|option| {
+            let source = if *option == active { Some(view) } else { state_views.get(option) };
+            source.filter(|source| !source.loading).map(|source| (*option, source))
+        })
+        .collect()
+}
+
 fn team_scope<'a>(
     stored: &'a HashMap<String, ViewerTeams>,
     repository: &ProviderRepository,
@@ -450,7 +467,7 @@ impl RepositoryPullRequestsModel {
         self.filter.query = query;
         self.measure_match();
         self.retain_selection();
-        self.recount();
+        self.recount_segments();
         self.refresh_facet();
     }
 
@@ -642,33 +659,29 @@ impl RepositoryPullRequestsModel {
     }
 
     fn refresh_counts(&mut self) {
-        self.recount();
+        self.recount_segments();
+        self.recount_views();
         self.refresh_suggestions();
         self.refresh_facet();
     }
 
-    fn recount(&mut self) {
-        let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body else {
-            return;
-        };
+    fn recount_segments(&mut self) {
+        let loaded = loaded_state_views(&self.body, &self.state_views, self.filter.state);
         let segment_query = self.filter.parsed.without_state();
-        let active = self.filter.state;
-        let loaded: Vec<(PullRequestStateFilter, &LinkedView)> = PullRequestStateFilter::ORDERED
-            .iter()
-            .filter_map(|option| {
-                let source =
-                    if *option == active { Some(&*view) } else { self.state_views.get(option) };
-                source.filter(|source| !source.loading).map(|source| (*option, source))
-            })
-            .collect();
         let segments: StateCounts = PullRequestStateFilter::ORDERED.map(|option| {
             loaded.iter().find(|(state, _)| *state == option).map(|(_, source)| {
                 let count = source.rows.iter().filter(|row| segment_query.admits(row)).count();
                 count_text(count, source.has_more)
             })
         });
-        self.views.recount(active, &loaded);
-        view.counts = segments;
+        if let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body {
+            view.counts = segments;
+        }
+    }
+
+    fn recount_views(&mut self) {
+        let loaded = loaded_state_views(&self.body, &self.state_views, self.filter.state);
+        self.views.recount(self.filter.state, &loaded);
     }
 
     fn viewer_login(&self) -> Option<&str> {
@@ -677,7 +690,7 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn view_chips(&self) -> Vec<ViewChipView> {
-        self.views.chips(&self.filter.query, self.teams_unknown())
+        self.views.chips(&self.filter.query, self.filter.state, self.teams_unknown())
     }
 
     fn teams_unknown(&self) -> bool {
@@ -713,8 +726,12 @@ impl RepositoryPullRequestsModel {
         self.views.account()
     }
 
-    pub fn apply_account_views(&mut self, loaded: AccountViews) -> Option<Vec<String>> {
-        let skipped = self.views.apply(loaded);
+    pub fn apply_account_views(&mut self, loaded: Vec<AccountViews>) -> Option<Vec<String>> {
+        let connection_id = self.repository.as_ref().map(|repository| &repository.connection_id);
+        let account = connection_id.and_then(|connection_id| {
+            loaded.into_iter().find(|account| &account.connection_id == connection_id)
+        });
+        let skipped = self.views.apply(account);
         self.refresh_counts();
         skipped
     }

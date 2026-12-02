@@ -231,7 +231,6 @@ impl RepositoryView {
         };
         self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
             let applied = outcome.and_then(|(loaded, accounts, now, views, teams)| {
-                view.apply_pull_request_views(views, cx);
                 if view.repository_pull_requests.admits(generation) {
                     match teams {
                         Ok(stored) => view.repository_pull_requests.set_viewer_teams(stored),
@@ -252,7 +251,9 @@ impl RepositoryView {
                         view.report_operation_error(copy::REPO_PR_VIEWER_UNAVAILABLE, error, cx);
                     }
                 }
-                view.repository_pull_requests.apply_loaded(generation, &loaded, now)
+                let applied = view.repository_pull_requests.apply_loaded(generation, &loaded, now);
+                view.apply_pull_request_views(views, cx);
+                applied
             });
             match applied {
                 Err(error) => {
@@ -276,7 +277,11 @@ impl RepositoryView {
         });
     }
 
-    fn apply_pull_request_views(&mut self, outcome: Result<AccountViews>, cx: &mut Context<Self>) {
+    fn apply_pull_request_views(
+        &mut self,
+        outcome: Result<Vec<AccountViews>>,
+        cx: &mut Context<Self>,
+    ) {
         match outcome {
             Ok(loaded) => {
                 if let Some(skipped) = self.repository_pull_requests.apply_account_views(loaded) {

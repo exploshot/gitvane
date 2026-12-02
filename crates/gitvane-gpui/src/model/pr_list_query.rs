@@ -722,7 +722,11 @@ impl PrListQuery {
 
     pub fn narrows_beyond_state(&self) -> bool {
         self.terms.iter().any(|term| {
-            !term.is_state_filter() && term.key != TermKey::Sort && !term.values.is_empty()
+            term.validity == Validity::Valid
+                && !term.negated
+                && !term.is_state_filter()
+                && term.key != TermKey::Sort
+                && !term.values.is_empty()
         })
     }
 

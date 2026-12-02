@@ -2,9 +2,9 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusWire, TooltipExt, action_click, button, count_badge,
-    edit_action, mono_text, muted_text, pressable, scrolled_rows, secondary_button, section_title,
-    status_dot, tab_pill, text_action, text_input, virtual_list,
+    ActionHandler, ButtonKind, FocusWire, TooltipExt, action_click, button, edit_action, mono_text,
+    muted_text, pressable, scrolled_rows, secondary_button, section_title, status_dot, text_action,
+    text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -235,7 +235,7 @@ fn filter_toolbar(
 ) -> Div {
     v_flex().gap_2().child(search).child(h_flex().flex_wrap().gap_2().children(filter_tabs(
         PullRequestStateFilter::ORDERED,
-        filter.state,
+        |option| option == filter.state,
         repo_pr_state_id,
         PullRequestStateFilter::label,
         on_action,
@@ -420,24 +420,22 @@ pub fn pr_view_bar(
     model: &RepositoryPullRequestsModel,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
+    let chips = model.view_chips();
+    let counts: Vec<Option<String>> = chips.iter().map(|chip| chip.count.clone()).collect();
+    let tabs = filter_tabs(
+        0..chips.len(),
+        |index| chips[index].active,
+        repo_pr_view_id,
+        |index| chips[index].name.clone(),
+        on_action,
+        |index| {
+            RepositoryPullRequestsAction::SelectView(chips[index].query.clone(), chips[index].scope)
+        },
+        &counts,
+    );
     let bar = h_flex().flex_wrap().items_center().gap_2().children(
-        model.view_chips().into_iter().enumerate().map(|(index, chip)| {
-            let select = action_click(
-                on_action,
-                RepositoryPullRequestsAction::SelectView(chip.query, chip.scope),
-            );
-            let label = div()
-                .flex()
-                .gap_1()
-                .text_xs()
-                .child(SharedString::from(chip.name))
-                .children(chip.count.map(count_badge))
-                .children(chip.teams_unknown.then(|| {
-                    muted_text(copy::PR_VIEW_TEAMS_UNKNOWN_MARK)
-                        .id(repo_pr_view_teams_unknown_id(index))
-                        .hint(copy::PR_VIEW_TEAMS_UNKNOWN_HINT)
-                }));
-            let remove = chip.id.map(|id| {
+        tabs.zip(chips.iter()).enumerate().map(|(index, (tab, chip))| {
+            let remove = chip.id.clone().map(|id| {
                 text_action(
                     repo_pr_view_remove_id(index),
                     copy::PR_VIEW_REMOVE,
@@ -445,15 +443,12 @@ pub fn pr_view_bar(
                     action_click(on_action, RepositoryPullRequestsAction::RemoveView(id)),
                 )
             });
-            h_flex()
-                .gap_1()
-                .child(pressable(
-                    tab_pill(label, chip.active),
-                    repo_pr_view_id(index),
-                    true,
-                    select,
-                ))
-                .children(remove)
+            tab.children(chip.teams_unknown.then(|| {
+                muted_text(copy::PR_VIEW_TEAMS_UNKNOWN_MARK)
+                    .id(repo_pr_view_teams_unknown_id(index))
+                    .hint(copy::PR_VIEW_TEAMS_UNKNOWN_HINT)
+            }))
+            .children(remove)
         }),
     );
     let save = text_action(

@@ -323,11 +323,10 @@ impl PullRequestRuntime {
 
     pub fn save_view(&self, account_id: String, input: SavedPrViewInput) -> RuntimeFuture<()> {
         let environment = Arc::clone(&self.environment);
-        run_on(&self.handle, async move {
-            upsert_saved_pr_view_impl(environment.store(), account_id, input, &SystemClock)
-                .await
-                .map(|_| ())
-        })
+        run_on(
+            &self.handle,
+            async move { save_view_now(environment.store(), account_id, input).await },
+        )
     }
 
     pub fn delete_view(&self, account_id: String, id: String) -> RuntimeFuture<()> {
@@ -388,6 +387,14 @@ impl PullRequestRuntime {
             }
         }));
     }
+}
+
+pub(crate) async fn save_view_now(
+    store: &store::SqlStore,
+    account_id: String,
+    input: SavedPrViewInput,
+) -> Result<()> {
+    upsert_saved_pr_view_impl(store, account_id, input, &SystemClock).await.map(|_| ())
 }
 
 async fn load_saved(store: &store::SqlStore) -> Result<SavedSnapshot> {

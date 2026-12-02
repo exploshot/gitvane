@@ -300,7 +300,7 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
                 .gap_2()
                 .children(filter_tabs(
                     IssueStateFilter::ORDERED,
-                    state,
+                    |option| option == state,
                     issues_state_id,
                     IssueStateFilter::label,
                     on_action,

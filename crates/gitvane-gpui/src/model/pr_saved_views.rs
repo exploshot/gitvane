@@ -15,9 +15,10 @@ use crate::messages::escape_control;
 
 const TEXT_KEY: &str = "";
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountViews {
-    pub account_id: Option<String>,
+    pub connection_id: String,
+    pub account_id: String,
     pub views: Vec<SavedPrViewDto>,
 }
 
@@ -106,6 +107,7 @@ struct CustomView {
 pub struct PrSavedViews {
     account_id: Option<String>,
     custom: Vec<CustomView>,
+    sort_orders: Vec<i32>,
     skipped: Vec<String>,
     counts: Vec<Option<String>>,
     naming: Option<String>,
@@ -146,21 +148,28 @@ impl PrSavedViews {
         let draft = self.naming.as_deref().ok_or_else(|| invalid(copy::SAVED_NAME_REQUIRED))?;
         let name = checked_name(draft)?;
         let filter = translate(query, viewer)?;
-        let sort_order =
-            i32::try_from(self.custom.len()).map_err(|_| invalid(copy::SAVED_INVALID))?;
+        let sort_order = match self.sort_orders.iter().max() {
+            Some(last) => last.checked_add(1).ok_or_else(|| invalid(copy::SAVED_INVALID))?,
+            None => 0,
+        };
         Ok((account_id, SavedPrViewInput { id: None, name, filter, sort_order }))
     }
 
-    pub fn apply(&mut self, loaded: AccountViews) -> Option<Vec<String>> {
+    pub fn apply(&mut self, loaded: Option<AccountViews>) -> Option<Vec<String>> {
         let mut custom = Vec::new();
         let mut skipped = Vec::new();
-        for view in loaded.views {
+        let (account_id, views) = match loaded {
+            Some(account) => (Some(account.account_id), account.views),
+            None => (None, Vec::new()),
+        };
+        self.sort_orders = views.iter().map(|view| view.sort_order).collect();
+        for view in views {
             match render(&view.filter) {
                 Some(query) => custom.push(CustomView { id: view.id, name: view.name, query }),
                 None => skipped.push(bounded_name(&view.name)),
             }
         }
-        self.account_id = loaded.account_id;
+        self.account_id = account_id;
         self.custom = custom;
         self.counts.clear();
         let announce = (skipped != self.skipped && !skipped.is_empty()).then(|| skipped.clone());
@@ -168,7 +177,12 @@ impl PrSavedViews {
         announce
     }
 
-    pub fn chips(&self, active_query: &str, teams_unknown: bool) -> Vec<ViewChipView> {
+    pub fn chips(
+        &self,
+        active_query: &str,
+        segment: PullRequestStateFilter,
+        teams_unknown: bool,
+    ) -> Vec<ViewChipView> {
         let active = active_query.trim();
         let built_in = BUILT_IN_VIEWS.iter().map(|view| {
             (
@@ -195,7 +209,7 @@ impl PrSavedViews {
                 id,
                 name,
                 count: self.counts.get(index).cloned().flatten(),
-                active: query == active,
+                active: query == active && scope.segment(segment) == segment,
                 query,
                 scope,
                 teams_unknown,

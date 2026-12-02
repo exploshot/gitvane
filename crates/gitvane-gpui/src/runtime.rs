@@ -56,9 +56,7 @@ use gitvane_core::review_analysis_start::{
 use gitvane_core::review_marks::{
     clear_review_mark_impl, list_review_marks_impl, set_review_mark_impl,
 };
-use gitvane_core::saved_pr_views::{
-    delete_saved_pr_view_impl, list_saved_pr_views_impl, upsert_saved_pr_view_impl,
-};
+use gitvane_core::saved_pr_views::{delete_saved_pr_view_impl, list_saved_pr_views_impl};
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
@@ -159,6 +157,7 @@ use crate::model::{
     RepositoryData, ReviewMarksSnapshot, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
+use crate::pull_requests::save_view_now;
 use crate::remote::RemoteRuntime;
 
 mod local_review;
@@ -993,22 +992,28 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { load_stored_viewer_teams(&providers?.environment).await })
     }
 
-    pub fn pr_views(&self) -> RuntimeFuture<AccountViews> {
+    pub fn pr_views(&self) -> RuntimeFuture<Vec<AccountViews>> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
             let store = environment.store();
-            let Some(account) = store.list_provider_accounts().await?.into_iter().next() else {
-                return Ok(AccountViews::default());
-            };
-            let account_id = account.id.as_str().to_owned();
-            let page = list_saved_pr_views_impl(store, account_id.clone(), &SystemClock).await?;
-            let views = page
-                .views
-                .into_iter()
-                .filter(|view| view.origin == SavedPrViewOrigin::Custom)
-                .collect();
-            Ok(AccountViews { account_id: Some(account_id), views })
+            let mut loaded = Vec::new();
+            for account in environment.provider().registered_inbox_accounts().await? {
+                let account_id = account.provider_account_id.as_str().to_owned();
+                let page =
+                    list_saved_pr_views_impl(store, account_id.clone(), &SystemClock).await?;
+                let views = page
+                    .views
+                    .into_iter()
+                    .filter(|view| view.origin == SavedPrViewOrigin::Custom)
+                    .collect();
+                loaded.push(AccountViews {
+                    connection_id: account.connection_id,
+                    account_id,
+                    views,
+                });
+            }
+            Ok(loaded)
         })
     }
 
@@ -1016,9 +1021,7 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            upsert_saved_pr_view_impl(environment.store(), account_id, input, &SystemClock)
-                .await
-                .map(|_| ())
+            save_view_now(environment.store(), account_id, input).await
         })
     }
 

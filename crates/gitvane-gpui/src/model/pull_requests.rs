@@ -424,6 +424,7 @@ pub struct PullRequestRowDetail {
     pub draft: bool,
     pub failed_checks: Option<i64>,
     pub stack_label: Option<String>,
+    pub stack_designation: Option<String>,
     pub ci: Option<RowCi>,
     pub change: Option<RowChange>,
     pub self_reviewed: bool,
@@ -639,6 +640,10 @@ pub(super) fn row_detail(
         draft: display.draft == Some(true),
         failed_checks: display.ci_failure_count,
         stack_label: gitvane_core::pull_requests::stack_label(
+            display.stack_name.as_deref(),
+            display.stack_position,
+        ),
+        stack_designation: gitvane_core::pull_requests::stack_designation(
             display.stack_name.as_deref(),
             display.stack_position,
         ),

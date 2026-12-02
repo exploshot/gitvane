@@ -202,9 +202,9 @@ fn sections(
             section(copy::REPO_PR_SECTION_ASSIGNEES, assignee_stack(&row.key, assignees))
         }),
         detail
-            .stack_label
+            .stack_designation
             .clone()
-            .map(|label| section(copy::REPO_PR_SECTION_STACK, body_text(label))),
+            .map(|designation| section(copy::REPO_PR_SECTION_STACK, body_text(designation))),
         detail.description.clone().map(|text| {
             section(
                 copy::REPO_PR_SECTION_DESCRIPTION,

@@ -248,7 +248,6 @@ pub struct RowFacts {
     pub ci: Option<CiBucket>,
     pub labels: Vec<String>,
     pub reviewers: Vec<ReviewerFact>,
-    pub assignees: Vec<String>,
     pub stack: Option<String>,
     pub review: ReviewBucket,
     pub comment_count: Option<i64>,
@@ -309,12 +308,6 @@ impl RowFacts {
                 .map(|label| label.name.to_lowercase())
                 .collect(),
             reviewers,
-            assignees: display
-                .assignees
-                .iter()
-                .flatten()
-                .map(|assignee| assignee.login.to_lowercase())
-                .collect(),
             stack: display.stack_name.as_deref().map(str::to_lowercase),
             review: ReviewBucket::of(pull_request.review_decision, &reviewer_states),
             comment_count: display.comment_count,
@@ -399,7 +392,12 @@ impl TermKey {
             Self::Author if is_viewer => row.viewer.authored,
             Self::Author => same(&facts.author),
             Self::Assignee if is_viewer => row.viewer.assigned,
-            Self::Assignee => facts.assignees.iter().any(|assignee| assignee == value),
+            Self::Assignee => row
+                .detail
+                .assignees
+                .iter()
+                .flatten()
+                .any(|assignee| assignee.login.eq_ignore_ascii_case(value)),
             Self::ReviewRequested if is_viewer => row.viewer.review_requested,
             Self::ReviewRequested => reviewer_matches(facts, false, value, is_requested),
             Self::TeamReviewRequested if is_viewer => row.viewer.team_review_requested,
@@ -909,7 +907,9 @@ fn value_candidates(key: TermKey, rows: &[&PullRequestRowView]) -> Vec<String> {
             viewer().chain(distinct(facts().filter_map(|fact| fact.author.clone()))).collect()
         }
         TermKey::Assignee => viewer()
-            .chain(distinct(facts().flat_map(|fact| fact.assignees.iter().cloned())))
+            .chain(distinct(rows.iter().flat_map(|row| {
+                row.detail.assignees.iter().flatten().map(|assignee| assignee.login.to_lowercase())
+            })))
             .collect(),
         TermKey::ReviewRequested => {
             viewer().chain(reviewer_logins(rows, false, is_requested)).collect()
@@ -942,14 +942,9 @@ fn adornment_of(key: TermKey, value: &str, rows: &[&PullRequestRowView]) -> Opti
         TermKey::Assignee => Some(person_adornment(
             value,
             rows.iter()
-                .find_map(|row| {
-                    row.facts
-                        .assignees
-                        .iter()
-                        .zip(row.detail.assignees.iter().flatten())
-                        .find(|(login, _)| login.as_str() == value)
-                })
-                .and_then(|(_, assignee)| assignee.avatar.clone()),
+                .flat_map(|row| row.detail.assignees.iter().flatten())
+                .find(|assignee| assignee.login.eq_ignore_ascii_case(value))
+                .and_then(|assignee| assignee.avatar.clone()),
         )),
         TermKey::Ci => Some(Adornment::Ci(ci_tone(value))),
         TermKey::Review => ReviewBucket::parse(value).map(Adornment::Square),

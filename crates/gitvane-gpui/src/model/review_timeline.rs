@@ -1,92 +1,90 @@
 use chrono::{DateTime, Utc};
-use providers::avatar::AvatarOrigin;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
-    ProviderActorKind, ProviderPullRequestEvent, ProviderPullRequestEventKind,
+    ProviderCheck, ProviderPullRequestEvent, ProviderPullRequestEventKind,
 };
 
-use crate::atoms::{AvatarSource, IconName};
+use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::escape_control;
-use crate::model::detail::initials;
-use crate::model::person_picture::login_picture;
+use crate::model::TimelineRow;
+use crate::model::provider_card::{CHECK_FAILURE_STATES, check_state};
 use crate::model::times::{local_label, relative_short};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimelineEntry {
-    kind: ProviderPullRequestEventKind,
-    actor: String,
-    picture: Option<AvatarSource>,
+    label: String,
+    tone: BadgeTone,
     epoch: i64,
     absolute: String,
 }
 
-#[derive(Debug, Clone)]
-pub struct ReviewTimelineRow {
-    pub icon: IconName,
-    pub actor: String,
-    pub initials: String,
-    pub picture: Option<AvatarSource>,
-    pub summary: &'static str,
-    pub relative: String,
-    pub absolute: String,
+fn parse_time(value: &str) -> Result<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(value)
+        .map(|at| at.with_timezone(&Utc))
+        .map_err(|_| Error::Validation { reason: copy::REVIEW_EVENT_TIME_INVALID.to_owned() })
 }
 
-pub fn timeline_entries(
-    events: &[ProviderPullRequestEvent],
-    origin: &AvatarOrigin,
-) -> Result<Vec<TimelineEntry>> {
+fn entry(label: String, tone: BadgeTone, at: DateTime<Utc>) -> TimelineEntry {
+    TimelineEntry { label, tone, epoch: at.timestamp(), absolute: local_label(at) }
+}
+
+fn event_style(kind: ProviderPullRequestEventKind) -> (BadgeTone, &'static str) {
+    match kind {
+        ProviderPullRequestEventKind::Opened => (BadgeTone::Accent, copy::REVIEW_EVENT_OPENED),
+        ProviderPullRequestEventKind::CommitsPushed => {
+            (BadgeTone::Neutral, copy::REVIEW_EVENT_COMMITS_PUSHED)
+        }
+        ProviderPullRequestEventKind::ReviewRequested => {
+            (BadgeTone::Neutral, copy::REVIEW_EVENT_REVIEW_REQUESTED)
+        }
+        ProviderPullRequestEventKind::Reviewed => (BadgeTone::Info, copy::REVIEW_EVENT_REVIEWED),
+        ProviderPullRequestEventKind::Labeled => (BadgeTone::Neutral, copy::REVIEW_EVENT_LABELED),
+    }
+}
+
+pub fn timeline_entries(events: &[ProviderPullRequestEvent]) -> Result<Vec<TimelineEntry>> {
     events
         .iter()
         .map(|event| {
-            let at = DateTime::parse_from_rfc3339(&event.at)
-                .map_err(|_| Error::Validation {
-                    reason: copy::REVIEW_EVENT_TIME_INVALID.to_owned(),
-                })?
-                .with_timezone(&Utc);
-            Ok(TimelineEntry {
-                kind: event.kind,
-                actor: escape_control(&event.actor.login),
-                picture: matches!(event.actor.kind, None | Some(ProviderActorKind::User))
-                    .then(|| login_picture(origin, &event.actor.login))
-                    .flatten(),
-                epoch: at.timestamp(),
-                absolute: local_label(at),
-            })
+            let (tone, summary) = event_style(event.kind);
+            let actor = escape_control(&event.actor.login);
+            Ok(entry(copy::review_event_line(&actor, summary), tone, parse_time(&event.at)?))
         })
         .collect()
 }
 
-pub fn timeline_rows(entries: &[TimelineEntry], now: i64) -> Vec<ReviewTimelineRow> {
-    entries
-        .iter()
-        .map(|entry| {
-            let (icon, summary) = match entry.kind {
-                ProviderPullRequestEventKind::Opened => {
-                    (IconName::GitPullRequest, copy::REVIEW_EVENT_OPENED)
-                }
-                ProviderPullRequestEventKind::CommitsPushed => {
-                    (IconName::GitBranch, copy::REVIEW_EVENT_COMMITS_PUSHED)
-                }
-                ProviderPullRequestEventKind::ReviewRequested => {
-                    (IconName::Eye, copy::REVIEW_EVENT_REVIEW_REQUESTED)
-                }
-                ProviderPullRequestEventKind::Reviewed => {
-                    (IconName::MessageSquare, copy::REVIEW_EVENT_REVIEWED)
-                }
-                ProviderPullRequestEventKind::Labeled => {
-                    (IconName::Tag, copy::REVIEW_EVENT_LABELED)
-                }
-            };
-            ReviewTimelineRow {
-                icon,
-                initials: initials(&entry.actor),
-                actor: entry.actor.clone(),
-                picture: entry.picture.clone(),
-                summary,
-                relative: relative_short(entry.epoch, now),
-                absolute: entry.absolute.clone(),
-            }
+pub fn ci_finished_entry<'a>(
+    checks: impl Iterator<Item = &'a ProviderCheck>,
+    head_oid: &str,
+) -> Result<Option<TimelineEntry>> {
+    let mut latest: Option<DateTime<Utc>> = None;
+    let mut failed = false;
+    for check in checks.filter(|check| check.head_oid.is_empty() || check.head_oid == head_oid) {
+        let Some(completed) = check.completed_at.as_deref() else {
+            return Ok(None);
+        };
+        latest = latest.max(Some(parse_time(completed)?));
+        failed |= CHECK_FAILURE_STATES.contains(&check_state(check));
+    }
+    let tone = if failed { BadgeTone::Danger } else { BadgeTone::Success };
+    Ok(latest.map(|at| entry(copy::REVIEW_EVENT_CI_FINISHED.to_owned(), tone, at)))
+}
+
+pub fn timeline_rows<'a>(
+    entries: impl Iterator<Item = &'a TimelineEntry>,
+    now: i64,
+) -> Vec<TimelineRow> {
+    let mut ordered: Vec<&TimelineEntry> = entries.collect();
+    ordered.sort_by_key(|entry| entry.epoch);
+    ordered
+        .into_iter()
+        .map(|entry| TimelineRow {
+            label: entry.label.clone(),
+            state: None,
+            tone: entry.tone,
+            timing: Some(relative_short(entry.epoch, now)),
+            absolute: Some(entry.absolute.clone()),
         })
         .collect()
 }

@@ -1063,7 +1063,7 @@ impl AgentRunsModel {
                 let end = step.finished_at_ms.map_or(now_seconds, |at| at / MILLIS_PER_SECOND);
                 TimelineRow {
                     label: step_kind_label(step.kind).to_owned(),
-                    state: step_state_label(step.state),
+                    state: Some(step_state_label(step.state)),
                     tone: step_state_tone(step.state),
                     timing: Some(
                         [
@@ -1072,6 +1072,7 @@ impl AgentRunsModel {
                         ]
                         .join(copy::AGENT_RUNS_SEPARATOR),
                     ),
+                    absolute: None,
                 }
             })
             .collect()

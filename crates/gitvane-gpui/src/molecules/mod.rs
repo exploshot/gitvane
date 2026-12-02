@@ -99,7 +99,6 @@ mod stat_tile;
 mod suggestion_block;
 mod switcher;
 mod thread_comment;
-mod timeline_list;
 mod timeline_row;
 mod titled_section;
 mod toast_card;
@@ -251,7 +250,6 @@ pub use switcher::{
     switcher_button, switcher_dropdown, switcher_item_id,
 };
 pub use thread_comment::{ThreadFace, thread_header};
-pub use timeline_list::timeline_list;
 pub use timeline_row::timeline_rows;
 pub use titled_section::{ruled_section, titled_section};
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};

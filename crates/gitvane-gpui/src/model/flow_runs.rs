@@ -196,9 +196,10 @@ pub struct ExecutionRow {
 #[derive(Debug, Clone)]
 pub struct TimelineRow {
     pub label: String,
-    pub state: &'static str,
+    pub state: Option<&'static str>,
     pub tone: BadgeTone,
     pub timing: Option<String>,
+    pub absolute: Option<String>,
 }
 
 fn step_duration(node: &FlowNodeExecution, now_seconds: i64) -> Option<String> {
@@ -214,9 +215,10 @@ pub fn execution_step_rows(execution: &FlowExecution, now_seconds: i64) -> Vec<T
         .map(|node| TimelineRow {
             label: node_label(&execution.definition, &node.node_id)
                 .map_or_else(|| node.node_id.clone(), str::to_owned),
-            state: node_state_label(node.state),
+            state: Some(node_state_label(node.state)),
             tone: node_state_tone(node.state),
             timing: step_duration(node, now_seconds),
+            absolute: None,
         })
         .collect()
 }

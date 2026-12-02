@@ -47,6 +47,7 @@ pub const REVIEW_EVENT_COMMITS_PUSHED: &str = "pushed commits";
 pub const REVIEW_EVENT_REVIEW_REQUESTED: &str = "requested a review";
 pub const REVIEW_EVENT_REVIEWED: &str = "reviewed";
 pub const REVIEW_EVENT_LABELED: &str = "added a label";
+pub const REVIEW_EVENT_CI_FINISHED: &str = "CI finished";
 pub const REVIEW_COMMENTS_FAILED: &str = "Could not load the pull request comments";
 pub const REVIEW_DIFF_FAILED: &str = "Could not show the file diff";
 pub const REVIEW_REPOSITORY_UNRESOLVED: &str =

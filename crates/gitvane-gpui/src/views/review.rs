@@ -1561,7 +1561,11 @@ impl ReviewView {
             loading,
             cx,
             |view, outcome, cx| match outcome {
-                Ok(detail) => view.model.refresh_checks(&detail),
+                Ok(detail) => {
+                    if let Err(error) = view.model.refresh_checks(&detail) {
+                        view.report(copy::REVIEW_LOAD_FAILED, &error, cx);
+                    }
+                }
                 Err(error) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
             },
         );
@@ -1656,7 +1660,9 @@ impl ReviewView {
                 }
                 match detail {
                     Some(Ok(detail)) => {
-                        view.model.refresh_checks(&detail);
+                        if let Err(error) = view.model.refresh_checks(&detail) {
+                            view.report(copy::REVIEW_LOAD_FAILED, &error, cx);
+                        }
                         let running = view
                             .check_log
                             .as_ref()

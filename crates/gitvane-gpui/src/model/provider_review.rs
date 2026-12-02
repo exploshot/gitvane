@@ -36,14 +36,14 @@ use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
 use crate::model::review_drafts::line_in;
 use crate::model::review_timeline::{
-    ReviewTimelineRow, TimelineEntry, timeline_entries, timeline_rows,
+    TimelineEntry, ci_finished_entry, timeline_entries, timeline_rows,
 };
 use crate::model::times::{epoch_seconds, relative_short};
 use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
     ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadSlot,
-    ThreadWrite, anchored_original, card_thread_block, parse_hunk, place, state_pill,
+    ThreadWrite, TimelineRow, anchored_original, card_thread_block, parse_hunk, place, state_pill,
     wrapping_step,
 };
 use crate::theme;
@@ -394,6 +394,7 @@ pub struct ProviderReviewModel {
     thread_cursor: Option<(String, Option<u64>, Option<String>)>,
     threads_status: ReviewThreadsStatus,
     timeline: Vec<TimelineEntry>,
+    ci_finished: Option<TimelineEntry>,
     timeline_commit_count: Option<u32>,
     checks: Vec<ReviewCheck>,
     check_runs: Vec<CheckRun>,
@@ -447,6 +448,7 @@ impl ProviderReviewModel {
             thread_cursor: None,
             threads_status: ReviewThreadsStatus::default(),
             timeline: Vec::new(),
+            ci_finished: None,
             timeline_commit_count: None,
             checks: Vec::new(),
             check_runs: Vec::new(),
@@ -981,7 +983,7 @@ impl ProviderReviewModel {
         timeline: &ProviderPullRequestTimeline,
     ) -> Result<()> {
         if self.gate.admits(generation) {
-            self.timeline = timeline_entries(&timeline.events, &self.target.avatar_origin)?;
+            self.timeline = timeline_entries(&timeline.events)?;
             self.timeline_commit_count = timeline.commit_count;
         }
         Ok(())
@@ -1015,14 +1017,16 @@ impl ProviderReviewModel {
         self.files.is_empty() && !self.files_unavailable
     }
 
-    pub fn refresh_checks(&mut self, detail: &ProviderReviewDetail) {
+    pub fn refresh_checks(&mut self, detail: &ProviderReviewDetail) -> Result<()> {
         let CheckRows { rows, runs } = check_rows(
             detail.checks.items.iter().chain(&detail.statuses.items),
             &detail.request.head_oid,
         );
+        self.ci_finished = ci_finished_entry(detail.checks.items.iter(), &detail.request.head_oid)?;
         self.checks = rows;
         self.check_runs = runs;
         self.confirming_rerun = None;
+        Ok(())
     }
 
     pub fn apply(&mut self, generation: u64, detail: ProviderReviewDetail) -> Result<bool> {
@@ -1049,6 +1053,7 @@ impl ProviderReviewModel {
                 ProviderReviewDiagnosticKind::Checks | ProviderReviewDiagnosticKind::Statuses
             )
         });
+        self.ci_finished = ci_finished_entry(detail.checks.items.iter(), &detail.request.head_oid)?;
         self.checks = checks;
         self.check_runs = check_runs;
         self.confirming_rerun = None;
@@ -1171,7 +1176,10 @@ impl ProviderReviewModel {
             repository: self.target.full_path.clone(),
             changed_files: request.changed_files,
             commit_count: request.commit_count.or(self.timeline_commit_count),
-            timeline: timeline_rows(&self.timeline, epoch_seconds(SystemTime::now())),
+            timeline: timeline_rows(
+                self.timeline.iter().chain(&self.ci_finished),
+                epoch_seconds(SystemTime::now()),
+            ),
             base_short: request.base_oid.as_deref().map(short_oid),
             fetched: relative_short(self.fetched_at, epoch_seconds(SystemTime::now())),
             description_long: self.description_long,
@@ -1200,7 +1208,7 @@ pub struct ReviewHeader {
     pub repository: String,
     pub changed_files: Option<u64>,
     pub commit_count: Option<u32>,
-    pub timeline: Vec<ReviewTimelineRow>,
+    pub timeline: Vec<TimelineRow>,
     pub base_short: Option<String>,
     pub fetched: String,
     pub description_long: bool,

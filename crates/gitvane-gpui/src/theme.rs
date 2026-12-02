@@ -992,7 +992,6 @@ pub const ISSUE_SOURCE_WIDTH_PX: f32 = 96.0;
 pub const ISSUE_UPDATED_WIDTH_PX: f32 = 72.0;
 pub const ISSUE_ACTIONS_WIDTH_PX: f32 = 84.0;
 pub const ISSUE_AVATAR_PX: f32 = 20.0;
-pub const TIMELINE_AVATAR_PX: f32 = 16.0;
 pub const REPO_PR_REVIEWER_AVATARS_MAX: usize = 3;
 pub const REPO_PR_ROW_LABELS_MAX: usize = 2;
 pub const REVIEW_SUMMARY_LABELS_MAX: usize = 4;

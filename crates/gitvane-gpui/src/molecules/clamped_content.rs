@@ -3,9 +3,9 @@ use gpui::{Div, Hsla, div, linear_color_stop, linear_gradient, px, rgb};
 
 use crate::theme;
 
-pub fn clamped_content(content: impl IntoElement, expanded: bool) -> Div {
+pub fn clamped_content(content: impl IntoElement, clamped: bool) -> Div {
     let body = div().relative().overflow_hidden().child(content);
-    if expanded {
+    if !clamped {
         return body;
     }
     let background = theme::palette().background;

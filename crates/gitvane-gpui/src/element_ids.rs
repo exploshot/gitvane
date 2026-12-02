@@ -1999,6 +1999,7 @@ pub const REVIEW_DESCRIPTION_ID: &str = "review-description";
 pub const REVIEW_DESCRIPTION_TOGGLE_ID: &str = "review-description-toggle";
 pub const REVIEW_DESCRIPTION_EMPTY_SELECTOR: &str = "review-description-empty";
 pub const REVIEW_DETAILS_SELECTOR: &str = "review-details";
+pub const REVIEW_DETAILS_MERGEABILITY_ID: &str = "review-details-mergeability";
 pub const REVIEW_TREE_LIST_ID: &str = "review-tree-list";
 pub const REVIEW_MARK_TOGGLE_ID: &str = "review-mark-toggle";
 pub const REVIEW_MARK_BAR_SELECTOR: &str = "review-mark-bar";

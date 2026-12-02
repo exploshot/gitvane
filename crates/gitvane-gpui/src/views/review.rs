@@ -368,7 +368,8 @@ impl ReviewView {
     }
 
     fn refuse_open_edit(&mut self, summary: &'static str, cx: &mut Context<Self>) -> bool {
-        let open = self.drafts.inline_open();
+        let open =
+            self.drafts.inline_open() || self.drafts.composer().is_some_and(DraftComposer::saving);
         if open {
             let error = Error::Validation { reason: copy::REVIEW_DRAFT_COMPOSER_OPEN.to_owned() };
             self.report(summary, &error, cx);
@@ -1198,7 +1199,9 @@ impl ReviewView {
         }
         if self.thread_compose.is_some() {
             self.cancel_thread_compose();
-        } else if !self.model.form().submitting() {
+        } else if !self.model.form().submitting()
+            && !self.drafts.composer().is_some_and(DraftComposer::saving)
+        {
             self.model.form_mut().close();
         }
         cx.notify();
@@ -2255,7 +2258,7 @@ impl Render for ReviewView {
                             } else {
                                 copy::REVIEW_DRAFT_SAVE
                             },
-                            cancel_label: copy::REVIEW_PENDING_EDIT_CANCEL,
+                            cancel_label: copy::REVIEW_DRAFT_CANCEL,
                             buffer: &body,
                             height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
                             blocked,

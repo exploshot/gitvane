@@ -36,7 +36,7 @@ use crate::molecules::{
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler, VerdictControl};
 use crate::organisms::{ci_insights_content, danger_tint_panel, discard_confirmation};
-use crate::shortcuts::{REVIEW_NEXT_THREAD_ID, REVIEW_PREVIOUS_THREAD_ID, review_fixed_tokens};
+use crate::shortcuts::{REVIEW_NEXT_THREAD_KEY, REVIEW_PREVIOUS_THREAD_KEY};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -126,11 +126,11 @@ fn side_tab(tab: &CentreTabView, on_action: &ReviewHandler, side_tab: ReviewSide
     .into_any_element()
 }
 
-fn step_hint() -> Option<String> {
-    Some(copy::review_threads_step_hint(
-        &review_fixed_tokens(REVIEW_NEXT_THREAD_ID)?,
-        &review_fixed_tokens(REVIEW_PREVIOUS_THREAD_ID)?,
-    ))
+fn step_hint() -> String {
+    copy::review_threads_step_hint(
+        &REVIEW_NEXT_THREAD_KEY.tokens(),
+        &REVIEW_PREVIOUS_THREAD_KEY.tokens(),
+    )
 }
 
 fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> impl IntoElement {
@@ -150,7 +150,7 @@ fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> impl IntoElemen
 
 fn thread_group_header(state: ReviewThreadState, count: usize) -> Div {
     section_caption(copy::thread_state_title(state), Some(count))
-        .children((state == ReviewThreadState::Unresolved).then(step_hint).flatten().map(meta_text))
+        .children((state == ReviewThreadState::Unresolved).then(step_hint).map(meta_text))
 }
 
 fn thread_location(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {

@@ -46,22 +46,24 @@ impl FullDatabaseId {
             Value::Number(number) => {
                 number.as_i64().ok_or_else(|| invalid(INVALID_FULL_DATABASE_ID))?
             }
-            Value::String(raw) => {
-                let acceptable = !raw.is_empty()
-                    && raw.len() <= MAX_FULL_DATABASE_ID_DIGITS
-                    && raw.bytes().all(|byte| byte.is_ascii_digit());
-                if !acceptable {
-                    return Err(invalid(INVALID_FULL_DATABASE_ID));
-                }
-                let parsed = raw.parse::<i64>().map_err(|_| invalid(INVALID_FULL_DATABASE_ID))?;
-                if parsed.to_string() != *raw {
-                    return Err(invalid(INVALID_FULL_DATABASE_ID));
-                }
-                parsed
-            }
+            Value::String(raw) => return Self::parse_decimal(raw),
             _ => return Err(invalid(INVALID_FULL_DATABASE_ID)),
         };
         if parsed <= 0 {
+            return Err(invalid(INVALID_FULL_DATABASE_ID));
+        }
+        Ok(Self(parsed))
+    }
+
+    pub fn parse_decimal(raw: &str) -> Result<Self> {
+        let acceptable = !raw.is_empty()
+            && raw.len() <= MAX_FULL_DATABASE_ID_DIGITS
+            && raw.bytes().all(|byte| byte.is_ascii_digit());
+        if !acceptable {
+            return Err(invalid(INVALID_FULL_DATABASE_ID));
+        }
+        let parsed = raw.parse::<i64>().map_err(|_| invalid(INVALID_FULL_DATABASE_ID))?;
+        if parsed.to_string() != raw || parsed <= 0 {
             return Err(invalid(INVALID_FULL_DATABASE_ID));
         }
         Ok(Self(parsed))

@@ -323,18 +323,29 @@ fn make_pr_node(
     decision: Option<&str>,
     labels: &[&str],
 ) -> Value {
-    let author_val = author.map(|login| json!({ "login": login }));
-    let label_nodes: Vec<Value> = labels.iter().map(|name| json!({ "name": name })).collect();
+    let author_val = author.map(|login| json!({ "__typename": "User", "login": login }));
+    let label_nodes: Vec<Value> =
+        labels.iter().map(|name| json!({ "name": name, "color": "ededed" })).collect();
     json!({
-        "fullDatabaseId": id,
+        "fullDatabaseId": id.to_string(),
         "number": number,
         "title": title,
         "state": state,
+        "isDraft": false,
+        "body": "",
+        "changedFiles": 0,
+        "totalCommentsCount": null,
         "headRefOid": OID_A,
         "baseRefOid": OID_B,
+        "headRefName": "head",
+        "baseRefName": "base",
         "author": author_val,
         "reviewDecision": decision,
         "updatedAt": "2026-09-12T12:00:00Z",
+        "createdAt": "2026-09-12T12:00:00Z",
+        "closedAt": null,
+        "mergedAt": null,
+        "reviews": { "totalCount": 0, "nodes": [] },
         "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
         "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },
         "assignees": { "nodes": [], "pageInfo": { "hasNextPage": false } },
@@ -510,7 +521,7 @@ async fn github_sync_preserves_user_and_team_with_the_same_reviewer_name() {
     assert_eq!(display_population, 2);
     assert_eq!(display[0].login, "platform");
     assert_eq!(display[0].kind, Some(PullRequestReviewerDisplayKind::User));
-    assert_eq!(display[0].avatar_url, None);
+    assert_eq!(display[0].avatar_url, Some("https://example.com/a.png"));
     assert_eq!(display[1].login, "platform");
     assert_eq!(display[1].kind, Some(PullRequestReviewerDisplayKind::Team));
     assert_eq!(display[1].avatar_url, None);
@@ -525,7 +536,6 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     let mut page1_nodes = Vec::new();
     for i in 1..=100 {
         let id = 5_000_000_000 + i as i64;
-        let id_val = if i % 2 == 0 { json!(id) } else { json!(id.to_string()) };
         let mut node = make_pr_node(
             id,
             i,
@@ -535,14 +545,20 @@ async fn test_cloud_github_sync_two_pages_120_items() {
             Some("APPROVED"),
             &["bug"],
         );
-        node["fullDatabaseId"] = id_val;
         if i == 1 {
             node["createdAt"] = json!("2026-09-10T12:00:00Z");
             node["reviews"] = json!({ "totalCount": 0, "nodes": [] });
-            node["assignees"]["nodes"] = json!([{ "login": "octocat" }]);
-            node["statusCheckRollup"] = json!({ "state": "FAILURE" });
+            node["assignees"]["nodes"] =
+                json!([{ "login": "octocat", "avatarUrl": "https://example.com/o.png" }]);
+            node["statusCheckRollup"] = json!({
+                "state": "FAILURE",
+                "contexts": {
+                    "checkRunCountsByState": null,
+                    "statusContextCountsByState": null
+                }
+            });
             node["mergeable"] = json!("CONFLICTING");
-            node["stackEntry"] = json!({ "__typename": "PullRequestStackEntry" });
+            node["stackEntry"] = json!({ "position": 1, "stack": { "number": 1 } });
             node["additions"] = json!(12);
             node["deletions"] = json!(3);
         }
@@ -655,7 +671,8 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     assert!(page1.items[0].facts.presence.ci_status);
     assert_eq!(page1.items[1].facts.ci_status, None);
     assert!(page1.items[1].facts.presence.ci_status);
-    assert!(!page2.items[0].facts.presence.ci_status);
+    assert!(page2.items[0].facts.presence.ci_status);
+    assert_eq!(page2.items[0].facts.ci_status, None);
     assert_eq!(page1.items[0].facts.has_conflict, Some(true));
     assert_eq!(page1.items[0].facts.is_stacked, Some(true));
     assert_eq!(page1.items[0].facts.additions, Some(12));
@@ -828,11 +845,9 @@ async fn test_missing_vs_null_fields() {
     let cursor_err = PullRequestSyncCursor::first(adapter_err.scope(), repo.remote_id());
     let page_err =
         adapter_err.sync_pull_requests(&repo, cursor_err).await.unwrap().into_available().unwrap();
-    assert!(page_err.items.is_empty());
-    assert_eq!(
-        page_err.skipped,
-        vec![SkippedPullRequest { number: Some(2), reason: SkipReason::Text }]
-    );
+    assert_eq!(page_err.items.len(), 1);
+    assert_eq!(page_err.items[0].author, None);
+    assert!(page_err.skipped.is_empty());
     transport_err.assert_exhausted(1);
 
     let mut missing_decision = json!({
@@ -854,8 +869,15 @@ async fn test_missing_vs_null_fields() {
     let transport_err2 = ScriptedTransport::new(vec![graphql_ok_response(missing_decision, &[])]);
     let adapter_err2 = test_adapter(scope.clone(), transport_err2.clone());
     let cursor_err2 = PullRequestSyncCursor::first(adapter_err2.scope(), repo.remote_id());
-    let err2 = adapter_err2.sync_pull_requests(&repo, cursor_err2).await.unwrap_err();
-    assert!(err2.to_string().contains("reviewDecision"));
+    let page_err2 = adapter_err2
+        .sync_pull_requests(&repo, cursor_err2)
+        .await
+        .unwrap()
+        .into_available()
+        .unwrap();
+    assert_eq!(page_err2.items.len(), 1);
+    assert_eq!(page_err2.items[0].review_decision, None);
+    assert!(page_err2.skipped.is_empty());
     transport_err2.assert_exhausted(1);
 
     let decisions = [
@@ -889,10 +911,10 @@ async fn test_missing_vs_null_fields() {
 #[tokio::test]
 async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
     let malformed_test_cases = vec![
-        ("zero databaseId", json!(0), 1, "title", "OPEN", OID_A, OID_B, "2026-09-12T12:00:00Z"),
+        ("zero databaseId", json!("0"), 1, "title", "OPEN", OID_A, OID_B, "2026-09-12T12:00:00Z"),
         (
             "negative databaseId",
-            json!(-10),
+            json!("-10"),
             1,
             "title",
             "OPEN",
@@ -902,7 +924,7 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
         ),
         (
             "float databaseId",
-            json!(12.34),
+            json!("12.34"),
             1,
             "title",
             "OPEN",
@@ -943,6 +965,27 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
         (
             "overflow databaseId",
             json!("9223372036854775808"),
+            1,
+            "title",
+            "OPEN",
+            OID_A,
+            OID_B,
+            "2026-09-12T12:00:00Z",
+        ),
+        (
+            "numeric databaseId",
+            json!(100),
+            1,
+            "title",
+            "OPEN",
+            OID_A,
+            OID_B,
+            "2026-09-12T12:00:00Z",
+        ),
+        ("object databaseId", json!({}), 1, "title", "OPEN", OID_A, OID_B, "2026-09-12T12:00:00Z"),
+        (
+            "numeric zero databaseId",
+            json!(0),
             1,
             "title",
             "OPEN",
@@ -1018,7 +1061,7 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
     ];
 
     let population = malformed_test_cases.len();
-    assert_eq!(population, 18);
+    assert_eq!(population, 21);
     assert!(population >= 15);
 
     let skipped_cases = [
@@ -1039,20 +1082,12 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
     let repo = test_repository(&scope, 42);
 
     for (label, id, pr_num, title, state, head, base, time) in malformed_test_cases {
-        let node = json!({
-            "fullDatabaseId": id,
-            "number": pr_num,
-            "title": title,
-            "state": state,
-            "headRefOid": head,
-            "baseRefOid": base,
-            "author": { "login": "octocat" },
-            "reviewDecision": "APPROVED",
-            "updatedAt": time,
-            "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
-            "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },
-            "labels": { "nodes": [], "pageInfo": { "hasNextPage": false } }
-        });
+        let mut node =
+            make_pr_node(100, pr_num, title, state, Some("octocat"), Some("APPROVED"), &[]);
+        node["fullDatabaseId"] = id;
+        node["headRefOid"] = json!(head);
+        node["baseRefOid"] = json!(base);
+        node["updatedAt"] = json!(time);
         let data = json!({
             "repository": {
                 "databaseId": 42,
@@ -1086,7 +1121,7 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
     }
     assert_eq!(skipped_seen, skipped_cases.len());
     assert_eq!(skipped_seen, 9);
-    assert_eq!(rejected_seen, 9);
+    assert_eq!(rejected_seen, 12);
     assert_eq!(skipped_seen + rejected_seen, population);
 }
 
@@ -1133,23 +1168,16 @@ async fn label_validation_skips_a_record_with_truncated_labels() {
         "repository": {
             "databaseId": 42,
             "pullRequests": {
-                "nodes": [{
-                    "fullDatabaseId": 100,
-                    "number": 1,
-                    "title": "PR Labels HasNextPage",
-                    "state": "OPEN",
-                    "headRefOid": OID_A,
-                    "baseRefOid": OID_B,
-                    "author": { "login": "octocat" },
-                    "reviewDecision": "APPROVED",
-                    "updatedAt": "2026-09-12T12:00:00Z",
-                    "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
-                    "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },
-                    "labels": {
-                        "nodes": [{ "name": "bug" }],
-                        "pageInfo": { "hasNextPage": true }
-                    }
-                }],
+                "nodes": [github_node_with(
+                    |node| {
+                        node["labels"] = json!({
+                            "nodes": [{ "name": "bug", "color": "ededed" }],
+                            "pageInfo": { "hasNextPage": true }
+                        });
+                    },
+                    100,
+                    1,
+                )],
                 "pageInfo": { "hasNextPage": false, "endCursor": Value::Null }
             }
         }
@@ -3321,7 +3349,9 @@ async fn a_gitlab_terminal_503_after_429_exhausts_to_provider_error() {
 }
 
 fn requested_user(type_name: &str, login: &str) -> Value {
-    json!({ "requestedReviewer": { "__typename": type_name, "login": login } })
+    json!({ "requestedReviewer": {
+        "__typename": type_name, "login": login, "avatarUrl": "https://example.com/a.png"
+    } })
 }
 
 fn requested_team(slug: &str) -> Value {
@@ -3329,7 +3359,9 @@ fn requested_team(slug: &str) -> Value {
 }
 
 fn submitted_review(login: Option<&str>, state: &str) -> Value {
-    json!({ "state": state, "author": login.map(|name| json!({ "login": name })) })
+    json!({ "state": state, "author": login.map(|name| json!({
+        "__typename": "User", "login": name, "avatarUrl": "https://example.com/a.png"
+    })) })
 }
 
 fn with_reviewer_connections(mut node: Value, requests: Vec<Value>, latest: Vec<Value>) -> Value {
@@ -3440,7 +3472,7 @@ async fn a_github_review_without_an_author_contributes_no_reviewer() {
 }
 
 #[tokio::test]
-async fn a_github_reviewer_of_an_unknown_type_skips_the_pull_request() {
+async fn a_github_reviewer_of_an_unknown_type_rejects_the_page() {
     let node = with_reviewer_connections(
         make_pr_node(2003, 13, "PR With An Unknown Reviewer", "OPEN", Some("author1"), None, &[]),
         vec![json!({
@@ -3449,10 +3481,7 @@ async fn a_github_reviewer_of_an_unknown_type_skips_the_pull_request() {
         Vec::new(),
     );
 
-    assert_eq!(
-        github_skipped_for(node).await,
-        vec![SkippedPullRequest { number: Some(13), reason: SkipReason::Reviewer }]
-    );
+    assert!(github_page_for(node).await.is_err());
 }
 
 #[tokio::test]
@@ -3792,19 +3821,30 @@ async fn each_unusable_record_field_skips_exactly_that_github_pull_request() {
     let repo = test_repository(&scope, 42);
     let nodes = vec![
         github_node_with(|_| {}, 1, 1),
-        github_node_with(|node| node["labels"]["nodes"] = json!([{ "name": "" }]), 2, 2),
+        github_node_with(
+            |node| node["labels"]["nodes"] = json!([{ "name": "", "color": "ededed" }]),
+            2,
+            2,
+        ),
         github_node_with(
             |node| {
                 node["reviewRequests"]["nodes"] = json!([
-                    { "requestedReviewer": { "__typename": "User", "login": "a/b" } }
+                    { "requestedReviewer": {
+                        "__typename": "User", "login": "a/b",
+                        "avatarUrl": "https://example.com/a.png"
+                    } }
                 ])
             },
             3,
             3,
         ),
         github_node_with(|node| node["number"] = json!(0), 4, 4),
-        github_node_with(|node| node["fullDatabaseId"] = json!({}), 5, 5),
-        github_node_with(|node| node["author"] = json!({ "login": "" }), 6, 6),
+        github_node_with(|node| node["fullDatabaseId"] = json!("0"), 5, 5),
+        github_node_with(
+            |node| node["author"] = json!({ "__typename": "User", "login": "" }),
+            6,
+            6,
+        ),
         github_node_with(|node| node["headRefName"] = json!("bad\u{0}ref"), 7, 7),
         github_node_with(|_| {}, 1, 8),
     ];

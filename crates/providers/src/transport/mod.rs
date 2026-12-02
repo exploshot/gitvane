@@ -582,6 +582,16 @@ pub struct GraphQlResponse {
     pub headers: HeaderMap,
 }
 
+impl GraphQlResponse {
+    pub(crate) fn into_data<D: serde::de::DeserializeOwned>(self) -> Result<(D, RateLimit)> {
+        let data = serde_json::from_value::<Response<D>>(self.value)
+            .map_err(|_| invalid(RESPONSE_NOT_DECODABLE))?
+            .data
+            .ok_or_else(|| invalid(RESPONSE_NOT_DECODABLE))?;
+        Ok((data, self.rate_limit))
+    }
+}
+
 pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = TransportResult> + Send + 'a>>;
 
 pub trait HttpTransport: Send + Sync {
@@ -1419,13 +1429,6 @@ impl ApiClient {
     }
 
     // see NGG-226: narrow fixed query seam for cloud GitHub PR sync.
-    pub(crate) async fn execute_github_sync(
-        &self,
-        request: &GitHubSyncRequest,
-    ) -> Result<GraphQlResponse> {
-        self.execute_github_graphql(&GitHubGraphQlRequest::Sync(request.clone())).await
-    }
-
     // see NGG-329: closed set of read-only GraphQL queries, retried like GET.
     pub async fn execute_github_graphql(
         &self,
@@ -1443,10 +1446,7 @@ impl ApiClient {
         let body = Q::build_query(variables);
         let payload = serde_json::to_value(&body).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
         let response = self.execute_graphql(url, payload, body.operation_name).await?;
-        serde_json::from_value::<Response<Q::ResponseData>>(response.value)
-            .map_err(|_| invalid(RESPONSE_NOT_DECODABLE))?
-            .data
-            .ok_or_else(|| invalid(RESPONSE_NOT_DECODABLE))
+        response.into_data().map(|(data, _)| data)
     }
 
     pub(crate) async fn execute_gitlab_base_refs(

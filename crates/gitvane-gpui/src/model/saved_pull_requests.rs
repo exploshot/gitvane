@@ -276,7 +276,7 @@ fn rejection_detail(reason: &SavedPrViewRejectionReason) -> String {
     }
 }
 
-fn checked_name(name: &str) -> Result<String> {
+pub(super) fn checked_name(name: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() {
         return Err(invalid(copy::SAVED_NAME_REQUIRED));

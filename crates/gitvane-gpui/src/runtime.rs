@@ -54,10 +54,14 @@ use gitvane_core::review_analysis_start::{
 use gitvane_core::review_marks::{
     clear_review_mark_impl, list_review_marks_impl, set_review_mark_impl,
 };
+use gitvane_core::saved_pr_views::{
+    delete_saved_pr_view_impl, list_saved_pr_views_impl, upsert_saved_pr_view_impl,
+};
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::advisory::FirstRequestAnnouncer;
+use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
@@ -87,6 +91,7 @@ use shared_types::remote_protocol::RemoteCloneJobId;
 use shared_types::repository_insights::{GraphDateMap, GraphDateSelection, HistorySizeOutcome};
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::review_marks::{ReviewMarkRequest, ReviewMarkSet};
+use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewOrigin};
 use shared_types::{
     AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
     BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
@@ -147,8 +152,8 @@ use workspace_runtime::workdir_files::{
 
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
-    FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange, PageRequest,
-    PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget,
+    AccountViews, FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange,
+    PageRequest, PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget,
     RepositoryData, ReviewMarksSnapshot, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
@@ -978,6 +983,43 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             load_repository_pull_requests_page(&providers?.environment, &repository, state, page)
                 .await
+        })
+    }
+
+    pub fn pr_views(&self) -> RuntimeFuture<AccountViews> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let store = environment.store();
+            let Some(account) = store.list_provider_accounts().await?.into_iter().next() else {
+                return Ok(AccountViews::default());
+            };
+            let account_id = account.id.as_str().to_owned();
+            let page = list_saved_pr_views_impl(store, account_id.clone(), &SystemClock).await?;
+            let views = page
+                .views
+                .into_iter()
+                .filter(|view| view.origin == SavedPrViewOrigin::Custom)
+                .collect();
+            Ok(AccountViews { account_id: Some(account_id), views })
+        })
+    }
+
+    pub fn save_pr_view(&self, account_id: String, input: SavedPrViewInput) -> RuntimeFuture<()> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            upsert_saved_pr_view_impl(environment.store(), account_id, input, &SystemClock)
+                .await
+                .map(|_| ())
+        })
+    }
+
+    pub fn delete_pr_view(&self, account_id: String, id: String) -> RuntimeFuture<()> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            delete_saved_pr_view_impl(environment.store(), account_id, id).await
         })
     }
 

@@ -606,7 +606,7 @@ impl Attempted {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 struct SpendCall {
     graphql_operation: Option<&'static str>,
     source: CredentialSource,
@@ -1907,7 +1907,8 @@ impl ApiClient {
         let retry_after = retry_advice(&response.headers, &observed_at);
         tracing::info!(
             endpoint = %route.endpoint_template(),
-            call = ?call,
+            graphql_operation = ?call.graphql_operation,
+            credential_scope = call.source.label(),
             status = response.status.as_u16(),
             resource,
             remaining = ?remaining,
@@ -2336,7 +2337,8 @@ fn rate_limited_refusal(
     tracing::warn!(
         provider,
         operation,
-        call = ?call,
+        graphql_operation = ?call.and_then(|call| call.graphql_operation),
+        credential_scope = ?call.map(|call| call.source.label()),
         category = GRAPHQL_ERROR_RATE_LIMITED,
         reset_at = ?reset_at,
         "provider_rate_limited"

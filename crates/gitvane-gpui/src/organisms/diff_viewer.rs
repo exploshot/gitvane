@@ -26,7 +26,7 @@ use crate::element_ids::{
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, DependencyInsightsModel, DiffLayout, DiffLineView,
     DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths, ImagePreview,
-    InspectionModel, InspectionStatus, LineAnchor, LineToken, RowHeights,
+    InspectionModel, InspectionStatus, LineAnchor, LineToken, RowHeights, ThreadBlock,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, blame_cell,
@@ -197,6 +197,18 @@ fn row_slice(slice: usize, content: impl IntoElement) -> Div {
     )
 }
 
+fn thread_slice(slice: usize, block: &ThreadBlock, on_thread: Option<&ThreadAction>) -> Div {
+    let remaining = block.rows.saturating_sub(slice) as f32 * theme::DIFF_ROW_HEIGHT_PX;
+    div().relative().w_full().h_full().child(
+        div().absolute().top_0().left_0().right_0().h(px(remaining)).overflow_hidden().child(
+            div()
+                .relative()
+                .top(px(-(slice as f32) * theme::DIFF_ROW_HEIGHT_PX))
+                .child(inline_thread(block, on_thread)),
+        ),
+    )
+}
+
 fn ranged(body: Div, anchor: LineAnchor, action: &RangeAction) -> Stateful<Div> {
     let on_key = Rc::clone(action);
     let on_down = Rc::clone(action);
@@ -345,7 +357,7 @@ fn side(view: &Option<DiffLineView>, old: bool, props: &DiffViewer) -> AnyElemen
     }
 }
 
-fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
+fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool) -> AnyElement {
     match view {
         DiffRow::File(file) => file_row(file).into_any_element(),
         DiffRow::Gap(gap) => context_gap(gap, props.on_context).into_any_element(),
@@ -376,9 +388,10 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
             .px(px(theme::PANEL_PADDING_X_PX))
             .child(muted_text(copy::DIFF_BINARY))
             .into_any_element(),
-        DiffRow::Thread { slice, block } => {
-            row_slice(*slice, inline_thread(block, props.on_thread)).into_any_element()
+        DiffRow::Thread { slice, block } if *slice == 0 || leads_window => {
+            thread_slice(*slice, block, props.on_thread).into_any_element()
         }
+        DiffRow::Thread { .. } => div().into_any_element(),
         DiffRow::OutdatedHeading { count } => div()
             .flex()
             .items_center()
@@ -764,7 +777,8 @@ fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement
             let rows = model
                 .visible(window.start..window.end)
                 .iter()
-                .map(|view| row(model, view, props))
+                .enumerate()
+                .map(|(position, view)| row(model, view, props, position == 0))
                 .collect();
             let pinned = model.pinned_header(top);
             let hscroll = (!model.flow().wrap()).then(|| HScroll {

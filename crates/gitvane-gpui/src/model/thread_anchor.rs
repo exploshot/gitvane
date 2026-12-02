@@ -1,9 +1,11 @@
 use std::collections::VecDeque;
 
 use gpui::SharedString;
+use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderReviewComment, ProviderThreadSubject};
 use shared_types::{DiffLineOrigin, DiffSide};
 
+use crate::copy;
 use crate::model::{
     BodySegment, CommentPromptKind, ReviewThread, ReviewThreadComment, ThreadDisplay, diff_text,
 };
@@ -37,38 +39,61 @@ pub struct HunkLine {
     pub text: SharedString,
 }
 
-pub fn place(comment: &ProviderReviewComment, outdated: bool) -> Option<ThreadAnchor> {
-    let path = comment.path.clone()?;
+pub fn place(comment: &ProviderReviewComment, outdated: bool) -> Result<Option<ThreadAnchor>> {
+    let Some(path) = comment.path.clone() else {
+        return Ok(None);
+    };
     let slot = match (&comment.subject, outdated) {
         (Some(ProviderThreadSubject::File), _) => ThreadSlot::File,
         (_, true) => ThreadSlot::Outdated,
-        _ => line_slot(comment),
+        _ => line_slot(comment)?,
     };
-    Some(ThreadAnchor { path, slot })
+    Ok(Some(ThreadAnchor { path, slot }))
 }
 
-fn line_slot(comment: &ProviderReviewComment) -> ThreadSlot {
-    let number = |value: Option<u64>| value.and_then(|value| u32::try_from(value).ok());
-    match (comment.side, number(comment.line)) {
-        (Some(side), Some(line)) => {
-            let first = match number(comment.start_line) {
-                Some(start) if start < line => start,
-                _ => line,
-            };
-            ThreadSlot::Line { side, first, line }
-        }
-        _ => ThreadSlot::Outdated,
-    }
+fn invalid_line() -> Error {
+    Error::Validation { reason: copy::REVIEW_THREAD_LINE_INVALID.to_owned() }
 }
 
-fn range_start(range: &str) -> Option<u32> {
-    range.split(HUNK_RANGE_SEPARATOR).next()?.parse().ok()
+fn line_number(value: u64) -> Result<u32> {
+    u32::try_from(value).map_err(|_| invalid_line())
 }
 
-fn header_starts(line: &str) -> Option<(u32, u32)> {
-    let ranges = line.strip_prefix(HUNK_HEADER_PREFIX)?.split_once(HUNK_HEADER_SUFFIX)?.0;
-    let (old, new) = ranges.split_once(HUNK_HEADER_MIDDLE)?;
-    Some((range_start(old)?, range_start(new)?))
+fn line_slot(comment: &ProviderReviewComment) -> Result<ThreadSlot> {
+    let (Some(side), Some(line)) = (comment.side, comment.line) else {
+        return Ok(ThreadSlot::Outdated);
+    };
+    let line = line_number(line)?;
+    let first = match comment.start_line {
+        Some(start) => line_number(start)?.min(line),
+        None => line,
+    };
+    Ok(ThreadSlot::Line { side, first, line })
+}
+
+fn range_start(range: &str) -> Result<Option<u32>> {
+    let Some(start) = range
+        .split(HUNK_RANGE_SEPARATOR)
+        .next()
+        .filter(|start| !start.is_empty() && start.bytes().all(|byte| byte.is_ascii_digit()))
+    else {
+        return Ok(None);
+    };
+    start.parse::<u32>().map(Some).map_err(|_| invalid_line())
+}
+
+fn header_starts(line: &str) -> Result<Option<(u32, u32)>> {
+    let Some(ranges) = line
+        .strip_prefix(HUNK_HEADER_PREFIX)
+        .and_then(|rest| rest.split_once(HUNK_HEADER_SUFFIX))
+        .map(|(ranges, _)| ranges)
+    else {
+        return Ok(None);
+    };
+    let Some((old, new)) = ranges.split_once(HUNK_HEADER_MIDDLE) else {
+        return Ok(None);
+    };
+    Ok(range_start(old)?.zip(range_start(new)?))
 }
 
 fn split_mark(line: &str) -> Option<(DiffLineOrigin, &str)> {
@@ -85,9 +110,19 @@ fn split_mark(line: &str) -> Option<(DiffLineOrigin, &str)> {
     Some((origin, chars.as_str()))
 }
 
-pub fn parse_hunk(hunk: &str) -> Option<Vec<HunkLine>> {
+pub fn parse_hunk(hunk: &str) -> Result<Option<Vec<HunkLine>>> {
     let mut lines = hunk.lines();
-    let (mut old, mut new) = header_starts(lines.next()?)?;
+    let Some(header) = lines.next() else {
+        return Ok(None);
+    };
+    Ok(header_starts(header)?.and_then(|(old, new)| hunk_lines(lines, old, new)))
+}
+
+fn hunk_lines<'a>(
+    lines: impl Iterator<Item = &'a str>,
+    mut old: u32,
+    mut new: u32,
+) -> Option<Vec<HunkLine>> {
     let mut parsed = VecDeque::new();
     for line in lines.filter(|line| !line.starts_with(NO_NEWLINE_MARK)) {
         if parsed.len() == HUNK_LINE_LIMIT {
@@ -116,11 +151,17 @@ pub fn anchored_original(
     anchor: &ThreadAnchor,
     hunk: &[HunkLine],
     original_line: Option<u64>,
-) -> Option<Vec<String>> {
+) -> Result<Option<Vec<String>>> {
+    let Some(raw) = original_line else {
+        return Ok(None);
+    };
+    Ok(anchored_lines(anchor, hunk, line_number(raw)?))
+}
+
+fn anchored_lines(anchor: &ThreadAnchor, hunk: &[HunkLine], end: u32) -> Option<Vec<String>> {
     let ThreadSlot::Line { side, first, line } = anchor.slot else {
         return None;
     };
-    let end = u32::try_from(original_line?).ok()?;
     let count = line.checked_sub(first)?.checked_add(1)?;
     if usize::try_from(count).ok()? > HUNK_LINE_LIMIT {
         return None;

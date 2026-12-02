@@ -1,14 +1,16 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
-use crate::atoms::{BadgeTone, action_click, badge, meta_text, pressable, text_action};
+use crate::atoms::{
+    BadgeTone, IconName, action_click, badge, icon, meta_text, pressable, text_action,
+};
 use crate::copy;
 use crate::element_ids::{
     ThreadControl, diff_thread_body_id, review_comment_body_id, thread_control_id,
 };
 use crate::model::{
     CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, ReviewThread,
-    ReviewThreadComment, ReviewThreadState, ThreadDisplay,
+    ReviewThreadComment, ReviewThreadState, ThreadDisplay, ThreadSlot,
 };
 use crate::molecules::{ThreadAction, ThreadIntent, comment_body};
 use crate::theme;
@@ -23,8 +25,62 @@ pub struct ThreadFace<'a> {
     pub on_intent: Option<&'a ThreadAction>,
 }
 
+pub fn intent_button(
+    content: Div,
+    id: SharedString,
+    intent: ThreadIntent,
+    on_intent: Option<&ThreadAction>,
+) -> AnyElement {
+    match on_intent {
+        Some(action) => {
+            pressable(content, id, true, action_click(action, intent)).into_any_element()
+        }
+        None => content.into_any_element(),
+    }
+}
+
 pub fn row() -> Div {
     h_flex().h(px(theme::DIFF_ROW_HEIGHT_PX)).items_center().gap_2().px_2()
+}
+
+fn state_tone(state: ReviewThreadState) -> BadgeTone {
+    match state {
+        ReviewThreadState::Resolved => BadgeTone::Success,
+        ReviewThreadState::Outdated => BadgeTone::Warning,
+        ReviewThreadState::Unresolved | ReviewThreadState::Conversation => BadgeTone::Neutral,
+    }
+}
+
+pub fn thread_header(thread: &ReviewThread) -> Div {
+    let palette = theme::palette();
+    let slot = thread.anchor.as_ref().map(|anchor| anchor.slot);
+    let range = match slot {
+        Some(ThreadSlot::Line { first, line, .. }) if first < line => {
+            Some(copy::diff_thread_range(first, line))
+        }
+        _ => None,
+    };
+    let file_level = matches!(slot, Some(ThreadSlot::File)).then_some(copy::DIFF_THREAD_FILE_LEVEL);
+    let replies = thread
+        .comments
+        .len()
+        .checked_sub(1)
+        .filter(|count| *count > 0)
+        .map(copy::diff_thread_replies);
+    let author = thread.comments.first().map(|comment| comment.author.clone());
+    row()
+        .overflow_hidden()
+        .child(icon(IconName::MessageSquare, palette.text_muted))
+        .child(meta_text(thread.location.clone()).min_w_0().truncate())
+        .children(file_level.map(meta_text))
+        .children(range.map(meta_text))
+        .children(author.map(meta_text))
+        .child(badge(copy::thread_state_title(thread.state), state_tone(thread.state)))
+        .children(replies.map(meta_text))
+        .children(
+            (thread.outdated && thread.state != ReviewThreadState::Outdated)
+                .then(|| badge(copy::REVIEW_THREADS_OUTDATED, BadgeTone::Warning)),
+        )
 }
 
 impl ThreadFace<'_> {
@@ -65,16 +121,12 @@ impl ThreadFace<'_> {
             .child(meta_text(comment.author.clone()))
             .children(label.map(|label| badge(label, BadgeTone::Warning)))
             .child(meta_text(copy::THREAD_SHOW_COMMENT));
-        match self.on_intent {
-            Some(action) => pressable(
-                line,
-                thread_control_id(self.side_pane, self.id, index, ThreadControl::Expand),
-                true,
-                action_click(action, ThreadIntent::Expand(self.reference(index))),
-            )
-            .into_any_element(),
-            None => line.into_any_element(),
-        }
+        intent_button(
+            line,
+            thread_control_id(self.side_pane, self.id, index, ThreadControl::Expand),
+            ThreadIntent::Expand(self.reference(index)),
+            self.on_intent,
+        )
     }
 
     fn header(&self, comment: &ReviewThreadComment) -> Div {
@@ -105,16 +157,12 @@ impl ThreadFace<'_> {
         }
         let chip = reaction_chip(copy::reaction_chip(reaction, count), reacted);
         let intent = ThreadIntent::React(self.reference(index), reaction);
-        Some(match self.on_intent {
-            Some(action) if interactive => pressable(
-                chip,
-                thread_control_id(self.side_pane, self.id, index, ThreadControl::React(slot)),
-                true,
-                action_click(action, intent),
-            )
-            .into_any_element(),
-            _ => chip.into_any_element(),
-        })
+        Some(intent_button(
+            chip,
+            thread_control_id(self.side_pane, self.id, index, ThreadControl::React(slot)),
+            intent,
+            self.on_intent.filter(|_| interactive),
+        ))
     }
 
     fn reactions(&self, index: usize, comment: &ReviewThreadComment) -> Div {

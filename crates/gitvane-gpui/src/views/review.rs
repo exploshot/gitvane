@@ -28,7 +28,7 @@ use crate::model::{
     ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav,
     ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose,
     ThreadComposeKind, ThreadWrite, canvas_centre, is_browsable, node_file, ownership_window_start,
-    patch_download_name, sync_outcome,
+    patch_download_name, sync_outcome, thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -40,7 +40,7 @@ use crate::organisms::{
     HunkStepAction, LayoutAction, NodeCanvas, PendingEdit, RangeAction, RangeGesture, RerunUi,
     ReviewAction, ReviewGutters, ReviewHandler, ReviewSide, ReviewSubmitDialog, ReviewWorkspace,
     VerdictControl, check_log_modal, diff_viewer, discard_confirmation, node_canvas,
-    review_submit_dialog, review_workspace, scrim_modal, step_hunk, thread_slot,
+    review_submit_dialog, review_workspace, scrim_modal, step_hunk,
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
@@ -768,7 +768,11 @@ impl ReviewView {
             loading,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(page) => view.model.apply_comments(generation, &page),
+                Ok(page) => {
+                    for refusal in view.model.apply_comments(generation, &page) {
+                        view.report(copy::REVIEW_THREAD_REFUSED, &refusal, cx);
+                    }
+                }
                 Err(error) => {
                     if view.model.fail_comments(generation) {
                         view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
@@ -1238,7 +1242,6 @@ impl ReviewView {
             .constellation()
             .and_then(|constellation| constellation.card_of_line(&path, line));
         if let Some(unit) = card {
-            self.model.diff_mut().expand_thread(index);
             self.constellation.reveal_notes(unit);
         }
     }

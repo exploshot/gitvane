@@ -117,6 +117,8 @@ pub const PR_QUERY_NO_FILTERS: &str = "No extra filters…";
 pub const REPO_PR_COUNT_PARTIAL_SUFFIX: &str = "+";
 pub const REPO_PR_VIEWER_UNAVAILABLE: &str =
     "Could not read provider accounts; review filters are unavailable";
+pub const REPO_PR_TEAMS_UNAVAILABLE: &str =
+    "Could not read stored teams; team review requests are not counted";
 pub const REPO_PR_LOCAL_CANCEL: &str = "Cancel";
 pub const REPO_PR_NEVER_SYNCED: &str = "Not synced yet";
 pub const REPO_PR_OPEN_REVIEW: &str = "Open review";

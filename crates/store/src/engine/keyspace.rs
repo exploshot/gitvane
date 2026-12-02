@@ -8,7 +8,8 @@ use crate::error::{store_err, store_failure};
 
 const TEXT_ESCAPE: u8 = 0x00;
 const TEXT_ESCAPED_ZERO: u8 = 0xFF;
-const TEXT_TERMINATOR: [u8; 2] = [0x00, 0x01];
+const TEXT_TERMINATOR_TAIL: u8 = 0x01;
+const TEXT_TERMINATOR: [u8; 2] = [TEXT_ESCAPE, TEXT_TERMINATOR_TAIL];
 pub(super) const RECORD_VERSION_BYTES: usize = size_of::<u64>();
 pub const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024;
 
@@ -235,17 +236,29 @@ impl RecordKey {
         self
     }
 
-    pub fn single_text(&self) -> Option<String> {
-        let body = self.0.strip_suffix(&TEXT_TERMINATOR)?;
-        let mut bytes = Vec::with_capacity(body.len());
-        let mut remaining = body.iter().copied();
+    pub fn texts(&self) -> Option<Vec<String>> {
+        let mut texts = Vec::new();
+        let mut current = Vec::new();
+        let mut remaining = self.0.iter().copied();
         while let Some(byte) = remaining.next() {
-            if byte == TEXT_ESCAPE && remaining.next()? != TEXT_ESCAPED_ZERO {
-                return None;
+            if byte != TEXT_ESCAPE {
+                current.push(byte);
+                continue;
             }
-            bytes.push(byte);
+            match remaining.next()? {
+                TEXT_ESCAPED_ZERO => current.push(TEXT_ESCAPE),
+                TEXT_TERMINATOR_TAIL => {
+                    texts.push(String::from_utf8(std::mem::take(&mut current)).ok()?)
+                }
+                _ => return None,
+            }
         }
-        String::from_utf8(bytes).ok()
+        current.is_empty().then_some(texts)
+    }
+
+    pub fn single_text(&self) -> Option<String> {
+        let [text] = <[String; 1]>::try_from(self.texts()?).ok()?;
+        Some(text)
     }
 
     pub fn trailing_u64(&self) -> Option<u64> {

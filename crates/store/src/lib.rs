@@ -287,7 +287,6 @@ pub use job_sequence_ledger::{JobSequenceLedger, LedgerHighWater, MAX_ADMITTED_Q
 #[cfg(feature = "test-fixtures")]
 pub use provider_profiles::put_raw_provider_profile_for_test;
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
-pub use sql::UNAVAILABLE_TEAM_REFRESH_TIMESTAMP;
 pub use sql::agent_runs::{
     AGENT_RUN_PAGE_LIMIT, AgentRunProcessIdentity, AgentRunRecord, AgentRunRecordPage,
 };
@@ -360,9 +359,10 @@ pub use sql::{
     delete_conditional_validator, delete_conditional_validators_for_scope, durable_engine_path,
     find_linked_repositories_by_accounts_and_full_path, find_provider_account,
     find_provider_account_by_natural_key, find_provider_account_team_refresh,
-    find_provider_accounts_by_host, find_provider_repositories_by_accounts_and_full_path,
-    find_provider_repository, find_provider_repository_by_full_path,
-    find_provider_repository_by_remote_id, find_provider_repository_history, find_pull_request,
+    find_provider_account_teams, find_provider_accounts_by_host,
+    find_provider_repositories_by_accounts_and_full_path, find_provider_repository,
+    find_provider_repository_by_full_path, find_provider_repository_by_remote_id,
+    find_provider_repository_history, find_pull_request,
     find_pull_request_by_provider_repository_and_number, find_pull_request_sync_state,
     find_repository, find_repository_by_canonical_git_dir,
     find_repository_provider_link_by_local_repository,
@@ -419,6 +419,7 @@ pub use sql::{
     list_pinned_repositories, list_recent_repositories, replace_recent_repositories,
     set_pinned_repository,
 };
+pub use sql::{UNAVAILABLE_TEAM_REFRESH_TIMESTAMP, team_organizations};
 
 mod issue_tracker;
 pub use issue_tracker::{

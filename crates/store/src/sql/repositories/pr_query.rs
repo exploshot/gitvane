@@ -23,7 +23,6 @@ use crate::sql::types::{
 
 const LABEL_ENCODE_FAILURE: &str = "pull request label filter could not be encoded";
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request list limit is unrepresentable as usize";
-const FULL_PATH_SEPARATOR: char = '/';
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedPrViewMatches {
@@ -212,11 +211,7 @@ impl<'a> QueryEvaluator<'a> {
         if user_requested || (!current && self.account_login(repository) != target) {
             return Ok(user_requested);
         }
-        let lowered_path = repository.full_path.to_ascii_lowercase();
-        let organizations: Vec<&str> = lowered_path
-            .match_indices(FULL_PATH_SEPARATOR)
-            .map(|(position, _)| &lowered_path[..position])
-            .collect();
+        let organizations = provider_account_teams::team_organizations(&repository.full_path);
         for reviewer in &outstanding {
             if reviewer.kind != PullRequestReviewerKind::Team {
                 continue;

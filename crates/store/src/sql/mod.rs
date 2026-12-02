@@ -119,7 +119,7 @@ pub use presets::{
 pub use profile_changes::BUS_CROSS_PROCESS_POLL_INTERVAL;
 pub use provider_account_teams::{
     ProviderAccountTeamRefresh, UNAVAILABLE_TEAM_REFRESH_TIMESTAMP,
-    find_provider_account_team_refresh,
+    find_provider_account_team_refresh, find_provider_account_teams, team_organizations,
 };
 pub use pull_request_cache::{
     ProviderAccountRegistration, PullRequestCacheCursor, PullRequestCacheRegistration,

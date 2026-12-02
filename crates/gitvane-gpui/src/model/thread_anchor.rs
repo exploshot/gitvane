@@ -25,6 +25,12 @@ pub enum ThreadSlot {
     File,
 }
 
+impl ThreadSlot {
+    pub fn spanning(side: DiffSide, from: u32, to: u32) -> Self {
+        Self::Line { side, first: from.min(to), line: from.max(to) }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadAnchor {
     pub path: String,
@@ -64,11 +70,25 @@ fn line_slot(comment: &ProviderReviewComment) -> Result<ThreadSlot> {
         return Ok(ThreadSlot::Outdated);
     };
     let line = line_number(line)?;
-    let first = match comment.start_line {
-        Some(start) => line_number(start)?.min(line),
+    let from = match comment.start_line {
+        Some(start) => line_number(start)?,
         None => line,
     };
-    Ok(ThreadSlot::Line { side, first, line })
+    Ok(ThreadSlot::spanning(side, from, line))
+}
+
+pub fn draft_lines(start: i32, end: i32) -> Result<(u32, u32)> {
+    let number = |value: i32| {
+        u32::try_from(value)
+            .map_err(|_| Error::Validation { reason: copy::REVIEW_DRAFT_LINE_INVALID.to_owned() })
+    };
+    let (from, to) = (number(start)?, number(end)?);
+    Ok((from.min(to), from.max(to)))
+}
+
+pub fn draft_anchor(path: &str, side: DiffSide, start: i32, end: i32) -> Result<ThreadAnchor> {
+    let (first, line) = draft_lines(start, end)?;
+    Ok(ThreadAnchor { path: path.to_owned(), slot: ThreadSlot::Line { side, first, line } })
 }
 
 fn range_start(range: &str) -> Result<Option<u32>> {

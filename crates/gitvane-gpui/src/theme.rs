@@ -874,6 +874,7 @@ pub const DIFF_CONTEXT_LINES_PER_REQUEST: u32 = 20;
 pub const DIFF_CONTEXT_GAP_PX: f32 = 12.0;
 pub const DIFF_IMAGE_BLOCK_ROWS: usize = 8;
 pub const DIFF_IMAGE_PADDING_PX: f32 = 8.0;
+pub const DIFF_COMPOSER_ROWS: usize = 8;
 pub const INLINE_THREAD_MAX_ROWS: usize = 24;
 pub const INLINE_THREAD_HEADER_ROWS: usize = 1;
 pub const INLINE_THREAD_LABEL_ROWS: usize = 1;

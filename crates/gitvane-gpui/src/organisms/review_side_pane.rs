@@ -2,26 +2,25 @@ use gpui::prelude::*;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Div, KeyDownEvent, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, TooltipExt, action_click, badge, button, count_badge,
-    edit_action, icon_badge, meta_text, muted_text, pressable, section_title, text_action,
-    text_input, toned_bar,
+    icon_badge, meta_text, muted_text, pressable, section_title, text_action, toned_bar,
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ESCAPE, REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECK_RERUN_CONFIRMATION,
-    REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_DISCARD_ID, REVIEW_DRAFTS_ID, REVIEW_GROUPS_TOGGLE_ID,
-    REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_PENDING_FOOTER_SELECTOR, REVIEW_SIDE_BODY_ID,
-    REVIEW_SIDE_SELECTOR, REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID,
-    REVIEW_SIDE_TAB_OVERVIEW_ID, REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID,
-    REVIEW_STACK_EMPTY_SELECTOR, REVIEW_SUBMIT_ID, REVIEW_THREADS_EMPTY_SELECTOR,
-    REVIEW_VERDICT_PREFIX, review_check_bar_id, review_check_browser_id, review_check_id,
-    review_check_jump_id, review_check_open_log_id, review_check_rerun_id, review_group_file_id,
-    review_group_id, review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
-    review_pending_edit_id, review_pending_field_id, review_pending_recovery_id,
-    review_pending_save_id, review_stack_layer_id, review_thread_id, verdict_id,
+    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECK_RERUN_CONFIRMATION, REVIEW_CHECKS_EMPTY_SELECTOR,
+    REVIEW_DISCARD_ID, REVIEW_DRAFTS_ID, REVIEW_GROUPS_TOGGLE_ID, REVIEW_PENDING_EMPTY_SELECTOR,
+    REVIEW_PENDING_FOOTER_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
+    REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
+    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
+    REVIEW_SUBMIT_ID, REVIEW_THREADS_EMPTY_SELECTOR, REVIEW_VERDICT_PREFIX, review_check_bar_id,
+    review_check_browser_id, review_check_id, review_check_jump_id, review_check_open_log_id,
+    review_check_rerun_id, review_group_file_id, review_group_id, review_pending_body_id,
+    review_pending_cancel_id, review_pending_delete_id, review_pending_edit_id,
+    review_pending_field_id, review_pending_recovery_id, review_pending_save_id,
+    review_stack_layer_id, review_thread_id, verdict_id,
 };
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
@@ -30,9 +29,9 @@ use crate::model::{
     ReviewThreadsStatus, ReviewVerdict, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
-    CentreTabView, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row,
-    disabled_radio_row, empty_state, icon_empty_state, ownership_section, plain_comment_body,
-    radio_row, thread_header,
+    CentreTabView, DraftEditor, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row,
+    disabled_radio_row, draft_editor, empty_state, icon_empty_state, ownership_section,
+    plain_comment_body, radio_row, thread_header,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler, VerdictControl};
 use crate::organisms::{ci_insights_content, danger_tint_panel, discard_confirmation};
@@ -578,49 +577,24 @@ fn pending_editor(
     busy: bool,
     on_action: &ReviewHandler,
 ) -> Div {
-    let dismiss = Rc::clone(on_action);
-    v_flex()
-        .gap_2()
-        .on_key_down(move |event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == KEY_ESCAPE {
-                dismiss(ReviewAction::CancelDraftEdit, cx);
-            }
-        })
-        .child(
-            text_input(
-                review_pending_field_id(index),
-                edit.buffer,
-                copy::REVIEW_PENDING_EDIT_PLACEHOLDER,
-                edit_action(on_action, ReviewAction::TypeDraftEdit),
-            )
-            .multiline(theme::REVIEW_PENDING_EDIT_HEIGHT_PX)
-            .tab_navigates()
-            .autofocus(true)
-            .readonly(busy)
-            .invalid(edit.blocked.is_some()),
-        )
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .child(
-                    button(
-                        ButtonKind::Primary,
-                        review_pending_save_id(index),
-                        copy::REVIEW_PENDING_EDIT_SAVE,
-                        edit.blocked.is_none() && !busy,
-                        action_click(on_action, ReviewAction::SaveDraftComment),
-                    )
-                    .when_some(edit.blocked, |save, reason| save.hint(reason)),
-                )
-                .child(button(
-                    ButtonKind::Secondary,
-                    review_pending_cancel_id(index),
-                    copy::REVIEW_PENDING_EDIT_CANCEL,
-                    !busy,
-                    action_click(on_action, ReviewAction::CancelDraftEdit),
-                )),
-        )
+    draft_editor(
+        DraftEditor {
+            field: review_pending_field_id(index).into(),
+            save_id: review_pending_save_id(index).into(),
+            cancel_id: review_pending_cancel_id(index).into(),
+            placeholder: copy::REVIEW_PENDING_EDIT_PLACEHOLDER,
+            save_label: copy::REVIEW_PENDING_EDIT_SAVE,
+            cancel_label: copy::REVIEW_PENDING_EDIT_CANCEL,
+            buffer: edit.buffer,
+            height_px: theme::REVIEW_PENDING_EDIT_HEIGHT_PX,
+            blocked: edit.blocked,
+            busy,
+            type_text: ReviewAction::TypeDraftEdit,
+            save: ReviewAction::SaveDraftComment,
+            cancel: ReviewAction::CancelDraftEdit,
+        },
+        on_action,
+    )
 }
 
 fn pending_actions(index: usize, enabled: bool, on_action: &ReviewHandler) -> Div {

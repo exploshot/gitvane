@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, MouseButton, ScrollHandle, SharedString, Stateful, Window,
-    div, px, rgb,
+    AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, ScrollHandle, SharedString,
+    Stateful, Window, div, px, rgb,
 };
 use shared_types::{DiffLineOrigin, DiffSide};
 
@@ -21,12 +21,12 @@ use crate::element_ids::{
     DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_DIFF_ID,
     DIFF_MODE_FILE_ID, DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID,
     DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR,
-    diff_agent_marker_id, diff_line_id, diff_line_selector,
+    KEY_ESCAPE, diff_agent_marker_id, diff_line_id, diff_line_selector,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, DependencyInsightsModel, DiffLayout, DiffLineView,
     DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths, ImagePreview,
-    InspectionModel, InspectionStatus, LineAnchor, LineToken, RowHeights, ThreadBlock,
+    InspectionModel, InspectionStatus, LineAnchor, LineToken, RowHeights,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, blame_cell,
@@ -46,6 +46,7 @@ pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
 pub type LineAction = Rc<dyn Fn(LineAnchor, &mut App)>;
 pub type RangeAction = Rc<dyn Fn(RangeGesture, &mut App)>;
+pub type ComposerBuilder = Rc<dyn Fn() -> AnyElement>;
 
 #[derive(Clone, Copy)]
 pub enum RangeGesture {
@@ -53,6 +54,7 @@ pub enum RangeGesture {
     Drag(LineAnchor),
     Finish(LineAnchor),
     Activate(LineAnchor),
+    Clear,
 }
 pub type HunkStepAction = Rc<dyn Fn(bool, &mut App)>;
 
@@ -104,6 +106,7 @@ pub struct DiffViewer<'a> {
     pub hunk_action: Option<&'a HunkAction>,
     pub line_action: Option<&'a LineAction>,
     pub range_action: Option<&'a RangeAction>,
+    pub composer: Option<&'a ComposerBuilder>,
     pub focused: bool,
     pub on_focus: &'a FocusAction,
     pub on_close: &'a CloseAction,
@@ -197,14 +200,11 @@ fn row_slice(slice: usize, content: impl IntoElement) -> Div {
     )
 }
 
-fn thread_slice(slice: usize, block: &ThreadBlock, on_thread: Option<&ThreadAction>) -> Div {
-    let remaining = block.rows.saturating_sub(slice) as f32 * theme::DIFF_ROW_HEIGHT_PX;
+fn block_slice(slice: usize, rows: usize, content: impl IntoElement) -> Div {
+    let remaining = rows.saturating_sub(slice) as f32 * theme::DIFF_ROW_HEIGHT_PX;
     div().relative().w_full().h_full().child(
         div().absolute().top_0().left_0().right_0().h(px(remaining)).overflow_hidden().child(
-            div()
-                .relative()
-                .top(px(-(slice as f32) * theme::DIFF_ROW_HEIGHT_PX))
-                .child(inline_thread(block, on_thread)),
+            div().relative().top(px(-(slice as f32) * theme::DIFF_ROW_HEIGHT_PX)).child(content),
         ),
     )
 }
@@ -310,7 +310,8 @@ fn body_line(
 ) -> Div {
     let cell = split_old.map(|old| if old { DiffSide::Old } else { DiffSide::New });
     let chosen = view.anchor.is_some_and(|anchor| props.model.is_chosen(anchor))
-        || props.model.range_marked(view, cell);
+        || props.model.range_marked(view, cell)
+        || props.model.draft_marked(view, cell);
     let decoration = props.dependencies.and_then(|lens| {
         Some(LineDecoration { tokens, line: view.new_lineno?, on_token: lens.on_token })
     });
@@ -389,9 +390,22 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             .child(muted_text(copy::DIFF_BINARY))
             .into_any_element(),
         DiffRow::Thread { slice, block } if *slice == 0 || leads_window => {
-            thread_slice(*slice, block, props.on_thread).into_any_element()
+            block_slice(*slice, block.rows, inline_thread(block, props.on_thread))
+                .into_any_element()
         }
         DiffRow::Thread { .. } => div().into_any_element(),
+        DiffRow::Composer { slice } if *slice == 0 || leads_window => match props.composer {
+            Some(build) => block_slice(
+                *slice,
+                theme::DIFF_COMPOSER_ROWS,
+                div()
+                    .h(px(theme::DIFF_COMPOSER_ROWS as f32 * theme::DIFF_ROW_HEIGHT_PX))
+                    .child(build()),
+            )
+            .into_any_element(),
+            None => div().into_any_element(),
+        },
+        DiffRow::Composer { .. } => div().into_any_element(),
         DiffRow::OutdatedHeading { count } => div()
             .flex()
             .items_center()
@@ -815,5 +829,17 @@ pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
         Some(tools) if props.model.mode() == DiffMode::File => file_body(tools.file),
         _ => diff_body(props, &heights, top),
     };
-    v_flex().flex_1().min_w_0().min_h_0().child(diff_header(props, on_layout, top)).child(body)
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .when_some(props.range_action.cloned(), |root, action| {
+            root.on_key_down(move |event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == KEY_ESCAPE {
+                    action(RangeGesture::Clear, cx);
+                }
+            })
+        })
+        .child(diff_header(props, on_layout, top))
+        .child(body)
 }

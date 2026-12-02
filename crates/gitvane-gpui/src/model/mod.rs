@@ -441,9 +441,9 @@ pub use repository_settings::{
 };
 pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};
 pub use review_drafts::{
-    DraftBinding, DraftCommentEdit, DraftComposer, DraftPhase, DraftRecovery, DraftRecoveryAction,
-    DraftRecoveryRequest, DraftSave, DraftSnapshot, DraftSubmit, PendingControls, PendingRow,
-    ReviewDrafts, SubmitRoute,
+    ComposerSurface, DraftBinding, DraftCommentEdit, DraftComposer, DraftPhase, DraftRecovery,
+    DraftRecoveryAction, DraftRecoveryRequest, DraftSave, DraftSnapshot, DraftSubmit,
+    PendingControls, PendingRow, ReviewDrafts, SubmitRoute,
 };
 pub use review_insight::{
     ReviewGroupRow, ReviewGroups, ReviewIntent, ReviewStackLayer, ReviewStackNav,
@@ -493,7 +493,8 @@ pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
 pub use text_flow::{HOffset, RowHeights, TextFlow, WrappedText, char_count};
 pub use thread_anchor::{
-    HunkLine, ThreadAnchor, ThreadSlot, anchored_original, hunk_tail, parse_hunk, place,
+    HunkLine, ThreadAnchor, ThreadSlot, anchored_original, draft_anchor, draft_lines, hunk_tail,
+    parse_hunk, place,
 };
 pub use thread_ui::{
     CommentPrompt, CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, StateGroup,

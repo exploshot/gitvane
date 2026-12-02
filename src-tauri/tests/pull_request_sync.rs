@@ -1461,20 +1461,29 @@ fn fixture_gitlab_response(items: serde_json::Value) -> TransportResult {
 
 fn fixture_github_pr_node() -> serde_json::Value {
     serde_json::json!({
-        "fullDatabaseId": 900,
+        "fullDatabaseId": "900",
         "number": 7,
         "title": "Feature MR",
         "state": "OPEN",
+        "isDraft": false,
+        "body": "Implements the feature.",
+        "changedFiles": 3,
         "headRefOid": OID_A,
         "baseRefOid": OID_B,
+        "headRefName": "feature",
+        "baseRefName": "main",
         "author": { "login": "developer" },
+        "assignees": { "nodes": [], "pageInfo": { "hasNextPage": false } },
+        "additions": 10,
+        "deletions": 2,
+        "mergeable": "MERGEABLE",
         "reviewDecision": serde_json::Value::Null,
         "createdAt": "2026-09-06T12:00:00Z",
         "updatedAt": "2026-09-06T12:00:00Z",
         "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
         "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },
         "labels": {
-            "nodes": [{ "name": "feature" }],
+            "nodes": [{ "name": "feature", "color": "0e8a16" }],
             "pageInfo": { "hasNextPage": false }
         }
     })
@@ -1482,20 +1491,29 @@ fn fixture_github_pr_node() -> serde_json::Value {
 
 fn fixture_github_pr_node_merged() -> serde_json::Value {
     serde_json::json!({
-        "fullDatabaseId": 901,
+        "fullDatabaseId": "901",
         "number": 8,
         "title": "Merged Feature MR",
         "state": "MERGED",
+        "isDraft": false,
+        "body": "Implements the feature.",
+        "changedFiles": 3,
         "headRefOid": OID_A,
         "baseRefOid": OID_B,
+        "headRefName": "feature",
+        "baseRefName": "main",
         "author": { "login": "developer" },
+        "assignees": { "nodes": [], "pageInfo": { "hasNextPage": false } },
+        "additions": 10,
+        "deletions": 2,
+        "mergeable": "MERGEABLE",
         "reviewDecision": serde_json::Value::Null,
         "createdAt": "2026-09-06T12:00:00Z",
         "updatedAt": "2026-09-06T12:00:00Z",
         "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
         "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },
         "labels": {
-            "nodes": [{ "name": "feature" }],
+            "nodes": [{ "name": "feature", "color": "0e8a16" }],
             "pageInfo": { "hasNextPage": false }
         }
     })

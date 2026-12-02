@@ -1,15 +1,11 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{
-    ActionHandler, BadgeTone, IconName, action_click, badge, diff_line, icon, meta_text, pressable,
-};
+use crate::atoms::{ActionHandler, action_click, diff_line, meta_text, pressable};
 use crate::copy;
 use crate::element_ids::{diff_thread_full_id, diff_thread_id};
-use crate::model::{
-    CommentPromptKind, CommentRef, Emphasis, ReviewThreadState, ThreadBlock, ThreadSlot, hunk_tail,
-};
-use crate::molecules::thread_comment::{ThreadFace, row};
+use crate::model::{CommentPromptKind, CommentRef, Emphasis, ThreadBlock, hunk_tail};
+use crate::molecules::thread_comment::{ThreadFace, row, thread_header};
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
 use shared_types::provider::{ProviderMinimizeClassifier, ProviderReaction};
@@ -43,44 +39,8 @@ fn clickable(
     }
 }
 
-fn state_tone(state: ReviewThreadState) -> BadgeTone {
-    match state {
-        ReviewThreadState::Resolved => BadgeTone::Success,
-        ReviewThreadState::Outdated => BadgeTone::Warning,
-        ReviewThreadState::Unresolved | ReviewThreadState::Conversation => BadgeTone::Neutral,
-    }
-}
-
 fn header(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> Div {
     let palette = theme::palette();
-    let thread = &block.thread;
-    let slot = thread.anchor.as_ref().map(|anchor| anchor.slot);
-    let range = match slot {
-        Some(ThreadSlot::Line { first, line, .. }) if first < line => {
-            Some(copy::diff_thread_range(first, line))
-        }
-        _ => None,
-    };
-    let file_level = matches!(slot, Some(ThreadSlot::File)).then_some(copy::DIFF_THREAD_FILE_LEVEL);
-    let replies = thread
-        .comments
-        .len()
-        .checked_sub(1)
-        .filter(|count| *count > 0)
-        .map(copy::diff_thread_replies);
-    let author = thread.comments.first().map(|comment| comment.author.clone());
-    let summary = row()
-        .child(icon(IconName::MessageSquare, palette.text_muted))
-        .child(meta_text(thread.location.clone()))
-        .children(file_level.map(meta_text))
-        .children(range.map(meta_text))
-        .children(author.map(meta_text))
-        .child(badge(copy::thread_state_title(thread.state), state_tone(thread.state)))
-        .children(replies.map(meta_text))
-        .children(
-            (thread.outdated && thread.state != ReviewThreadState::Outdated)
-                .then(|| badge(copy::REVIEW_THREADS_OUTDATED, BadgeTone::Warning)),
-        );
     let full = (block.open && block.truncated)
         .then(|| row().child(meta_text(copy::DIFF_THREAD_SHOW_FULL)));
     h_flex()
@@ -88,7 +48,7 @@ fn header(block: &ThreadBlock, on_intent: Option<&ThreadAction>) -> Div {
         .border_y_1()
         .border_color(rgb(palette.border))
         .child(clickable(
-            summary,
+            thread_header(&block.thread),
             diff_thread_id(block.id),
             ThreadIntent::Toggle(block.id),
             on_intent,

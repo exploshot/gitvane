@@ -379,7 +379,7 @@ pub struct ProviderReviewModel {
     rows: Vec<ReviewRow>,
     diff: DiffModel,
     side_tab: ReviewSideTab,
-    threads: Vec<ReviewThread>,
+    threads: Vec<Arc<ReviewThread>>,
     threads_status: ReviewThreadsStatus,
     checks: Vec<ReviewCheck>,
     check_runs: Vec<CheckRun>,
@@ -478,11 +478,11 @@ impl ProviderReviewModel {
         self.description_expanded = !self.description_expanded;
     }
 
-    fn thread_at(&self, index: usize) -> Result<&ReviewThread> {
+    fn thread_at(&self, index: usize) -> Result<&Arc<ReviewThread>> {
         self.threads.get(index).ok_or_else(thread_write_unavailable)
     }
 
-    fn thread_by_id(&self, id: &str) -> Result<&ReviewThread> {
+    fn thread_by_id(&self, id: &str) -> Result<&Arc<ReviewThread>> {
         self.threads
             .iter()
             .find(|thread| thread.id.as_deref() == Some(id))
@@ -599,7 +599,7 @@ impl ProviderReviewModel {
         }
     }
 
-    pub fn threads(&self) -> &[ReviewThread] {
+    pub fn threads(&self) -> &[Arc<ReviewThread>] {
         &self.threads
     }
 
@@ -694,6 +694,7 @@ impl ProviderReviewModel {
             .file_index(&path)
             .ok_or_else(|| Error::Validation { reason: copy::review_thread_file_missing(&path) })?;
         self.select(file)?;
+        self.diff.expand_thread(index);
         Ok(self.diff.thread_row(index))
     }
 
@@ -887,14 +888,16 @@ impl ProviderReviewModel {
         admitted
     }
 
-    pub fn apply_comments(&mut self, generation: u64, page: &ProviderCommentPage) {
-        if let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) {
-            let threads = thread_rows(&page.items, &request.head_oid);
-            self.set_threads(threads, ReviewThreadsStatus::Loaded);
-        }
+    pub fn apply_comments(&mut self, generation: u64, page: &ProviderCommentPage) -> Result<()> {
+        let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) else {
+            return Ok(());
+        };
+        let threads = thread_rows(&page.items, &request.head_oid)?;
+        self.set_threads(threads, ReviewThreadsStatus::Loaded);
+        Ok(())
     }
 
-    fn set_threads(&mut self, threads: Vec<ReviewThread>, status: ReviewThreadsStatus) {
+    fn set_threads(&mut self, threads: Vec<Arc<ReviewThread>>, status: ReviewThreadsStatus) {
         self.diff.set_threads(threads.clone());
         self.threads = threads;
         self.threads_status = status;
@@ -1171,7 +1174,10 @@ fn compare_paths(left: Option<&str>, right: Option<&str>) -> Ordering {
     }
 }
 
-fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<ReviewThread> {
+fn thread_rows(
+    comments: &[ProviderReviewComment],
+    head_oid: &str,
+) -> Result<Vec<Arc<ReviewThread>>> {
     let mut groups: Vec<ThreadGroup<'_>> = Vec::new();
     for comment in comments {
         let key = match &comment.thread_id {
@@ -1185,7 +1191,7 @@ fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<Review
     }
     let mut threads: Vec<ReviewThread> = groups
         .into_iter()
-        .map(|group| {
+        .map(|group| -> Result<ReviewThread> {
             let head = group.head;
             let resolved = std::iter::once(head)
                 .chain(group.replies.iter().copied())
@@ -1205,14 +1211,14 @@ fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<Review
                 Some(path) => copy::review_thread_location(path, head.line),
                 None => copy::REVIEW_THREAD_GENERAL.to_owned(),
             };
-            let anchor = place(head, outdated);
+            let anchor = place(head, outdated)?;
             let hunk = head.diff_hunk.as_deref().and_then(parse_hunk);
             let original = anchor
                 .as_ref()
                 .zip(hunk.as_deref())
                 .filter(|_| !outdated)
                 .and_then(|(anchor, hunk)| anchored_original(anchor, hunk, head.original_line));
-            ReviewThread {
+            Ok(ReviewThread {
                 id: head.thread_id.clone(),
                 root_comment_id: head.node_id.clone(),
                 can_reply: head.viewer_can_reply,
@@ -1228,16 +1234,16 @@ fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<Review
                     .chain(group.replies.iter().copied())
                     .map(|comment| thread_comment(comment, original.as_deref()))
                     .collect(),
-            }
+            })
         })
-        .collect();
+        .collect::<Result<_>>()?;
     threads.sort_by(|left, right| {
         left.state
             .cmp(&right.state)
             .then_with(|| compare_paths(left.path.as_deref(), right.path.as_deref()))
             .then_with(|| left.line.cmp(&right.line))
     });
-    threads
+    Ok(threads.into_iter().map(Arc::new).collect())
 }
 
 fn check_state_of(check: &ProviderCheck) -> ReviewCheckState {

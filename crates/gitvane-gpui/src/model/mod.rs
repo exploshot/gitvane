@@ -492,8 +492,9 @@ pub use thread_anchor::{
     HunkLine, ThreadAnchor, ThreadSlot, anchored_original, hunk_tail, parse_hunk, place,
 };
 pub use thread_ui::{
-    CommentPrompt, CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, ThreadCompose,
-    ThreadComposeKind, ThreadDisplay, ThreadUi, ThreadWrite,
+    CommentPrompt, CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, StateGroup,
+    ThreadCompose, ThreadComposeKind, ThreadDisplay, ThreadUi, ThreadWrite, grouped_threads,
+    thread_slot,
 };
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use working_tree::{

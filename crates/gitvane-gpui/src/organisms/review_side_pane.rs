@@ -1,5 +1,6 @@
 use gpui::prelude::*;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
@@ -23,11 +24,11 @@ use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
     GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
     ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread,
-    ReviewThreadState, ReviewThreadsStatus, ThreadUi, updated_ago,
+    ReviewThreadsStatus, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
     CentreTabView, ThreadAction, ThreadFace, centre_bar, centre_tab, changed_file_row, empty_state,
-    icon_empty_state, ownership_section, plain_comment_body,
+    icon_empty_state, ownership_section, plain_comment_body, thread_header,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::{ci_insights_content, danger_tint_panel, discard_confirmation};
@@ -42,7 +43,7 @@ pub struct RerunUi<'a> {
 
 pub struct ReviewSide<'a> {
     pub tab: ReviewSideTab,
-    pub threads: &'a [ReviewThread],
+    pub threads: &'a [Arc<ReviewThread>],
     pub thread_ui: &'a ThreadUi,
     pub scroll: &'a ScrollHandle,
     pub threads_status: ReviewThreadsStatus,
@@ -111,16 +112,10 @@ fn group_header(title: impl Into<SharedString>, count: usize) -> Div {
 }
 
 fn thread_location(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {
-    let revealable = thread.path.is_some();
-    let row = div().flex().items_center().gap_2().child(icon_badge(
-        IconName::MessageSquare,
-        thread.location.clone(),
-        BadgeTone::Neutral,
-    ));
     pressable(
-        row,
+        thread_header(thread),
         review_thread_id(index),
-        revealable,
+        thread.path.is_some(),
         action_click(on_action, ReviewAction::RevealThread(index)),
     )
     .into_any_element()
@@ -156,48 +151,6 @@ fn thread_card(
         .children(face.comments())
 }
 
-fn collapsed_line(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {
-    let author = thread.comments.first().map(|comment| comment.author.clone());
-    let row = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .overflow_hidden()
-        .child(div().truncate().child(thread.location.clone()))
-        .children(author.map(meta_text))
-        .children(
-            (thread.state == ReviewThreadState::Resolved)
-                .then(|| badge(copy::REVIEW_THREADS_RESOLVED, BadgeTone::Success)),
-        );
-    pressable(
-        row,
-        review_thread_id(index),
-        thread.path.is_some(),
-        action_click(on_action, ReviewAction::RevealThread(index)),
-    )
-    .into_any_element()
-}
-
-pub fn thread_slot(threads: &[ReviewThread], index: usize) -> Option<usize> {
-    let mut slot = 0;
-    for state in ReviewThreadState::ORDERED {
-        let count = threads.iter().filter(|thread| thread.state == state).count();
-        if count == 0 {
-            continue;
-        }
-        let position = threads
-            .iter()
-            .enumerate()
-            .filter(|(_, thread)| thread.state == state)
-            .position(|(member, _)| member == index);
-        if let Some(position) = position {
-            return Some(slot + 1 + position);
-        }
-        slot += 1 + count;
-    }
-    None
-}
-
 fn threads_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
     match props.threads_status {
         ReviewThreadsStatus::Loading => {
@@ -215,26 +168,18 @@ fn threads_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyEle
         }
         ReviewThreadsStatus::Loaded => {}
     }
-    ReviewThreadState::ORDERED
-        .iter()
-        .flat_map(|state| {
-            let members: Vec<(usize, &ReviewThread)> = props
-                .threads
-                .iter()
-                .enumerate()
-                .filter(|(_, thread)| thread.state == *state)
-                .collect();
-            let header = (!members.is_empty()).then(|| {
-                group_header(copy::thread_state_title(*state), members.len()).into_any_element()
-            });
-            let rows = members.into_iter().map(|(index, thread)| {
+    grouped_threads(props.threads)
+        .flat_map(|group| {
+            let header = group_header(copy::thread_state_title(group.state), group.members.len())
+                .into_any_element();
+            let rows = group.members.into_iter().map(|(index, thread)| {
                 if props.thread_ui.is_open(thread, index) {
                     thread_card(index, thread, props.thread_ui, on_action).into_any_element()
                 } else {
-                    collapsed_line(index, thread, on_action)
+                    thread_location(index, thread, on_action)
                 }
             });
-            header.into_iter().chain(rows).collect::<Vec<_>>()
+            std::iter::once(header).chain(rows).collect::<Vec<_>>()
         })
         .collect()
 }

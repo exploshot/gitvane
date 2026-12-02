@@ -1,14 +1,16 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
-use crate::atoms::{BadgeTone, action_click, badge, meta_text, pressable, text_action};
+use crate::atoms::{
+    BadgeTone, IconName, action_click, badge, icon, meta_text, pressable, text_action,
+};
 use crate::copy;
 use crate::element_ids::{
     ThreadControl, diff_thread_body_id, review_comment_body_id, thread_control_id,
 };
 use crate::model::{
     CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, ReviewThread,
-    ReviewThreadComment, ReviewThreadState, ThreadDisplay,
+    ReviewThreadComment, ReviewThreadState, ThreadDisplay, ThreadSlot,
 };
 use crate::molecules::{ThreadAction, ThreadIntent, comment_body};
 use crate::theme;
@@ -25,6 +27,46 @@ pub struct ThreadFace<'a> {
 
 pub fn row() -> Div {
     h_flex().h(px(theme::DIFF_ROW_HEIGHT_PX)).items_center().gap_2().px_2()
+}
+
+fn state_tone(state: ReviewThreadState) -> BadgeTone {
+    match state {
+        ReviewThreadState::Resolved => BadgeTone::Success,
+        ReviewThreadState::Outdated => BadgeTone::Warning,
+        ReviewThreadState::Unresolved | ReviewThreadState::Conversation => BadgeTone::Neutral,
+    }
+}
+
+pub fn thread_header(thread: &ReviewThread) -> Div {
+    let palette = theme::palette();
+    let slot = thread.anchor.as_ref().map(|anchor| anchor.slot);
+    let range = match slot {
+        Some(ThreadSlot::Line { first, line, .. }) if first < line => {
+            Some(copy::diff_thread_range(first, line))
+        }
+        _ => None,
+    };
+    let file_level = matches!(slot, Some(ThreadSlot::File)).then_some(copy::DIFF_THREAD_FILE_LEVEL);
+    let replies = thread
+        .comments
+        .len()
+        .checked_sub(1)
+        .filter(|count| *count > 0)
+        .map(copy::diff_thread_replies);
+    let author = thread.comments.first().map(|comment| comment.author.clone());
+    row()
+        .overflow_hidden()
+        .child(icon(IconName::MessageSquare, palette.text_muted))
+        .child(meta_text(thread.location.clone()))
+        .children(file_level.map(meta_text))
+        .children(range.map(meta_text))
+        .children(author.map(meta_text))
+        .child(badge(copy::thread_state_title(thread.state), state_tone(thread.state)))
+        .children(replies.map(meta_text))
+        .children(
+            (thread.outdated && thread.state != ReviewThreadState::Outdated)
+                .then(|| badge(copy::REVIEW_THREADS_OUTDATED, BadgeTone::Warning)),
+        )
 }
 
 impl ThreadFace<'_> {

@@ -621,7 +621,7 @@ pub struct DiffModel {
     chosen: HashMap<(usize, usize), BTreeSet<u32>>,
     contexts: Vec<Option<Vec<ContextGap>>>,
     context_token: u64,
-    threads: Vec<ReviewThread>,
+    threads: Vec<Arc<ReviewThread>>,
     thread_ui: ThreadUi,
     flow: TextFlow,
     gutter_px: Cell<f32>,
@@ -949,9 +949,9 @@ impl DiffModel {
         weave_threads(rows, files, &self.threads, &self.thread_ui)
     }
 
-    pub fn set_threads(&mut self, threads: Vec<ReviewThread>) {
+    pub fn set_threads(&mut self, threads: Vec<Arc<ReviewThread>>) {
+        self.thread_ui = self.thread_ui.carried_over(&self.threads, &threads);
         self.threads = threads;
-        self.thread_ui = ThreadUi::default();
         self.reflow();
     }
 

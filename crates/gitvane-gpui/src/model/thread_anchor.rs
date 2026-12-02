@@ -1,9 +1,11 @@
 use std::collections::VecDeque;
 
 use gpui::SharedString;
+use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderReviewComment, ProviderThreadSubject};
 use shared_types::{DiffLineOrigin, DiffSide};
 
+use crate::copy;
 use crate::model::{
     BodySegment, CommentPromptKind, ReviewThread, ReviewThreadComment, ThreadDisplay, diff_text,
 };
@@ -37,28 +39,33 @@ pub struct HunkLine {
     pub text: SharedString,
 }
 
-pub fn place(comment: &ProviderReviewComment, outdated: bool) -> Option<ThreadAnchor> {
-    let path = comment.path.clone()?;
+pub fn place(comment: &ProviderReviewComment, outdated: bool) -> Result<Option<ThreadAnchor>> {
+    let Some(path) = comment.path.clone() else {
+        return Ok(None);
+    };
     let slot = match (&comment.subject, outdated) {
         (Some(ProviderThreadSubject::File), _) => ThreadSlot::File,
         (_, true) => ThreadSlot::Outdated,
-        _ => line_slot(comment),
+        _ => line_slot(comment)?,
     };
-    Some(ThreadAnchor { path, slot })
+    Ok(Some(ThreadAnchor { path, slot }))
 }
 
-fn line_slot(comment: &ProviderReviewComment) -> ThreadSlot {
-    let number = |value: Option<u64>| value.and_then(|value| u32::try_from(value).ok());
-    match (comment.side, number(comment.line)) {
-        (Some(side), Some(line)) => {
-            let first = match number(comment.start_line) {
-                Some(start) if start < line => start,
-                _ => line,
-            };
-            ThreadSlot::Line { side, first, line }
-        }
-        _ => ThreadSlot::Outdated,
-    }
+fn line_number(value: u64) -> Result<u32> {
+    u32::try_from(value)
+        .map_err(|_| Error::Validation { reason: copy::REVIEW_THREAD_LINE_INVALID.to_owned() })
+}
+
+fn line_slot(comment: &ProviderReviewComment) -> Result<ThreadSlot> {
+    let (Some(side), Some(line)) = (comment.side, comment.line) else {
+        return Ok(ThreadSlot::Outdated);
+    };
+    let line = line_number(line)?;
+    let first = match comment.start_line {
+        Some(start) => line_number(start)?.min(line),
+        None => line,
+    };
+    Ok(ThreadSlot::Line { side, first, line })
 }
 
 fn range_start(range: &str) -> Option<u32> {

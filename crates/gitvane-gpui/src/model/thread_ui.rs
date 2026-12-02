@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use shared_types::provider::{ProviderCommentKind, ProviderMinimizeClassifier, ProviderReaction};
 
@@ -64,7 +65,47 @@ impl ThreadDisplay {
     }
 }
 
+pub struct StateGroup<'a> {
+    pub state: ReviewThreadState,
+    pub members: Vec<(usize, &'a ReviewThread)>,
+}
+
+pub fn grouped_threads(threads: &[Arc<ReviewThread>]) -> impl Iterator<Item = StateGroup<'_>> {
+    ReviewThreadState::ORDERED.into_iter().filter_map(move |state| {
+        let members: Vec<(usize, &ReviewThread)> = threads
+            .iter()
+            .enumerate()
+            .filter(|(_, thread)| thread.state == state)
+            .map(|(index, thread)| (index, thread.as_ref()))
+            .collect();
+        (!members.is_empty()).then_some(StateGroup { state, members })
+    })
+}
+
+pub fn thread_slot(threads: &[Arc<ReviewThread>], index: usize) -> Option<usize> {
+    let mut slot = 0;
+    for group in grouped_threads(threads) {
+        if let Some(position) = group.members.iter().position(|(member, _)| *member == index) {
+            return Some(slot + 1 + position);
+        }
+        slot += 1 + group.members.len();
+    }
+    None
+}
+
 impl ThreadUi {
+    pub fn carried_over(&self, previous: &[Arc<ReviewThread>], next: &[Arc<ReviewThread>]) -> Self {
+        let flipped = self
+            .flipped
+            .iter()
+            .filter_map(|index| {
+                let id = previous.get(*index)?.id.as_ref()?;
+                next.iter().position(|thread| thread.id.as_ref() == Some(id))
+            })
+            .collect();
+        Self { flipped, ..Self::default() }
+    }
+
     pub fn is_open(&self, thread: &ReviewThread, id: usize) -> bool {
         (thread.state != ReviewThreadState::Resolved) != self.flipped.contains(&id)
     }

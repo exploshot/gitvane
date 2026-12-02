@@ -118,10 +118,7 @@ pub fn review_status_counts(
     additions: u32,
     deletions: u32,
 ) -> String {
-    let changed = match total {
-        Some(total) => format!("{files} of {total}"),
-        None => files.to_string(),
-    };
+    let changed = review_tree_progress(files, total);
     format!("{changed} changed \u{b7} +{additions} \u{2212}{deletions}")
 }
 

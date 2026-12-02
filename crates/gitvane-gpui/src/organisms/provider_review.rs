@@ -132,6 +132,7 @@ pub struct ReviewWorkspace<'a> {
     pub rows: &'a [ReviewRow],
     pub file_count: usize,
     pub file_total: Option<u64>,
+    pub changed_total: Option<u64>,
     pub files_empty: bool,
     pub selected: Option<usize>,
     pub mode: ReviewMode,
@@ -546,7 +547,7 @@ fn tree_header(props: &ReviewWorkspace<'_>) -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(copy::REVIEW_TAB_FILES),
         )
-        .child(meta_text(copy::review_tree_progress(props.file_count, props.file_total)))
+        .child(meta_text(copy::review_tree_progress(props.file_count, props.changed_total)))
 }
 
 fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {

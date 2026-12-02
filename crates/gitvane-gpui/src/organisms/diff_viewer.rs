@@ -290,10 +290,6 @@ fn line_flow(props: &DiffViewer) -> LineFlow {
     }
 }
 
-fn split_cell(old: bool) -> DiffSide {
-    if old { DiffSide::Old } else { DiffSide::New }
-}
-
 fn body_line(
     view: &DiffLineView,
     numbers: &[Option<u32>],
@@ -302,7 +298,7 @@ fn body_line(
     split_old: Option<bool>,
     props: &DiffViewer,
 ) -> Div {
-    let cell = split_old.map(split_cell);
+    let cell = split_old.map(|old| if old { DiffSide::Old } else { DiffSide::New });
     let in_range = props.model.range_marked(view, cell);
     let chosen = view.anchor.is_some_and(|anchor| props.model.is_chosen(anchor))
         || in_range

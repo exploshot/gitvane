@@ -1900,9 +1900,12 @@ impl ReviewView {
             return false;
         };
         let now = Instant::now();
-        let elapsed = self.autoscroll_at.replace(now).map_or(0.0, |last| {
-            now.duration_since(last).as_secs_f32().min(theme::DIFF_AUTOSCROLL_MAX_FRAME_SECONDS)
-        });
+        let elapsed = match self.autoscroll_at.replace(now) {
+            Some(last) => {
+                now.duration_since(last).as_secs_f32().min(theme::DIFF_AUTOSCROLL_MAX_FRAME_SECONDS)
+            }
+            None => theme::DIFF_AUTOSCROLL_FIRST_FRAME_SECONDS,
+        };
         let step = direction * theme::DIFF_AUTOSCROLL_PX_PER_SECOND * elapsed;
         let deepest =
             self.model.diff().row_heights(flow_width_px(&self.scroll)).deepest_offset(viewport);

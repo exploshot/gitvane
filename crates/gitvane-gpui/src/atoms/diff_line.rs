@@ -296,7 +296,6 @@ fn diff_line_row(
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::DIFF_FONT_PX))
         .bg(rgb(line_background(origin)))
-        .when(selected, |row| row.bg(theme::palette().accent_bg.rgba()))
         .border_l(px(theme::DIFF_BAR_WIDTH_PX))
         .border_color(line_bar(origin, selected))
         .text_color(rgb(line_foreground(origin)))

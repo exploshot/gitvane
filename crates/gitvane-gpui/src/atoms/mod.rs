@@ -74,7 +74,7 @@ pub use slider::{SliderRange, slider_state, slider_value, sync_slider, value_sli
 pub use spark_bars::spark_bars;
 pub use split_handle::{split_gutter, split_handle, split_pane_handle};
 pub use status_code::status_code;
-pub use status_dot::{color_swatch, hollow_dot, status_dot};
+pub use status_dot::{color_swatch, hollow_dot, status_dot, status_square};
 pub use stepper::stepper;
 pub use surface::{
     SurfaceStyle, SurfaceVariant, dialog_actions, dialog_panel, inline_row, opaque_surface,

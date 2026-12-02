@@ -17,6 +17,10 @@ pub fn status_dot(color: u32) -> Div {
     div().size(px(theme::STATUS_DOT_PX)).rounded_full().bg(rgb(color))
 }
 
+pub fn status_square(color: u32) -> Div {
+    div().size(px(theme::STATUS_DOT_PX)).rounded_sm().bg(rgb(color))
+}
+
 pub fn hollow_dot(color: u32) -> Div {
     div()
         .size(px(theme::STATUS_DOT_PX))

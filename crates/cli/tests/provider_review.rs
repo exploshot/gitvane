@@ -392,7 +392,7 @@ fn provider_review_human_summary_exposes_partial_page_diagnostics() {
         "diagnostics": [{"kind": "files", "message": "files timed out"}]
     }))
     .unwrap();
-    let summary = gitvane_cli::views::provider_review(&detail);
+    let summary = gitvane_cli::views::provider_review(&detail).expect("provider review summary");
     assert!(summary.contains("files\t0"));
     assert!(summary.contains("more\tfiles"));
     assert!(summary.contains("warning\tfiles timed out"));

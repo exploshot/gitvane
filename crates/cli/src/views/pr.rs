@@ -1,5 +1,6 @@
 use gitvane_core::ci_finished::CiFinished;
 use gitvane_core::repository_provider_links::LocalRepositoryIdResolution;
+use shared_errors::Error;
 use shared_types::provider::{
     ProviderPullRequestEventKind, ProviderPullRequestTimeline, ProviderReviewDetail,
 };
@@ -93,14 +94,14 @@ pub fn review_tab(result: &shared_types::ReviewTabRepositoryResolution) -> Strin
     )
 }
 
-pub fn provider_review(detail: &ProviderReviewDetail) -> String {
+pub fn provider_review(detail: &ProviderReviewDetail) -> Result<String, Error> {
     let mut lines = vec![
         format!("#{}\t{}", detail.request.number, sanitize(&detail.request.title)),
         format!("{REVIEW_FILES_LABEL}\t{}", detail.files.items.len()),
         format!("{REVIEW_CHECKS_LABEL}\t{}", detail.checks.items.len()),
         format!("{REVIEW_STATUSES_LABEL}\t{}", detail.statuses.items.len()),
     ];
-    lines.extend(provider_comment_lines(&detail.comments.items));
+    lines.extend(provider_comment_lines(&detail.comments.items)?);
     for (label, has_more) in [
         (REVIEW_FILES_LABEL, detail.files.next_cursor.is_some()),
         (REVIEW_COMMENTS_LABEL, detail.comments.next_cursor.is_some()),
@@ -114,7 +115,7 @@ pub fn provider_review(detail: &ProviderReviewDetail) -> String {
     for diagnostic in &detail.diagnostics {
         lines.push(format!("{REVIEW_WARNING_LABEL}\t{}", sanitize(&diagnostic.message)));
     }
-    format!("{}\n", lines.join("\n"))
+    Ok(format!("{}\n", lines.join("\n")))
 }
 
 pub fn provider_timeline(

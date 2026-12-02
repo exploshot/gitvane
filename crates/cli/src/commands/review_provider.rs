@@ -336,7 +336,7 @@ async fn run_read(
         ProviderReviewCommand::Show { repository, number } => {
             let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
             let detail = get_provider_review_impl(service, repository, number).await?;
-            let text = views::provider_review(&detail);
+            let text = views::provider_review(&detail)?;
             Output::new("review.provider.show", &detail, text)
         }
         ProviderReviewCommand::Timeline { repository, number } => {
@@ -377,7 +377,7 @@ async fn run_read(
                     .collect::<Vec<_>>()
                     .join("\n"),
                 ProviderReviewPage::Comments(page) => {
-                    views::provider_comment_lines(&page.items).join("\n")
+                    views::provider_comment_lines(&page.items)?.join("\n")
                 }
                 ProviderReviewPage::Checks(page) | ProviderReviewPage::Statuses(page) => page
                     .items

@@ -83,7 +83,7 @@ fn spot_of(
     index: &HashMap<LineKey, usize>,
     files: &[DiffFile],
     anchor: &ThreadAnchor,
-) -> Option<(usize, Spot)> {
+) -> Option<Spot> {
     let file = file_of(files, anchor)?;
     let spot = match anchor.slot {
         ThreadSlot::File => Spot::Top(file),
@@ -95,7 +95,7 @@ fn spot_of(
             }
         }
     };
-    Some((file, spot))
+    Some(spot)
 }
 
 pub fn marked_lines(
@@ -135,7 +135,7 @@ fn place_threads(
         let Some(anchor) = &thread.anchor else {
             continue;
         };
-        let Some((file, spot)) = spot_of(&index, files, anchor) else {
+        let Some(spot) = spot_of(&index, files, anchor) else {
             continue;
         };
         let grouped = matches!(spot, Spot::Outdated(_));
@@ -176,13 +176,12 @@ pub fn weave_threads(
         return rows;
     }
     let placement = place_threads(&rows, files, threads, ui);
-    let composer_spot =
-        composer.and_then(|anchor| spot_of(&line_index(&rows), files, anchor)).map(|(_, spot)| {
-            match spot {
-                Spot::Outdated(file) => Spot::Top(file),
-                other => other,
-            }
-        });
+    let composer_spot = composer.and_then(|anchor| spot_of(&line_index(&rows), files, anchor)).map(
+        |spot| match spot {
+            Spot::Outdated(file) => Spot::Top(file),
+            other => other,
+        },
+    );
     let mut woven = Vec::with_capacity(rows.len());
     let mut file = 0;
     for (position, row) in rows.into_iter().enumerate() {

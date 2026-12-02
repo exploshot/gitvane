@@ -42,7 +42,7 @@ use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
     ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadWrite,
-    anchored_original, card_thread_block, parse_hunk, place, state_pill,
+    anchored_original, card_thread_block, parse_hunk, place, state_pill, wrapping_step,
 };
 use crate::theme;
 
@@ -387,7 +387,7 @@ pub struct ProviderReviewModel {
     side_tab: ReviewSideTab,
     threads: Vec<Arc<ReviewThread>>,
     unresolved: HashMap<String, usize>,
-    thread_cursor: Option<(String, Option<u64>)>,
+    thread_cursor: Option<(String, Option<u64>, Option<String>)>,
     threads_status: ReviewThreadsStatus,
     timeline: Vec<TimelineEntry>,
     timeline_commit_count: Option<u32>,
@@ -703,9 +703,10 @@ impl ProviderReviewModel {
             .threads
             .split_at(self.threads.partition_point(|t| t.state == ReviewThreadState::Unresolved));
         let order = |thread: &Arc<ReviewThread>| {
-            self.thread_cursor.as_ref().map(|(path, line)| {
+            self.thread_cursor.as_ref().map(|(path, line, id)| {
                 compare_paths(thread.path.as_deref(), Some(path))
                     .then_with(|| thread.line.cmp(line))
+                    .then_with(|| thread.id.cmp(id))
             })
         };
         let current = if forward {
@@ -723,7 +724,7 @@ impl ProviderReviewModel {
         let Some(path) = thread.path.clone() else {
             return Ok(None);
         };
-        self.thread_cursor = Some((path.clone(), thread.line));
+        self.thread_cursor = Some((path.clone(), thread.line, thread.id.clone()));
         let file = self
             .file_index(&path)
             .ok_or_else(|| Error::Validation { reason: copy::review_thread_file_missing(&path) })?;
@@ -920,7 +921,9 @@ impl ProviderReviewModel {
 
     pub fn begin(&mut self) -> u64 {
         self.failed = false;
-        self.store_threads(Vec::new(), ReviewThreadsStatus::Loading);
+        self.diff.set_threads(Vec::new());
+        self.threads = Vec::new();
+        self.threads_status = ReviewThreadsStatus::Loading;
         self.gate.begin()
     }
 
@@ -933,19 +936,17 @@ impl ProviderReviewModel {
         admitted
     }
 
-    pub fn apply_comments(&mut self, generation: u64, page: &ProviderCommentPage) -> Vec<Error> {
+    pub fn apply_comments(
+        &mut self,
+        generation: u64,
+        page: &ProviderCommentPage,
+    ) -> Result<Vec<Error>> {
         let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
-        let (threads, mut refusals) = thread_rows(&page.items, &request.head_oid);
-        refusals.extend(self.set_threads(threads, ReviewThreadsStatus::Loaded).err());
-        refusals
-    }
-
-    fn store_threads(&mut self, threads: Vec<Arc<ReviewThread>>, status: ReviewThreadsStatus) {
-        self.diff.set_threads(threads.clone());
-        self.threads = threads;
-        self.threads_status = status;
+        let (threads, refusals) = thread_rows(&page.items, &request.head_oid);
+        self.set_threads(threads, ReviewThreadsStatus::Loaded)?;
+        Ok(refusals)
     }
 
     fn set_threads(
@@ -954,7 +955,9 @@ impl ProviderReviewModel {
         status: ReviewThreadsStatus,
     ) -> Result<()> {
         self.unresolved = unresolved_by_path(&threads);
-        self.store_threads(threads, status);
+        self.diff.set_threads(threads.clone());
+        self.threads = threads;
+        self.threads_status = status;
         self.rebuild_rows()
     }
 
@@ -1337,6 +1340,7 @@ fn thread_rows(
             .cmp(&right.state)
             .then_with(|| compare_paths(left.path.as_deref(), right.path.as_deref()))
             .then_with(|| left.line.cmp(&right.line))
+            .then_with(|| left.id.cmp(&right.id))
     });
     (threads.into_iter().map(Arc::new).collect(), refusals)
 }

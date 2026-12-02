@@ -35,7 +35,7 @@ use crate::molecules::{
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler, VerdictControl};
 use crate::organisms::{ci_insights_content, danger_tint_panel, discard_confirmation};
-use crate::shortcuts::review_thread_step_tokens;
+use crate::shortcuts::{REVIEW_NEXT_THREAD_ID, REVIEW_PREVIOUS_THREAD_ID, review_fixed_tokens};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -118,11 +118,11 @@ fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     centre_bar(tabs, Vec::new())
 }
 
-fn step_hint() -> String {
-    copy::review_threads_step_hint(
-        &review_thread_step_tokens(true),
-        &review_thread_step_tokens(false),
-    )
+fn step_hint() -> Option<String> {
+    Some(copy::review_threads_step_hint(
+        &review_fixed_tokens(REVIEW_NEXT_THREAD_ID)?,
+        &review_fixed_tokens(REVIEW_PREVIOUS_THREAD_ID)?,
+    ))
 }
 
 fn group_header(state: ReviewThreadState, count: usize) -> Div {
@@ -132,7 +132,7 @@ fn group_header(state: ReviewThreadState, count: usize) -> Div {
         .gap_2()
         .child(section_title(copy::thread_state_title(state)))
         .child(count_badge(count.to_string()))
-        .children((state == ReviewThreadState::Unresolved).then(|| meta_text(step_hint())))
+        .children((state == ReviewThreadState::Unresolved).then(step_hint).flatten().map(meta_text))
 }
 
 fn thread_location(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {

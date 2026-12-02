@@ -350,12 +350,11 @@ const fn fixed_key<A: Action + Default>(
     ReviewFixedKey { id, keys, label, action: action_of::<A> }
 }
 
-const REVIEW_NEXT_THREAD_KEYS: &[&str] = &["u"];
-const REVIEW_PREVIOUS_THREAD_KEYS: &[&str] = &["shift-u"];
+pub const REVIEW_NEXT_THREAD_ID: &str = "next-thread";
+pub const REVIEW_PREVIOUS_THREAD_ID: &str = "previous-thread";
 
-pub fn review_thread_step_tokens(forward: bool) -> Vec<SharedString> {
-    let keys = if forward { REVIEW_NEXT_THREAD_KEYS } else { REVIEW_PREVIOUS_THREAD_KEYS };
-    keys.iter().map(|key| display_key(key)).collect()
+pub fn review_fixed_tokens(id: &str) -> Option<Vec<SharedString>> {
+    REVIEW_FIXED_KEYS.iter().find(|fixed| fixed.id == id).map(ReviewFixedKey::tokens)
 }
 
 static REVIEW_FIXED_KEYS: [ReviewFixedKey; 11] = [
@@ -384,13 +383,13 @@ static REVIEW_FIXED_KEYS: [ReviewFixedKey; 11] = [
         copy::SHORTCUT_REVIEW_TOGGLE_CHECK_WRAP_LABEL,
     ),
     fixed_key::<ReviewNextThread>(
-        "next-thread",
-        REVIEW_NEXT_THREAD_KEYS,
+        REVIEW_NEXT_THREAD_ID,
+        &["u"],
         copy::SHORTCUT_REVIEW_NEXT_THREAD_LABEL,
     ),
     fixed_key::<ReviewPreviousThread>(
-        "previous-thread",
-        REVIEW_PREVIOUS_THREAD_KEYS,
+        REVIEW_PREVIOUS_THREAD_ID,
+        &["shift-u"],
         copy::SHORTCUT_REVIEW_PREVIOUS_THREAD_LABEL,
     ),
     fixed_key::<ReviewDismissRerun>(

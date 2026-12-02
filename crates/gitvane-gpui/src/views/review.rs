@@ -794,16 +794,23 @@ impl ReviewView {
             loading,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(page) => {
-                    for refusal in view.model.apply_comments(generation, &page) {
-                        view.report(copy::REVIEW_THREAD_REFUSED, &refusal, cx);
+                Ok(page) => match view.model.apply_comments(generation, &page) {
+                    Ok(refusals) => {
+                        for refusal in refusals {
+                            view.report(copy::REVIEW_THREAD_REFUSED, &refusal, cx);
+                        }
+                    }
+                    Err(error) => view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx),
+                },
+                Err(error) => {
+                    let failure = view
+                        .model
+                        .fail_comments(generation)
+                        .map_or_else(Some, |admitted| admitted.then_some(error));
+                    if let Some(failure) = failure {
+                        view.report(copy::REVIEW_COMMENTS_FAILED, &failure, cx);
                     }
                 }
-                Err(error) => match view.model.fail_comments(generation) {
-                    Ok(true) => view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx),
-                    Ok(false) => {}
-                    Err(rebuild) => view.report(copy::REVIEW_COMMENTS_FAILED, &rebuild, cx),
-                },
             },
         );
     }

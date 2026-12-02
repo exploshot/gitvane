@@ -722,6 +722,7 @@ impl ProviderReviewModel {
     }
 
     pub fn reveal_thread(&mut self, index: usize) -> Result<Option<usize>> {
+        self.diff.set_revealed(None);
         let Some(thread) = self.threads.get(index) else {
             return Ok(None);
         };

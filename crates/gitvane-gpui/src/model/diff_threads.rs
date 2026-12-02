@@ -98,14 +98,13 @@ fn spot_of(
     Some(spot)
 }
 
-pub fn marked_lines(
+pub fn marked_lines<'a>(
     rows: &[DiffRow],
     files: &[DiffFile],
-    marks: &[ThreadAnchor],
+    marks: impl Iterator<Item = &'a ThreadAnchor>,
 ) -> HashSet<LineKey> {
     let index = line_index(rows);
     let ranges: Vec<_> = marks
-        .iter()
         .filter_map(|anchor| match (file_of(files, anchor), anchor.slot) {
             (Some(file), ThreadSlot::Line { side, first, line }) => {
                 Some((file, side == DiffSide::Old, first..=line))

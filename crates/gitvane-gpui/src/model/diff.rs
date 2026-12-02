@@ -874,6 +874,7 @@ impl DiffModel {
         self.subject = None;
         self.files.clear();
         self.set_rows(Vec::new());
+        self.revealed = None;
         self.refresh_marked();
         self.flow.reset_scroll();
         self.images.clear();
@@ -1022,6 +1023,7 @@ impl DiffModel {
     pub fn set_threads(&mut self, threads: Vec<Arc<ReviewThread>>) {
         self.thread_ui = self.thread_ui.carried_over(&self.threads, &threads);
         self.threads = threads;
+        self.set_revealed(None);
         self.reflow();
     }
 
@@ -1043,9 +1045,8 @@ impl DiffModel {
     }
 
     fn refresh_marked(&mut self) {
-        let marks: Vec<ThreadAnchor> =
-            self.draft_marks.iter().chain(self.revealed.iter()).cloned().collect();
-        self.marked = marked_lines(&self.rows, &self.files, &marks);
+        let marks = self.draft_marks.iter().chain(self.revealed.iter());
+        self.marked = marked_lines(&self.rows, &self.files, marks);
     }
 
     pub fn thread_ui(&self) -> &ThreadUi {

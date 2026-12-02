@@ -172,16 +172,18 @@ pub fn anchored_original(
     hunk: &[HunkLine],
     original_line: Option<u64>,
 ) -> Result<Option<Vec<String>>> {
-    let (ThreadSlot::Line { .. }, Some(raw)) = (anchor.slot, original_line) else {
+    let (ThreadSlot::Line { side, first, line }, Some(raw)) = (anchor.slot, original_line) else {
         return Ok(None);
     };
-    Ok(anchored_lines(anchor, hunk, line_number(raw)?))
+    Ok(anchored_lines(side, (first, line), hunk, line_number(raw)?))
 }
 
-fn anchored_lines(anchor: &ThreadAnchor, hunk: &[HunkLine], end: u32) -> Option<Vec<String>> {
-    let ThreadSlot::Line { side, first, line } = anchor.slot else {
-        return None;
-    };
+fn anchored_lines(
+    side: DiffSide,
+    (first, line): (u32, u32),
+    hunk: &[HunkLine],
+    end: u32,
+) -> Option<Vec<String>> {
     let count = line.checked_sub(first)?.checked_add(1)?;
     if usize::try_from(count).ok()? > HUNK_LINE_LIMIT {
         return None;

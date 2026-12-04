@@ -12,8 +12,8 @@ use crate::stack_commands::{
 };
 
 pub const STACK_NAME_MAX_CHARS: usize = 128;
-const INVALID_STACK_NAME: &str =
-    "stack name must be nonempty, at most 128 characters, and contain no controls";
+const INVALID_STACK_NAME: &str = "stack name must be nonempty, within the length limit, \
+     and contain no controls";
 const ROLLBACK_FAILED: &str = "rolling back the created branches failed";
 const NO_PLAN_DRAFT: &str = "there is no stack plan draft for this repository";
 
@@ -94,18 +94,30 @@ fn rollback_failure(
     }
 }
 
-fn validated_display_name(display_name: &str) -> Result<String> {
-    let name = display_name.trim();
-    if name.is_empty()
-        || name.chars().count() > STACK_NAME_MAX_CHARS
-        || display_name.chars().any(char::is_control)
-    {
-        return Err(Error::Validation { reason: INVALID_STACK_NAME.to_string() });
-    }
-    Ok(name.to_string())
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackNameFault {
+    Missing,
+    TooLong,
+    Controls,
 }
 
-fn layer_branch(layer: &store::StackPlanLayer) -> &str {
+pub fn stack_name_fault(display_name: &str) -> Option<StackNameFault> {
+    match display_name.trim() {
+        "" => Some(StackNameFault::Missing),
+        name if name.chars().count() > STACK_NAME_MAX_CHARS => Some(StackNameFault::TooLong),
+        _ if display_name.chars().any(char::is_control) => Some(StackNameFault::Controls),
+        _ => None,
+    }
+}
+
+fn validated_display_name(display_name: &str) -> Result<String> {
+    if stack_name_fault(display_name).is_some() {
+        return Err(Error::Validation { reason: INVALID_STACK_NAME.to_string() });
+    }
+    Ok(display_name.trim().to_string())
+}
+
+pub fn layer_branch(layer: &store::StackPlanLayer) -> &str {
     match &layer.source {
         store::StackPlanLayerSource::Existing { branch } => branch,
         store::StackPlanLayerSource::Commits { .. } | store::StackPlanLayerSource::Empty => {

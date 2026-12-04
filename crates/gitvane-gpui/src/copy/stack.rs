@@ -801,7 +801,6 @@ pub const STACK_PLAN_NAME_MISSING: &str = "Enter a stack name";
 pub const STACK_PLAN_NAME_TOO_LONG: &str = "Use a shorter name";
 pub const STACK_PLAN_NAME_INVALID: &str = "Remove control characters from the name";
 pub const STACK_PLAN_BRANCH_MISSING: &str = "Choose or enter a branch name";
-pub const STACK_PLAN_BRANCH_INVALID: &str = "This name is not a valid Git branch name";
 pub const STACK_PLAN_BRANCH_DUPLICATE: &str = "Another layer in this plan uses this branch";
 pub const STACK_PLAN_BRANCH_EXISTS: &str = "A branch with this name already exists";
 pub const STACK_PLAN_BRANCH_GONE: &str = "This branch no longer exists";

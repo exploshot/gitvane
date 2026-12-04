@@ -2,8 +2,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use gitvane_core::stack_plan::STACK_NAME_MAX_CHARS;
-use shared_types::review_target::valid_branch_name;
+use gitvane_core::stack_plan::{StackNameFault, layer_branch, stack_name_fault};
 use store::{StackPlanDraft, StackPlanLayer, StackPlanLayerSource};
 
 use crate::copy;
@@ -91,7 +90,6 @@ pub enum PlanIssue {
     NameTooLong,
     NameInvalid,
     BranchMissing,
-    BranchInvalid,
     BranchDuplicate,
     BranchExists,
     BranchGone,
@@ -106,7 +104,6 @@ impl PlanIssue {
             Self::NameTooLong => copy::STACK_PLAN_NAME_TOO_LONG,
             Self::NameInvalid => copy::STACK_PLAN_NAME_INVALID,
             Self::BranchMissing => copy::STACK_PLAN_BRANCH_MISSING,
-            Self::BranchInvalid => copy::STACK_PLAN_BRANCH_INVALID,
             Self::BranchDuplicate => copy::STACK_PLAN_BRANCH_DUPLICATE,
             Self::BranchExists => copy::STACK_PLAN_BRANCH_EXISTS,
             Self::BranchGone => copy::STACK_PLAN_BRANCH_GONE,
@@ -190,20 +187,12 @@ pub struct StackPlanModel {
     creating: bool,
 }
 
-fn layer_branch(layer: &StackPlanLayer) -> &str {
-    match &layer.source {
-        StackPlanLayerSource::Existing { branch } => branch,
-        StackPlanLayerSource::Commits { .. } | StackPlanLayerSource::Empty => &layer.branch_name,
-    }
-}
-
 fn stack_name_issue(name: &str) -> Option<PlanIssue> {
-    match name.trim() {
-        "" => Some(PlanIssue::NameMissing),
-        trimmed if trimmed.chars().count() > STACK_NAME_MAX_CHARS => Some(PlanIssue::NameTooLong),
-        _ if name.chars().any(char::is_control) => Some(PlanIssue::NameInvalid),
-        _ => None,
-    }
+    stack_name_fault(name).map(|fault| match fault {
+        StackNameFault::Missing => PlanIssue::NameMissing,
+        StackNameFault::TooLong => PlanIssue::NameTooLong,
+        StackNameFault::Controls => PlanIssue::NameInvalid,
+    })
 }
 
 fn layer_issue(
@@ -222,9 +211,7 @@ fn layer_issue(
         .iter()
         .enumerate()
         .any(|(other, candidate)| other != position && layer_branch(candidate) == branch);
-    if !existing && !valid_branch_name(branch) {
-        Some(PlanIssue::BranchInvalid)
-    } else if duplicate {
+    if duplicate {
         Some(PlanIssue::BranchDuplicate)
     } else if existing && !known {
         Some(PlanIssue::BranchGone)

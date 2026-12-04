@@ -3,6 +3,7 @@ use crate::repository_scope::{
 };
 use serde::Serialize;
 use shared_errors::{Error, Result};
+use shared_types::RepositoryIdentityError;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -378,24 +379,20 @@ pub fn list_scoped_repository_grants(
     Ok(RepositoryGrantList { grants, unreadable_count: load.recoveries.len() })
 }
 
-fn identity_error_text(error: &shared_types::RepositoryIdentityError) -> String {
+fn identity_error_text(error: &RepositoryIdentityError) -> String {
     match error {
-        shared_types::RepositoryIdentityError::Metadata { path, detail, .. } => {
+        RepositoryIdentityError::Metadata { path, detail, .. } => {
             format!("{}: {detail}", path.display())
         }
-        shared_types::RepositoryIdentityError::NotUtf8 { .. } => {
-            "the repository path is not UTF-8".to_owned()
-        }
-        shared_types::RepositoryIdentityError::MalformedRecorded => {
-            "the recorded repository identity is malformed".to_owned()
-        }
+        RepositoryIdentityError::NotUtf8 { .. } => "path is not UTF-8".into(),
+        RepositoryIdentityError::MalformedRecorded => "recorded identity is malformed".into(),
     }
 }
 
 fn live_identity_differs(grant: &RepositoryGrantView) -> Result<bool> {
     match shared_types::RepositoryIdentity::from_directory(Path::new(&grant.canonical_path)) {
         Ok(identity) => Ok(identity.as_str() != grant.identity),
-        Err(shared_types::RepositoryIdentityError::Metadata {
+        Err(RepositoryIdentityError::Metadata {
             kind:
                 std::io::ErrorKind::NotFound
                 | std::io::ErrorKind::NotADirectory

@@ -85,14 +85,6 @@ pub enum ReviewDiffPatchUnavailableReason {
     PatchByteBudgetExceeded,
 }
 
-impl std::fmt::Display for ReviewDiffPatchUnavailableReason {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::PatchByteBudgetExceeded => f.write_str("its patch exceeds the byte budget"),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewDiffHunkEvidence {
     pub raw_header: Vec<u8>,
@@ -125,9 +117,9 @@ impl ReviewDiffFileEvidence {
     pub fn compatible_review_diff_file(&self) -> Result<ReviewDiffCompatibleFile, Error> {
         let hunks = match &self.patch {
             ReviewDiffPatchEvidence::Available { hunks } => hunks,
-            ReviewDiffPatchEvidence::Unavailable { reason } => {
+            ReviewDiffPatchEvidence::Unavailable { .. } => {
                 return Err(Error::Diff {
-                    detail: format!("review diff patch is unavailable: {reason}"),
+                    detail: "review diff patch exceeds the byte budget".to_owned(),
                 });
             }
         };

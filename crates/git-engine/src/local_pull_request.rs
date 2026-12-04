@@ -297,32 +297,20 @@ pub enum LocalPullRequestCorruption {
 impl std::fmt::Display for LocalPullRequestCorruption {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::MalformedReference { reference } => {
-                write!(f, "malformed reference: {reference}")
-            }
-            Self::SymbolicReference { reference } => {
-                write!(f, "symbolic reference: {reference}")
-            }
-            Self::MissingTarget { reference } => {
-                write!(f, "reference without a target: {reference}")
-            }
-            Self::MissingObject { object } => write!(f, "missing object: {object}"),
-            Self::WrongObjectKind { object } => {
-                write!(f, "object of the wrong kind: {object}")
-            }
+            Self::MalformedReference { reference } => write!(f, "malformed reference {reference}"),
+            Self::SymbolicReference { reference } => write!(f, "symbolic reference {reference}"),
+            Self::MissingTarget { reference } => write!(f, "reference {reference} has no target"),
+            Self::MissingObject { object } => write!(f, "missing {object}"),
+            Self::WrongObjectKind { object } => write!(f, "{object} has the wrong kind"),
             Self::ObjectTooLarge { object, size, max } => {
-                write!(f, "object too large: {object} ({size} of {max} bytes)")
+                write!(f, "{object} is too large ({size} of {max} bytes)")
             }
             Self::InvalidTreeShape => f.write_str("unexpected metadata tree shape"),
             Self::InvalidManifest => f.write_str("invalid manifest"),
-            Self::UnsupportedSchema { version } => {
-                write!(f, "unsupported schema version: {version}")
-            }
+            Self::UnsupportedSchema { version } => write!(f, "unsupported schema {version}"),
             Self::UnsupportedState => f.write_str("unsupported state"),
             Self::BrokenParentLayout => f.write_str("unexpected metadata parent layout"),
-            Self::MissingComparisonCommit { object } => {
-                write!(f, "missing comparison commit: {object}")
-            }
+            Self::MissingComparisonCommit { object } => write!(f, "missing {object}"),
             Self::InconsistentId => f.write_str("inconsistent identifier"),
             Self::InconsistentPredecessor => f.write_str("inconsistent predecessor"),
         }

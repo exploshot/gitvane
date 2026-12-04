@@ -7,6 +7,7 @@ use git2::{
 use shared_errors::Error;
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, CheckoutRequest, ContextTargetState,
+    WorktreeUnavailableReason,
 };
 
 use crate::{
@@ -38,15 +39,11 @@ const HEAD_REVISION: &str = "HEAD";
 const HEAD_REVISION_ALIAS: &str = "@";
 const DIRTY_WORKTREE: &str = "checkout requires a clean worktree";
 
-fn unavailable_reason_text(reason: shared_types::WorktreeUnavailableReason) -> &'static str {
+fn reason_text(reason: WorktreeUnavailableReason) -> &'static str {
     match reason {
-        shared_types::WorktreeUnavailableReason::PermissionDenied => {
-            "the worktree is not accessible"
-        }
-        shared_types::WorktreeUnavailableReason::Missing => "the worktree directory is missing",
-        shared_types::WorktreeUnavailableReason::InvalidRepository => {
-            "the worktree is not a valid repository"
-        }
+        WorktreeUnavailableReason::PermissionDenied => "the worktree is not accessible",
+        WorktreeUnavailableReason::Missing => "the worktree directory is missing",
+        WorktreeUnavailableReason::InvalidRepository => "the worktree is not a valid repository",
     }
 }
 
@@ -298,7 +295,7 @@ fn delete_branch_internal(
         for worktree in &worktrees {
             if let Some(reason) = &worktree.unavailable_reason {
                 #[cfg(unix)]
-                if *reason == shared_types::WorktreeUnavailableReason::InvalidRepository
+                if *reason == WorktreeUnavailableReason::InvalidRepository
                     && let Some(context) = &removal
                     && crate::worktrees::cleanup_admin_reservation_is_unrelated(
                         repo,
@@ -319,7 +316,7 @@ fn delete_branch_internal(
                     continue;
                 }
                 #[cfg(unix)]
-                if *reason == shared_types::WorktreeUnavailableReason::Missing
+                if *reason == WorktreeUnavailableReason::Missing
                     && let Some(recovery) = recovery
                     && let Some(branch_name) = &worktree.branch_name
                     && recovery.verifies_missing_checkout(
@@ -331,7 +328,7 @@ fn delete_branch_internal(
                     continue;
                 }
                 #[cfg(unix)]
-                if *reason == shared_types::WorktreeUnavailableReason::Missing
+                if *reason == WorktreeUnavailableReason::Missing
                     && let Some(recovery) = recovery
                     && recovery.permits_unrelated_missing_detached_checkout(
                         Path::new(&worktree.path),
@@ -342,10 +339,7 @@ fn delete_branch_internal(
                 }
                 return Err(Error::Git {
                     operation: DELETE,
-                    detail: format!(
-                        "{WORKTREE_STATE_UNVERIFIED}: {}",
-                        unavailable_reason_text(*reason)
-                    ),
+                    detail: format!("{WORKTREE_STATE_UNVERIFIED}: {}", reason_text(*reason)),
                 });
             }
         }

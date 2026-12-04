@@ -244,9 +244,7 @@ fn refusal_text(reason: SubmoduleRefusal) -> &'static str {
         SubmoduleRefusal::GitdirIsSymlink => "the Git directory is a symbolic link",
         SubmoduleRefusal::GitdirEscapesRepository => "the Git directory escapes the repository",
         SubmoduleRefusal::GitdirUnreadable => "the Git directory could not be read",
-        SubmoduleRefusal::WorkdirNotOwnedByChild => {
-            "the working directory is not owned by the submodule"
-        }
+        SubmoduleRefusal::WorkdirNotOwnedByChild => "the working directory is not owned",
     }
 }
 

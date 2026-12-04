@@ -1,42 +1,49 @@
-use std::time::{Duration, Instant};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::time::Instant;
 
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-const MAX_CACHED_PAGES: usize = 64;
-const MAX_CACHED_PAGE_AGE: Duration = Duration::from_secs(600);
-const MARKER_FIELDS: [&str; 10] = [
+use crate::contract::sync::{MAX_CACHED_PAGE_AGE, MAX_CACHED_PAGES};
+
+const MARKER_FIELDS: [&str; 13] = [
     "/number",
     "/state",
     "/isDraft",
     "/headRefOid",
     "/baseRefOid",
+    "/headRefName",
+    "/baseRefName",
     "/mergeable",
     "/reviewDecision",
     "/updatedAt",
-    "/statusCheckRollup/state",
-    "/repository/databaseId",
+    "/statusCheckRollup",
+    "/stackEntry",
+    "/repository",
 ];
 const NODES: &str = "/nodes";
 const PAGE_INFO: &str = "/pageInfo";
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ChangeMarker {
-    rows: Vec<Vec<Option<Value>>>,
-    page_info: Option<Value>,
-}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChangeMarker(u64);
 
 impl ChangeMarker {
     pub(crate) fn from_connection(response: &Value, connection: &str) -> Self {
         let connection = response.pointer(connection);
-        let rows = connection
-            .and_then(|found| found.pointer(NODES))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|node| MARKER_FIELDS.iter().map(|field| node.pointer(field).cloned()).collect())
-            .collect();
-        Self { rows, page_info: connection.and_then(|found| found.pointer(PAGE_INFO)).cloned() }
+        let nodes = connection.and_then(|found| found.pointer(NODES)).and_then(Value::as_array);
+        let mut hasher = DefaultHasher::new();
+        nodes.map(Vec::len).hash(&mut hasher);
+        for node in nodes.into_iter().flatten() {
+            for field in MARKER_FIELDS {
+                node.pointer(field).map(Value::to_string).hash(&mut hasher);
+            }
+        }
+        connection
+            .and_then(|found| found.pointer(PAGE_INFO))
+            .map(Value::to_string)
+            .hash(&mut hasher);
+        Self(hasher.finish())
     }
 }
 
@@ -61,7 +68,14 @@ impl<K: PartialEq, P: Clone> ProbeCache<K, P> {
         entries
             .iter()
             .find(|entry| entry.key == *key && entry.stored.elapsed() < MAX_CACHED_PAGE_AGE)
-            .map(|entry| (entry.marker.clone(), entry.page.clone()))
+            .map(|entry| (entry.marker, entry.page.clone()))
+    }
+
+    pub(crate) async fn renew(&self, key: &K) {
+        let mut entries = self.entries.lock().await;
+        if let Some(entry) = entries.iter_mut().find(|entry| entry.key == *key) {
+            entry.stored = Instant::now();
+        }
     }
 
     pub(crate) async fn store(&self, key: K, marker: ChangeMarker, page: P) {
@@ -71,5 +85,9 @@ impl<K: PartialEq, P: Clone> ProbeCache<K, P> {
             entries.remove(0);
         }
         entries.push(Entry { key, marker, page, stored: Instant::now() });
+    }
+
+    pub(crate) async fn clear(&self) {
+        self.entries.lock().await.clear();
     }
 }

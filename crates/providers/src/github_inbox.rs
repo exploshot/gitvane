@@ -93,6 +93,7 @@ impl GithubAdapter {
         if ChangeMarker::from_connection(&response.value, SEARCH_CONNECTION) != marker {
             return Ok(None);
         }
+        self.inbox_pages.renew(key).await;
         let (items, next, _) = page.into_parts();
         PullRequestInboxPage::new(items, next, response.rate_limit).map(Some)
     }

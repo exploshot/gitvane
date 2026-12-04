@@ -21,9 +21,10 @@ use crate::contract::{
     },
     dto::*,
     identity::*,
+    inbox::PullRequestInboxPage,
+    sync::PullRequestSyncPage,
     time::Timestamp,
 };
-use crate::contract::{inbox::PullRequestInboxPage, sync::PullRequestSyncPage};
 use crate::probe_cache::ProbeCache;
 use crate::transport::{
     ApiClient, GuardedPage, MISSING_NATIVE_STACK,

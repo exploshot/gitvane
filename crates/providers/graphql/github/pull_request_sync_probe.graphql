@@ -8,10 +8,13 @@ query PullRequestSyncProbe($owner: String!, $name: String!, $cursor: String, $st
         isDraft
         headRefOid
         baseRefOid
+        headRefName
+        baseRefName
         mergeable
         reviewDecision
         updatedAt
-        statusCheckRollup { state }
+        statusCheckRollup { state contexts { checkRunCountsByState { state count } statusContextCountsByState { state count } } }
+        stackEntry { position stack { number } }
       }
       pageInfo { hasNextPage endCursor }
     }

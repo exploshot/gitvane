@@ -380,6 +380,10 @@ impl GithubAdapter {
         Ok(CapabilityOutcome::Available(page))
     }
 
+    pub async fn forget_cached_pages(&self) {
+        self.sync_pages.clear().await;
+    }
+
     async fn unchanged_sync_page(
         &self,
         key: &SyncPageKey,
@@ -394,6 +398,7 @@ impl GithubAdapter {
         if ChangeMarker::from_connection(&response.value, SYNC_CONNECTION) != marker {
             return Ok(None);
         }
+        self.sync_pages.renew(key).await;
         page.rate_limit = response.rate_limit;
         Ok(Some(page))
     }

@@ -8,11 +8,14 @@ query PullRequestInboxProbe($search: String!, $cursor: String, $pageSize: Int!) 
         isDraft
         headRefOid
         baseRefOid
+        headRefName
+        baseRefName
         mergeable
         reviewDecision
         updatedAt
         statusCheckRollup { state }
-        repository { databaseId }
+        stackEntry { __typename }
+        repository { databaseId nameWithOwner isArchived }
       }
     }
     pageInfo { hasNextPage endCursor }

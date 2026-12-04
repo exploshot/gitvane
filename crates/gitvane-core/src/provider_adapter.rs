@@ -380,6 +380,12 @@ impl Adapter {
         }
     }
 
+    pub async fn forget_cached_pages(&self) {
+        if let Self::GitHub(adapter) = self {
+            adapter.forget_cached_pages().await;
+        }
+    }
+
     pub async fn list_pull_request_inbox_page(
         &self,
         bucket: PrInboxBucket,
@@ -1837,6 +1843,9 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
         cursor: PullRequestSyncCursor,
     ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage, Error>> + Send + '_>> {
         Box::pin(async move {
+            if self.refresh_pending_conflicts {
+                self.adapter.forget_cached_pages().await;
+            }
             let mut page = self
                 .adapter
                 .sync_pull_requests_budgeted(&self.identity, cursor, &self.page_budget)

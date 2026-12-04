@@ -197,17 +197,26 @@ pub struct RateLimitLedger {
     accounts: Mutex<BoundedFifoMap<RateLimitState>>,
 }
 
-pub(crate) fn budgeted_resource<'a>(headers: &HeaderMap, expected: &'a str) -> &'a str {
+enum ResourceHeader {
+    Budgeted(&'static str),
+    Unbudgeted,
+}
+
+fn resource_header(headers: &HeaderMap) -> ResourceHeader {
     let mut values = headers.get_all(RATE_LIMIT_RESOURCE_HEADER).iter();
-    match (values.next(), values.next()) {
-        (Some(value), None) => {
-            match BUDGETED_RESOURCES.into_iter().find(|known| known.as_bytes() == value.as_bytes())
-            {
-                Some(known) => known,
-                None => expected,
-            }
-        }
-        _ => expected,
+    let (Some(value), None) = (values.next(), values.next()) else {
+        return ResourceHeader::Unbudgeted;
+    };
+    match BUDGETED_RESOURCES.into_iter().find(|known| known.as_bytes() == value.as_bytes()) {
+        Some(known) => ResourceHeader::Budgeted(known),
+        None => ResourceHeader::Unbudgeted,
+    }
+}
+
+pub(crate) fn budgeted_resource<'a>(headers: &HeaderMap, expected: &'a str) -> &'a str {
+    match resource_header(headers) {
+        ResourceHeader::Budgeted(resource) => resource,
+        ResourceHeader::Unbudgeted => expected,
     }
 }
 

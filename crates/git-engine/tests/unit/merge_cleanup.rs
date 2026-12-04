@@ -19,6 +19,8 @@ fn remove_snapshot_directory(
 
 const CHANGED_MTIME_OFFSET: std::time::Duration = std::time::Duration::from_secs(60);
 #[cfg(unix)]
+const UNVERIFIED_INVALID_REPOSITORY: &str =
+    "worktree reservation state could not be verified: the worktree is not a valid repository";
 const TEST_QUARANTINE_RECORD: &str = "snapshot-quarantine-record";
 #[cfg(unix)]
 const TEST_JOURNAL_POINTER_PREFIX: &str = "gitvane-merge-cleanup-journal-";
@@ -3096,7 +3098,7 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                 matches!(
                     &error,
                     shared_errors::Error::Git { operation: "delete_branch", detail }
-                        if detail == "worktree reservation state could not be verified: the worktree is not a valid repository"
+                        if detail == UNVERIFIED_INVALID_REPOSITORY
                 ),
                 "{error:?}"
             );

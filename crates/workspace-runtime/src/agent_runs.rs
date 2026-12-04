@@ -103,21 +103,6 @@ const EGRESS_EVENT_TRANSITION_RETRIES: usize = 3;
 const FIRST_REVISION: u64 = 0;
 const INBOX_START_SEQUENCE: i64 = 0;
 const FIRST_ATTEMPT: u64 = 0;
-const ISOLATION_DIRECT_PROCESS: &str = "direct process";
-const ISOLATION_MICRO_VM: &str = "micro VM";
-const ISOLATION_OS_SANDBOX: &str = "OS sandbox";
-const STATE_QUEUED: &str = "queued";
-const STATE_WAITING_FOR_ACCOUNT: &str = "waiting for an account";
-const STATE_PREPARING: &str = "preparing";
-const STATE_RUNNING: &str = "running";
-const STATE_IDLE: &str = "idle";
-const STATE_PAUSING: &str = "pausing";
-const STATE_PAUSED: &str = "paused";
-const STATE_CANCELLING: &str = "cancelling";
-const STATE_COMPLETED: &str = "completed";
-const STATE_FAILED: &str = "failed";
-const STATE_CANCELLED: &str = "cancelled";
-const STATE_RECOVERY_BLOCKED: &str = "recovery blocked";
 const RUN_OWNER_PREFIX: &str = "agent-run-";
 const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
 const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
@@ -2839,7 +2824,7 @@ impl RunServices {
             self.refresh_micro_vm()?;
             if let Some(reason) = self.micro_vm_refusal() {
                 return Err(run_error(AgentRunError::IsolationUnavailable {
-                    required: isolation_name(isolation).to_owned(),
+                    required: format!("{isolation:?}"),
                     micro_vm_refusal: Some(reason),
                 }));
             }
@@ -2847,7 +2832,7 @@ impl RunServices {
         let backend = self.backend.borrow();
         let runner = backend.runner_for(isolation).ok_or_else(|| {
             run_error(AgentRunError::IsolationUnavailable {
-                required: isolation_name(isolation).to_owned(),
+                required: format!("{isolation:?}"),
                 micro_vm_refusal: self.recorded_refusal_for(isolation),
             })
         })?;
@@ -7556,7 +7541,7 @@ impl RunServices {
         let runner =
             self.backend.borrow().runner_for(record.run.required_isolation).ok_or_else(|| {
                 run_error(AgentRunError::IsolationUnavailable {
-                    required: isolation_name(record.run.required_isolation).to_owned(),
+                    required: format!("{:?}", record.run.required_isolation),
                     micro_vm_refusal: self.recorded_refusal_for(record.run.required_isolation),
                 })
             })?;
@@ -9398,7 +9383,7 @@ fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
 
 fn isolation_unavailable() -> Error {
     run_error(AgentRunError::IsolationUnavailable {
-        required: isolation_name(IsolationClass::MicroVm).to_owned(),
+        required: format!("{:?}", IsolationClass::MicroVm),
         micro_vm_refusal: None,
     })
 }
@@ -9410,28 +9395,20 @@ fn invalid_transition(from: RunState, to: RunState) -> Error {
     })
 }
 
-fn isolation_name(isolation: IsolationClass) -> &'static str {
-    match isolation {
-        IsolationClass::DirectProcess => ISOLATION_DIRECT_PROCESS,
-        IsolationClass::MicroVm => ISOLATION_MICRO_VM,
-        IsolationClass::OsSandbox => ISOLATION_OS_SANDBOX,
-    }
-}
-
 fn run_state_name(state: RunState) -> &'static str {
     match state {
-        RunState::Queued => STATE_QUEUED,
-        RunState::WaitingForAccount => STATE_WAITING_FOR_ACCOUNT,
-        RunState::Preparing => STATE_PREPARING,
-        RunState::Running => STATE_RUNNING,
-        RunState::Idle => STATE_IDLE,
-        RunState::Pausing => STATE_PAUSING,
-        RunState::Paused => STATE_PAUSED,
-        RunState::Cancelling => STATE_CANCELLING,
-        RunState::Completed => STATE_COMPLETED,
-        RunState::Failed => STATE_FAILED,
-        RunState::Cancelled => STATE_CANCELLED,
-        RunState::RecoveryBlocked => STATE_RECOVERY_BLOCKED,
+        RunState::Queued => "queued",
+        RunState::WaitingForAccount => "waiting for an account",
+        RunState::Preparing => "preparing",
+        RunState::Running => "running",
+        RunState::Idle => "idle",
+        RunState::Pausing => "pausing",
+        RunState::Paused => "paused",
+        RunState::Cancelling => "cancelling",
+        RunState::Completed => "completed",
+        RunState::Failed => "failed",
+        RunState::Cancelled => "cancelled",
+        RunState::RecoveryBlocked => "recovery blocked",
     }
 }
 

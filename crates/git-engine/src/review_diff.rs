@@ -20,7 +20,6 @@ pub const REVIEW_RENAME_SIMILARITY_THRESHOLD: u16 = 50;
 pub const REVIEW_COPY_SIMILARITY_THRESHOLD: u16 = 50;
 pub const REVIEW_SIMILARITY_SOURCE_LIMIT: usize = 2_000;
 
-const PATCH_BYTE_BUDGET_EXCEEDED_TEXT: &str = "its patch exceeds the byte budget";
 const DUPLICATE_CURRENT_PATH_REASON: &str = "review diff contains duplicate current paths";
 const PREVIOUS_PATH_MISMATCH_REASON: &str =
     "review diff previous path does not match the selected file";
@@ -89,7 +88,7 @@ pub enum ReviewDiffPatchUnavailableReason {
 impl std::fmt::Display for ReviewDiffPatchUnavailableReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::PatchByteBudgetExceeded => f.write_str(PATCH_BYTE_BUDGET_EXCEEDED_TEXT),
+            Self::PatchByteBudgetExceeded => f.write_str("its patch exceeds the byte budget"),
         }
     }
 }

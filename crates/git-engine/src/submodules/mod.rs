@@ -77,14 +77,6 @@ const CONFIG_KEY_SEPARATOR: char = '.';
 const SUBMODULE_MODULES_ESCAPES_REASON: &str =
     "submodule modules directory resolves outside its parent";
 const SUBMODULE_WORKTREE_REFUSED_REASON: &str = "submodule worktree path is unsafe to remove";
-const REFUSAL_PATH_ESCAPES_WORKTREE: &str = "the path escapes the worktree";
-const REFUSAL_PATH_IS_SYMLINK: &str = "the path is a symbolic link";
-const REFUSAL_PATH_IS_NOT_DIRECTORY: &str = "the path is not a directory";
-const REFUSAL_PATH_UNREADABLE: &str = "the path could not be read";
-const REFUSAL_GITDIR_IS_SYMLINK: &str = "the Git directory is a symbolic link";
-const REFUSAL_GITDIR_ESCAPES_REPOSITORY: &str = "the Git directory escapes the repository";
-const REFUSAL_GITDIR_UNREADABLE: &str = "the Git directory could not be read";
-const REFUSAL_WORKDIR_NOT_OWNED: &str = "the working directory is not owned by the submodule";
 const SUBMODULE_WORKTREE_FOREIGN_REASON: &str =
     "submodule path holds unrelated files and was not removed";
 const SUBMODULE_WORKTREE_ESCAPES_REASON: &str =
@@ -245,14 +237,16 @@ pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
 
 fn refusal_text(reason: SubmoduleRefusal) -> &'static str {
     match reason {
-        SubmoduleRefusal::PathEscapesWorktree => REFUSAL_PATH_ESCAPES_WORKTREE,
-        SubmoduleRefusal::PathIsSymlink => REFUSAL_PATH_IS_SYMLINK,
-        SubmoduleRefusal::PathIsNotDirectory => REFUSAL_PATH_IS_NOT_DIRECTORY,
-        SubmoduleRefusal::PathUnreadable => REFUSAL_PATH_UNREADABLE,
-        SubmoduleRefusal::GitdirIsSymlink => REFUSAL_GITDIR_IS_SYMLINK,
-        SubmoduleRefusal::GitdirEscapesRepository => REFUSAL_GITDIR_ESCAPES_REPOSITORY,
-        SubmoduleRefusal::GitdirUnreadable => REFUSAL_GITDIR_UNREADABLE,
-        SubmoduleRefusal::WorkdirNotOwnedByChild => REFUSAL_WORKDIR_NOT_OWNED,
+        SubmoduleRefusal::PathEscapesWorktree => "the path escapes the worktree",
+        SubmoduleRefusal::PathIsSymlink => "the path is a symbolic link",
+        SubmoduleRefusal::PathIsNotDirectory => "the path is not a directory",
+        SubmoduleRefusal::PathUnreadable => "the path could not be read",
+        SubmoduleRefusal::GitdirIsSymlink => "the Git directory is a symbolic link",
+        SubmoduleRefusal::GitdirEscapesRepository => "the Git directory escapes the repository",
+        SubmoduleRefusal::GitdirUnreadable => "the Git directory could not be read",
+        SubmoduleRefusal::WorkdirNotOwnedByChild => {
+            "the working directory is not owned by the submodule"
+        }
     }
 }
 

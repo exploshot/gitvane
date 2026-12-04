@@ -18,13 +18,21 @@ impl MessageRow {
             && self.head.summary == message.summary
             && self.head.detail == message.detail
             && self.head.repository == message.repository
-            && self.head.key.as_ref().map(cause) == message.key.as_ref().map(cause)
+            && same_group_cause(self.head.key.as_ref(), message.key.as_ref())
             && self.head.at.duration_since(message.at).is_ok_and(|age| age < window)
     }
 }
 
-fn cause(key: &MessageKey) -> (&MessageKind, &Option<String>) {
-    (&key.kind, &key.code)
+fn same_group_cause(left: Option<&MessageKey>, right: Option<&MessageKey>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => {
+            left.kind == right.kind
+                && left.code == right.code
+                && (left.kind == MessageKind::WorktreeStatusFailed || left.group == right.group)
+        }
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 pub fn group_messages(entries: &[Message], window: Duration) -> Vec<MessageRow> {

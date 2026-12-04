@@ -43,20 +43,6 @@ const OBJECT_METADATA_TREE: &str = "metadata tree";
 const OBJECT_MANIFEST: &str = "manifest blob";
 const OBJECT_BASE: &str = "base commit";
 const OBJECT_HEAD: &str = "head commit";
-const CORRUPTION_MALFORMED_REFERENCE: &str = "malformed reference";
-const CORRUPTION_SYMBOLIC_REFERENCE: &str = "symbolic reference";
-const CORRUPTION_MISSING_TARGET: &str = "reference without a target";
-const CORRUPTION_MISSING_OBJECT: &str = "missing object";
-const CORRUPTION_WRONG_OBJECT_KIND: &str = "object of the wrong kind";
-const CORRUPTION_OBJECT_TOO_LARGE: &str = "object too large";
-const CORRUPTION_INVALID_TREE_SHAPE: &str = "unexpected metadata tree shape";
-const CORRUPTION_INVALID_MANIFEST: &str = "invalid manifest";
-const CORRUPTION_UNSUPPORTED_SCHEMA: &str = "unsupported schema version";
-const CORRUPTION_UNSUPPORTED_STATE: &str = "unsupported state";
-const CORRUPTION_BROKEN_PARENT_LAYOUT: &str = "unexpected metadata parent layout";
-const CORRUPTION_MISSING_COMPARISON_COMMIT: &str = "missing comparison commit";
-const CORRUPTION_INCONSISTENT_ID: &str = "inconsistent identifier";
-const CORRUPTION_INCONSISTENT_PREDECESSOR: &str = "inconsistent predecessor";
 const ORPHAN_FILE_REMOVED: &str = "FileRemoved";
 const ORPHAN_TARGET_CONTENT_CHANGED: &str = "TargetContentChanged";
 const ORPHAN_AMBIGUOUS_MATCH: &str = "AmbiguousMatch";
@@ -312,33 +298,33 @@ impl std::fmt::Display for LocalPullRequestCorruption {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::MalformedReference { reference } => {
-                write!(f, "{CORRUPTION_MALFORMED_REFERENCE}: {reference}")
+                write!(f, "malformed reference: {reference}")
             }
             Self::SymbolicReference { reference } => {
-                write!(f, "{CORRUPTION_SYMBOLIC_REFERENCE}: {reference}")
+                write!(f, "symbolic reference: {reference}")
             }
             Self::MissingTarget { reference } => {
-                write!(f, "{CORRUPTION_MISSING_TARGET}: {reference}")
+                write!(f, "reference without a target: {reference}")
             }
-            Self::MissingObject { object } => write!(f, "{CORRUPTION_MISSING_OBJECT}: {object}"),
+            Self::MissingObject { object } => write!(f, "missing object: {object}"),
             Self::WrongObjectKind { object } => {
-                write!(f, "{CORRUPTION_WRONG_OBJECT_KIND}: {object}")
+                write!(f, "object of the wrong kind: {object}")
             }
             Self::ObjectTooLarge { object, size, max } => {
-                write!(f, "{CORRUPTION_OBJECT_TOO_LARGE}: {object} ({size} of {max} bytes)")
+                write!(f, "object too large: {object} ({size} of {max} bytes)")
             }
-            Self::InvalidTreeShape => f.write_str(CORRUPTION_INVALID_TREE_SHAPE),
-            Self::InvalidManifest => f.write_str(CORRUPTION_INVALID_MANIFEST),
+            Self::InvalidTreeShape => f.write_str("unexpected metadata tree shape"),
+            Self::InvalidManifest => f.write_str("invalid manifest"),
             Self::UnsupportedSchema { version } => {
-                write!(f, "{CORRUPTION_UNSUPPORTED_SCHEMA}: {version}")
+                write!(f, "unsupported schema version: {version}")
             }
-            Self::UnsupportedState => f.write_str(CORRUPTION_UNSUPPORTED_STATE),
-            Self::BrokenParentLayout => f.write_str(CORRUPTION_BROKEN_PARENT_LAYOUT),
+            Self::UnsupportedState => f.write_str("unsupported state"),
+            Self::BrokenParentLayout => f.write_str("unexpected metadata parent layout"),
             Self::MissingComparisonCommit { object } => {
-                write!(f, "{CORRUPTION_MISSING_COMPARISON_COMMIT}: {object}")
+                write!(f, "missing comparison commit: {object}")
             }
-            Self::InconsistentId => f.write_str(CORRUPTION_INCONSISTENT_ID),
-            Self::InconsistentPredecessor => f.write_str(CORRUPTION_INCONSISTENT_PREDECESSOR),
+            Self::InconsistentId => f.write_str("inconsistent identifier"),
+            Self::InconsistentPredecessor => f.write_str("inconsistent predecessor"),
         }
     }
 }

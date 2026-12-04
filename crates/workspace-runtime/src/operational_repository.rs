@@ -11,8 +11,6 @@ const OPEN_OPERATION: &str = "open_repository";
 const PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const LOCK_POISONED: &str = "repository grant lock is poisoned";
 const MULTIPLE_STALE_GRANTS: &str = "multiple stale repository grants at path";
-const IDENTITY_MALFORMED: &str = "the recorded repository identity is malformed";
-const IDENTITY_NOT_UTF8: &str = "the repository path is not UTF-8";
 const GRANT_EPOCH_EXHAUSTED: &str = "repository grant epoch is exhausted";
 
 #[derive(Clone, Serialize)]
@@ -385,8 +383,12 @@ fn identity_error_text(error: &shared_types::RepositoryIdentityError) -> String 
         shared_types::RepositoryIdentityError::Metadata { path, detail, .. } => {
             format!("{}: {detail}", path.display())
         }
-        shared_types::RepositoryIdentityError::NotUtf8 { .. } => IDENTITY_NOT_UTF8.to_owned(),
-        shared_types::RepositoryIdentityError::MalformedRecorded => IDENTITY_MALFORMED.to_owned(),
+        shared_types::RepositoryIdentityError::NotUtf8 { .. } => {
+            "the repository path is not UTF-8".to_owned()
+        }
+        shared_types::RepositoryIdentityError::MalformedRecorded => {
+            "the recorded repository identity is malformed".to_owned()
+        }
     }
 }
 

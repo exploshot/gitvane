@@ -34,18 +34,19 @@ const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
 const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
 const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
 const WORKTREE_STATE_UNVERIFIED: &str = "worktree reservation state could not be verified";
-const WORKTREE_PERMISSION_DENIED: &str = "the worktree is not accessible";
-const WORKTREE_MISSING: &str = "the worktree directory is missing";
-const WORKTREE_INVALID_REPOSITORY: &str = "the worktree is not a valid repository";
 const HEAD_REVISION: &str = "HEAD";
 const HEAD_REVISION_ALIAS: &str = "@";
 const DIRTY_WORKTREE: &str = "checkout requires a clean worktree";
 
 fn unavailable_reason_text(reason: shared_types::WorktreeUnavailableReason) -> &'static str {
     match reason {
-        shared_types::WorktreeUnavailableReason::PermissionDenied => WORKTREE_PERMISSION_DENIED,
-        shared_types::WorktreeUnavailableReason::Missing => WORKTREE_MISSING,
-        shared_types::WorktreeUnavailableReason::InvalidRepository => WORKTREE_INVALID_REPOSITORY,
+        shared_types::WorktreeUnavailableReason::PermissionDenied => {
+            "the worktree is not accessible"
+        }
+        shared_types::WorktreeUnavailableReason::Missing => "the worktree directory is missing",
+        shared_types::WorktreeUnavailableReason::InvalidRepository => {
+            "the worktree is not a valid repository"
+        }
     }
 }
 

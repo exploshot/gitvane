@@ -55,20 +55,6 @@ test('engine sizing maximises concurrent cargo jobs within fixed shared headroom
   assert.equal(checked, cases.length)
 })
 
-test('sizing counts the one shared generated bindings job across frontend lanes', () => {
-  const capacity = { cpu_count: 32, memory_bytes: 128 * GIB }
-  const excluded = new Set(['gitCredentialAttributes', 'tauriWdio', 'licenseAudit', 'muslDaemonTests', 'ipcBindings'])
-  const lanes = VERIFY_LANE_NAMES.filter(name => !excluded.has(name))
-  assert.equal(lanes.length, VERIFY_LANE_NAMES.length - excluded.size)
-  assert.deepEqual(sizeGate(capacity, -1, -1, lanes, CARGO_LANE_NAMES),
-    { cargoJobs: 10, laneConcurrency: 3 })
-  const reordered = ['rust', 'eslint', 'muslClippy', 'repositoryLeaseTests', 'typecheck',
-    ...lanes.slice(6), 'vitest']
-  assert.equal(reordered.length, lanes.length)
-  assert.deepEqual(sizeGate(capacity, -1, -1, reordered, CARGO_LANE_NAMES),
-    { cargoJobs: 10, laneConcurrency: 4 })
-})
-
 test('production seventeen lanes count the shared Rust target once', () => {
   assert.equal(VERIFY_LANE_NAMES.length, 17)
   assert.deepEqual(sizeGate({ cpu_count: 32, memory_bytes: 128 * GIB }, -1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
@@ -115,7 +101,7 @@ test('invalid probes and explicit zero overrides fail closed', () => {
     [capacity, -1, 0, ['rust'], CARGO_LANE_NAMES],
     [capacity, 1.5, -1, ['rust'], CARGO_LANE_NAMES],
     [capacity, -1, -1, [], CARGO_LANE_NAMES],
-    [capacity, -1, -1, ['eslint'], CARGO_LANE_NAMES],
+    [capacity, -1, -1, ['agentqWeb'], CARGO_LANE_NAMES],
     [capacity, -1, -1, ['rust', 'rust'], CARGO_LANE_NAMES],
   ]
   let rejected = 0

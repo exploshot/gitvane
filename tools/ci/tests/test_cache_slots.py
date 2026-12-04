@@ -17,23 +17,19 @@ GATE_PATH = ROOT / 'tools/ci/gate.py'
 MAKE_PATH = ROOT / 'Makefile'
 CARGO_SOURCE_PATH = ROOT / 'ci/src/index.ts'
 STRUCTURE_PATH = ROOT / 'tools/ci/tests/cargo_cache_structure.py'
-MODULE_CHECK_SCRIPT = 'tools/ci/module_cache_slot.py'
-MODULE_CHECK_PATH = ROOT / MODULE_CHECK_SCRIPT
-MODULE_REFUSAL_STATUS = 1
 MAKE_FIXTURE_SCRIPTS = ('gate.py', 'read_dagger_var.py')
 MAKE_GATE_WRAPPER_CONDITION = 'ifneq ($(filter $(GATED_TARGETS),$(MAKECMDGOALS)),)'
 FIXTURE_ENGINE = 'tcp://fixture.invalid:1234'
-CAPTURE_GOAL = 'capture-ipc-bindings-contract'
 PROBE_GOAL = 'gate-dagger-probe'
 PROBE_MAKEFILE = f'{PROBE_GOAL}:\n\t$(GATE_DAGGER_RUN) verify --source=.\n'
-DRY_RUN_GOALS = ((CAPTURE_GOAL, ''), ('check-ipc-bindings', ''), (PROBE_GOAL, PROBE_MAKEFILE))
+DRY_RUN_GOALS = ((PROBE_GOAL, PROBE_MAKEFILE),)
 SUPERVISED_DAGGER = ('DAGGER_RUN', 'WATCH_DAGGER_CALL', 'GATE_DAGGER_RUN')
 DAGGER_CALL = ['dagger', 'call']
 CONTROL_OPERATORS = {';', '&&', '||', '|', '&', ';;'}
 SLOT = 'a'
 SLOT_OPTION = '--cache-slot'
 SLOT_FLAG = f'{SLOT_OPTION}={SLOT}'
-MIN_CARGO_TARGET_NAMES = 13
+MIN_CARGO_TARGET_NAMES = 12
 EXPECTED_CARGO_TARGET_MOUNTS = 1
 ENGINE = 'docker-container://fixture-engine'
 DOCKER_HOST = 'ssh://fixture-host'
@@ -188,53 +184,6 @@ class CacheSlotTests(unittest.TestCase):
                     checked += 1
         self.assertGreaterEqual(checked, len(DRY_RUN_GOALS))
 
-    def test_archived_baseline_module_is_checked_before_its_dagger_call(self):
-        empty = simple_commands(dry_run(CAPTURE_GOAL, ''))
-        slotted = simple_commands(dry_run(CAPTURE_GOAL, SLOT))
-        checks = module_checks(slotted)
-        calls = dagger_calls(slotted)
-        self.assertEqual(module_checks(empty), [])
-        self.assertEqual(len(calls), supervised_references(MAKE_PATH.read_text(), CAPTURE_GOAL))
-        modules = [call[call.index('-m') + 1] for _, call in calls]
-        self.assertEqual(len(checks), 1)
-        position, module = checks[0]
-        self.assertIn(module, modules)
-        baseline = [index for index, call in calls if call[call.index('-m') + 1] == module]
-        self.assertEqual(len(baseline), 1)
-        self.assertLess(position, baseline[0])
-        self.assertEqual(module, '$baseline_source/ci')
-
-    def test_module_check_accepts_only_a_declared_cache_slot(self):
-        source = CARGO_SOURCE_PATH.read_text()
-        accepted = self.module_check(source)
-        self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        refusals = {
-            'constructor': source.replace('constructor(cacheSlot', 'initialize(cacheSlot', 1),
-            'parameter': source.replace('constructor(cacheSlot', 'constructor(cacheBucket', 1),
-            'class': source.replace('export class Ci ', 'export class Pipeline ', 1),
-            'tokens': source + '\nconst UNTERMINATED = `',
-        }
-        self.assertGreaterEqual(len(refusals), 4)
-        for case, refused in refusals.items():
-            with self.subTest(case=case):
-                self.assertNotEqual(refused, source)
-                result = self.module_check(refused)
-                self.assertEqual(result.returncode, MODULE_REFUSAL_STATUS)
-                self.assertIn('module-cache-slot:', result.stderr)
-                self.assertEqual(result.stdout, '')
-        missing = subprocess.run([sys.executable, str(MODULE_CHECK_PATH),
-                                  str(self.repository / 'absent')],
-                                 capture_output=True, text=True, check=False)
-        self.assertEqual(missing.returncode, MODULE_REFUSAL_STATUS)
-        self.assertIn('module-cache-slot:', missing.stderr)
-
-    def module_check(self, source):
-        module = self.repository / 'module'
-        (module / 'src').mkdir(parents=True, exist_ok=True)
-        (module / 'src/index.ts').write_text(source)
-        return subprocess.run([sys.executable, str(MODULE_CHECK_PATH), str(module)],
-                              capture_output=True, text=True, check=False)
-
 
 def dry_run(goal, slot, probe=''):
     with tempfile.TemporaryDirectory() as temporary:
@@ -279,11 +228,6 @@ def simple_commands(script):
 def dagger_calls(commands):
     return [(index, command[start:]) for index, command in enumerate(commands)
             for start in range(len(command) - 1) if command[start:start + 2] == DAGGER_CALL]
-
-
-def module_checks(commands):
-    return [(index, command[command.index(MODULE_CHECK_SCRIPT) + 1])
-            for index, command in enumerate(commands) if MODULE_CHECK_SCRIPT in command]
 
 
 def supervised_references(source, goal):

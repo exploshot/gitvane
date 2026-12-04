@@ -9,9 +9,9 @@ const stuck = () => new Promise(() => {})
 
 test('the production lane list starts Cargo work before other lanes', () => {
   assert.ok(VERIFY_LANE_NAMES.length > 0)
-  assert.equal(VERIFY_LANE_NAMES.length, 17)
-  assert.equal(CARGO_LANE_NAMES.size, 11)
-  assert.deepEqual([...CARGO_LANE_NAMES], ['rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'typecheck', 'tauriWdio', 'licenseAudit', 'ipcBindings', 'productionCheck'])
+  assert.equal(VERIFY_LANE_NAMES.length, 13)
+  assert.equal(CARGO_LANE_NAMES.size, 9)
+  assert.deepEqual([...CARGO_LANE_NAMES], ['rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'tauriWdio', 'licenseAudit', 'productionCheck'])
   assert.equal(VERIFY_LANE_NAMES[0], 'rust')
   assert.equal(VERIFY_LANE_NAMES[1], 'muslClippy')
   assert.equal(VERIFY_LANE_NAMES[2], 'muslDaemonTests')
@@ -20,8 +20,8 @@ test('the production lane list starts Cargo work before other lanes', () => {
 })
 
 test('verify-fast pairs the workspace lane with the production feature check', () => {
-  assert.equal(FAST_VERIFY_LANE_NAMES.length, 3)
-  assert.deepEqual([...FAST_VERIFY_LANE_NAMES], [VERIFY_LANE_NAMES[0], 'ipcBindings', PRODUCTION_CHECK_LANE])
+  assert.equal(FAST_VERIFY_LANE_NAMES.length, 2)
+  assert.deepEqual([...FAST_VERIFY_LANE_NAMES], [VERIFY_LANE_NAMES[0], PRODUCTION_CHECK_LANE])
   assert.ok(FAST_VERIFY_LANE_NAMES.every(name => CARGO_LANE_NAMES.has(name)))
   assert.ok(!VERIFY_LANE_NAMES.includes(PRODUCTION_CHECK_LANE))
 })
@@ -117,9 +117,9 @@ test('a failed lane rejects within a bounded margin despite a hung sibling', { t
   const started = performance.now()
   await assert.rejects(verifyLanes([
     { name: 'hung', run: stuck },
-    { name: 'eslint', run: async () => { throw new Error('invalid source') } },
+    { name: 'agentqWeb', run: async () => { throw new Error('invalid source') } },
   ], OPTIONS), error => {
-    assert.match(error.message, /\[eslint\] FAILED\nError: invalid source/)
+    assert.match(error.message, /\[agentqWeb\] FAILED\nError: invalid source/)
     assert.match(error.message, /\[hung\] INCOMPLETE/)
     return true
   })
@@ -127,7 +127,7 @@ test('a failed lane rejects within a bounded margin despite a hung sibling', { t
 })
 
 test('concurrent failures retain every name and command stdout/stderr', async () => {
-  const names = ['rust', 'vitest']
+  const names = ['rust', 'agentqTests']
   await assert.rejects(verifyLanes(names.map(name => ({
     name,
     run: async () => { throw Object.assign(new Error(name), { stdout: `test ${name}`, stderr: `failure ${name}` }) },

@@ -440,41 +440,6 @@ class CargoSnapshotTests(unittest.TestCase):
         self.run_cargo()
         self.assertEqual(self.clean_count(), initial_cleans)
 
-    def test_older_mtime_ipc_contract_change_cleans_workspace_artifacts(self):
-        contract = self.root / 'tools' / 'ci' / 'contracts' / 'ipc-bindings-v1.json'
-        contract.parent.mkdir(parents=True)
-        contract.write_text('{"commands": ["before"]}')
-        self.run_cargo()
-        initial_cleans = self.clean_count()
-        self.assertGreater(initial_cleans, 0)
-        contract.write_text('{"commands": ["after"]}')
-        os.utime(contract, (1, 1))
-        calls = self.run_cargo()
-        self.assertEqual(self.clean_count(), initial_cleans + 1)
-        cleans = [call for call in calls if call[0] == 'clean']
-        self.assertGreater(len(cleans), 0)
-        self.assertIn('ngg', cleans[-1])
-        self.assertNotIn('shared-types', cleans[-1])
-
-    def test_ipc_contract_and_unrelated_package_change_clean_ngg(self):
-        contract = self.root / 'tools' / 'ci' / 'contracts' / 'ipc-bindings-v1.json'
-        contract.parent.mkdir(parents=True)
-        contract.write_text('{"commands": ["before"]}')
-        self.run_cargo()
-        initial_cleans = self.clean_count()
-        self.assertGreater(initial_cleans, 0)
-        contract.write_text('{"commands": ["after"]}')
-        os.utime(contract, (1, 1))
-        self.vendor.write_text('unrelated package change')
-        calls = self.run_cargo()
-        self.assertEqual(self.clean_count(), initial_cleans + 1)
-        cleans = [call for call in calls if call[0] == 'clean']
-        self.assertGreater(len(cleans), 0)
-        packages = [argument for index, argument in enumerate(cleans[-1])
-                    if index > 0 and cleans[-1][index - 1] == '-p']
-        self.assertEqual(len(packages), 2)
-        self.assertEqual(set(packages), {'ngg', 'vendor'})
-
     def test_older_mtime_ipc_refusal_change_cleans_shared_types(self):
         refusal = self.source.parent / 'src' / 'ipc_refusal.rs'
         refusal.parent.mkdir(parents=True)

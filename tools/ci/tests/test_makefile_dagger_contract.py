@@ -77,8 +77,7 @@ class MakefileDaggerContractTests(unittest.TestCase):
             with self.subTest(host_os=host_os, host_arch=host_arch):
                 result = self.dry_build(f'CLI_HOST_OS={host_os}', f'CLI_HOST_ARCH={host_arch}')
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.count('generate-types --source=.'), 1)
-                self.assertEqual(result.stdout.count('export --path=src/types/generated'), 1)
+                self.assertNotIn('generate-types', result.stdout)
                 self.assertEqual(result.stdout.count(f' {builder} --source=.'), 1)
                 self.assertEqual(result.stdout.count('gate.py locked-shell'), 1)
                 self.assertEqual(result.stdout.count('--evidence-lock "'), 1)
@@ -125,7 +124,6 @@ class MakefileDaggerContractTests(unittest.TestCase):
                                                     f'TAURI_TARGET={target}', dry=False)
                 self.assertNotEqual(unsupported_target.returncode, 0)
                 self.assertIn(f"TAURI_TARGET '{target}'", unsupported_target.stderr)
-                self.assertNotIn('generate-types --source=.', unsupported_target.stdout)
 
     def test_tauri_build_retains_linux_default_on_darwin(self):
         result = self.dry_make('tauri-build', 'CLI_HOST_OS=Darwin', 'CLI_HOST_ARCH=arm64')

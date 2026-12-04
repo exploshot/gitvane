@@ -16,11 +16,7 @@ from cargo_progress import run_build
 SOURCE_ROOTS = (
     'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rustfmt.toml',
     'crates', 'src-tauri', 'vendor', 'tools/tauri-mcp/vendor',
-    'tools/ci/contracts',
 )
-PACKAGE_EXTERNAL_SOURCES = {
-    'ngg': ('tools/ci/contracts',),
-}
 EXCLUDED = {'target', 'node_modules', '.git', '__pycache__', '.DS_Store'}
 GENERATED_SOURCE = 'src-tauri/gen'
 # NGG-204
@@ -607,8 +603,7 @@ def compile_snapshot(arguments):
         for package in local_packages:
             spec = f"{package['name']}@{package['version']}"
             directory = Path(package['manifest_path']).parent
-            content = source_digest(root, [directory.relative_to(root).as_posix(),
-                                           *PACKAGE_EXTERNAL_SOURCES.get(package['name'], ())])
+            content = source_digest(root, [directory.relative_to(root).as_posix()])
             current_package_digests[spec] = content
 
         trace('package_hash_done', packages=len(current_package_digests))

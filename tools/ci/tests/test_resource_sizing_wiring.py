@@ -109,16 +109,6 @@ class ResourceSizingWiringTests(unittest.TestCase):
                           self.method(source, name))
         for name in ['cliBuildLinux', 'clippy', 'test']:
             self.assertIn('await this.probedCargoJobs(source)', self.method(source, name))
-        for name in ['vitest', 'typecheck']:
-            self.assertIn('await this.probedCargoJobs(source, cargoJobs)', self.method(source, name))
-
-    def test_vitest_lane_prints_json_failure_summary_before_preserving_exit_status(self):
-        source = SOURCE.read_text()
-        body = self.method(source, 'vitestBody')
-        self.assertIn("--reporter=default --reporter=json", body)
-        self.assertIn('VITEST_FAILURE_REPORT', body)
-        self.assertIn('VITEST_FAILURE_SUMMARY', body)
-        self.assertIn('exit "$vitest_status"', body)
 
     def test_release_lto_paths_use_the_release_job_sizing(self):
         source = SOURCE.read_text()
@@ -245,7 +235,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('await this.engineCapacity(source, runId)', verify)
         self.assertIn('? VERIFY_LANE_NAMES', verify)
         self.assertIn('CARGO_LANE_NAMES', verify)
-        for name in ['muslClippy', 'muslDaemonTests', 'repositoryLeaseTests', 'vitest', 'typecheck']:
+        for name in ['muslClippy', 'muslDaemonTests', 'repositoryLeaseTests']:
             self.assertIn('cargoJobs: number = -1', self.method(source, name))
 
     def test_make_and_docs_expose_positive_shared_engine_overrides(self):
@@ -283,12 +273,11 @@ class ResourceSizingWiringTests(unittest.TestCase):
     def test_cargo_feature_lanes_share_only_compatible_target_volumes(self):
         source = SOURCE.read_text()
         volumes = re.findall(r'const (CARGO_\w*VOLUME) = `\$\{CARGO_CACHE_PREFIX\}-([^`]+)`', source)
-        self.assertEqual(len(volumes), 4)
-        self.assertEqual(len({key for _, key in volumes}), 4)
+        self.assertEqual(len(volumes), 3)
+        self.assertEqual(len({key for _, key in volumes}), 3)
         self.assertIn("CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`", source)
         self.assertEqual(source.count("'debug-mcp'"), 1)
         self.assertEqual(source.count("'release-default'"), 1)
-        self.assertIn('CARGO_GENERATED_TYPES_VOLUME', self.method(source, 'rawGeneratedTypes'))
         self.assertIn('const jobs = await this.probedCargoJobs(source, cargoJobs)', self.method(source, 'repositoryLeaseTests'))
         self.assertIn('this.rustToolchainContainer(source, jobs, CARGO_SHARDED_TEST_VOLUME)', self.method(source, 'repositoryLeaseTests'))
         verify = self.method(source, 'verify')
@@ -364,16 +353,12 @@ class ResourceSizingWiringTests(unittest.TestCase):
         names = re.search(r'export const CARGO_LANE_NAMES = new Set<.*?>\(\[(.*?)\]\)', lane_source, re.DOTALL)
         self.assertIsNotNone(names)
         cargo_lanes = re.findall(r"'(\w+)'", names.group(1))
-        self.assertEqual(len(cargo_lanes), 10)
+        self.assertEqual(len(cargo_lanes), 8)
         self.assertEqual(
             set(cargo_lanes),
-            {'rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'typecheck', 'tauriWdio', 'licenseAudit', 'ipcBindings'},
+            {'rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'tauriWdio', 'licenseAudit'},
         )
         self.assertIn('  PRODUCTION_CHECK_LANE,\n', names.group(1))
-        for lane in ('typecheck', 'vitest'):
-            body = self.method(source, lane)
-            self.assertIn('this.frontendContainer(', body)
-        self.assertIn('return this.rawGeneratedTypes(source, cargoJobs)', self.method(source, 'checkedGeneratedTypes'))
         self.assertIn('laneNames, CARGO_LANE_NAMES', self.method(source, 'verify'))
         sizing = (ROOT / 'ci/src/resource-sizing.ts').read_text()
         self.assertIn('concurrentCargoLanes(laneNames.slice(0, activeLanes), cargoLaneNames)', sizing)

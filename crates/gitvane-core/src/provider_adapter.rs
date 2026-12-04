@@ -2138,11 +2138,8 @@ pub async fn sync_pull_requests_with_progress<S: PullRequestPageSource, T: TeamM
         refresh_viewer_teams(store, &scope.provider_account_id, teams, clock.unix_seconds()?)
             .await?;
     let counting = CountingPageSource::new(source, progress);
-    let synced = if refresh_facts {
-        pull_request_sync::sync_pull_requests_refreshing_facts(store, scope, &counting, clock).await
-    } else {
-        pull_request_sync::sync_pull_requests(store, scope, &counting, clock).await
-    };
+    let synced =
+        pull_request_sync::sync_pull_requests(store, scope, &counting, clock, refresh_facts).await;
     counting.report_degradation();
     let state = synced?;
     let (pages_walked, skipped) = counting.totals();

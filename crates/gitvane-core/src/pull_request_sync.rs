@@ -202,30 +202,43 @@ async fn fail_refresh_or_compose(
     }
 }
 
-async fn clock_or_fail_refresh(
-    store: &SqlStore,
-    scope: &PullRequestSyncScope,
+struct AttemptContext<'a> {
+    store: &'a SqlStore,
+    scope: &'a PullRequestSyncScope,
     generation: i64,
-    expected_revision: i64,
-    last_valid_timestamp: i64,
-    clock: &dyn Clock,
-) -> Result<i64> {
-    match clock.unix_seconds() {
-        Ok(timestamp) => Ok(timestamp),
-        Err(original) => {
-            let failure = classify_error_to_sync_failure(&original);
-            let error = fail_refresh_or_compose(
-                store,
-                scope.clone(),
-                generation,
-                expected_revision,
-                failure,
-                last_valid_timestamp,
-                original,
-            )
-            .await;
-            Err(error)
+    clock: &'a dyn Clock,
+}
+
+impl AttemptContext<'_> {
+    async fn timestamp_or_fail(&self, expected_revision: i64, last_valid: i64) -> Result<i64> {
+        match self.clock.unix_seconds() {
+            Ok(timestamp) => Ok(timestamp),
+            Err(original) => Err(self.fail(expected_revision, last_valid, original).await),
         }
+    }
+
+    async fn fail(&self, expected_revision: i64, failed_at: i64, original: Error) -> Error {
+        let failure = classify_error_to_sync_failure(&original);
+        self.fail_with(failure, expected_revision, failed_at, original).await
+    }
+
+    async fn fail_with(
+        &self,
+        failure: PullRequestSyncFailure,
+        expected_revision: i64,
+        failed_at: i64,
+        original: Error,
+    ) -> Error {
+        fail_refresh_or_compose(
+            self.store,
+            self.scope.clone(),
+            self.generation,
+            expected_revision,
+            failure,
+            failed_at,
+            original,
+        )
+        .await
     }
 }
 
@@ -271,24 +284,6 @@ pub struct IncrementalSyncPasses {
 }
 
 pub async fn sync_pull_requests<S: PullRequestPageSource>(
-    store: &SqlStore,
-    scope: &PullRequestSyncScope,
-    source: &S,
-    clock: &dyn Clock,
-) -> Result<StoreSyncState> {
-    sync_pull_requests_from(store, scope, source, clock, false).await
-}
-
-pub async fn sync_pull_requests_refreshing_facts<S: PullRequestPageSource>(
-    store: &SqlStore,
-    scope: &PullRequestSyncScope,
-    source: &S,
-    clock: &dyn Clock,
-) -> Result<StoreSyncState> {
-    sync_pull_requests_from(store, scope, source, clock, true).await
-}
-
-async fn sync_pull_requests_from<S: PullRequestPageSource>(
     store: &SqlStore,
     scope: &PullRequestSyncScope,
     source: &S,
@@ -370,6 +365,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
         store.begin_pull_request_refresh(scope.clone(), started_at).await?
     };
     let generation = initial_state.generation;
+    let attempt = AttemptContext { store, scope, generation, clock };
     let mut expected_revision = initial_state.revision;
     let mut current_checkpoint = initial_state.next_cursor;
     let started_from_stored_cursor = current_checkpoint.is_some();
@@ -383,28 +379,11 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
 
     loop {
         if page_count >= MAX_SYNC_PAGE_COUNT {
-            let failed_at = clock_or_fail_refresh(
-                store,
-                scope,
-                generation,
-                expected_revision,
-                last_valid_timestamp,
-                clock,
-            )
-            .await?;
-            let failure = PullRequestSyncFailure::PageCap;
             let original = Error::Validation { reason: PAGE_LIMIT_EXCEEDED.to_owned() };
-            let error = fail_refresh_or_compose(
-                store,
-                scope.clone(),
-                generation,
-                expected_revision,
-                failure,
-                failed_at,
-                original,
-            )
-            .await;
-            return Err(error);
+            let failed_at =
+                attempt.timestamp_or_fail(expected_revision, last_valid_timestamp).await?;
+            let failure = PullRequestSyncFailure::PageCap;
+            return Err(attempt.fail_with(failure, expected_revision, failed_at, original).await);
         }
 
         let cursor = match source.cursor(current_checkpoint.as_deref()) {
@@ -413,27 +392,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
                 *stored_cursor_rejected = started_from_stored_cursor
                     && page_count == 0
                     && matches!(err, Error::Validation { .. });
-                let failure = classify_error_to_sync_failure(&err);
-                let failed_at = clock_or_fail_refresh(
-                    store,
-                    scope,
-                    generation,
-                    expected_revision,
-                    last_valid_timestamp,
-                    clock,
-                )
-                .await?;
-                let error = fail_refresh_or_compose(
-                    store,
-                    scope.clone(),
-                    generation,
-                    expected_revision,
-                    failure,
-                    failed_at,
-                    err,
-                )
-                .await;
-                return Err(error);
+                return Err(attempt.fail(expected_revision, last_valid_timestamp, err).await);
             }
         };
 
@@ -443,27 +402,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
                 *stored_cursor_rejected = started_from_stored_cursor
                     && page_count == 0
                     && matches!(err, Error::Validation { .. });
-                let failure = classify_error_to_sync_failure(&err);
-                let failed_at = clock_or_fail_refresh(
-                    store,
-                    scope,
-                    generation,
-                    expected_revision,
-                    last_valid_timestamp,
-                    clock,
-                )
-                .await?;
-                let error = fail_refresh_or_compose(
-                    store,
-                    scope.clone(),
-                    generation,
-                    expected_revision,
-                    failure,
-                    failed_at,
-                    err,
-                )
-                .await;
-                return Err(error);
+                return Err(attempt.fail(expected_revision, last_valid_timestamp, err).await);
             }
         };
 
@@ -472,27 +411,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
             match map_observation(item) {
                 Ok(obs) => observations.push(obs),
                 Err(err) => {
-                    let failure = classify_error_to_sync_failure(&err);
-                    let failed_at = clock_or_fail_refresh(
-                        store,
-                        scope,
-                        generation,
-                        expected_revision,
-                        last_valid_timestamp,
-                        clock,
-                    )
-                    .await?;
-                    let error = fail_refresh_or_compose(
-                        store,
-                        scope.clone(),
-                        generation,
-                        expected_revision,
-                        failure,
-                        failed_at,
-                        err,
-                    )
-                    .await;
-                    return Err(error);
+                    return Err(attempt.fail(expected_revision, last_valid_timestamp, err).await);
                 }
             }
         }
@@ -504,27 +423,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
             (true, Some(_)) => match is_unchanged_history(store, scope, &observations).await {
                 Ok(unchanged) => unchanged,
                 Err(err) => {
-                    let failure = classify_error_to_sync_failure(&err);
-                    let failed_at = clock_or_fail_refresh(
-                        store,
-                        scope,
-                        generation,
-                        expected_revision,
-                        last_valid_timestamp,
-                        clock,
-                    )
-                    .await?;
-                    let error = fail_refresh_or_compose(
-                        store,
-                        scope.clone(),
-                        generation,
-                        expected_revision,
-                        failure,
-                        failed_at,
-                        err,
-                    )
-                    .await;
-                    return Err(error);
+                    return Err(attempt.fail(expected_revision, last_valid_timestamp, err).await);
                 }
             },
             _ => false,
@@ -536,40 +435,13 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
                 Some(checkpoint) => Some(checkpoint.to_owned()),
                 None => {
                     let err = Error::Validation { reason: INVALID_NEXT_CURSOR.to_owned() };
-                    let failure = classify_error_to_sync_failure(&err);
-                    let failed_at = clock_or_fail_refresh(
-                        store,
-                        scope,
-                        generation,
-                        expected_revision,
-                        last_valid_timestamp,
-                        clock,
-                    )
-                    .await?;
-                    let error = fail_refresh_or_compose(
-                        store,
-                        scope.clone(),
-                        generation,
-                        expected_revision,
-                        failure,
-                        failed_at,
-                        err,
-                    )
-                    .await;
-                    return Err(error);
+                    return Err(attempt.fail(expected_revision, last_valid_timestamp, err).await);
                 }
             },
             None => None,
         };
-        let observed_at = clock_or_fail_refresh(
-            store,
-            scope,
-            generation,
-            expected_revision,
-            last_valid_timestamp,
-            clock,
-        )
-        .await?;
+        let observed_at =
+            attempt.timestamp_or_fail(expected_revision, last_valid_timestamp).await?;
         last_valid_timestamp = observed_at;
         let ingest_page = PullRequestPage {
             scope: scope.clone(),
@@ -587,27 +459,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
                 | Error::PullRequestSyncSuperseded { .. }),
             ) => return Err(err),
             Err(err) => {
-                let failure = classify_error_to_sync_failure(&err);
-                let failed_at = clock_or_fail_refresh(
-                    store,
-                    scope,
-                    generation,
-                    expected_revision,
-                    last_valid_timestamp,
-                    clock,
-                )
-                .await?;
-                let error = fail_refresh_or_compose(
-                    store,
-                    scope.clone(),
-                    generation,
-                    expected_revision,
-                    failure,
-                    failed_at,
-                    err,
-                )
-                .await;
-                return Err(error);
+                return Err(attempt.fail(expected_revision, last_valid_timestamp, err).await);
             }
         };
 

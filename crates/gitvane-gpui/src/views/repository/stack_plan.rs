@@ -4,7 +4,7 @@ use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{
     GraphModel, PLAN_COMMIT_CANDIDATES, PlanCommit, PlanContext, PlanEffect, RepositorySurface,
-    SaveNext, StackModel, StackPlanAction,
+    SaveNext, StackModel, StackPlanAction, StackPlanModel,
 };
 use crate::organisms::{PlanHandler, StackPlanSurface};
 use shared_types::RefKind;
@@ -13,6 +13,7 @@ pub(super) fn plan_context<'a>(
     state: &'a RepositoryState,
     graph: &GraphModel,
     stack: &'a StackModel,
+    plan: &StackPlanModel,
 ) -> PlanContext<'a> {
     let branches = match state {
         RepositoryState::Ready(data) => data
@@ -23,12 +24,40 @@ pub(super) fn plan_context<'a>(
             .collect(),
         _ => Vec::new(),
     };
-    let commits = graph
+    let mut commits: Vec<PlanCommit> = graph
         .recent_commits(PLAN_COMMIT_CANDIDATES)
         .into_iter()
-        .map(|row| PlanCommit { oid: row.sha, short: row.short, summary: row.summary })
+        .enumerate()
+        .map(|(index, row)| PlanCommit {
+            oid: row.sha,
+            short: row.short,
+            summary: row.summary,
+            index,
+        })
         .collect();
+    for oid in plan.picked_oids() {
+        if commits.iter().all(|commit| commit.oid != oid) {
+            commits.push(picked_commit(graph, oid));
+        }
+    }
     PlanContext { branches, commits, owned: stack.owned_branches() }
+}
+
+fn picked_commit(graph: &GraphModel, oid: &str) -> PlanCommit {
+    let indexed = graph.index_of(oid).and_then(|index| {
+        graph.visible(index..index + 1).into_iter().next().map(|(row, _)| (index, row))
+    });
+    match indexed {
+        Some((index, row)) => {
+            PlanCommit { oid: row.sha, short: row.short, summary: row.summary, index }
+        }
+        None => PlanCommit {
+            oid: oid.to_owned(),
+            short: oid.to_owned(),
+            summary: String::new(),
+            index: usize::MAX,
+        },
+    }
 }
 
 impl RepositoryView {
@@ -41,7 +70,7 @@ impl RepositoryView {
     }
 
     pub(super) fn stack_plan_action(&mut self, action: StackPlanAction, cx: &mut Context<Self>) {
-        let context = plan_context(&self.state, &self.graph, &self.stack);
+        let context = plan_context(&self.state, &self.graph, &self.stack, &self.stack_plan);
         let effect = self.stack_plan.apply(action, &context);
         self.handle_plan_effect(effect, cx);
         cx.notify();
@@ -52,6 +81,7 @@ impl RepositoryView {
             PlanEffect::Unchanged => {}
             PlanEffect::Edited => self.save_plan(cx),
             PlanEffect::Load => self.load_plan(cx),
+            PlanEffect::ResolveTrunk => self.resolve_plan_trunk(cx),
             PlanEffect::Discard => self.discard_plan(cx),
             PlanEffect::Create => {
                 self.stack_plan.defer_create();
@@ -68,12 +98,25 @@ impl RepositoryView {
         let reading = self.runtime.read_stack_plan(self.path.clone());
         self.spawn_tracked(None::<&'static str>, reading, cx, |view, outcome, cx| {
             match outcome {
-                Ok((draft, trunk)) => {
-                    let effect = view.stack_plan.loaded(draft, trunk);
+                Ok(draft) => {
+                    let effect = view.stack_plan.loaded(draft);
                     view.handle_plan_effect(effect, cx);
                 }
                 Err(error) => {
                     view.stack_plan.load_failed();
+                    view.report_operation_error(copy::STACK_PLAN_LOAD_FAILED, &error, cx);
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn resolve_plan_trunk(&mut self, cx: &mut Context<Self>) {
+        let resolving = self.runtime.read_stack_trunk(self.path.clone());
+        self.spawn_tracked(None::<&'static str>, resolving, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(trunk) => view.stack_plan.opened(trunk),
+                Err(error) => {
                     view.report_operation_error(copy::STACK_PLAN_LOAD_FAILED, &error, cx);
                 }
             }
@@ -137,7 +180,7 @@ impl RepositoryView {
     }
 
     pub(super) fn plan_surface(&self, cx: &mut Context<Self>) -> Option<StackPlanSurface> {
-        let context = plan_context(&self.state, &self.graph, &self.stack);
+        let context = plan_context(&self.state, &self.graph, &self.stack, &self.stack_plan);
         let view = self.stack_plan.view(&context)?;
         let on_action: PlanHandler = Self::bind(&cx.entity(), Self::stack_plan_action);
         Some(StackPlanSurface { view, on_action })

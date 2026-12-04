@@ -807,7 +807,9 @@ impl Render for PullRequestPanel {
         let handlers = PullRequestCentreHandlers {
             on_filter: &on_filter,
             on_sync: on_panel(Self::sweep),
-            on_plan_stack: Box::new(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(PlanStackRequested))),
+            on_plan_stack: Box::new(
+                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(PlanStackRequested)),
+            ),
             on_filters: on_value(cx.entity(), SavedAction::ToggleFilters, Self::saved_action),
             on_dismiss_filters: Box::new(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                 this.saved_action(SavedAction::CloseFilters, cx)

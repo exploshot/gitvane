@@ -1878,6 +1878,14 @@ pub const STACK_PLAN_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     selector: STACK_PLAN_CONFIRM_SELECTOR,
 };
 const STACK_PLAN_LAYER_PREFIX: &str = "stack-plan-layer-";
+pub const STACK_PLAN_PART_UP: &str = "up";
+pub const STACK_PLAN_PART_DOWN: &str = "down";
+pub const STACK_PLAN_PART_REMOVE: &str = "remove";
+pub const STACK_PLAN_PART_PICKER: &str = "picker";
+pub const STACK_PLAN_PART_CHOICES: &str = "choices";
+pub const STACK_PLAN_PART_COMMITS: &str = "commits";
+pub const STACK_PLAN_PART_BRANCH: &str = "branch";
+pub const STACK_PLAN_PART_TITLE: &str = "title";
 pub fn stack_plan_layer_id(layer: u64, part: &str) -> String {
     format!("{STACK_PLAN_LAYER_PREFIX}{layer}-{part}")
 }

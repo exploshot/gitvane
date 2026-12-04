@@ -2012,23 +2012,22 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { stack_panel::read_stack_listing(&session, path).await })
     }
 
-    pub fn read_stack_plan(
-        &self,
-        path: PathBuf,
-    ) -> RuntimeFuture<(Option<store::StackPlanDraft>, String)> {
+    pub fn read_stack_plan(&self, path: PathBuf) -> RuntimeFuture<Option<store::StackPlanDraft>> {
         let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { stack_panel::load_stack_plan(&session, path).await })
+    }
+
+    pub fn read_stack_trunk(&self, path: PathBuf) -> RuntimeFuture<String> {
         run_on(&self.handle, async move {
             let repo_path = repository_text(&path)?.to_owned();
-            let draft = stack_panel::load_stack_plan(&session, path).await?;
-            let trunk = run_blocking(STACK_PLAN_TRUNK_OPERATION, move || {
+            run_blocking(STACK_PLAN_TRUNK_OPERATION, move || {
                 let repository = git_engine::StackRepository::open(
                     &repo_path,
                     git_engine::STACK_ANCESTRY_MAX_COMMITS,
                 )?;
                 repository.default_trunk_branch()
             })
-            .await?;
-            Ok((draft, trunk))
+            .await
         })
     }
 

@@ -10,8 +10,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     STACK_IMPORT_ID, STACK_PLAN_DRAFT_ROW_ID, STACK_PLAN_ENTRY_ID, STACK_RAIL_COLUMN_ID,
-    STACK_RAIL_SELECTOR, STACK_REFRESH_ID,
-    stack_recovery_action_id, stack_recovery_id, stack_row_id,
+    STACK_RAIL_SELECTOR, STACK_REFRESH_ID, stack_recovery_action_id, stack_recovery_id,
+    stack_row_id,
 };
 use crate::model::{StackAction, StackCard, StackSections};
 use crate::molecules::{RailRowView, flow_rail_row};
@@ -54,11 +54,7 @@ fn draft_row(on_action: &StackHandler) -> Stateful<Div> {
     )
 }
 
-fn rail_list(
-    sections: &StackSections,
-    draft: bool,
-    on_action: &StackHandler,
-) -> Stateful<Div> {
+fn rail_list(sections: &StackSections, draft: bool, on_action: &StackHandler) -> Stateful<Div> {
     div()
         .id(STACK_RAIL_COLUMN_ID)
         .flex()

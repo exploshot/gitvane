@@ -59,10 +59,9 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentsView, DashboardEvent, DashboardView,
-    PlanStackRequested,
-    FeedbackView, ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested,
-    RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView,
-    SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
+    FeedbackView, PlanStackRequested, ProviderAccountsChanged, PullRequestPanel,
+    RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent,
+    ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
 };
 use shared_errors::Error;
 use shared_types::provider::{ProviderKind, ProviderRepository};
@@ -355,7 +354,8 @@ impl AppShell {
                 this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
             })
             .detach();
-            cx.subscribe(&panel, |this, _, _: &PlanStackRequested, cx| this.plan_stack(cx)).detach();
+            cx.subscribe(&panel, |this, _, _: &PlanStackRequested, cx| this.plan_stack(cx))
+                .detach();
             cx.subscribe(&panel, |this, _, event: &RepositoryActionRequested, cx| {
                 match &event.0 {
                     RepositoryAction::Open(Some(path)) => {

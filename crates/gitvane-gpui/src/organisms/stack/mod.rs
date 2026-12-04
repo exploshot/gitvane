@@ -11,8 +11,8 @@ use gpui::{Div, Stateful, div, px, rgb};
 
 use self::centre::centre_column;
 use self::common::loading_body;
-use self::plan::stack_plan_surface;
 pub use self::plan::PlanHandler;
+use self::plan::stack_plan_surface;
 use self::rail::stack_rail;
 use self::side::side_body;
 use crate::atoms::{
@@ -23,9 +23,7 @@ use crate::element_ids::{
     STACK_CONFIRMATION, STACK_FORM_CANCEL_ID, STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID,
     STACK_PANEL_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
 };
-use crate::model::{
-    ManagementConfirmation, SplitLayout, StackAction, StackBody, StackPlanView,
-};
+use crate::model::{ManagementConfirmation, SplitLayout, StackAction, StackBody, StackPlanView};
 use crate::molecules::empty_state;
 use crate::organisms::{IntentAction, discard_confirmation, inspector_panel};
 use crate::theme;
@@ -48,7 +46,12 @@ pub struct StackSide<'a> {
     pub handle: Option<Stateful<Div>>,
 }
 
-fn body_content(body: &StackBody, draft: bool, side: StackSide<'_>, on_action: &StackHandler) -> Div {
+fn body_content(
+    body: &StackBody,
+    draft: bool,
+    side: StackSide<'_>,
+    on_action: &StackHandler,
+) -> Div {
     match body {
         StackBody::Idle => loading_body(),
         StackBody::Unavailable(_) => div().child(empty_state(

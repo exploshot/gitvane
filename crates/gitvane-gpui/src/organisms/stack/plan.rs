@@ -1,5 +1,6 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use gpui_base::v_flex;
 
 use super::common::kind_button;
 use crate::atoms::{
@@ -10,7 +11,9 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     STACK_PLAN_ADD_ID, STACK_PLAN_BACK_ID, STACK_PLAN_CONFIRMATION, STACK_PLAN_CREATE_ID,
-    STACK_PLAN_DISCARD_ID, STACK_PLAN_NAME_ID, STACK_PLAN_SELECTOR, stack_plan_layer_id,
+    STACK_PLAN_DISCARD_ID, STACK_PLAN_NAME_ID, STACK_PLAN_PART_BRANCH, STACK_PLAN_PART_CHOICES,
+    STACK_PLAN_PART_COMMITS, STACK_PLAN_PART_DOWN, STACK_PLAN_PART_PICKER, STACK_PLAN_PART_REMOVE,
+    STACK_PLAN_PART_TITLE, STACK_PLAN_PART_UP, STACK_PLAN_SELECTOR, stack_plan_layer_id,
 };
 use crate::model::{
     PlanIssue, PlanLayerView, PlanSourceKind, StackPlanAction as Action, StackPlanView,
@@ -18,7 +21,6 @@ use crate::model::{
 use crate::molecules::{labeled_input, radio_row};
 use crate::organisms::discard_confirmation;
 use crate::theme;
-use gpui_base::v_flex;
 
 pub type PlanHandler = ActionHandler<Action>;
 
@@ -37,20 +39,20 @@ fn source_tabs(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -> 
 }
 
 fn branch_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -> Div {
-    let label = match layer.picked_branch.as_str() {
-        "" => copy::STACK_PLAN_PICK_BRANCH,
-        picked => picked,
+    let label = match layer.picked_branch.is_empty() {
+        true => copy::STACK_PLAN_PICK_BRANCH,
+        false => layer.picked_branch.as_str(),
     };
     v_flex()
         .gap_1()
         .child(pressable(
             compact_tab(div().child(SharedString::from(label.to_owned())), layer.picker_open),
-            stack_plan_layer_id(layer.id, "picker"),
+            stack_plan_layer_id(layer.id, STACK_PLAN_PART_PICKER),
             press(action_click(on_action, Action::TogglePicker(index))),
         ))
         .children(layer.picker_open.then(|| {
             div()
-                .id(SharedString::from(stack_plan_layer_id(layer.id, "choices")))
+                .id(SharedString::from(stack_plan_layer_id(layer.id, STACK_PLAN_PART_CHOICES)))
                 .flex()
                 .flex_col()
                 .max_h(px(theme::STACK_PLAN_PICKER_MAX_HEIGHT_PX))
@@ -68,29 +70,26 @@ fn branch_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -
 }
 
 fn commit_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -> Div {
-    v_flex()
-        .gap_1()
-        .child(meta_text(copy::STACK_PLAN_PICK_COMMITS))
-        .child(
-            div()
-                .id(SharedString::from(stack_plan_layer_id(layer.id, "commits")))
-                .flex()
-                .flex_col()
-                .max_h(px(theme::STACK_PLAN_PICKER_MAX_HEIGHT_PX))
-                .overflow_y_scroll()
-                .children(layer.commits.iter().map(|commit| {
-                    radio_row(
-                        stack_plan_layer_id(layer.id, &commit.oid).into(),
-                        commit.label.clone(),
-                        None,
-                        commit.selected,
-                        Box::new(action_click(
-                            on_action,
-                            Action::ToggleCommit(index, commit.oid.clone()),
-                        )),
-                    )
-                })),
-        )
+    v_flex().gap_1().child(meta_text(copy::STACK_PLAN_PICK_COMMITS)).child(
+        div()
+            .id(SharedString::from(stack_plan_layer_id(layer.id, STACK_PLAN_PART_COMMITS)))
+            .flex()
+            .flex_col()
+            .max_h(px(theme::STACK_PLAN_PICKER_MAX_HEIGHT_PX))
+            .overflow_y_scroll()
+            .children(layer.commits.iter().map(|commit| {
+                radio_row(
+                    stack_plan_layer_id(layer.id, &commit.oid).into(),
+                    commit.label.clone(),
+                    None,
+                    commit.selected,
+                    Box::new(action_click(
+                        on_action,
+                        Action::ToggleCommit(index, commit.oid.clone()),
+                    )),
+                )
+            })),
+    )
 }
 
 fn layer_header(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -> Div {
@@ -106,21 +105,21 @@ fn layer_header(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) ->
         .child(badge(status, tone))
         .child(div().flex_1())
         .child(icon_button(
-            stack_plan_layer_id(layer.id, "up"),
+            stack_plan_layer_id(layer.id, STACK_PLAN_PART_UP),
             IconName::ChevronUp,
             copy::STACK_PLAN_MOVE_UP,
             IconButtonKind::Compact,
             press_if(!layer.first, action_click(on_action, Action::MoveUp(index))),
         ))
         .child(icon_button(
-            stack_plan_layer_id(layer.id, "down"),
+            stack_plan_layer_id(layer.id, STACK_PLAN_PART_DOWN),
             IconName::ChevronDown,
             copy::STACK_PLAN_MOVE_DOWN,
             IconButtonKind::Compact,
             press_if(!layer.last, action_click(on_action, Action::MoveDown(index))),
         ))
         .child(icon_button(
-            stack_plan_layer_id(layer.id, "remove"),
+            stack_plan_layer_id(layer.id, STACK_PLAN_PART_REMOVE),
             IconName::X,
             copy::STACK_PLAN_REMOVE_LAYER,
             IconButtonKind::Compact,
@@ -150,7 +149,7 @@ fn layer_card(layer: PlanLayerView, on_action: &PlanHandler) -> Div {
             labeled_input(
                 copy::STACK_PLAN_BRANCH_LABEL,
                 text_input(
-                    stack_plan_layer_id(layer.id, "branch"),
+                    stack_plan_layer_id(layer.id, STACK_PLAN_PART_BRANCH),
                     &layer.branch_name,
                     copy::STACK_PLAN_BRANCH_PLACEHOLDER,
                     edit_action(on_action, move |text| Action::SetBranchName(index, text)),
@@ -161,7 +160,7 @@ fn layer_card(layer: PlanLayerView, on_action: &PlanHandler) -> Div {
         .child(labeled_input(
             copy::STACK_PLAN_TITLE_LABEL,
             text_input(
-                stack_plan_layer_id(layer.id, "title"),
+                stack_plan_layer_id(layer.id, STACK_PLAN_PART_TITLE),
                 &layer.title,
                 copy::STACK_PLAN_TITLE_PLACEHOLDER,
                 edit_action(on_action, move |text| Action::SetTitle(index, text)),

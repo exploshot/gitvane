@@ -11,10 +11,10 @@ use crate::element_ids::{
     PR_BROWSER_ID, REPO_PR_CLEAR_FILTERS_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID,
     REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID,
     REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
-    REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_RESULTS_SELECTOR,
+    REPO_PR_PANEL_SELECTOR, REPO_PR_PLAN_STACK_ID, REPO_PR_REFRESH_ID, REPO_PR_RESULTS_SELECTOR,
     REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID, REPO_PR_VIEW_NAME_ID,
     REPO_PR_VIEW_NAMING_CANCEL_ID, REPO_PR_VIEW_NAMING_SELECTOR, REPO_PR_VIEW_NAMING_SUBMIT_ID,
-    REPO_PR_VIEW_SAVE_ID, REPO_PR_PLAN_STACK_ID, local_pull_request_row_id, repo_pr_facet_id, repo_pr_facet_option_id,
+    REPO_PR_VIEW_SAVE_ID, local_pull_request_row_id, repo_pr_facet_id, repo_pr_facet_option_id,
     repo_pr_state_id, repo_pr_view_id, repo_pr_view_remove_id, repo_pr_view_teams_unknown_id,
 };
 use crate::model::{

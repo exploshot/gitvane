@@ -5,7 +5,7 @@ use std::time::Instant;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use crate::contract::sync::{MAX_CACHED_PAGE_AGE, MAX_CACHED_PAGES};
+use crate::contract::sync::{MAX_CACHED_PAGE_AGE, MAX_CACHED_PAGES, MAX_HEAVY_FETCH_AGE};
 
 const MARKER_FIELDS: [&str; 13] = [
     "/number",

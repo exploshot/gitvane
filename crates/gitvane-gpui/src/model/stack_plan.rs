@@ -116,12 +116,6 @@ impl PlanIssue {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum PlanField {
-    Name,
-    Layer(u64),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanEffect {
     Unchanged,
@@ -195,7 +189,8 @@ pub struct StackPlanModel {
     dirty: bool,
     create_after_save: bool,
     creating: bool,
-    touched: BTreeSet<PlanField>,
+    name_touched: bool,
+    touched_layers: BTreeSet<u64>,
 }
 
 fn stack_name_issue(name: &str) -> Option<PlanIssue> {
@@ -297,7 +292,8 @@ impl StackPlanModel {
         self.close();
         self.draft = None;
         self.persisted = false;
-        self.touched.clear();
+        self.name_touched = false;
+        self.touched_layers.clear();
     }
 
     pub fn begin_create(&mut self) -> bool {
@@ -381,8 +377,8 @@ impl StackPlanModel {
         let Some(draft) = &self.draft else {
             return;
         };
-        self.touched.insert(PlanField::Name);
-        self.touched.extend(draft.layers.iter().map(|layer| PlanField::Layer(layer.id)));
+        self.name_touched = true;
+        self.touched_layers.extend(draft.layers.iter().map(|layer| layer.id));
     }
 
     pub fn view(&self, context: &PlanContext<'_>) -> Option<StackPlanView> {
@@ -429,7 +425,7 @@ impl StackPlanModel {
                         })
                         .collect(),
                     issue,
-                    issue_shown: self.touched.contains(&PlanField::Layer(layer.id)),
+                    issue_shown: self.touched_layers.contains(&layer.id),
                     first: position == 0,
                     last: position + 1 == count,
                 }
@@ -437,7 +433,7 @@ impl StackPlanModel {
             .collect();
         Some(StackPlanView {
             name: draft.display_name.clone(),
-            name_issue: name_issue.filter(|_| self.touched.contains(&PlanField::Name)),
+            name_issue: name_issue.filter(|_| self.name_touched),
             layers,
             ready,
             creating: self.creating,
@@ -467,7 +463,7 @@ impl StackPlanModel {
             StackPlanAction::Create => {
                 if !self.ready(context) {
                     self.touch_all();
-                    return PlanEffect::Refused(copy::STACK_PLAN_NOT_READY);
+                    return PlanEffect::Unchanged;
                 }
                 self.fill_titles();
                 self.dirty = true;
@@ -482,13 +478,13 @@ impl StackPlanModel {
             return PlanEffect::Unchanged;
         };
         let count = draft.layers.len();
-        let touching = match &action {
-            StackPlanAction::SetName(_) => Some(PlanField::Name),
+        let name_edit = matches!(action, StackPlanAction::SetName(_));
+        let touched_layer = match &action {
             StackPlanAction::SetSource(index, _)
             | StackPlanAction::SetBranchName(index, _)
             | StackPlanAction::PickBranch(index, _)
             | StackPlanAction::ToggleCommit(index, _) => {
-                draft.layers.get(*index).map(|layer| PlanField::Layer(layer.id))
+                draft.layers.get(*index).map(|layer| layer.id)
             }
             _ => None,
         };
@@ -507,7 +503,7 @@ impl StackPlanModel {
             }
             StackPlanAction::RemoveLayer(index) if index < count => {
                 let removed = draft.layers.remove(index);
-                self.touched.remove(&PlanField::Layer(removed.id));
+                self.touched_layers.remove(&removed.id);
                 self.picker = None;
                 true
             }
@@ -586,7 +582,8 @@ impl StackPlanModel {
         };
         self.dirty |= edited;
         if edited {
-            self.touched.extend(touching);
+            self.name_touched |= name_edit;
+            self.touched_layers.extend(touched_layer);
         }
         match edited {
             true => PlanEffect::Edited,

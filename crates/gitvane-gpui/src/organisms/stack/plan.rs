@@ -176,7 +176,6 @@ fn layer_card(layer: PlanLayerView, on_action: &PlanHandler) -> Div {
 }
 
 fn plan_header(view: &StackPlanView, on_action: &PlanHandler) -> Div {
-    let creatable = view.ready && !view.creating;
     div()
         .flex()
         .items_center()
@@ -194,10 +193,13 @@ fn plan_header(view: &StackPlanView, on_action: &PlanHandler) -> Div {
             action_click(on_action, Action::RequestDiscard),
         ))
         .child(kind_button(
-            ButtonKind::Primary,
+            match view.ready {
+                true => ButtonKind::Primary,
+                false => ButtonKind::Secondary,
+            },
             STACK_PLAN_CREATE_ID,
             copy::STACK_ACTION_CREATE,
-            press_if(creatable, action_click(on_action, Action::Create)),
+            press_if(!view.creating, action_click(on_action, Action::Create)),
         ))
 }
 

@@ -2160,19 +2160,6 @@ pub async fn sync_pull_requests_for_adapter(
     .await
 }
 
-pub async fn sync_pull_requests_for_adapter_refreshing_facts(
-    store: &store::SqlStore,
-    adapter: &Adapter,
-    account: &ProviderAccount,
-    repository: &ProviderRepository,
-    clock: &dyn Clock,
-) -> Result<PrSyncSummary, Error> {
-    sync_pull_requests_for_adapter_with_progress(
-        store, adapter, account, repository, clock, None, true,
-    )
-    .await
-}
-
 pub async fn sync_pull_requests_for_adapter_with_progress(
     store: &store::SqlStore,
     adapter: &Adapter,

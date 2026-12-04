@@ -9,7 +9,7 @@ use gitvane_core::pr_fact_refresh::{
 };
 use gitvane_core::provider_adapter::{
     Adapter, CONFLICT_DETAIL_RETRY_SECONDS, sync_pull_requests_for_adapter,
-    sync_pull_requests_for_adapter_refreshing_facts,
+    sync_pull_requests_for_adapter_with_progress,
 };
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::identity::{
@@ -38,6 +38,19 @@ const TEST_OTHER_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const RETRY_DUE_OFFSET_SECONDS: i64 = 1;
 const SCHEDULED_RETRY_SECONDS: i64 = 2;
 const SCHEDULED_EVENT_TIMEOUT: Duration = Duration::from_secs(10);
+
+async fn sync_pull_requests_for_adapter_refreshing_facts(
+    store: &SqlStore,
+    adapter: &Adapter,
+    account: &ProviderAccount,
+    repository: &ProviderRepository,
+    clock: &dyn Clock,
+) -> Result<PrSyncSummary, Error> {
+    sync_pull_requests_for_adapter_with_progress(
+        store, adapter, account, repository, clock, None, true,
+    )
+    .await
+}
 
 async fn set_conflict_retry_after(sql: &SqlStore, deadline: i64) {
     let targets = sql.list_pull_request_cache_targets(None).await.unwrap();

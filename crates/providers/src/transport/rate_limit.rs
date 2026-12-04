@@ -197,31 +197,17 @@ pub struct RateLimitLedger {
     accounts: Mutex<BoundedFifoMap<RateLimitState>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResourceHeader {
-    Absent,
-    Known(&'static str),
-    Unrecognised,
-}
-
-pub fn resource_header(headers: &HeaderMap) -> ResourceHeader {
+pub(crate) fn budgeted_resource<'a>(headers: &HeaderMap, expected: &'a str) -> &'a str {
     let mut values = headers.get_all(RATE_LIMIT_RESOURCE_HEADER).iter();
-    let Some(value) = values.next() else {
-        return ResourceHeader::Absent;
-    };
-    if values.next().is_some() {
-        return ResourceHeader::Unrecognised;
-    }
-    match BUDGETED_RESOURCES.into_iter().find(|known| known.as_bytes() == value.as_bytes()) {
-        Some(known) => ResourceHeader::Known(known),
-        None => ResourceHeader::Unrecognised,
-    }
-}
-
-fn budgeted_resource<'a>(headers: &HeaderMap, expected: &'a str) -> &'a str {
-    match resource_header(headers) {
-        ResourceHeader::Known(resource) => resource,
-        ResourceHeader::Absent | ResourceHeader::Unrecognised => expected,
+    match (values.next(), values.next()) {
+        (Some(value), None) => {
+            match BUDGETED_RESOURCES.into_iter().find(|known| known.as_bytes() == value.as_bytes())
+            {
+                Some(known) => known,
+                None => expected,
+            }
+        }
+        _ => expected,
     }
 }
 

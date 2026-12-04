@@ -262,6 +262,19 @@ pub struct ProviderConnections {
     restore_mutations: Option<BTreeSet<String>>,
 }
 
+fn emit_sync_failed(emit: &FactRefreshEmitter, account: &str, reason: &str, code: &str) {
+    let outcome = PrFactRefreshOutcome::SyncFailed {
+        repository: None,
+        reason: Some(reason.to_owned()),
+        error_code: Some(code.to_owned()),
+    };
+    if let Err(error) =
+        emit(PrFactRefreshEvent { provider_account_id: account.to_owned(), outcome })
+    {
+        eprintln!("PR fact refresh event failed: {error}");
+    }
+}
+
 fn connection_unavailable_error(state: &ProviderConnections, connection_id: &str) -> Error {
     match state.credential_unavailable.get(connection_id) {
         Some(reason) => Error::CredentialStoreUnavailable { reason: *reason },
@@ -618,6 +631,9 @@ impl ProviderService {
             )
             .await;
         }
+        for account in &listing.unavailable {
+            emit_sync_failed(&emit, &account.connection_id, &account.detail, &account.error_code);
+        }
     }
 
     pub async fn cached_accounts(&self) -> Result<ProviderAccountListing, Error> {
@@ -807,20 +823,9 @@ impl ProviderService {
                 self.fact_refresh.enqueue(provider_account_id, connection, emit).await;
             }
             None => {
-                if let Err(error) = emit(PrFactRefreshEvent {
-                    provider_account_id,
-                    outcome: PrFactRefreshOutcome::SyncFailed {
-                        repository: None,
-                        reason: Some(PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned()),
-                        error_code: Some(
-                            Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() }
-                                .code()
-                                .to_owned(),
-                        ),
-                    },
-                }) {
-                    eprintln!("PR fact refresh event failed: {error}");
-                }
+                let code =
+                    Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() }.code();
+                emit_sync_failed(&emit, &provider_account_id, PROVIDER_ACCOUNT_NOT_CONNECTED, code);
             }
         }
     }

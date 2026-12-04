@@ -69,7 +69,7 @@ use pagination::{
 use rate_limit::{
     GITHUB_CODE_SEARCH_RESOURCE, GITHUB_CORE_RESOURCE, GITHUB_GRAPHQL_RESOURCE,
     GITHUB_SEARCH_RESOURCE, RateLimitHeaderFault, RateLimitLedger, RateLimitStatus,
-    RateLimitVerdict, RetryAdvice, bounded_reset, ledger_for, reset_at, resource_header,
+    RateLimitVerdict, RetryAdvice, bounded_reset, budgeted_resource, ledger_for, reset_at,
     retry_advice,
 };
 use resource::{repository_noun, resource_noun};
@@ -1954,7 +1954,7 @@ impl ApiClient {
         call: SpendCall,
     ) -> Result<RateLimitVerdict> {
         let observed_at = self.clock.now()?;
-        let resource = resource_header(&response.headers);
+        let resource = budgeted_resource(&response.headers, route.resource());
         let remaining = read_first_numeric_header(&response.headers, &RATE_LIMIT_REMAINING_HEADERS);
         let reset = read_first_numeric_header(&response.headers, &RATE_LIMIT_RESET_HEADERS);
         let retry_after = retry_advice(&response.headers, &observed_at);
@@ -1965,7 +1965,7 @@ impl ApiClient {
             credential_scope = call.source.label(),
             caller = call.caller.label(),
             status = response.status.as_u16(),
-            resource = ?resource,
+            resource,
             remaining = ?remaining,
             reset = ?reset,
             retry_after = ?retry_after,

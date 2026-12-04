@@ -112,12 +112,8 @@ pub fn review_kind_unknown(kind: &str) -> String {
     format!("The provider reported an unknown change kind: {kind}")
 }
 
-pub fn review_branches(source: &str, target: &str) -> String {
-    format!("{source} \u{2192} {target}")
-}
-
-pub fn review_base(branch: &str, short: &str) -> String {
-    format!("{branch} @{short}")
+pub fn review_base_commit(short: &str) -> String {
+    format!("@ {short}")
 }
 
 pub fn review_status_counts(

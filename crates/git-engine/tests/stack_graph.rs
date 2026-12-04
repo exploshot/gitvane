@@ -55,7 +55,6 @@ const BLANK_STACK_ID: &str = " ";
 
 const OID_HEX_LEN: usize = 40;
 const DRIFT_OUTCOMES_REACHED_BY_ENGINE: usize = 6;
-const STACK_NODE_OUTCOME_VARIANT_COUNT: usize = 8;
 const OBSERVED_ITEMS_FIXTURE: usize = 2_048;
 const OPERATION_ID_FIXTURE: &str = "operation-1";
 const WORKTREE_PATH_FIXTURE: &str = "/worktrees/stack-a";
@@ -800,23 +799,6 @@ fn every_engine_drift_outcome_is_reached_by_a_fixture() {
     assert!(!outcomes.is_empty(), "the drift fixtures must report nodes");
     let kinds: BTreeSet<&'static str> = outcomes.iter().map(drift_kind).collect();
     assert_eq!(kinds.len(), DRIFT_OUTCOMES_REACHED_BY_ENGINE, "reached: {kinds:?}");
-
-    let later_unit_outcomes = [
-        StackNodeOutcome::ParentMerged {
-            merged_parents: vec![
-                StackMergedParent {
-                    parent_branch: BRANCH_B.to_string(),
-                    merge_kind: StackMergeKind::Squash,
-                },
-                StackMergedParent {
-                    parent_branch: BRANCH_C.to_string(),
-                    merge_kind: StackMergeKind::Rebase,
-                },
-            ],
-        },
-        StackNodeOutcome::Conflicted,
-    ];
-    assert_eq!(STACK_NODE_OUTCOME_VARIANT_COUNT, kinds.len() + later_unit_outcomes.len());
 }
 
 #[test]

@@ -21,9 +21,6 @@ const ANCHOR_LINE: u32 = 4;
 const OID_HEX_LEN: usize = 40;
 const CONTEXT_WINDOW: usize = 3;
 const MINIMUM_VARIANT_COUNT: usize = 1;
-const ANCHOR_RESOLUTION_VARIANT_COUNT: usize = 3;
-const ANCHOR_ORPHAN_REASON_VARIANT_COUNT: usize = 3;
-const ANCHOR_CONFIDENCE_VARIANT_COUNT: usize = 2;
 const MINIMUM_FIXTURE_COUNT: usize = 7;
 const DELETION_START_INDEX: usize = 2;
 const DELETION_END_INDEX: usize = 5;
@@ -133,6 +130,19 @@ fn rejection(error: Error) -> ReviewAnchorRejection {
         Error::ReviewAnchor { reason } => reason,
         other => panic!("expected a review anchor rejection: {other:?}"),
     }
+}
+
+fn variant_count(name: &str) -> usize {
+    let parsed = syn::parse_file(include_str!("../../shared-types/src/review_anchor.rs"))
+        .expect("valid source");
+    parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == name => Some(item.variants.len()),
+            _ => None,
+        })
+        .expect("the enum exists")
 }
 
 fn resolution_tag(resolution: &AnchorResolution) -> &'static str {
@@ -390,17 +400,17 @@ fn every_resolution_and_orphan_reason_is_reached_by_a_fixture() {
 
     assert_eq!(
         reached_resolutions.len(),
-        ANCHOR_RESOLUTION_VARIANT_COUNT,
+        variant_count("AnchorResolution"),
         "reached resolutions: {reached_resolutions:?}"
     );
     assert_eq!(
         reached_reasons.len(),
-        ANCHOR_ORPHAN_REASON_VARIANT_COUNT,
+        variant_count("AnchorOrphanReason"),
         "reached reasons: {reached_reasons:?}"
     );
     assert_eq!(
         reached_confidences.len(),
-        ANCHOR_CONFIDENCE_VARIANT_COUNT,
+        variant_count("AnchorConfidence"),
         "reached confidences: {reached_confidences:?}"
     );
 }

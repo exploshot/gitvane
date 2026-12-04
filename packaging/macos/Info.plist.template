@@ -17,6 +17,8 @@
 	<key>CFBundleShortVersionString</key>
 	<string>@VERSION@</string>
 	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>GitVaneSourceRevision</key>
 	<string>@REVISION@</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>@MINIMUM_SYSTEM_VERSION@</string>

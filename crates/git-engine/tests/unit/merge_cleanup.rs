@@ -19,9 +19,10 @@ fn remove_snapshot_directory(
 
 const CHANGED_MTIME_OFFSET: std::time::Duration = std::time::Duration::from_secs(60);
 #[cfg(unix)]
+const TEST_QUARANTINE_RECORD: &str = "snapshot-quarantine-record";
+#[cfg(unix)]
 const UNVERIFIED_INVALID_REPOSITORY: &str =
     "worktree reservation state could not be verified: the worktree is not a valid repository";
-const TEST_QUARANTINE_RECORD: &str = "snapshot-quarantine-record";
 #[cfg(unix)]
 const TEST_JOURNAL_POINTER_PREFIX: &str = "gitvane-merge-cleanup-journal-";
 #[cfg(unix)]

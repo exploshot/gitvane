@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=GitVane
+Exec=gitvane-gpui
+Icon=dev.gitvane.app
+StartupWMClass=dev.gitvane.app
+Categories=Development;RevisionControl;
+Terminal=false

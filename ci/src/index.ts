@@ -44,6 +44,12 @@ const MACOS_DEPLOYMENT_TARGET = '11.0'
 const MACOS_EXPERIMENTAL_TARGET = CLI_MACOS_TARGET
 const MACOS_SOURCE_REVISION_FILE = 'source-revision.txt'
 const GPUI_PACKAGE = 'gitvane-gpui'
+const APP_ID = 'dev.gitvane.app'
+const MACOS_APP_BUNDLE = 'GitVane.app'
+const MACOS_APP_CONTENTS = `${MACOS_APP_BUNDLE}/Contents`
+const LINUX_SHARE_DIRECTORY = 'share'
+const ICON_SOURCE_DIRECTORY = 'packaging/icons'
+const LINUX_ICON_SIZES: Record<string, string> = { '32x32': '32x32.png', '128x128': '128x128.png', '256x256': '128x128@2x.png' }
 const GPUI_FEATURES = ['runtime-shaders']
 const GPUI_MACOS_OUTPUT = '/gpui-macos-output'
 const GPUI_LINUX_TARGET = 'x86_64-unknown-linux-gnu'
@@ -115,7 +121,7 @@ const ROOT_ONLY_TESTS = [
   { package: 'git-engine', target: 'git_engine_integration', name: `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}` },
 ]
 const ROOT_ONLY_SKIP_ARGS = ROOT_ONLY_TESTS.flatMap(test => ['--skip', test.name])
-const RUST_SOURCE = ['CLAUDE.md', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/gitvane-gpui.nix', 'flake.nix', 'nix/verify-guest-kernel.py', 'packaging/linux/apparmor/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'tools/macos-dev-entitlements.plist', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
+const RUST_SOURCE = ['CLAUDE.md', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/gitvane-gpui.nix', 'flake.nix', 'nix/verify-guest-kernel.py', 'packaging/linux/apparmor/**', 'packaging/linux/gitvane.desktop', 'packaging/macos/**', 'packaging/icons/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'tools/macos-dev-entitlements.plist', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
 const AGENTQ_SOURCE = ['tools/agent-queue/**']
 const AGENTQ_SOURCE_IGNORE = ['tools/agent-queue/web/**']
 const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh']
@@ -1771,7 +1777,15 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['cargo', 'zigbuild', '--locked', '--release', '-p', GPUI_PACKAGE, '--target', target, '--features', features])
       .withExec(['sh', '-ec', `file target/${target}/release/${GPUI_PACKAGE} | grep -E 'Mach-O 64-bit ${architecture} executable'`])
     const metadata = { sourceRevision, target, package: GPUI_PACKAGE, profile: 'release', features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN, macosDeploymentTarget: MACOS_DEPLOYMENT_TARGET }
-    return this.gpuiReleaseOutput(builder, `target/${target}/release/${GPUI_PACKAGE}`, GPUI_MACOS_OUTPUT, metadata, sourceRevision)
+    const binaryPath = `target/${target}/release/${GPUI_PACKAGE}`
+    const contents = `${GPUI_MACOS_OUTPUT}/${MACOS_APP_CONTENTS}`
+    const assemble = [
+      `install -D -m 0755 ${binaryPath} ${contents}/MacOS/${GPUI_PACKAGE}`,
+      `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/icon.icns ${contents}/Resources/icon.icns`,
+      `version=$(grep -m 1 '^version = ' Cargo.toml | cut -d '"' -f 2)`,
+      `sed -e "s/@APP_ID@/${APP_ID}/" -e "s/@MINIMUM_SYSTEM_VERSION@/${MACOS_DEPLOYMENT_TARGET}/" -e "s/@REVISION@/${sourceRevision}/" -e "s/@VERSION@/$version/" packaging/macos/Info.plist.template > ${contents}/Info.plist`,
+    ]
+    return this.gpuiReleaseOutput(builder, binaryPath, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
   }
 
   @func()
@@ -1789,17 +1803,21 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['cargo', 'build', '--locked', '--release', '-p', GPUI_PACKAGE, '--features', GPUI_FEATURES.join(',')])
       .withExec(['sh', '-ec', `file target/release/${GPUI_PACKAGE} | grep -E 'ELF 64-bit LSB.*${architecture}'`])
     const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: 'release', features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }
-    return this.gpuiReleaseOutput(builder, `target/release/${GPUI_PACKAGE}`, GPUI_LINUX_OUTPUT, metadata, sourceRevision)
+    const icons = Object.entries(LINUX_ICON_SIZES).map(([size, file]) => `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/${file} ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/icons/hicolor/${size}/apps/${APP_ID}.png`)
+    const assemble = [`install -D -m 0644 packaging/linux/gitvane.desktop ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/applications/gitvane.desktop`, ...icons]
+    return this.gpuiReleaseOutput(builder, `target/release/${GPUI_PACKAGE}`, GPUI_LINUX_OUTPUT, metadata, sourceRevision, assemble, LINUX_SHARE_DIRECTORY)
   }
 
-  private gpuiReleaseOutput(builder: Container, binaryPath: string, output: string, metadata: object, sourceRevision: string): Directory {
+  private gpuiReleaseOutput(builder: Container, binaryPath: string, output: string, metadata: object, sourceRevision: string, assemble: string[], bundle: string): Directory {
     const installed = builder
       .withExec(['install', '-D', '-m', '0755', binaryPath, `${output}/${GPUI_PACKAGE}`])
+      .withExec(['sh', '-ec', assemble.join('\n')])
       .withWorkdir(output)
       .withExec(['sh', '-ec', `sha256sum ${GPUI_PACKAGE} > ${GPUI_CHECKSUM_FILE}`])
     return dag.directory()
       .withFile(GPUI_PACKAGE, installed.file(`${output}/${GPUI_PACKAGE}`))
       .withFile(GPUI_CHECKSUM_FILE, installed.file(`${output}/${GPUI_CHECKSUM_FILE}`))
+      .withDirectory(bundle, installed.directory(`${output}/${bundle}`))
       .withNewFile(GPUI_METADATA_FILE, `${JSON.stringify(metadata, null, 2)}\n`)
       .withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
   }

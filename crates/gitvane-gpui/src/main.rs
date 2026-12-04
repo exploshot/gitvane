@@ -32,6 +32,7 @@ use workspace_runtime::descriptor_limit::raise_descriptor_limit;
 use workspace_runtime::operational_settings::app_settings;
 
 const EXIT_STARTUP_FAILURE: i32 = 1;
+const APP_ID: &str = "dev.gitvane.app";
 const STAGE_LOGGING: &str = "logging initialisation failed";
 const STAGE_RUNTIME: &str = "tokio runtime failed";
 const STAGE_DATA_DIR: &str = "application data directory unavailable";
@@ -183,6 +184,7 @@ fn main() {
             }),
             app_owns_titlebar_drag: true,
             window_decorations: requested_decorations(),
+            app_id: Some(APP_ID.into()),
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {

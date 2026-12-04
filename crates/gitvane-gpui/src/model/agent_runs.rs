@@ -10,8 +10,8 @@ use shared_types::flow::FlowExecution;
 use shared_types::microvm::EgressDenyReason;
 use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStatsOutcome};
 use shared_types::{
-    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, IsolationClass,
-    RunFailure, RunKind, RunState, RunStepKind, RunStepState,
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, RunFailure, RunKind,
+    RunState, RunStepKind, RunStepState,
 };
 
 use super::agent_task_draft::{TaskField, TaskKind};
@@ -190,14 +190,6 @@ pub fn run_kind_label(kind: RunKind) -> &'static str {
         RunKind::Reviewer => copy::AGENT_RUN_KIND_REVIEWER,
         RunKind::Conflict => copy::AGENT_RUN_KIND_CONFLICT,
         RunKind::UserLayerBuild => copy::AGENT_RUN_KIND_USER_LAYER_BUILD,
-    }
-}
-
-pub fn isolation_label(isolation: IsolationClass) -> &'static str {
-    match isolation {
-        IsolationClass::DirectProcess => copy::AGENT_RUN_ISOLATION_DIRECT_PROCESS,
-        IsolationClass::MicroVm => copy::AGENT_RUN_ISOLATION_MICRO_VM,
-        IsolationClass::OsSandbox => copy::AGENT_RUN_ISOLATION_OS_SANDBOX,
     }
 }
 
@@ -1025,7 +1017,9 @@ impl AgentRunsModel {
                     )
                 },
             );
-        let actual = run.actual_isolation.map_or(copy::AGENT_RUNS_NOT_REPORTED, isolation_label);
+        let actual = run
+            .actual_isolation
+            .map_or(copy::AGENT_RUNS_NOT_REPORTED, workspace_runtime::agent_runs::isolation_label);
         let flow = self.flow_link().map(|execution| {
             (copy::AGENT_RUN_FACT_FLOW, escape_control(&execution.definition.name))
         });
@@ -1041,7 +1035,10 @@ impl AgentRunsModel {
             (copy::AGENT_RUN_FACT_LEASE, lease),
             (
                 copy::AGENT_RUN_FACT_ISOLATION,
-                copy::agent_runs_isolation_pair(isolation_label(run.required_isolation), actual),
+                copy::agent_runs_isolation_pair(
+                    workspace_runtime::agent_runs::isolation_label(run.required_isolation),
+                    actual,
+                ),
             ),
             (copy::AGENT_RUN_FACT_ATTEMPT, run.attempt.value().to_string()),
             (copy::AGENT_RUN_FACT_PROGRESS, progress_label(self.progress_of(run.run_id))),

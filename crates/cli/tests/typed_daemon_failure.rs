@@ -185,7 +185,7 @@ fn live_start_and_launch_keep_job_ids_when_shutdown_fails() {
 fn micro_vm_isolation_error(reason: MicroVmRefusal) -> Error {
     Error::AgentRun {
         reason: AgentRunError::IsolationUnavailable {
-            required: "MicroVm".to_owned(),
+            required: "microVM".to_owned(),
             micro_vm_refusal: Some(reason),
         },
     }

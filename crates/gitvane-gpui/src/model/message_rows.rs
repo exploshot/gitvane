@@ -18,12 +18,12 @@ impl MessageRow {
             && self.head.summary == message.summary
             && self.head.detail == message.detail
             && self.head.repository == message.repository
-            && same_cause(&self.head.key, &message.key)
+            && same_cause(self.head.key.as_ref(), message.key.as_ref())
             && self.head.at.duration_since(message.at).is_ok_and(|age| age < window)
     }
 }
 
-fn same_cause(left: &Option<MessageKey>, right: &Option<MessageKey>) -> bool {
+fn same_cause(left: Option<&MessageKey>, right: Option<&MessageKey>) -> bool {
     left == right
         || matches!((left, right), (Some(left), Some(right))
             if left.kind == MessageKind::WorktreeStatusFailed

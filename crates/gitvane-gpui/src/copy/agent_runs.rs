@@ -81,10 +81,6 @@ pub const AGENT_RUN_KIND_REVIEWER: &str = "Reviewer";
 pub const AGENT_RUN_KIND_CONFLICT: &str = "Conflict";
 pub const AGENT_RUN_KIND_USER_LAYER_BUILD: &str = "Layer build";
 
-pub const AGENT_RUN_ISOLATION_DIRECT_PROCESS: &str = "Direct process";
-pub const AGENT_RUN_ISOLATION_MICRO_VM: &str = "microVM";
-pub const AGENT_RUN_ISOLATION_OS_SANDBOX: &str = "OS sandbox";
-
 pub const AGENT_RUN_STEP_ADMISSION: &str = "Admission";
 pub const AGENT_RUN_STEP_WORKTREE_CREATE: &str = "Create worktree";
 pub const AGENT_RUN_STEP_RUNNER_START: &str = "Start runner";

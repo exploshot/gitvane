@@ -3110,7 +3110,7 @@ async fn retry_review_feedback_and_deliver() {
         shared_types::flow::FlowNodeState::Completed
     );
     assert_eq!(gate.gate_results.len(), 1);
-    assert_eq!(gate.gate_results[0], format!("{:?}", LocalCheckVerdict::Green));
+    assert_eq!(gate.gate_results[0], "green");
     assert_eq!(
         repository.find_reference("refs/heads/main").expect("unmerged target").target(),
         Some(base)

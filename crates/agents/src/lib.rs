@@ -1,3 +1,5 @@
+mod isolation_label;
+pub use isolation_label::isolation_label;
 mod lease_validation;
 mod leases;
 pub use leases::{

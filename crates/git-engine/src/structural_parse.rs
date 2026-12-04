@@ -35,6 +35,16 @@ pub enum BlobSide {
     Theirs,
 }
 
+impl BlobSide {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Base => "the base blob",
+            Self::Ours => "our blob",
+            Self::Theirs => "their blob",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StructuralDeclineReason {
     UnsupportedPath,
@@ -228,7 +238,7 @@ fn parse_source<F: Fn() -> bool>(
     }
     let tree = tree.ok_or_else(|| Error::Git {
         operation: "parse_structural_blob",
-        detail: format!("parser returned no tree for {side:?}"),
+        detail: format!("parser returned no tree for {}", side.label()),
     })?;
     let root = tree.root_node();
     if root.has_error() || root.is_missing() {

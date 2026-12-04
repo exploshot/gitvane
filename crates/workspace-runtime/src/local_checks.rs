@@ -33,6 +33,25 @@ use shared_types::{
 
 use crate::flow_execution::FlowProgress;
 
+const STATUS_PASSED: &str = "passed";
+const STATUS_FAILED: &str = "failed with exit code";
+const STATUS_TEARDOWN_FAILED: &str = "teardown failed with exit code";
+const STATUS_TIMED_OUT: &str = "timed out";
+const STATUS_UNAVAILABLE: &str = "unavailable: ";
+const STATUS_LAUNCH_FAILED: &str = "launch failed: ";
+const VERDICT_NOT_RUN: &str = "not run";
+const VERDICT_GREEN: &str = "green";
+const VERDICT_RED: &str = "red: ";
+const REFUSAL_MISSING: &str = "local checks are missing";
+const REFUSAL_NOT_OPEN: &str = "the local pull request is not open";
+const REFUSAL_VM_UNAVAILABLE: &str = "the check VM is unavailable";
+const REFUSAL_GUEST_TASK_UNSUPPORTED: &str = "the guest does not support check tasks";
+const REFUSAL_HEAD_MOVED: &str = "the head moved to ";
+const RESOLUTION_RESOLVED: &str = "resolved";
+const RESOLUTION_UNRESOLVED: &str = "unresolved";
+const RESOLUTION_UNSUPPORTED_SOURCE: &str = "unsupported source";
+const RESOLUTION_LOCKFILE_MISSING: &str = "lockfile missing";
+const RESOLUTION_LOCKFILE_MALFORMED: &str = "lockfile malformed";
 const OWNER: &str = "local-check-runner";
 const TASK: &str = "local-check";
 const WORKER_CAPACITY: usize = 1;
@@ -2044,46 +2063,44 @@ fn append_excerpt(output: &mut String, text: &str) {
 
 pub(crate) fn status_text(status: &LocalCheckStatus) -> String {
     match status {
-        LocalCheckStatus::Passed => "passed".to_owned(),
-        LocalCheckStatus::Failed { exit_code } => format!("failed with exit code {exit_code}"),
+        LocalCheckStatus::Passed => STATUS_PASSED.to_owned(),
+        LocalCheckStatus::Failed { exit_code } => format!("{STATUS_FAILED} {exit_code}"),
         LocalCheckStatus::TeardownFailed { exit_code, .. } => {
-            format!("teardown failed with exit code {exit_code}")
+            format!("{STATUS_TEARDOWN_FAILED} {exit_code}")
         }
-        LocalCheckStatus::TimedOut => "timed out".to_owned(),
-        LocalCheckStatus::Unavailable { reason } => format!("unavailable: {reason}"),
-        LocalCheckStatus::LaunchFailed { reason } => format!("launch failed: {reason}"),
+        LocalCheckStatus::TimedOut => STATUS_TIMED_OUT.to_owned(),
+        LocalCheckStatus::Unavailable { reason } => format!("{STATUS_UNAVAILABLE}{reason}"),
+        LocalCheckStatus::LaunchFailed { reason } => format!("{STATUS_LAUNCH_FAILED}{reason}"),
     }
 }
 
 pub(crate) fn verdict_text(verdict: &LocalCheckVerdict) -> String {
     match verdict {
-        LocalCheckVerdict::NotRun => "not run".to_owned(),
-        LocalCheckVerdict::Green => "green".to_owned(),
-        LocalCheckVerdict::Red { failed } => format!("red: {}", failed.join(", ")),
+        LocalCheckVerdict::NotRun => VERDICT_NOT_RUN.to_owned(),
+        LocalCheckVerdict::Green => VERDICT_GREEN.to_owned(),
+        LocalCheckVerdict::Red { failed } => format!("{VERDICT_RED}{}", failed.join(", ")),
     }
 }
 
 pub(crate) fn refusal_text(refusal: &LocalCheckRunRefusal) -> String {
     match refusal {
-        LocalCheckRunRefusal::Missing => "local checks are missing".to_owned(),
-        LocalCheckRunRefusal::NotOpen => "the local pull request is not open".to_owned(),
-        LocalCheckRunRefusal::VmUnavailable => "the check VM is unavailable".to_owned(),
-        LocalCheckRunRefusal::GuestTaskUnsupported => {
-            "the guest does not support check tasks".to_owned()
-        }
+        LocalCheckRunRefusal::Missing => REFUSAL_MISSING.to_owned(),
+        LocalCheckRunRefusal::NotOpen => REFUSAL_NOT_OPEN.to_owned(),
+        LocalCheckRunRefusal::VmUnavailable => REFUSAL_VM_UNAVAILABLE.to_owned(),
+        LocalCheckRunRefusal::GuestTaskUnsupported => REFUSAL_GUEST_TASK_UNSUPPORTED.to_owned(),
         LocalCheckRunRefusal::HeadMoved { observed_head_oid } => {
-            format!("the head moved to {}", observed_head_oid.as_str())
+            format!("{REFUSAL_HEAD_MOVED}{}", observed_head_oid.as_str())
         }
     }
 }
 
 fn resolution_state_text(state: &ResolutionState) -> &'static str {
     match state {
-        ResolutionState::Resolved => "resolved",
-        ResolutionState::Unresolved => "unresolved",
-        ResolutionState::UnsupportedSource => "unsupported source",
-        ResolutionState::LockfileMissing => "lockfile missing",
-        ResolutionState::LockfileMalformed => "lockfile malformed",
+        ResolutionState::Resolved => RESOLUTION_RESOLVED,
+        ResolutionState::Unresolved => RESOLUTION_UNRESOLVED,
+        ResolutionState::UnsupportedSource => RESOLUTION_UNSUPPORTED_SOURCE,
+        ResolutionState::LockfileMissing => RESOLUTION_LOCKFILE_MISSING,
+        ResolutionState::LockfileMalformed => RESOLUTION_LOCKFILE_MALFORMED,
     }
 }
 

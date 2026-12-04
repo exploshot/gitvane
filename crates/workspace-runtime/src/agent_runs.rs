@@ -18,6 +18,7 @@ use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_from_directory};
 use crate::stack_mutation::execute_guarded_stack_mutation;
 use agents::guest_mcp::effective_configuration_digest;
+pub use agents::isolation_label;
 use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::session::McpHostChannel;
 use agents::{
@@ -2824,7 +2825,7 @@ impl RunServices {
             self.refresh_micro_vm()?;
             if let Some(reason) = self.micro_vm_refusal() {
                 return Err(run_error(AgentRunError::IsolationUnavailable {
-                    required: isolation_name(isolation).to_owned(),
+                    required: isolation_label(isolation).to_owned(),
                     micro_vm_refusal: Some(reason),
                 }));
             }
@@ -2832,7 +2833,7 @@ impl RunServices {
         let backend = self.backend.borrow();
         let runner = backend.runner_for(isolation).ok_or_else(|| {
             run_error(AgentRunError::IsolationUnavailable {
-                required: isolation_name(isolation).to_owned(),
+                required: isolation_label(isolation).to_owned(),
                 micro_vm_refusal: self.recorded_refusal_for(isolation),
             })
         })?;
@@ -7541,7 +7542,7 @@ impl RunServices {
         let runner =
             self.backend.borrow().runner_for(record.run.required_isolation).ok_or_else(|| {
                 run_error(AgentRunError::IsolationUnavailable {
-                    required: isolation_name(record.run.required_isolation).to_owned(),
+                    required: isolation_label(record.run.required_isolation).to_owned(),
                     micro_vm_refusal: self.recorded_refusal_for(record.run.required_isolation),
                 })
             })?;
@@ -9381,17 +9382,9 @@ fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
     }
 }
 
-fn isolation_name(isolation: IsolationClass) -> &'static str {
-    match isolation {
-        IsolationClass::DirectProcess => "direct process",
-        IsolationClass::MicroVm => "microVM",
-        IsolationClass::OsSandbox => "OS sandbox",
-    }
-}
-
 fn isolation_unavailable() -> Error {
     run_error(AgentRunError::IsolationUnavailable {
-        required: isolation_name(IsolationClass::MicroVm).to_owned(),
+        required: isolation_label(IsolationClass::MicroVm).to_owned(),
         micro_vm_refusal: None,
     })
 }

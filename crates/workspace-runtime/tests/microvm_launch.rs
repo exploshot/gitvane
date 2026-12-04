@@ -608,7 +608,7 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
                     required,
                     micro_vm_refusal: Some(actual),
                 },
-            }) if required == format!("{:?}", IsolationClass::MicroVm) && actual == reason
+            }) if required == "microVM" && actual == reason
         ));
         surfaced += 1;
     }

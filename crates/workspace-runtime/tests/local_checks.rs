@@ -2120,7 +2120,13 @@ async fn assert_flow_gate_preserves_exit_with_teardown_residue(exit_code: i32) {
     assert!(failed.len() >= FLOW_SINGLE_CHECK_FLOOR);
     assert_eq!(run.verdict, LocalCheckVerdict::Red { failed: vec![FLOW_FAILED_CHECK.to_owned()] });
     let gate = result.gate_result.expect("gate diagnostics");
-    assert_eq!(gate, format!("{:?}\n{FLOW_FAILED_CHECK}: {:?}", run.verdict, check.status));
+    assert_eq!(
+        gate,
+        format!(
+            "red: {FLOW_FAILED_CHECK}\n{FLOW_FAILED_CHECK}: \
+             teardown failed with exit code {exit_code}"
+        )
+    );
 }
 
 #[tokio::test]
@@ -2208,8 +2214,8 @@ async fn flow_gate_names_only_failed_check_with_exit_code() {
     assert_eq!(
         gate,
         format!(
-            "{:?}\n{FLOW_FAILED_CHECK}: Failed {{ exit_code: {FAILURE_EXIT_CODE} }}",
-            run.verdict
+            "red: {FLOW_FAILED_CHECK}\n{FLOW_FAILED_CHECK}: \
+             failed with exit code {FAILURE_EXIT_CODE}"
         )
     );
     assert!(!gate.contains(FLOW_PASSED_CHECK));

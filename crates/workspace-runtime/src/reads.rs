@@ -20,6 +20,7 @@ use shared_types::{
     SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState, WorktreeStateRead,
 };
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -2021,9 +2022,10 @@ pub fn grant_read_worktree_states(
         .map(|state| PathBuf::from(&state.worktree.path))
         .filter(|path| path != source)
         .collect::<Vec<_>>();
+    let registered = linked.iter().cloned().collect::<HashSet<_>>();
     while !linked.is_empty() {
         let paths = linked.iter().map(PathBuf::as_path).collect::<Vec<_>>();
-        match scope.grant_linked_worktrees(source, common, &paths) {
+        match scope.grant_listed_linked_worktrees(source, common, &registered, &paths) {
             Ok(()) => return Ok(()),
             Err(error) => {
                 let rejected = match &error {

@@ -55,7 +55,9 @@ use crate::instrumentation::{
     REPOSITORY_PAGE_RESULT_EVENT, REPOSITORY_PREVIEW_APPLIED_EVENT, REPOSITORY_REFS_LOADED_EVENT,
     RepositoryOpenProbe,
 };
-use crate::jobs::{BackgroundJobs, JobOutcome, is_cancelled, is_superseded, track};
+use crate::jobs::{
+    BackgroundJobs, JobOutcome, is_cancelled, is_scheduler_shutdown, is_superseded, track,
+};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::SidebarFocus;
 use crate::model::times::epoch_seconds;
@@ -2535,6 +2537,7 @@ impl RepositoryView {
                 .into_iter()
                 .map(|(path, read)| (path, WorktreeFailure::of_read(read)))
                 .collect(),
+            Err(error) if is_scheduler_shutdown(&error) => return,
             Err(error) if is_superseded(&error) => {
                 let requeued =
                     batch.into_iter().filter(|path| self.worktree_health.is_target(path)).collect();

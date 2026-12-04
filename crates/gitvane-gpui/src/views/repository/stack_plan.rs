@@ -83,7 +83,7 @@ impl RepositoryView {
             return;
         }
         let reading = self.runtime.read_stack_plan(self.path.clone());
-        self.spawn_tracked(None::<&'static str>, reading, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_LOADING_STACK_PLAN, reading, cx, |view, outcome, cx| {
             match outcome {
                 Ok(draft) => {
                     let effect = view.stack_plan.loaded(draft);
@@ -116,7 +116,7 @@ impl RepositoryView {
             return;
         };
         let saving = self.runtime.save_stack_plan(self.path.clone(), draft);
-        self.spawn_tracked(None::<&'static str>, saving, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_SAVING_STACK_PLAN, saving, cx, |view, outcome, cx| {
             match outcome {
                 Ok(()) => match view.stack_plan.finish_save() {
                     SaveNext::Again => view.save_plan(cx),
@@ -134,7 +134,7 @@ impl RepositoryView {
 
     fn discard_plan(&mut self, cx: &mut Context<Self>) {
         let discarding = self.runtime.discard_stack_plan(self.path.clone());
-        self.spawn_tracked(None::<&'static str>, discarding, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_DISCARDING_STACK_PLAN, discarding, cx, |view, outcome, cx| {
             match outcome {
                 Ok(_) => view.stack_plan.finish_discard(),
                 Err(error) => {

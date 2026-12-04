@@ -958,6 +958,7 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::StackSubmissionNothingToSubmit { .. } => 82,
         StackRejection::StackSubmissionPreviewStale { .. } => 83,
         StackRejection::StackRecoveryPreviewStale { .. } => 102,
+        StackRejection::PlanBranchInStack { .. } => 103,
         StackRejection::StackSyncStale { .. } => 91,
         StackRejection::StackSubmissionInterrupted { .. } => 84,
         StackRejection::StackSubmissionProviderAccountUnavailable { .. } => 85,
@@ -1040,6 +1041,14 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
             BRANCH_A.to_string(),
         ),
         (StackRejection::StackSyncStale { stack_id: STACK_ONE.to_string() }, STACK_ONE.to_string()),
+        (
+            StackRejection::PlanBranchInStack {
+                branch_name: BRANCH_A.to_string(),
+                stack_id: STACK_ONE.to_string(),
+                plan_name: STACK_TWO.to_string(),
+            },
+            BRANCH_A.to_string(),
+        ),
         (
             StackRejection::BranchTipMissing { branch_name: BRANCH_A.to_string() },
             BRANCH_A.to_string(),

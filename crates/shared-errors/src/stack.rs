@@ -78,6 +78,10 @@ pub enum StackRejection {
     EdgeForkNotAncestor { branch_name: String, parent_branch: String, fork_oid: String },
     #[error("branch '{branch_name}' belongs to both stack '{stack_id}' and '{other_stack_id}'")]
     BranchInTwoStacks { branch_name: String, stack_id: String, other_stack_id: String },
+    #[error(
+        "branch '{branch_name}' of stack plan '{plan_name}' already belongs to stack '{stack_id}'"
+    )]
+    PlanBranchInStack { branch_name: String, stack_id: String, plan_name: String },
     #[error("no observed tip was supplied for branch '{branch_name}'")]
     ObservedTipMissing { branch_name: String },
     #[error("stack branch '{branch_name}' is missing")]

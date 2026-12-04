@@ -158,10 +158,10 @@ fn reject_owned_branches(
             .find(|node| draft.layers.iter().any(|layer| layer_branch(layer) == node.branch_name));
         if let Some(node) = owned {
             return Err(Error::Stack {
-                reason: StackRejection::BranchInTwoStacks {
+                reason: StackRejection::PlanBranchInStack {
                     branch_name: node.branch_name.clone(),
                     stack_id: stack.id.as_str().to_string(),
-                    other_stack_id: draft.display_name.clone(),
+                    plan_name: draft.display_name.clone(),
                 },
             });
         }

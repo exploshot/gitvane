@@ -726,6 +726,8 @@ define_ipc_error_codes! {
     shared_errors::Error::JobCancelled { cause: shared_errors::JobCancellationCause::SupersededByNewerRequest, .. } => JobSuperseded,
     shared_errors::Error::JobCancelled { .. } => JobCancelled,
     shared_errors::Error::ReviewAnalysisCancelled => JobCancelled,
+    shared_errors::Error::HistoryIndexCancelled => JobCancelled,
+    shared_errors::Error::HistorySnapshotExpired => GraphCursor,
     shared_errors::Error::ReviewAnalysisStale { .. } => ReviewAnalysisStale,
     shared_errors::Error::ReviewAnalysisInventoryLimitExceeded { .. } => Refused,
     shared_errors::Error::JobNotFound { .. } => JobNotFound,

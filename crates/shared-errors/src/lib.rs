@@ -296,6 +296,12 @@ pub enum Error {
     },
     #[error("{reason}")]
     HistoryIndexRetry { reason: HistoryIndexRetry },
+
+    #[error("history snapshot expired; reload history")]
+    HistorySnapshotExpired,
+
+    #[error("history indexing was cancelled")]
+    HistoryIndexCancelled,
     #[error("microVM refused at {stage}: {reason}")]
     MicroVmRefused { stage: MicroVmStage, reason: MicroVmRefusal },
     #[error("microVM failed at {stage} for session {session_id}: {cause:?}")]

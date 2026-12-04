@@ -391,7 +391,8 @@ pub fn is_superseded(error: &Error) -> bool {
             cause: JobCancellationCause::SupersededByNewerRequest
                 | JobCancellationCause::SchedulerShutdown,
             ..
-        }
+        } | Error::HistorySnapshotExpired
+            | Error::HistoryIndexCancelled
     )
 }
 

@@ -391,6 +391,8 @@ define_error_codes! {
     Error::MultiplanRevisionStale { .. } => "multiplan_revision_stale", Conflict,
     Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged } => "history_index_references_changed", Busy,
     Error::HistoryIndexRetry { .. } => "history_index_retry", Busy,
+    Error::HistorySnapshotExpired => "history_snapshot_expired", Unavailable,
+    Error::HistoryIndexCancelled => "history_index_cancelled", Refused,
     Error::ProviderResponseField { .. } => "provider_response_field", Transport,
     Error::RevisionNotFound { .. } => "revision_not_found", NotFound,
     Error::RevisionFileNotFound { .. } => "revision_file_not_found", NotFound,

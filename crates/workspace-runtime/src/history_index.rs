@@ -42,7 +42,6 @@ const PIN_LAYOUT_WORKER_CAPACITY: &str = "pinned layout worker capacity reached"
 const BATCH_SIZE: usize = 256;
 const LINE_BATCH_SIZE: u32 = 1_024;
 const GRANT_CHECK_INTERVAL: usize = 1_024;
-const INDEX_STOPPED: &str = "history indexing was cancelled";
 const HISTORY_WORKER_PANICKED: &str = "history worker panicked";
 const PIN_WORKER_PANICKED: &str = "pinned layout worker panicked";
 const FAILURE_SEPARATOR: &str = "; ";
@@ -369,7 +368,7 @@ fn owned_entry<'entries>(
                 && entry.canonical_repo == canonical_repo
                 && entry.snapshot == snapshot
         })
-        .ok_or_else(|| invalid("history snapshot expired; reload history"))
+        .ok_or(Error::HistorySnapshotExpired)
 }
 
 fn join_pin_workers(entry: &mut Entry) -> Result<()> {
@@ -383,7 +382,7 @@ fn join_pin_workers(entry: &mut Entry) -> Result<()> {
         worker.cancel.store(true, Ordering::Release);
         match worker.handle.join() {
             Ok(Ok(())) => {}
-            Ok(Err(Error::Validation { reason })) if reason == INDEX_STOPPED => {}
+            Ok(Err(Error::HistoryIndexCancelled)) => {}
             Ok(Err(error)) => failures.push(error),
             Err(_) => failures.push(invalid(PIN_WORKER_PANICKED)),
         }
@@ -406,7 +405,7 @@ fn reap_retired_pin_workers(entry: &mut Entry) -> Vec<Error> {
         }
         match worker.handle.join() {
             Ok(Ok(())) => {}
-            Ok(Err(Error::Validation { reason })) if reason == INDEX_STOPPED => {}
+            Ok(Err(Error::HistoryIndexCancelled)) => {}
             Ok(Err(error)) => failures.push(error),
             Err(_) => failures.push(invalid(PIN_WORKER_PANICKED)),
         }
@@ -434,7 +433,7 @@ fn reclaim_history_tail(
 ) -> Result<()> {
     loop {
         if cancel.load(Ordering::Acquire) {
-            return Err(invalid(INDEX_STOPPED));
+            return Err(Error::HistoryIndexCancelled);
         }
         context.checkpoint()?;
         admission.checkpoint()?;
@@ -522,7 +521,7 @@ fn captured_tip_overlay(snapshot: &git_engine::CommitHistorySnapshot) -> store::
 
 fn ensure_live(cancel: &AtomicBool) -> Result<()> {
     if cancel.load(Ordering::Acquire) {
-        return Err(invalid(INDEX_STOPPED));
+        return Err(Error::HistoryIndexCancelled);
     }
     Ok(())
 }
@@ -557,7 +556,7 @@ struct PinLayoutJob {
 fn pin_checkpoint(job: &PinLayoutJob, admission: &HistoryAdmission) -> Result<()> {
     admission.checkpoint()?;
     if job.cancel.load(Ordering::Acquire) || job.pin_cancel.load(Ordering::Acquire) {
-        return Err(invalid(INDEX_STOPPED));
+        return Err(Error::HistoryIndexCancelled);
     }
     if let Some(error) =
         job.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
@@ -1725,7 +1724,7 @@ impl HistoryIndexService {
 
     fn accepts(&self, admission: &HistoryAdmission) -> Result<()> {
         if self.stopped.load(Ordering::Acquire) {
-            return Err(invalid(INDEX_STOPPED));
+            return Err(Error::HistoryIndexCancelled);
         }
         if !Arc::ptr_eq(&self.scope, &admission.scope) {
             return Err(Error::RepositoryNotInSession { path: None });
@@ -1816,7 +1815,7 @@ impl HistoryIndexService {
         let shutdown =
             self.shutdown_lock.lock().map_err(|_| invalid("history shutdown lock poisoned"))?;
         if self.stopped.load(Ordering::Acquire) {
-            return Err(invalid(INDEX_STOPPED));
+            return Err(Error::HistoryIndexCancelled);
         }
         self.validate(&admission)?;
         let retained_admission = admission.clone();
@@ -1837,7 +1836,7 @@ impl HistoryIndexService {
         let mut entries =
             self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
         if self.stopped.load(Ordering::Acquire) {
-            return Err(invalid(INDEX_STOPPED));
+            return Err(Error::HistoryIndexCancelled);
         }
         if let Some(status) = self.reclaim_or_reuse_entry(
             &entries,
@@ -2128,7 +2127,7 @@ impl HistoryIndexService {
         snapshot: &str,
     ) -> Result<HistoryIndexStatus> {
         if self.stopped.load(Ordering::Acquire) {
-            return Err(invalid(INDEX_STOPPED));
+            return Err(Error::HistoryIndexCancelled);
         }
         self.validate(admission)?;
         let canonical_repo = admission.repository_key().to_path_buf();
@@ -2141,7 +2140,7 @@ impl HistoryIndexService {
             return Err(error.clone());
         }
         if entry.cancel.load(Ordering::Acquire) {
-            return Err(invalid(INDEX_STOPPED));
+            return Err(Error::HistoryIndexCancelled);
         }
         let running = entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
         let status = match store::get_commit_index_status(&self.db, &entry.store_key)? {
@@ -2284,7 +2283,7 @@ impl HistoryIndexService {
                     && entry.canonical_repo == canonical_repo
                     && entry.snapshot == snapshot
             })
-            .ok_or_else(|| invalid("history snapshot expired; reload history"))?;
+            .ok_or(Error::HistorySnapshotExpired)?;
         let retired = reap_retired_pin_workers(entry);
         if !retired.is_empty() {
             retain_retirement_failures(&self.retirement_failures, &entry.authority.owner, retired)?;
@@ -2296,7 +2295,7 @@ impl HistoryIndexService {
             return Err(error.clone());
         }
         if entry.cancel.load(Ordering::Acquire) {
-            return Err(invalid(INDEX_STOPPED));
+            return Err(Error::HistoryIndexCancelled);
         }
         let pin_changed = pinned_sha.is_some_and(|pin| entry.requested_pin.as_deref() != Some(pin));
         if let Some(pin) = pinned_sha.filter(|_| pin_changed) {
@@ -2337,7 +2336,7 @@ impl HistoryIndexService {
                 let status = store::get_commit_index_status(&self.db, &entry.store_key)?
                     .ok_or_else(|| invalid("history snapshot metadata missing"))?;
                 if status.snapshot != snapshot {
-                    return Err(invalid("history snapshot expired; reload history"));
+                    return Err(Error::HistorySnapshotExpired);
                 }
                 let mut covered =
                     store::get_pinned_layout_coverage(&self.db, &entry.store_key, snapshot, pin)?;
@@ -2417,7 +2416,7 @@ impl HistoryIndexService {
             return Err(error.clone());
         }
         if entry.cancel.load(Ordering::Acquire) {
-            return Err(invalid(INDEX_STOPPED));
+            return Err(Error::HistoryIndexCancelled);
         }
         Ok(entry.store_key.clone())
     }
@@ -2566,7 +2565,7 @@ impl HistoryIndexService {
             store::CommitPosition::Absent | store::CommitPosition::NotReady => None,
         };
         if cancel.load(Ordering::Acquire) {
-            return Err(invalid(INDEX_STOPPED));
+            return Err(Error::HistoryIndexCancelled);
         }
         authority.checkpoint()?;
         checkpoint()?;

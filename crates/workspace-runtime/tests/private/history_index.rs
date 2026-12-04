@@ -328,10 +328,7 @@ fn cancelled_index_work_is_refused_by_shared_checkpoint() {
     let cancel = AtomicBool::new(false);
     assert!(ensure_live(&cancel).is_ok());
     cancel.store(true, Ordering::Release);
-    assert!(matches!(
-        ensure_live(&cancel),
-        Err(Error::Validation { reason }) if reason == INDEX_STOPPED
-    ));
+    assert!(matches!(ensure_live(&cancel), Err(Error::HistoryIndexCancelled)));
 }
 
 #[test]
@@ -811,12 +808,10 @@ async fn pending_pin_membership_stops_on_index_failure_or_pin_change() {
     );
     *job.failure.lock().expect("failure lock") = None;
     job.pin_cancel.store(true, Ordering::Release);
-    assert!(
-        pin_membership(&job, &admission)
-            .expect_err("pin change stops polling")
-            .to_string()
-            .contains(INDEX_STOPPED)
-    );
+    assert!(matches!(
+        pin_membership(&job, &admission).expect_err("pin change stops polling"),
+        Error::HistoryIndexCancelled
+    ));
 }
 
 #[tokio::test]
@@ -1423,7 +1418,7 @@ async fn unpinned_replacement_waits_for_retired_pin_before_reindexing() {
             if status.snapshot != "stale-token" {
                 return Err(invalid("new index evicted retired pin metadata"));
             }
-            Err(invalid(INDEX_STOPPED))
+            Err(Error::HistoryIndexCancelled)
         });
         entry.pin_workers.insert("pin".to_owned(), PinWorker { cancel, handle });
         assert_eq!(entry.pin_workers.len(), 1);
@@ -1695,13 +1690,10 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
     let mismatch = pending_service.progress(&repo, &token).expect_err("mismatched metadata");
     assert!(mismatch.to_string().contains("metadata missing"));
     pending_service.shutdown();
-    assert!(
-        pending_service
-            .progress(&repo, &token)
-            .expect_err("stopped polling")
-            .to_string()
-            .contains(INDEX_STOPPED)
-    );
+    assert!(matches!(
+        pending_service.progress(&repo, &token).expect_err("stopped polling"),
+        Error::HistoryIndexCancelled
+    ));
 }
 
 #[tokio::test]
@@ -1803,13 +1795,10 @@ async fn snapshot_progress_reports_cached_total_cancellation_and_missing_metadat
     releaser.join().expect("releaser");
     assert!(failure.to_string().contains("retired pin worker failed"));
     cancel.store(true, Ordering::Release);
-    assert!(
-        service
-            .progress(&repo, token)
-            .expect_err("cancelled snapshot")
-            .to_string()
-            .contains(INDEX_STOPPED)
-    );
+    assert!(matches!(
+        service.progress(&repo, token).expect_err("cancelled snapshot"),
+        Error::HistoryIndexCancelled
+    ));
     service.shutdown();
 }
 

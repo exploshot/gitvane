@@ -4,7 +4,7 @@ use gitvane_gpui::model::{
 use shared_errors::{Error, HistoryIndexRetry};
 
 fn superseded() -> Error {
-    Error::Validation { reason: "history snapshot expired".to_owned() }
+    Error::HistorySnapshotExpired
 }
 
 fn unreachable_sha() -> Vec<String> {

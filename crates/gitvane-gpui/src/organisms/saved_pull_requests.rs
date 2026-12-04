@@ -221,7 +221,7 @@ fn invalid_clause_row(index: usize, clause: &InvalidClause, on_action: &SavedHan
                 ))
                 .child(link(
                     saved_invalid_clause_id(index, INVALID_CLAUSE_PART),
-                    copy::SAVED_REMOVE_INVALID,
+                    copy::SAVED_REMOVE_CLAUSE,
                     true,
                     SavedAction::RemoveInvalid(index),
                     on_action,

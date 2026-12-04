@@ -373,18 +373,14 @@ impl PullRequestPanel {
             .into_iter()
             .map(|notice| (notice_key(&notice), notice))
             .collect();
-        let resolved: Vec<MessageKey> = self
-            .announced_notices
-            .iter()
-            .filter(|announced| !current.iter().any(|(key, _)| key == *announced))
-            .cloned()
-            .collect();
-        let fresh: Vec<(MessageKey, PullRequestNotice)> = current
-            .iter()
-            .filter(|(key, _)| !self.announced_notices.contains(key))
-            .cloned()
-            .collect();
-        self.announced_notices = current.into_iter().map(|(key, _)| key).collect();
+        let announced = std::mem::replace(
+            &mut self.announced_notices,
+            current.iter().map(|(key, _)| key.clone()).collect(),
+        );
+        let resolved: Vec<MessageKey> =
+            announced.iter().filter(|key| !self.announced_notices.contains(key)).cloned().collect();
+        let fresh: Vec<(MessageKey, PullRequestNotice)> =
+            current.into_iter().filter(|(key, _)| !announced.contains(key)).collect();
         self.messages.update(cx, |messages, cx| {
             messages.dismiss_key(&load_key, cx);
             for key in &resolved {
@@ -726,7 +722,7 @@ impl Render for PullRequestPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pr_search = search_state(
             &mut self.search,
-            copy::PR_SEARCH_PLACEHOLDER,
+            copy::REPO_PR_SEARCH_PLACEHOLDER,
             window,
             cx,
             |view, query| view.query = query,

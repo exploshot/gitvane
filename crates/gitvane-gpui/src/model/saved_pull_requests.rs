@@ -198,13 +198,13 @@ impl ClauseField {
     pub fn label(self) -> &'static str {
         match self {
             Self::State => copy::SAVED_FIELD_STATE,
-            Self::Author => copy::SAVED_FIELD_AUTHOR,
-            Self::Label => copy::SAVED_FIELD_LABEL,
+            Self::Author => copy::PR_FACET_AUTHOR,
+            Self::Label => copy::PR_FACET_LABEL,
             Self::TitleContains => copy::SAVED_FIELD_TITLE,
             Self::RepoPattern => copy::SAVED_FIELD_REPO_PATTERN,
             Self::RepoId => copy::SAVED_FIELD_REPO_ID,
             Self::HeadOid => copy::SAVED_FIELD_HEAD,
-            Self::Assignee => copy::SAVED_FIELD_ASSIGNEE,
+            Self::Assignee => copy::PR_FACET_ASSIGNEE,
             Self::ReviewRequested => copy::PR_GROUP_REVIEW,
             Self::CiStatus => copy::SAVED_FIELD_CI,
             Self::HasConflict => copy::SAVED_FIELD_CONFLICT,

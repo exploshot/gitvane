@@ -12,8 +12,8 @@ use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderMergeMethod;
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::{
-    NormalizedPullRequest, PrReviewDecision, PullRequestDisplay, PullRequestMergeability,
-    PullRequestReviewerDisplay, PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
+    NormalizedPullRequest, PrReviewDecision, PullRequestMergeability, PullRequestReviewerDisplay,
+    PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
 use store::team_organizations;
 
@@ -86,7 +86,6 @@ pub struct PullRequestNotice {
     pub text: String,
     pub login: Option<String>,
     pub reason: Option<&'static str>,
-    pub informational: bool,
 }
 
 impl PullRequestNotice {
@@ -109,20 +108,20 @@ fn collect_notices<'a>(
 ) -> Vec<PullRequestNotice> {
     let mut notices = Vec::new();
     for group in groups {
-        let group_notice = group.notice.map(|notice| PullRequestNotice {
-            text: notice_text(notice),
-            login: None,
-            reason: notice_reason(notice),
-            informational: notice.is_informational(),
-        });
-        let account_notices = group.account_notices.iter().map(|account| PullRequestNotice {
-            text: notice_text(account.notice),
-            login: account.login.clone(),
-            reason: notice_reason(account.notice),
-            informational: account.notice.is_informational(),
-        });
-        for notice in group_notice.into_iter().chain(account_notices) {
-            if notice.informational == informational && !notices.contains(&notice) {
+        let group_notice = group.notice.map(|notice| (notice, None));
+        let account_notices =
+            group.account_notices.iter().map(|account| (account.notice, account.login.clone()));
+        for (notice, login) in group_notice
+            .into_iter()
+            .chain(account_notices)
+            .filter(|(notice, _)| notice.is_informational() == informational)
+        {
+            let notice = PullRequestNotice {
+                text: notice_text(notice),
+                login,
+                reason: notice_reason(notice),
+            };
+            if !notices.contains(&notice) {
                 notices.push(notice);
             }
         }
@@ -132,16 +131,6 @@ fn collect_notices<'a>(
 
 pub fn pull_request_notices(pull_requests: &DashboardPullRequests) -> Vec<PullRequestNotice> {
     collect_notices(pull_requests.groups.iter(), false)
-}
-
-fn team_lines(
-    pull_requests: &DashboardPullRequests,
-    filter: DashboardPullRequestFilter,
-) -> Vec<String> {
-    collect_notices(pull_requests.groups_for(filter), true)
-        .iter()
-        .map(PullRequestNotice::identity)
-        .collect()
 }
 
 pub fn filter_label(filter: DashboardPullRequestFilter) -> &'static str {
@@ -186,12 +175,9 @@ pub(super) fn author_text(author: Option<&str>) -> String {
     }
 }
 
-fn is_ci_failure(rollup: &str) -> bool {
-    ci_state(&rollup.to_lowercase()) == CiState::Failure
-}
-
 pub(super) fn ci_pill(label: String) -> PillView {
-    let tone = if is_ci_failure(&label) { BadgeTone::Danger } else { BadgeTone::Neutral };
+    let tone =
+        if ci_tone(&label) == BadgeTone::Danger { BadgeTone::Danger } else { BadgeTone::Neutral };
     PillView::new(label, tone)
 }
 
@@ -208,12 +194,7 @@ pub(super) fn ci_tone(rollup: &str) -> BadgeTone {
     }
 }
 
-fn row_ci(rollup: String, display: &PullRequestDisplay) -> RowCi {
-    let counts = display
-        .ci_success_count
-        .zip(display.ci_failure_count)
-        .zip(display.ci_pending_count)
-        .map(|((passed, failed), pending)| CiCounts::new(passed, failed, pending));
+fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
     let title = TooltipCard::titled(rollup.clone());
     let card = match counts {
         Some(CiCounts { passed, failed, pending, .. }) => title
@@ -544,9 +525,9 @@ pub enum PullRequestCardState {
 
 pub(super) fn decision_pill(decision: PrReviewDecision) -> PillView {
     let (label, tone) = match decision {
-        PrReviewDecision::Approved => (copy::PR_APPROVED, BadgeTone::Neutral),
-        PrReviewDecision::ChangesRequested => (copy::PR_CHANGES_REQUESTED, BadgeTone::Danger),
-        PrReviewDecision::ReviewRequired => (copy::PR_REVIEW_REQUIRED, BadgeTone::Warning),
+        PrReviewDecision::Approved => (copy::PR_FACET_REVIEW_APPROVED, BadgeTone::Neutral),
+        PrReviewDecision::ChangesRequested => (copy::PR_FACET_REVIEW_CHANGES, BadgeTone::Danger),
+        PrReviewDecision::ReviewRequired => (copy::PR_FACET_REVIEW_REQUIRED, BadgeTone::Warning),
     };
     PillView::new(label, tone)
 }
@@ -617,11 +598,13 @@ pub(super) fn row_detail(
     now_seconds: i64,
 ) -> PullRequestRowDetail {
     let display = &pull_request.display;
-    let checks = display
+    let counts = display
         .ci_success_count
         .zip(display.ci_failure_count)
         .zip(display.ci_pending_count)
-        .map(|((success, failure), pending)| copy::repo_pr_checks(success, failure, pending));
+        .map(|((passed, failed), pending)| CiCounts::new(passed, failed, pending));
+    let checks =
+        counts.map(|counts| copy::repo_pr_checks(counts.passed, counts.failed, counts.pending));
     let branches = display
         .head_branch
         .as_ref()
@@ -643,7 +626,7 @@ pub(super) fn row_detail(
         assignees.iter().map(|assignee| reviewer_view(assignee, origin)).collect()
     });
     let blocked = display.draft == Some(true)
-        || display.ci_rollup.as_ref().is_some_and(|rollup| is_ci_failure(rollup))
+        || display.ci_rollup.as_ref().is_some_and(|rollup| ci_tone(rollup) == BadgeTone::Danger)
         || pull_request.review_decision == Some(PrReviewDecision::ChangesRequested);
     let mut detail = PullRequestRowDetail {
         created: display.created_at.map(|created| updated_ago(now_seconds, created)),
@@ -667,7 +650,7 @@ pub(super) fn row_detail(
             display.stack_name.as_deref(),
             display.stack_position,
         ),
-        ci: display.ci_rollup.clone().map(|rollup| row_ci(rollup, display)),
+        ci: display.ci_rollup.clone().map(|rollup| row_ci(rollup, counts)),
         change: display
             .additions
             .zip(display.deletions)
@@ -788,7 +771,10 @@ impl PullRequestCardState {
                 .map(|group| group_view(group, pull_requests.shows_account_login, now_seconds))
                 .collect(),
             chips: Vec::new(),
-            team_lines: team_lines(pull_requests, filter),
+            team_lines: collect_notices(pull_requests.groups_for(filter), true)
+                .iter()
+                .map(PullRequestNotice::identity)
+                .collect(),
             hidden: match pull_requests.hidden_by_filter {
                 HiddenByFilter::Count(count) => Some(count),
                 HiddenByFilter::NotFiltered | HiddenByFilter::Unavailable(_) => None,

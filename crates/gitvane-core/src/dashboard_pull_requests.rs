@@ -4,7 +4,7 @@ use providers::contract::identity::{ProviderInstance, RepositoryLocator};
 use providers::contract::time::SystemClock;
 use providers::transport::origin::InstanceOrigin;
 use shared_errors::Error;
-use shared_types::provider::{ProviderAccountListing, ProviderAccountView, ProviderKind};
+use shared_types::provider::{ProviderAccountListing, ProviderKind};
 use shared_types::pull_request_inbox::{
     PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxFilter, PrInboxListRequest,
     PrInboxPage, PrInboxPollOutcome, PrInboxRow, PrInboxStaleReason, PrInboxSyncSummary,
@@ -261,31 +261,21 @@ pub async fn load_dashboard_pull_requests(
 ) -> Result<DashboardPullRequests, Error> {
     let provider = environment.provider().as_ref();
     let store = environment.store().as_ref();
-    let review_requested = list_pull_request_inbox_service(
-        provider,
-        store,
-        dashboard_inbox_request(PrInboxBucket::ReviewRequested, filter),
-        &SystemClock,
-    )
-    .await?;
-    let authored = list_pull_request_inbox_service(
-        provider,
-        store,
-        dashboard_inbox_request(PrInboxBucket::Authored, filter),
-        &SystemClock,
-    )
-    .await?;
-    let hidden_by_filter = if *filter == dashboard_default_filter() {
-        HiddenByFilter::NotFiltered
-    } else {
-        let unfiltered = list_pull_request_inbox_service(
+    let list = |bucket, filter: &PrInboxFilter| {
+        list_pull_request_inbox_service(
             provider,
             store,
-            dashboard_inbox_request(PrInboxBucket::Authored, &dashboard_default_filter()),
+            dashboard_inbox_request(bucket, filter),
             &SystemClock,
         )
-        .await;
-        match unfiltered {
+    };
+    let review_requested = list(PrInboxBucket::ReviewRequested, filter).await?;
+    let authored = list(PrInboxBucket::Authored, filter).await?;
+    let default_filter = dashboard_default_filter();
+    let hidden_by_filter = if *filter == default_filter {
+        HiddenByFilter::NotFiltered
+    } else {
+        match list(PrInboxBucket::Authored, &default_filter).await {
             Ok(page) => HiddenByFilter::Count(page.all_count.saturating_sub(authored.all_count)),
             Err(error) => HiddenByFilter::Unavailable(error),
         }
@@ -356,30 +346,27 @@ impl AccountDirectory {
         let accounts = listing
             .accounts
             .iter()
-            .map(|account| Ok((account.connection_id.clone(), directory_account(account)?)))
+            .map(|account| {
+                let instance = ProviderInstance::new(
+                    account.kind,
+                    account.deployment,
+                    InstanceOrigin::parse(&account.api_origin)?,
+                    InstanceOrigin::parse(&account.web_origin)?,
+                );
+                let login = account.login.clone();
+                Ok((account.connection_id.clone(), DirectoryAccount { login, instance }))
+            })
             .collect::<Result<HashMap<_, _>, Error>>()?;
         Ok(Self { accounts })
     }
 
     fn login(&self, connection_id: &str) -> Option<String> {
-        self.accounts.get(connection_id).map(|account| account.login.clone())
+        self.account(connection_id).map(|account| account.login.clone())
     }
 
     fn account(&self, connection_id: &str) -> Option<&DirectoryAccount> {
         self.accounts.get(connection_id)
     }
-}
-
-fn directory_account(account: &ProviderAccountView) -> Result<DirectoryAccount, Error> {
-    Ok(DirectoryAccount {
-        login: account.login.clone(),
-        instance: ProviderInstance::new(
-            account.kind,
-            account.deployment,
-            InstanceOrigin::parse(&account.api_origin)?,
-            InstanceOrigin::parse(&account.web_origin)?,
-        ),
-    })
 }
 
 fn bucket_statuses(page: &PrInboxPage) -> impl Iterator<Item = &PrInboxAccountStatus> {
@@ -413,19 +400,15 @@ fn team_membership_notice(status: &PrInboxAccountStatus) -> Option<DashboardPull
     }
 }
 
-fn any_state(
-    statuses: &[&PrInboxAccountStatus],
-    predicate: impl Fn(&PrInboxAccountState) -> bool,
-) -> bool {
-    statuses.iter().any(|status| predicate(&status.state))
-}
-
 fn page_notice(page: &PrInboxPage) -> Option<DashboardPullRequestNotice> {
     let statuses: Vec<&PrInboxAccountStatus> = bucket_statuses(page).collect();
-    if any_state(&statuses, |state| matches!(state, PrInboxAccountState::ReconnectRequired)) {
+    let any_state = |predicate: fn(&PrInboxAccountState) -> bool| {
+        statuses.iter().any(|status| predicate(&status.state))
+    };
+    if any_state(|state| matches!(state, PrInboxAccountState::ReconnectRequired)) {
         return Some(DashboardPullRequestNotice::Reconnect);
     }
-    if any_state(&statuses, |state| matches!(state, PrInboxAccountState::NeverSynced)) {
+    if any_state(|state| matches!(state, PrInboxAccountState::NeverSynced)) {
         return Some(DashboardPullRequestNotice::NeverSynced);
     }
     if statuses.is_empty() {
@@ -438,9 +421,7 @@ fn page_notice(page: &PrInboxPage) -> Option<DashboardPullRequestNotice> {
     if let Some(failure) = failure {
         return Some(DashboardPullRequestNotice::Incomplete(failure));
     }
-    if page.truncated
-        || any_state(&statuses, |state| matches!(state, PrInboxAccountState::Truncated))
-    {
+    if page.truncated || any_state(|state| matches!(state, PrInboxAccountState::Truncated)) {
         return Some(DashboardPullRequestNotice::Truncated);
     }
     statuses.iter().find_map(|status| team_notice(page.bucket, status))
@@ -490,36 +471,25 @@ fn build_row(
 ) -> Result<DashboardPullRequestRow, Error> {
     let number = u64::try_from(row.pull_request.number)
         .map_err(|_| Error::Validation { reason: PULL_REQUEST_NUMBER_INVALID.to_owned() })?;
-    let account = match directory.account(&row.connection_id) {
-        Some(account) => connected_account(account, &row, number)?,
-        None => DashboardPullRequestAccount::Unavailable,
-    };
-    let repository_web_url = directory
-        .account(&row.connection_id)
-        .map(|account| {
-            repository_browser_url(
-                &account.instance,
-                &RepositoryLocator::parse(&row.repository_full_path)?,
+    let (account, repository_web_url) = match directory.account(&row.connection_id) {
+        Some(directory_account) => {
+            let instance = &directory_account.instance;
+            let locator = RepositoryLocator::parse(&row.repository_full_path)?;
+            (
+                DashboardPullRequestAccount::Connected {
+                    login: directory_account.login.clone(),
+                    web_url: change_request_browser_url(instance, &locator, number)?,
+                },
+                Some(repository_browser_url(instance, &locator)?),
             )
-        })
-        .transpose()?;
+        }
+        None => (DashboardPullRequestAccount::Unavailable, None),
+    };
     Ok(DashboardPullRequestRow {
         number,
         updated_at: row.pull_request.provider_updated_at.filter(|updated| *updated > 0),
         account,
         repository_web_url,
         inbox_row: row,
-    })
-}
-
-fn connected_account(
-    account: &DirectoryAccount,
-    row: &PrInboxRow,
-    number: u64,
-) -> Result<DashboardPullRequestAccount, Error> {
-    let locator = RepositoryLocator::parse(&row.repository_full_path)?;
-    Ok(DashboardPullRequestAccount::Connected {
-        login: account.login.clone(),
-        web_url: change_request_browser_url(&account.instance, &locator, number)?,
     })
 }

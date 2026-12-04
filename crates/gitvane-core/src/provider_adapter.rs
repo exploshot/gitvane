@@ -937,12 +937,12 @@ pub fn restore_adapter_with_transport(
         BoundCredential::new(scope.clone(), scope.instance().origin().clone(), scheme, token)
     };
     let (client, session) = match (credential, &profile.oauth) {
-        (AdapterCredential::Token(token), _) => (ApiClient::new(bind(token)?, transport)?, None),
-        (AdapterCredential::Supplied(token), _) => (
+        (AdapterCredential::Token(token), _) => (
             ApiClient::new(bind(token)?, transport)?
-                .with_credential_source(CredentialSource::Supplied)?,
+                .with_credential_source(CredentialSource::Stored)?,
             None,
         ),
+        (AdapterCredential::Supplied(token), _) => (ApiClient::new(bind(token)?, transport)?, None),
         (AdapterCredential::Stored { credentials, .. }, None) => (
             ApiClient::new(bind(credentials.load(&scope)?)?, transport)?
                 .with_credential_source(CredentialSource::Stored)?,

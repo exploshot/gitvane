@@ -3,8 +3,7 @@ use std::string::{String as BigInt, String as DateTime, String as GitObjectID, S
 use graphql_client::GraphQLQuery;
 
 use crate::github_mutations::{
-    MinimizeClassifier as ReportedContentClassifiers, PullRequestReviewEvent,
-    PullRequestReviewState, ReactionContent,
+    MinimizeClassifier as ReportedContentClassifiers, PullRequestReviewState, ReactionContent,
 };
 use crate::github_review_comment::{
     CommentAuthorAssociation, ThreadDiffSide as DiffSide,
@@ -78,46 +77,6 @@ pub(crate) struct RemoveReaction;
     extern_enums("ReportedContentClassifiers")
 )]
 pub(crate) struct MinimizeComment;
-
-#[derive(GraphQLQuery)]
-#[graphql(
-    schema_path = "graphql/octokit/schema.graphql",
-    query_path = "graphql/github/add_pull_request_review.graphql",
-    extern_enums("PullRequestReviewState")
-)]
-pub(crate) struct AddPullRequestReview;
-
-#[derive(GraphQLQuery)]
-#[graphql(
-    schema_path = "graphql/octokit/schema.graphql",
-    query_path = "graphql/github/submit_pull_request_review.graphql",
-    extern_enums("PullRequestReviewEvent", "PullRequestReviewState")
-)]
-pub(crate) struct SubmitPullRequestReview;
-
-#[derive(GraphQLQuery)]
-#[graphql(
-    schema_path = "graphql/octokit/schema.graphql",
-    query_path = "graphql/github/delete_pull_request_review.graphql",
-    extern_enums("PullRequestReviewState")
-)]
-pub(crate) struct DeletePullRequestReview;
-
-#[derive(GraphQLQuery)]
-#[graphql(
-    schema_path = "graphql/octokit/schema.graphql",
-    query_path = "graphql/github/update_pull_request_review.graphql",
-    extern_enums("PullRequestReviewState")
-)]
-pub(crate) struct UpdatePullRequestReview;
-
-#[derive(GraphQLQuery)]
-#[graphql(
-    schema_path = "graphql/octokit/schema.graphql",
-    query_path = "graphql/github/dismiss_pull_request_review.graphql",
-    extern_enums("PullRequestReviewState")
-)]
-pub(crate) struct DismissPullRequestReview;
 
 #[derive(GraphQLQuery)]
 #[graphql(

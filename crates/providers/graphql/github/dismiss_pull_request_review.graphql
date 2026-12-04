@@ -1,5 +1,0 @@
-mutation DismissPullRequestReview($reviewId: ID!, $message: String!) {
-  dismissPullRequestReview(input: { pullRequestReviewId: $reviewId, message: $message }) {
-    pullRequestReview { id state }
-  }
-}

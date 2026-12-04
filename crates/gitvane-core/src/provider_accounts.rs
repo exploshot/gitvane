@@ -329,10 +329,7 @@ pub async fn prepare_connection(
     };
     let token = ApiToken::from_secret(request.token.into_bytes())?;
     let credential = BoundCredential::new(scope, api, scheme, token)?;
-    let (client, login) = ApiClient::new(credential, transport)?
-        .with_credential_source(CredentialSource::Supplied)?
-        .authenticate()
-        .await?;
+    let (client, login) = ApiClient::new(credential, transport)?.authenticate().await?;
     let adapter =
         Adapter::for_kind(request.kind, client.with_credential_source(CredentialSource::Stored)?)?;
     let VerifiedConnection { version, compatibility } = adapter.verify_compatibility().await?;

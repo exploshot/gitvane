@@ -197,13 +197,15 @@ pub struct RateLimitLedger {
     accounts: Mutex<BoundedFifoMap<RateLimitState>>,
 }
 
-pub fn resource_header(headers: &HeaderMap) -> Option<&'static str> {
+pub fn resource_header<'a>(headers: &HeaderMap, expected: &'a str) -> &'a str {
     let mut values = headers.get_all(RATE_LIMIT_RESOURCE_HEADER).iter();
-    let value = values.next()?;
-    if values.next().is_some() {
-        return None;
+    let Some(value) = values.next().filter(|_| values.next().is_none()) else {
+        return expected;
+    };
+    match BUDGETED_RESOURCES.into_iter().find(|known| known.as_bytes() == value.as_bytes()) {
+        Some(known) => known,
+        None => expected,
     }
-    BUDGETED_RESOURCES.into_iter().find(|known| known.as_bytes() == value.as_bytes())
 }
 
 static PROCESS_LEDGER: OnceLock<Arc<RateLimitLedger>> = OnceLock::new();
@@ -211,6 +213,9 @@ static PROCESS_LEDGER: OnceLock<Arc<RateLimitLedger>> = OnceLock::new();
 pub(crate) fn ledger_for(source: CredentialSource) -> Result<Arc<RateLimitLedger>> {
     match source {
         CredentialSource::Stored => {
+            if let Some(shared) = PROCESS_LEDGER.get() {
+                return Ok(Arc::clone(shared));
+            }
             let created = Arc::new(RateLimitLedger::new()?);
             Ok(Arc::clone(PROCESS_LEDGER.get_or_init(|| created)))
         }
@@ -256,10 +261,7 @@ impl RateLimitLedger {
         headers: &HeaderMap,
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
-        let resource = match resource_header(headers) {
-            Some(resource) => resource,
-            None => expected_resource,
-        };
+        let resource = resource_header(headers, expected_resource);
         self.observe_key(&ledger_key(scope, resource), status, headers, now)
     }
 
@@ -307,10 +309,7 @@ impl RateLimitLedger {
         headers: &HeaderMap,
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
-        let resource = match resource_header(headers) {
-            Some(resource) => resource,
-            None => expected_resource,
-        };
+        let resource = resource_header(headers, expected_resource);
         let mut header_faults = Vec::new();
         let remaining = numeric_or_fault(
             headers,

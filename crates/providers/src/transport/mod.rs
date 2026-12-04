@@ -169,6 +169,8 @@ fn is_route_segment(route: &[&str], index: usize) -> bool {
 }
 const GITHUB_VALIDATION_FAILED: &str = "Validation Failed";
 const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off";
+const BACKGROUND_RESERVE_ACTIVE: &str =
+    "the remaining provider budget is reserved for interactive requests until it resets";
 const TRANSPORT_PROVIDER: &str = "transport";
 const OVERSIZED_RESPONSE: &str = "provider response exceeds its size limit";
 const INVALID_JSON_RESPONSE: &str = "provider response is not valid JSON";
@@ -812,7 +814,7 @@ impl ApiClient {
             sleeper: Arc::new(TokioSleeper),
             jitter: Arc::new(SystemJitter),
             validators: Arc::new(ValidatorCache::new()?),
-            credential_source: CredentialSource::Stored,
+            credential_source: CredentialSource::Supplied,
             github_requests,
             file_pages: Mutex::new(BoundedFifoMap::new(MAX_CACHED_GITHUB_FILE_PAGES)?),
         })
@@ -1704,7 +1706,7 @@ impl ApiClient {
                     .reserve_reset_for(self.scope(), route.resource(), &now)
                     .map_err(|error| refused(error, delivery))?;
                 if let Some(reset) = reserved {
-                    let detail = RATE_LIMIT_COOLOFF_ACTIVE.to_owned();
+                    let detail = BACKGROUND_RESERVE_ACTIVE.to_owned();
                     let error = rate_limited_refusal(
                         &provider,
                         &operation,
@@ -1871,10 +1873,7 @@ impl ApiClient {
         call: SpendCall,
     ) -> Result<RateLimitVerdict> {
         let observed_at = self.clock.now()?;
-        let resource = match resource_header(&response.headers) {
-            Some(resource) => resource,
-            None => route.resource(),
-        };
+        let resource = resource_header(&response.headers, route.resource());
         let remaining = read_first_numeric_header(&response.headers, &RATE_LIMIT_REMAINING_HEADERS);
         let reset = read_first_numeric_header(&response.headers, &RATE_LIMIT_RESET_HEADERS);
         let retry_after = retry_advice(&response.headers, &observed_at);

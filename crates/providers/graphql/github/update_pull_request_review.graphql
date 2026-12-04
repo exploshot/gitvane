@@ -1,5 +1,0 @@
-mutation UpdatePullRequestReview($reviewId: ID!, $body: String!) {
-  updatePullRequestReview(input: { pullRequestReviewId: $reviewId, body: $body }) {
-    pullRequestReview { id state }
-  }
-}

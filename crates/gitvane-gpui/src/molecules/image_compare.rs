@@ -29,11 +29,17 @@ fn info_line(preview: Option<&ImagePreview>) -> Option<Div> {
     preview.and_then(ImagePreview::info).map(meta_text)
 }
 
+fn clipped_box() -> Div {
+    div().relative().flex_1().min_h_0().overflow_hidden()
+}
+
+fn overlay_box() -> Div {
+    div().absolute().top_0().bottom_0().right_0()
+}
+
 fn face(preview: Option<&ImagePreview>) -> Div {
     match preview {
-        Some(ImagePreview::Ready(ready)) => {
-            div().relative().flex_1().min_h_0().overflow_hidden().child(picture(ready))
-        }
+        Some(ImagePreview::Ready(ready)) => clipped_box().child(picture(ready)),
         Some(ImagePreview::Notice(notice)) => muted_text(notice.line()),
         None => muted_text(copy::IMAGE_ABSENT),
     }
@@ -69,22 +75,10 @@ fn both_ready<'a>(
 fn reveal(after: &ReadyImage, percent: f32) -> Option<Div> {
     let hidden = percent / theme::IMAGE_SWIPE_MAX_PERCENT;
     (hidden < 1.0).then(|| {
-        div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right_0()
+        overlay_box()
             .left(relative(hidden))
             .overflow_hidden()
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .w(relative(1.0 / (1.0 - hidden)))
-                    .child(picture(after)),
-            )
+            .child(overlay_box().w(relative(1.0 / (1.0 - hidden))).child(picture(after)))
     })
 }
 
@@ -113,15 +107,7 @@ impl ImageCompare {
             .gap_1()
             .flex_1()
             .min_h_0()
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .child(picture(before))
-                    .children(reveal(after, percent)),
-            )
+            .child(clipped_box().child(picture(before)).children(reveal(after, percent)))
             .child(div().debug_selector(|| IMAGE_SWIPE_SELECTOR.to_owned()).child(value_slider(
                 &state,
                 copy::IMAGE_SWIPE_LABEL,

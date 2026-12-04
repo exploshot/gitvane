@@ -11,6 +11,8 @@ const OPEN_OPERATION: &str = "open_repository";
 const PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const LOCK_POISONED: &str = "repository grant lock is poisoned";
 const MULTIPLE_STALE_GRANTS: &str = "multiple stale repository grants at path";
+const IDENTITY_MALFORMED: &str = "the recorded repository identity is malformed";
+const IDENTITY_NOT_UTF8: &str = "the repository path is not UTF-8";
 const GRANT_EPOCH_EXHAUSTED: &str = "repository grant epoch is exhausted";
 
 #[derive(Clone, Serialize)]
@@ -327,7 +329,7 @@ pub fn restore_repository_grant_with_store(
     #[cfg(target_os = "macos")]
     if restored == RestoredGrant::IdentityMismatch {
         let recorded = shared_types::RepositoryIdentity::parse_recorded(recorded_identity)
-            .map_err(|error| Error::Validation { reason: format!("{error:?}") })?;
+            .map_err(|error| Error::Validation { reason: identity_error_text(&error) })?;
         let live = repository_identity_from_directory(canonical)?;
         let live_canonical = canonical.canonicalize().map_err(|error| Error::Repo {
             operation: OPEN_OPERATION,
@@ -378,6 +380,16 @@ pub fn list_scoped_repository_grants(
     Ok(RepositoryGrantList { grants, unreadable_count: load.recoveries.len() })
 }
 
+fn identity_error_text(error: &shared_types::RepositoryIdentityError) -> String {
+    match error {
+        shared_types::RepositoryIdentityError::Metadata { path, detail, .. } => {
+            format!("{}: {detail}", path.display())
+        }
+        shared_types::RepositoryIdentityError::NotUtf8 { .. } => IDENTITY_NOT_UTF8.to_owned(),
+        shared_types::RepositoryIdentityError::MalformedRecorded => IDENTITY_MALFORMED.to_owned(),
+    }
+}
+
 fn live_identity_differs(grant: &RepositoryGrantView) -> Result<bool> {
     match shared_types::RepositoryIdentity::from_directory(Path::new(&grant.canonical_path)) {
         Ok(identity) => Ok(identity.as_str() != grant.identity),
@@ -391,7 +403,10 @@ fn live_identity_differs(grant: &RepositoryGrantView) -> Result<bool> {
         Err(error) => Err(Error::Repo {
             operation: OPEN_OPERATION,
             path: Some(PathBuf::from(&grant.canonical_path)),
-            detail: format!("repository identity could not be read: {error:?}"),
+            detail: format!(
+                "repository identity could not be read: {}",
+                identity_error_text(&error)
+            ),
         }),
     }
 }

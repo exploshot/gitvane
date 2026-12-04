@@ -43,6 +43,20 @@ const OBJECT_METADATA_TREE: &str = "metadata tree";
 const OBJECT_MANIFEST: &str = "manifest blob";
 const OBJECT_BASE: &str = "base commit";
 const OBJECT_HEAD: &str = "head commit";
+const CORRUPTION_MALFORMED_REFERENCE: &str = "malformed reference";
+const CORRUPTION_SYMBOLIC_REFERENCE: &str = "symbolic reference";
+const CORRUPTION_MISSING_TARGET: &str = "reference without a target";
+const CORRUPTION_MISSING_OBJECT: &str = "missing object";
+const CORRUPTION_WRONG_OBJECT_KIND: &str = "object of the wrong kind";
+const CORRUPTION_OBJECT_TOO_LARGE: &str = "object too large";
+const CORRUPTION_INVALID_TREE_SHAPE: &str = "unexpected metadata tree shape";
+const CORRUPTION_INVALID_MANIFEST: &str = "invalid manifest";
+const CORRUPTION_UNSUPPORTED_SCHEMA: &str = "unsupported schema version";
+const CORRUPTION_UNSUPPORTED_STATE: &str = "unsupported state";
+const CORRUPTION_BROKEN_PARENT_LAYOUT: &str = "unexpected metadata parent layout";
+const CORRUPTION_MISSING_COMPARISON_COMMIT: &str = "missing comparison commit";
+const CORRUPTION_INCONSISTENT_ID: &str = "inconsistent identifier";
+const CORRUPTION_INCONSISTENT_PREDECESSOR: &str = "inconsistent predecessor";
 const ORPHAN_FILE_REMOVED: &str = "FileRemoved";
 const ORPHAN_TARGET_CONTENT_CHANGED: &str = "TargetContentChanged";
 const ORPHAN_AMBIGUOUS_MATCH: &str = "AmbiguousMatch";
@@ -292,6 +306,41 @@ pub enum LocalPullRequestCorruption {
     MissingComparisonCommit { object: &'static str },
     InconsistentId,
     InconsistentPredecessor,
+}
+
+impl std::fmt::Display for LocalPullRequestCorruption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MalformedReference { reference } => {
+                write!(f, "{CORRUPTION_MALFORMED_REFERENCE}: {reference}")
+            }
+            Self::SymbolicReference { reference } => {
+                write!(f, "{CORRUPTION_SYMBOLIC_REFERENCE}: {reference}")
+            }
+            Self::MissingTarget { reference } => {
+                write!(f, "{CORRUPTION_MISSING_TARGET}: {reference}")
+            }
+            Self::MissingObject { object } => write!(f, "{CORRUPTION_MISSING_OBJECT}: {object}"),
+            Self::WrongObjectKind { object } => {
+                write!(f, "{CORRUPTION_WRONG_OBJECT_KIND}: {object}")
+            }
+            Self::ObjectTooLarge { object, size, max } => {
+                write!(f, "{CORRUPTION_OBJECT_TOO_LARGE}: {object} ({size} of {max} bytes)")
+            }
+            Self::InvalidTreeShape => f.write_str(CORRUPTION_INVALID_TREE_SHAPE),
+            Self::InvalidManifest => f.write_str(CORRUPTION_INVALID_MANIFEST),
+            Self::UnsupportedSchema { version } => {
+                write!(f, "{CORRUPTION_UNSUPPORTED_SCHEMA}: {version}")
+            }
+            Self::UnsupportedState => f.write_str(CORRUPTION_UNSUPPORTED_STATE),
+            Self::BrokenParentLayout => f.write_str(CORRUPTION_BROKEN_PARENT_LAYOUT),
+            Self::MissingComparisonCommit { object } => {
+                write!(f, "{CORRUPTION_MISSING_COMPARISON_COMMIT}: {object}")
+            }
+            Self::InconsistentId => f.write_str(CORRUPTION_INCONSISTENT_ID),
+            Self::InconsistentPredecessor => f.write_str(CORRUPTION_INCONSISTENT_PREDECESSOR),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -968,7 +1017,7 @@ fn write_thread_mutation(
     let head_oid =
         canonical_manifest_oid(&context.manifest.head_oid).map_err(|failure| match failure {
             ReadFailure::Unexpected(error) => error,
-            ReadFailure::Corrupt(cause) => Error::Validation { reason: format!("{cause:?}") },
+            ReadFailure::Corrupt(cause) => Error::Validation { reason: cause.to_string() },
         })?;
     let parents = unique_oids(&[context.expected, context.base_oid, head_oid]);
     let metadata_oid = write_metadata_commit(&context.repository, &context.manifest, &parents)?;
@@ -1011,7 +1060,7 @@ fn read_reference_metadata(
         Ok(metadata) => Ok(metadata),
         Err(ReadFailure::Unexpected(error)) => Err(error),
         Err(ReadFailure::Corrupt(cause)) => Err(Error::Validation {
-            reason: format!("local pull request metadata is corrupt: {cause:?}"),
+            reason: format!("local pull request metadata is corrupt: {cause}"),
         }),
     }
 }

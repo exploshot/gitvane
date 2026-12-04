@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::messages::{Message, MessageSeverity};
+use crate::messages::{Message, MessageKey, MessageKind, MessageSeverity};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageRow {
@@ -17,9 +17,14 @@ impl MessageRow {
         self.head.severity == message.severity
             && self.head.summary == message.summary
             && self.head.detail == message.detail
-            && self.head.key == message.key
+            && self.head.repository == message.repository
+            && self.head.key.as_ref().map(cause) == message.key.as_ref().map(cause)
             && self.head.at.duration_since(message.at).is_ok_and(|age| age < window)
     }
+}
+
+fn cause(key: &MessageKey) -> (&MessageKind, &Option<String>) {
+    (&key.kind, &key.code)
 }
 
 pub fn group_messages(entries: &[Message], window: Duration) -> Vec<MessageRow> {

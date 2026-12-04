@@ -3096,7 +3096,7 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                 matches!(
                     &error,
                     shared_errors::Error::Git { operation: "delete_branch", detail }
-                        if detail == "worktree reservation state could not be verified: InvalidRepository"
+                        if detail == "worktree reservation state could not be verified: the worktree is not a valid repository"
                 ),
                 "{error:?}"
             );

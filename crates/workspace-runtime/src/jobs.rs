@@ -125,6 +125,9 @@ const CLOSED: &str = "Git command dispatcher is closed";
 const FAILED_WORKER: &str = "Git command worker did not complete";
 const RUNTIME_UNAVAILABLE: &str = "Git command requires an active Tokio runtime";
 const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
+const CANCELLED_BY_USER: &str = "requested by the user";
+const CANCELLED_SUPERSEDED: &str = "superseded by a newer request";
+const CANCELLED_SCHEDULER_SHUTDOWN: &str = "the scheduler shut down";
 const STALE_MUTATION_SEQUENCE: &str = "Git mutation sequence is stale";
 static JOB_SEQUENCE: AtomicU32 = AtomicU32::new(0);
 static JOB_SEQUENCE_LEDGER: OnceLock<Mutex<Option<Arc<Mutex<JobSequenceLedger>>>>> =
@@ -2241,11 +2244,18 @@ pub fn mutation_submission_job(mut job: JobId) -> Result<JobId, Error> {
     validate_job(&job)?;
     Ok(job)
 }
+fn cancellation_reason_text(reason: JobCancellationReason) -> &'static str {
+    match reason {
+        JobCancellationReason::RequestedByUser => CANCELLED_BY_USER,
+        JobCancellationReason::SupersededByNewerRequest => CANCELLED_SUPERSEDED,
+        JobCancellationReason::SchedulerShutdown => CANCELLED_SCHEDULER_SHUTDOWN,
+    }
+}
 fn cancelled_error(job: &JobId, reason: JobCancellationReason) -> Error {
     Error::JobCancelled {
         query_key: job.query_key.clone(),
         sequence: job.sequence,
-        reason: format!("{reason:?}"),
+        reason: cancellation_reason_text(reason).to_owned(),
         cause: reason.into(),
     }
 }

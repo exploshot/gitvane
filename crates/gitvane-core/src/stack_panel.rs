@@ -21,6 +21,7 @@ use crate::provider_commands::change_request_browser_url_impl;
 use crate::provider_service::ProviderService;
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
 use crate::stack_import_binding::ImportProviderObservations;
+use crate::stack_plan;
 use crate::stack_submission::{self, SubmissionProvider};
 use crate::stack_submission_session::{
     self, CredentialWarningSink, LinkedSubmissionProvider, find_uncertain_submission,
@@ -29,6 +30,7 @@ use crate::stack_submission_session::{
 
 const STACK_PANEL_READ: &str = "stack_panel_read";
 const STACK_IMPORT_READ: &str = "stack_import_read";
+const STACK_PLAN_DRAFT: &str = "stack_plan_draft";
 const IMPORT_TOOLS: [ForeignStackTool; 3] =
     [ForeignStackTool::GhStack, ForeignStackTool::Graphite, ForeignStackTool::GitButler];
 const STACK_PANEL_JOB_KEY: &str = "gitvane-stack-panel";
@@ -470,27 +472,43 @@ pub async fn rename_stack(
         .await
 }
 
-pub async fn create_named_stack(
+pub async fn load_stack_plan(
     session: &DashboardSession,
     path: PathBuf,
-    name: String,
-    trunk_branch: String,
-    initial_branch: String,
-) -> Result<Stack> {
+) -> Result<Option<store::StackPlanDraft>> {
+    let store = session.store();
+    let identity = plan_repository_identity(session, &path)?;
+    run_blocking(STACK_PLAN_DRAFT, move || store::load_stack_plan_draft(&store, &identity)).await
+}
+
+pub async fn save_stack_plan(
+    session: &DashboardSession,
+    path: PathBuf,
+    draft: store::StackPlanDraft,
+) -> Result<()> {
+    let store = session.store();
+    let identity = plan_repository_identity(session, &path)?;
+    run_blocking(STACK_PLAN_DRAFT, move || store::save_stack_plan_draft(&store, &identity, &draft))
+        .await
+}
+
+pub async fn discard_stack_plan(session: &DashboardSession, path: PathBuf) -> Result<bool> {
+    let store = session.store();
+    let identity = plan_repository_identity(session, &path)?;
+    run_blocking(STACK_PLAN_DRAFT, move || store::discard_stack_plan_draft(&store, &identity)).await
+}
+
+pub async fn create_stack_from_plan(session: &DashboardSession, path: PathBuf) -> Result<Stack> {
     let store = session.store();
     session
         .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
-            stack_commands::create_named_stack_impl(
-                &STACK_SERVICES,
-                store,
-                canonical,
-                name,
-                trunk_branch,
-                initial_branch,
-                &context,
-            )
+            stack_plan::create_stack_from_plan_impl(&STACK_SERVICES, store, canonical, &context)
         })
         .await
+}
+
+fn plan_repository_identity(session: &DashboardSession, path: &std::path::Path) -> Result<String> {
+    stack_commands::path_to_utf8_owned(&session.stack_identity(path)?)
 }
 
 pub async fn read_import_offers(

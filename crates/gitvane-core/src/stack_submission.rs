@@ -693,6 +693,7 @@ pub struct ActionExecutionContext<'a> {
     pub report_warning: &'a dyn Fn(String),
     pub record_created_binding:
         &'a dyn Fn(&str, &StackProviderBinding) -> shared_errors::Result<()>,
+    pub layer_title: &'a dyn Fn(&str) -> shared_errors::Result<Option<String>>,
 }
 
 pub fn submission_run_action(
@@ -755,11 +756,15 @@ pub fn submission_run_action(
                 .iter()
                 .find(|layer| layer.branch_name == *branch_name)
                 .ok_or_else(step_mismatch)?;
+            let title = match (context.layer_title)(branch_name)? {
+                Some(title) => title,
+                None => branch_name.clone(),
+            };
             let outcome = block_on(bound.connection.adapter().create_change_request(
                 &bound.identity,
                 branch_name,
                 target_branch,
-                branch_name,
+                &title,
                 "",
                 false,
             ));
@@ -996,9 +1001,14 @@ pub fn confirm_stack_submission_impl(
             step
         };
         let report_warning = |warning| provider.report_credential_warning(warning);
-        let record_creation = |branch_name: &str, binding: &StackProviderBinding| {
-            record_created_binding(&store, id.as_str(), &identity, branch_name, binding)
-        };
+        let record_creation =
+            |branch_name: &str, binding: &StackProviderBinding| -> shared_errors::Result<()> {
+                record_created_binding(&store, id.as_str(), &identity, branch_name, binding)?;
+                store::discard_stack_plan_title(&store, &identity, branch_name)?;
+                Ok(())
+            };
+        let layer_title =
+            |branch_name: &str| store::load_stack_plan_title(&store, &identity, branch_name);
         let result = execute_submission_action(
             &mut journal,
             &id,
@@ -1013,6 +1023,7 @@ pub fn confirm_stack_submission_impl(
                 credentials: repository_credentials.as_ref(),
                 report_warning: &report_warning,
                 record_created_binding: &record_creation,
+                layer_title: &layer_title,
             },
         )?;
         match result {

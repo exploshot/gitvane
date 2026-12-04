@@ -1,0 +1,186 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use shared_errors::{Error, Result, StackRejection};
+use shared_types::{
+    BranchDeleteRequest, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode,
+    StackProvenance,
+};
+
+use crate::stack_commands::{
+    StackJobContext, StackServices, create_stack_impl, path_to_utf8_owned, stacks_for_repository,
+};
+
+const STACK_NAME_MAX_CHARS: usize = 128;
+const INVALID_STACK_NAME: &str =
+    "stack name must be nonempty, at most 128 characters, and contain no controls";
+const NO_PLAN_DRAFT: &str = "there is no stack plan draft for this repository";
+
+pub fn create_stack_from_plan_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    canonical: PathBuf,
+    job_context: &dyn StackJobContext,
+) -> Result<Stack> {
+    let repo_path = path_to_utf8_owned(&canonical)?;
+    let identity = path_to_utf8_owned(&git_engine::repository_identity(&repo_path)?)?;
+    let draft = store::load_stack_plan_draft(&store, &identity)?
+        .ok_or_else(|| Error::Validation { reason: NO_PLAN_DRAFT.to_string() })?;
+    let display_name = validated_display_name(&draft.display_name)?;
+    let trunk =
+        git_engine::StackRepository::open(&repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?
+            .default_trunk_branch()?;
+    let stack_id = StackId::new(store::RecordId::generate()?.as_str().to_string());
+    reject_owned_branches(services, &store, &identity, &draft, &stack_id)?;
+    let sources: Vec<git_engine::StackPlanSource> = draft.layers.iter().map(plan_source).collect();
+    let materialized = git_engine::materialize_stack_plan(&repo_path, &trunk, &sources)?;
+    let titles = layer_titles(&draft);
+    let stack = plan_stack(stack_id, identity.clone(), display_name, &trunk, &materialized);
+    store::save_stack_plan_titles(&store, &identity, &titles)?;
+    match create_stack_impl(
+        services,
+        Arc::clone(&store),
+        repo_path.clone(),
+        stack,
+        canonical,
+        job_context,
+    ) {
+        Ok(stack) => {
+            store::discard_stack_plan_draft(&store, &identity)?;
+            Ok(stack)
+        }
+        Err(error) => {
+            roll_back(&store, &identity, &repo_path, &materialized, &titles)?;
+            Err(error)
+        }
+    }
+}
+
+fn validated_display_name(display_name: &str) -> Result<String> {
+    let name = display_name.trim();
+    if name.is_empty()
+        || name.chars().count() > STACK_NAME_MAX_CHARS
+        || display_name.chars().any(char::is_control)
+    {
+        return Err(Error::Validation { reason: INVALID_STACK_NAME.to_string() });
+    }
+    Ok(name.to_string())
+}
+
+fn layer_branch(layer: &store::StackPlanLayer) -> &str {
+    match &layer.source {
+        store::StackPlanLayerSource::Existing { branch } => branch,
+        store::StackPlanLayerSource::Commits { .. } | store::StackPlanLayerSource::Empty => {
+            &layer.branch_name
+        }
+    }
+}
+
+fn plan_source(layer: &store::StackPlanLayer) -> git_engine::StackPlanSource {
+    match &layer.source {
+        store::StackPlanLayerSource::Existing { branch } => {
+            git_engine::StackPlanSource::Existing { branch: branch.clone() }
+        }
+        store::StackPlanLayerSource::Commits { oids } => git_engine::StackPlanSource::Commits {
+            branch_name: layer.branch_name.clone(),
+            oids: oids.clone(),
+        },
+        store::StackPlanLayerSource::Empty => {
+            git_engine::StackPlanSource::Empty { branch_name: layer.branch_name.clone() }
+        }
+    }
+}
+
+fn reject_owned_branches(
+    services: &StackServices,
+    store: &store::SqlStore,
+    repository_identity: &str,
+    draft: &store::StackPlanDraft,
+    new_stack_id: &StackId,
+) -> Result<()> {
+    for stack in stacks_for_repository(services, store, repository_identity)? {
+        let owned = stack
+            .nodes
+            .iter()
+            .find(|node| draft.layers.iter().any(|layer| layer_branch(layer) == node.branch_name));
+        if let Some(node) = owned {
+            return Err(Error::Stack {
+                reason: StackRejection::BranchInTwoStacks {
+                    branch_name: node.branch_name.clone(),
+                    stack_id: stack.id.as_str().to_string(),
+                    other_stack_id: new_stack_id.as_str().to_string(),
+                },
+            });
+        }
+    }
+    Ok(())
+}
+
+fn layer_titles(draft: &store::StackPlanDraft) -> Vec<(String, String)> {
+    draft
+        .layers
+        .iter()
+        .filter(|layer| !layer.title.is_empty())
+        .map(|layer| (layer_branch(layer).to_string(), layer.title.clone()))
+        .collect()
+}
+
+fn plan_stack(
+    id: StackId,
+    repository_identity: String,
+    display_name: String,
+    trunk_branch: &str,
+    materialized: &[git_engine::MaterializedStackBranch],
+) -> Stack {
+    let mut parent_branch = trunk_branch.to_string();
+    let mut nodes = Vec::with_capacity(materialized.len());
+    let mut edges = Vec::with_capacity(materialized.len());
+    for branch in materialized {
+        nodes.push(StackNode {
+            branch_name: branch.branch_name.clone(),
+            tip_oid: branch.tip_oid.clone(),
+            provider_binding: None,
+        });
+        edges.push(StackEdge {
+            child_branch: branch.branch_name.clone(),
+            parent_branch: std::mem::replace(&mut parent_branch, branch.branch_name.clone()),
+            fork_oid: branch.fork_oid.clone(),
+            primary: true,
+        });
+    }
+    Stack {
+        id,
+        repository_identity,
+        trunk_branch: trunk_branch.to_string(),
+        display_name: Some(display_name),
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes,
+        edges,
+        native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
+    }
+}
+
+fn roll_back(
+    store: &store::SqlStore,
+    repository_identity: &str,
+    repo_path: &str,
+    materialized: &[git_engine::MaterializedStackBranch],
+    titles: &[(String, String)],
+) -> Result<()> {
+    for (branch_name, _) in titles {
+        store::discard_stack_plan_title(store, repository_identity, branch_name)?;
+    }
+    for branch in materialized.iter().filter(|branch| branch.created) {
+        git_engine::delete_branch(
+            repo_path,
+            &BranchDeleteRequest {
+                branch_name: branch.branch_name.clone(),
+                force: true,
+                expected_tip_oid: Some(branch.tip_oid.clone()),
+            },
+        )?;
+    }
+    Ok(())
+}

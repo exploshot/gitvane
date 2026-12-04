@@ -126,6 +126,10 @@ pub fn layer_branch(layer: &store::StackPlanLayer) -> &str {
     }
 }
 
+pub fn layer_bases<'a>(trunk: &'a str, layers: &'a [store::StackPlanLayer]) -> Vec<&'a str> {
+    std::iter::once(trunk).chain(layers.iter().map(layer_branch)).take(layers.len()).collect()
+}
+
 fn plan_source(layer: &store::StackPlanLayer) -> git_engine::StackPlanSource {
     match &layer.source {
         store::StackPlanLayerSource::Existing { branch } => {

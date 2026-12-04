@@ -1,6 +1,6 @@
 use crate::views::{render_table, sanitize};
 use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt, StackLandState};
-use gitvane_core::stack_plan::{StackNameFault, layer_branch, stack_name_fault};
+use gitvane_core::stack_plan::{StackNameFault, layer_bases, stack_name_fault};
 use gitvane_core::stack_provider_binding::StackProviderBindPreview;
 use shared_types::provider::ProviderRequestState;
 use shared_types::{
@@ -171,18 +171,20 @@ pub fn plan(draft: Option<&StackPlanDraft>) -> String {
 }
 
 pub fn plan_show(draft: &StackPlanDraft, trunk: &str) -> String {
-    let mut base = sanitize(trunk);
-    let mut rows = Vec::with_capacity(draft.layers.len());
-    for layer in &draft.layers {
-        rows.push([
-            layer.id.to_string(),
-            sanitize(&layer.branch_name),
-            sanitize(&layer.title),
-            plan_source(&layer.source),
-            base.clone(),
-        ]);
-        base = sanitize(layer_branch(layer));
-    }
+    let rows = draft
+        .layers
+        .iter()
+        .zip(layer_bases(trunk, &draft.layers))
+        .map(|(layer, base)| {
+            [
+                layer.id.to_string(),
+                sanitize(&layer.branch_name),
+                sanitize(&layer.title),
+                plan_source(&layer.source),
+                sanitize(base),
+            ]
+        })
+        .collect();
     let mut text = render_table(&plan_title(draft), PLAN_SHOW_HEADERS, rows);
     text.push_str(plan_validation(&draft.display_name));
     text

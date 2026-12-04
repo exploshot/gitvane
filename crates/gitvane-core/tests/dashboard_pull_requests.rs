@@ -230,7 +230,7 @@ fn group_notice_follows_each_account_state() {
     let cases = [
         (PrInboxAccountState::ReconnectRequired, Some(DashboardPullRequestNotice::Reconnect)),
         (PrInboxAccountState::NeverSynced, Some(DashboardPullRequestNotice::NeverSynced)),
-        (PrInboxAccountState::Partial, Some(DashboardPullRequestNotice::Incomplete)),
+        (PrInboxAccountState::Partial, None),
         (
             PrInboxAccountState::Failed { reason: PrInboxStaleReason::Offline },
             Some(DashboardPullRequestNotice::Incomplete),

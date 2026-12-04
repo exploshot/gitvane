@@ -221,11 +221,11 @@ pub fn status_notice(
     match status.state {
         PrInboxAccountState::ReconnectRequired => Some(DashboardPullRequestNotice::Reconnect),
         PrInboxAccountState::NeverSynced => Some(DashboardPullRequestNotice::NeverSynced),
-        PrInboxAccountState::Failed { .. } | PrInboxAccountState::Partial => {
-            Some(DashboardPullRequestNotice::Incomplete)
-        }
+        PrInboxAccountState::Failed { .. } => Some(DashboardPullRequestNotice::Incomplete),
         PrInboxAccountState::Truncated => Some(DashboardPullRequestNotice::Truncated),
-        PrInboxAccountState::Complete | PrInboxAccountState::CredentialPending => {
+        PrInboxAccountState::Complete
+        | PrInboxAccountState::Partial
+        | PrInboxAccountState::CredentialPending => {
             team_notice(bucket, status).or_else(|| team_membership_notice(status))
         }
     }
@@ -405,9 +405,7 @@ fn page_notice(page: &PrInboxPage) -> Option<DashboardPullRequestNotice> {
         return Some(DashboardPullRequestNotice::NeverSynced);
     }
     if statuses.is_empty()
-        || any_state(&statuses, |state| {
-            matches!(state, PrInboxAccountState::Failed { .. } | PrInboxAccountState::Partial)
-        })
+        || any_state(&statuses, |state| matches!(state, PrInboxAccountState::Failed { .. }))
     {
         return Some(DashboardPullRequestNotice::Incomplete);
     }

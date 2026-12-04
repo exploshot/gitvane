@@ -8,7 +8,7 @@ The builder runs on the engine's native platform. For a different target it uses
 Zig to cross-compile Rust and C dependencies, including vendored OpenSSL and zlib.
 Only bundle validation and the runtime `--probe` execute on the target platform.
 
-`make build` runs this target for the host's own daemon target after the Tauri build:
+`make build-daemon` runs this target for the host's own daemon target:
 `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` or `aarch64-apple-darwin`
 (macOS arm64). An explicit `DAEMON_TARGET` overrides it. NGG-2209.
 

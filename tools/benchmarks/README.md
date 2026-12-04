@@ -24,11 +24,15 @@ python3 tools/benchmarks/create_phase2_fixtures.py /absolute/path/to/new-fixture
 100,001 commits each: one linear history, one with 5,000 merge commits, and three
 linked worktrees plus their main worktree. Generation uses Git fast-import.
 
-## Development observations, 2026-09-06
+## Development observations, 2026-09-06 (removed Tauri/WebKit build)
+
+These samples are history. They were taken on the Tauri shell, which is removed (NGG-3641 to
+NGG-3659), and the scripts that produced them were deleted. They are not GPUI measurements; see
+the GPUI cold start section below.
 
 Worktree: `codex/dashboard-workspace`, based on `4209f0a`, with uncommitted Phase 2
 changes. Native debug build on macOS 26.4 (25E246), Mac13,1, 10 CPU cores, 32 GiB
-RAM, external SSD, Git 2.54.0. Viewport 1280 × 800, device pixel ratio 2. Remote
+RAM, external SSD, Git 2.54.0. Webview viewport 1280 × 800, device pixel ratio 2. Remote
 verification and other desktop work were active; these are exploratory samples,
 not a release-build performance gate.
 
@@ -47,9 +51,8 @@ switches were approximately 50 ms each, meeting the sub-second warm-switch targe
 for this fixture. This does not establish a cold-start, memory or cache-growth
 budget. Those measurements and repeated release-build samples remain outstanding.
 
-Raw local observations are retained in the ignored
-`qa/output/phase2-synthetic-benchmark.json`. The generation and measurement scripts
-are versioned so results can be reproduced without that local file.
+The raw local observations were in the ignored `qa/output/phase2-synthetic-benchmark.json`;
+the measurement scripts no longer exist. `create_phase2_fixtures.py` still generates the fixtures.
 
 The available nixpkgs checkout contains 1,184,333 reachable commits and 409,424
 merges at `46abe38280990baa90ccd63b1df62b78c258f3ad`. It is a read-only stress

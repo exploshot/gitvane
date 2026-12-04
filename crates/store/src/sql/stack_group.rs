@@ -8,8 +8,8 @@ use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 use crate::engine::{
     Engine, Keyspace, Record, RecordKey, RecordVersion, STACK_BRANCH_OWNERS,
     STACK_DROPPED_CHANGE_SEQUENCE, STACK_DROPPED_CHANGES, STACK_GROUP_IMPORTS, STACK_IDENTITIES,
-    STACK_OPERATION_GATES, STACK_OPERATION_RESTORE_EDGES, STACK_OPERATIONS, STACK_RECORDS,
-    STACK_REVISIONS, Snapshot, WriteSet,
+    STACK_OPERATION_GATES, STACK_OPERATION_RESTORE_EDGES, STACK_OPERATIONS, STACK_PLAN_TITLES,
+    STACK_RECORDS, STACK_REVISIONS, Snapshot, WriteSet,
 };
 use crate::sql::dropped_entity_change::validate as validate_dropped_change;
 use crate::sql::error::list_limit_exceeded;
@@ -215,6 +215,7 @@ fn stage_branch_release(
         &owner_key,
         snapshot.version(&STACK_BRANCH_OWNERS, &owner_key)?,
     )?;
+    writes.delete(&STACK_PLAN_TITLES, &owner_key)?;
     overlay.insert(branch_name.to_owned(), None);
     Ok(())
 }
@@ -631,6 +632,10 @@ impl<'engine> StackGroup<'engine> {
             for node in &existing.value.nodes {
                 writes.delete(
                     &STACK_BRANCH_OWNERS,
+                    &scoped_key(repository_identity, &node.branch_name),
+                )?;
+                writes.delete(
+                    &STACK_PLAN_TITLES,
                     &scoped_key(repository_identity, &node.branch_name),
                 )?;
             }

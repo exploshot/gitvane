@@ -39,6 +39,7 @@ pub(crate) mod repositories;
 pub(crate) mod review_analysis_records;
 pub(crate) mod stack_group;
 pub use stack_group::StackGroup;
+mod stack_plan_drafts;
 mod stack_records;
 pub(crate) mod store;
 pub(crate) mod subjects;
@@ -160,6 +161,11 @@ pub use repositories::pull_request_reviewer::ReviewerReplacement;
 pub use repositories::review_analysis::take_review_analysis_page_decode_count;
 pub use repositories::review_analysis::{
     ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
+};
+pub use stack_plan_drafts::{
+    StackPlanDraft, StackPlanLayer, StackPlanLayerSource, discard_stack_plan_draft,
+    discard_stack_plan_title, load_stack_plan_draft, load_stack_plan_title, save_stack_plan_draft,
+    save_stack_plan_titles,
 };
 pub use stack_records::{
     CHANGE_REQUEST_STACK_STEP_ACTION_VERSION, LEGACY_STACK_STEP_ACTION_VERSION,

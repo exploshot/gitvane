@@ -714,7 +714,7 @@ fn replay_independent(
     Ok(Some(base))
 }
 
-pub(super) fn commit_like(
+pub(crate) fn commit_like(
     repository: &Repository,
     original: &Commit<'_>,
     tree: Oid,
@@ -927,7 +927,7 @@ fn changed_paths(
     Ok(paths)
 }
 
-pub(super) fn conflicted_paths(index: &Index) -> Result<Vec<String>, Error> {
+pub(crate) fn conflicted_paths(index: &Index) -> Result<Vec<String>, Error> {
     let mut paths: BTreeSet<String> = BTreeSet::new();
     for conflict in index.conflicts().map_err(|err| git_err(OPERATION, err))? {
         let conflict = conflict.map_err(|err| git_err(OPERATION, err))?;

@@ -418,6 +418,11 @@ pub use sql::{
     list_pinned_repositories, list_recent_repositories, replace_recent_repositories,
     set_pinned_repository,
 };
+pub use sql::{
+    StackPlanDraft, StackPlanLayer, StackPlanLayerSource, discard_stack_plan_draft,
+    discard_stack_plan_title, load_stack_plan_draft, load_stack_plan_title, save_stack_plan_draft,
+    save_stack_plan_titles,
+};
 pub use sql::{UNAVAILABLE_TEAM_REFRESH_TIMESTAMP, team_organizations};
 
 mod issue_tracker;

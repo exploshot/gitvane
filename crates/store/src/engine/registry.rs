@@ -37,9 +37,9 @@ use crate::{
     sql::{
         ProviderAccountRecord, ProviderRepositoryHistoryRecord, PullRequestInboxState,
         PullRequestRefreshFacts, PullRequestReviewer, RecordId, RepositoryProviderLinkRecord,
-        RepositoryRecord, StackImportRecord, StackOperationRecord, StackRecord, StoredDraftComment,
-        StoredPullRequest, StoredPullRequestInboxEntry, StoredPullRequestSyncState,
-        StoredReviewDraft, StoredSavedPrView, WorktreeRecord,
+        RepositoryRecord, StackImportRecord, StackOperationRecord, StackPlanDraft, StackRecord,
+        StoredDraftComment, StoredPullRequest, StoredPullRequestInboxEntry,
+        StoredPullRequestSyncState, StoredReviewDraft, StoredSavedPrView, WorktreeRecord,
         conditional_validators::StoredConditionalValidator, flow_executions::StoredFlowExecution,
         flows::StoredFlow, local_agent_reviews::StoredLocalAgentReport, multiplan::StoredMultiplan,
         recent_repositories::StoredRecentRepository, stack_group::StoredDroppedChange,
@@ -257,6 +257,12 @@ pub const STACK_DROPPED_CHANGE_SEQUENCE: Keyspace<i64> = Keyspace::new(
     1,
     DurabilityClass::Synced,
 );
+
+pub const STACK_PLAN_DRAFTS: Keyspace<StackPlanDraft> =
+    Keyspace::new("durable.stack_plan_drafts", &[0x3B, 0x0B], 1, DurabilityClass::Synced);
+
+pub const STACK_PLAN_TITLES: Keyspace<String> =
+    Keyspace::new("durable.stack_plan_titles", &[0x3B, 0x0C], 1, DurabilityClass::Synced);
 
 pub const RECENT_REPOSITORIES: Keyspace<StoredRecentRepository> =
     Keyspace::new("durable.recent_repositories", &[0x60, 0x01], 1, DurabilityClass::Synced);
@@ -733,6 +739,8 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         STACK_OPERATION_RESTORE_EDGES.descriptor(),
         STACK_DROPPED_CHANGES.descriptor(),
         STACK_DROPPED_CHANGE_SEQUENCE.descriptor(),
+        STACK_PLAN_DRAFTS.descriptor(),
+        STACK_PLAN_TITLES.descriptor(),
         RECENT_REPOSITORIES.descriptor(),
         PINNED_REPOSITORIES.descriptor(),
         LOCAL_CHECK_DEFINITIONS.descriptor(),
@@ -920,6 +928,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     STACK_OPERATION_RESTORE_EDGES.prefix(),
     STACK_DROPPED_CHANGES.prefix(),
     STACK_DROPPED_CHANGE_SEQUENCE.prefix(),
+    STACK_PLAN_DRAFTS.prefix(),
+    STACK_PLAN_TITLES.prefix(),
     RECENT_REPOSITORIES.prefix(),
     PINNED_REPOSITORIES.prefix(),
     LOCAL_CHECK_DEFINITIONS.prefix(),

@@ -35,16 +35,11 @@ const DEFAULT_BRANCH_CONFIG: &str = "init.defaultBranch";
 const STACK_ID_FIELD_SEPARATOR: [u8; 1] = [0];
 const OPERATION: &str = "stack_repository";
 const WALK_BOUND_REASON: &str = "stack ancestry walk bound is outside the supported range";
+const TRUNK_UNRESOLVED_REASON: &str = "no default branch could be resolved for this repository";
 const NON_UTF8_BRANCH_REASON: &str = "local branch name is not valid UTF-8";
 const NON_CANONICAL_OID_REASON: &str = "commit OID must be a full lowercase hex object id";
 const MIXED_REMOTE_REASON: &str =
     "provider base links must share one provider and remote repository";
-const STACK_NAME_MAX_CHARS: usize = 128;
-const INVALID_STACK_NAME: &str =
-    "stack name must be nonempty, at most 128 characters, and contain no controls";
-const SAME_INITIAL_BRANCH: &str = "initial branch must differ from trunk";
-const INITIAL_BRANCH_UNRELATED: &str = "initial branch and trunk have no common ancestor";
-const INITIAL_BRANCH_NOT_AHEAD: &str = "initial branch has no commits above trunk";
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -161,30 +156,15 @@ impl StackRepository {
         repository_identity: &str,
     ) -> Result<Option<StackDiscovery>, Error> {
         let local_tips = self.local_branch_tips()?;
-        let origin_head = match self.repository.find_reference(ORIGIN_HEAD_REF) {
-            Ok(reference) => reference
-                .symbolic_target()
-                .map_err(|error| git_err(OPERATION, error))?
-                .and_then(|target| target.strip_prefix(ORIGIN_BRANCH_REF_PREFIX))
-                .and_then(|branch| local_tips.get(branch).map(|tip| (branch.to_string(), *tip))),
-            Err(error) if error.code() == ErrorCode::NotFound => None,
-            Err(error) => return Err(git_err(OPERATION, error)),
-        };
-        if let Some((branch, tip)) = origin_head {
+        if let Some((branch, tip)) = self.origin_head_trunk(&local_tips)? {
             return Ok(Some(self.current_trunk_discovery(repository_identity, &branch, tip)?));
         }
-        let config = self.repository.config().map_err(|error| git_err(OPERATION, error))?;
-        match config.get_string(DEFAULT_BRANCH_CONFIG) {
-            Ok(branch) => {
-                if let Some(tip) = local_tips.get(&branch)
-                    && let Some(discovery) =
-                        self.candidate_trunk_discovery(repository_identity, &branch, *tip)?
-                {
-                    return Ok(Some(discovery));
-                }
-            }
-            Err(error) if error.code() == ErrorCode::NotFound => {}
-            Err(error) => return Err(git_err(OPERATION, error)),
+        if let Some(branch) = self.configured_default_branch()?
+            && let Some(tip) = local_tips.get(&branch)
+            && let Some(discovery) =
+                self.candidate_trunk_discovery(repository_identity, &branch, *tip)?
+        {
+            return Ok(Some(discovery));
         }
         for branch in COMMON_TRUNK_BRANCHES {
             if let Some(tip) = local_tips.get(branch)
@@ -195,6 +175,47 @@ impl StackRepository {
             }
         }
         Ok(None)
+    }
+
+    pub fn default_trunk_branch(&self) -> Result<String, Error> {
+        let local_tips = self.local_branch_tips()?;
+        if let Some((branch, _)) = self.origin_head_trunk(&local_tips)? {
+            return Ok(branch);
+        }
+        if let Some(branch) = self.configured_default_branch()?
+            && local_tips.contains_key(&branch)
+        {
+            return Ok(branch);
+        }
+        COMMON_TRUNK_BRANCHES
+            .iter()
+            .find(|branch| local_tips.contains_key(**branch))
+            .map(|branch| branch.to_string())
+            .ok_or_else(|| Error::Validation { reason: TRUNK_UNRESOLVED_REASON.to_string() })
+    }
+
+    fn origin_head_trunk(
+        &self,
+        local_tips: &BTreeMap<String, Oid>,
+    ) -> Result<Option<(String, Oid)>, Error> {
+        match self.repository.find_reference(ORIGIN_HEAD_REF) {
+            Ok(reference) => Ok(reference
+                .symbolic_target()
+                .map_err(|error| git_err(OPERATION, error))?
+                .and_then(|target| target.strip_prefix(ORIGIN_BRANCH_REF_PREFIX))
+                .and_then(|branch| local_tips.get(branch).map(|tip| (branch.to_string(), *tip)))),
+            Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+            Err(error) => Err(git_err(OPERATION, error)),
+        }
+    }
+
+    fn configured_default_branch(&self) -> Result<Option<String>, Error> {
+        let config = self.repository.config().map_err(|error| git_err(OPERATION, error))?;
+        match config.get_string(DEFAULT_BRANCH_CONFIG) {
+            Ok(branch) => Ok(Some(branch)),
+            Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+            Err(error) => Err(git_err(OPERATION, error)),
+        }
     }
 
     fn candidate_trunk_discovery(
@@ -233,59 +254,6 @@ impl StackRepository {
         }
         discovery.rejected = rejected;
         Ok(discovery)
-    }
-
-    pub fn create_initial_stack(
-        &self,
-        id: StackId,
-        repository_identity: String,
-        display_name: String,
-        trunk_branch: String,
-        initial_branch: String,
-    ) -> Result<Stack, Error> {
-        let name = display_name.trim();
-        if name.is_empty()
-            || name.chars().count() > STACK_NAME_MAX_CHARS
-            || display_name.chars().any(char::is_control)
-        {
-            return Err(Error::Validation { reason: INVALID_STACK_NAME.to_string() });
-        }
-        validated_branch_name(&trunk_branch)?;
-        validated_branch_name(&initial_branch)?;
-        if trunk_branch == initial_branch {
-            return Err(Error::Validation { reason: SAME_INITIAL_BRANCH.to_string() });
-        }
-        let trunk_tip = self.branch_tip(&trunk_branch)?;
-        let initial_tip = self.branch_tip(&initial_branch)?;
-        let fork_oid = self
-            .merge_base(&trunk_tip, &initial_tip)?
-            .ok_or_else(|| Error::Validation { reason: INITIAL_BRANCH_UNRELATED.to_string() })?;
-        if fork_oid == initial_tip {
-            return Err(Error::Validation { reason: INITIAL_BRANCH_NOT_AHEAD.to_string() });
-        }
-        let stack = Stack {
-            id,
-            repository_identity,
-            trunk_branch: trunk_branch.clone(),
-            display_name: Some(name.to_string()),
-            schema_version: STACK_SCHEMA_VERSION,
-            provenance: StackProvenance::Native {},
-            nodes: vec![StackNode {
-                branch_name: initial_branch.clone(),
-                tip_oid: initial_tip,
-                provider_binding: None,
-            }],
-            edges: vec![StackEdge {
-                child_branch: initial_branch,
-                parent_branch: trunk_branch,
-                fork_oid,
-                primary: true,
-            }],
-            native_chain_overrides: Vec::new(),
-            frozen_branches: Vec::new(),
-        };
-        validate_stack(&stack, self)?;
-        Ok(stack)
     }
 
     pub fn land_containment(&self, stack: &Stack, remote: &str) -> Result<String, Error> {

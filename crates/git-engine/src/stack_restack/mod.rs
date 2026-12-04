@@ -54,6 +54,7 @@ pub use refs::{
     STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 pub use replay::STACK_RESTACK_MAX_REPLAY_COMMITS;
+pub(crate) use replay::{commit_like, conflicted_paths};
 
 pub const STACK_RESTACK_SCOPE_EXCLUDED_REF_PREFIX: &str = "refs/ngg/stack-scope-excluded/";
 

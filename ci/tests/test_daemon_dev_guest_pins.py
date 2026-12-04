@@ -1,4 +1,3 @@
-import ast
 import re
 import unittest
 from pathlib import Path
@@ -42,11 +41,13 @@ class DaemonDevGuestPinsTests(unittest.TestCase):
 
     def test_linux_dev_profile_copies_the_binary_for_both_musl_targets(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
-        target_match = re.search(r'^const DAEMON_LINUX_TARGETS = (\[[^\]]+\])$', source, re.MULTILINE)
-        self.assertIsNotNone(target_match)
-        targets = ast.literal_eval(target_match.group(1))
-        self.assertGreater(len(targets), 0)
-        self.assertEqual(set(targets), EXPECTED_MUSL_TARGETS)
+        platforms = re.search(r'^const MUSL_PLATFORMS: [^=]+= \{([^\n]+)\}$', source, re.MULTILINE)
+        self.assertIsNotNone(platforms)
+        constants = dict(re.findall(r"^const (MUSL_TARGET_\w+) = '([^']+)'$", source, re.MULTILINE))
+        keys = re.findall(r'\[(MUSL_TARGET_\w+)\]', platforms.group(1))
+        self.assertGreater(len(keys), 0)
+        self.assertEqual({constants[key] for key in keys}, EXPECTED_MUSL_TARGETS)
+        self.assertIn('this.muslPlatform(target)', method_body(source, 'daemonBuildBody'))
         body = method_body(source, 'daemonBuild')
         self.assertIn('const base = cross ? this.muslCrossContainer(nativeBuilder, nativeTarget, target) : nativeBuilder', body)
         self.assertIn('const buildOutput = `${CARGO_TARGET_PATH}/${target}/${output}`', body)

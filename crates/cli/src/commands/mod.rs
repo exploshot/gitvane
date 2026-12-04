@@ -660,11 +660,9 @@ pub enum Command {
     },
 }
 
-pub async fn stream_log(
-    command: Command,
-    global: &GlobalArgs,
-    emit: impl FnMut(&str) -> Result<(), Failure>,
-) -> Result<(), Failure> {
+type LogStreamArguments = (bool, git_engine::LogFilter, bool, Vec<String>);
+
+fn log_stream_arguments(command: Command) -> Result<LogStreamArguments, Failure> {
     let Command::Log {
         limit: None,
         cursor: None,
@@ -681,27 +679,27 @@ pub async fn stream_log(
         paths,
     } = command
     else {
-        return Err(shared_errors::Error::Validation {
-            reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
-        }
-        .into());
+        return Err(log_stream_selection_error());
     };
     if !paths.is_empty() {
-        return Err(shared_errors::Error::Validation {
-            reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
-        }
-        .into());
+        return Err(log_stream_selection_error());
     }
+    let filter = git_engine::LogFilter { author, since, until, ..git_engine::LogFilter::default() };
+    Ok((graph, filter, oneline, refs))
+}
+
+fn log_stream_selection_error() -> Failure {
+    shared_errors::Error::Validation { reason: LOG_STREAM_SELECTION_ERROR.to_owned() }.into()
+}
+
+pub async fn stream_log(
+    command: Command,
+    global: &GlobalArgs,
+    emit: impl FnMut(&str) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let (graph, filter, oneline, refs) = log_stream_arguments(command)?;
     let target = Target::open(global).await?;
-    let result = log::stream(
-        &target,
-        graph,
-        git_engine::LogFilter { author, since, until, ..git_engine::LogFilter::default() },
-        oneline,
-        refs,
-        emit,
-    )
-    .await;
+    let result = log::stream(&target, graph, filter, oneline, refs, emit).await;
     let closed = target.close().await;
     Failure::settle(result, closed)
 }
@@ -711,43 +709,9 @@ pub async fn stream_log_json(
     global: &GlobalArgs,
     emit: impl FnMut(&Output) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    let Command::Log {
-        limit: None,
-        cursor: None,
-        graph,
-        author,
-        since,
-        until,
-        oneline,
-        follow: None,
-        refs,
-        pickaxe_string: None,
-        pickaxe_regex: None,
-        path: None,
-        paths,
-    } = command
-    else {
-        return Err(shared_errors::Error::Validation {
-            reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
-        }
-        .into());
-    };
-    if !paths.is_empty() {
-        return Err(shared_errors::Error::Validation {
-            reason: LOG_STREAM_SELECTION_ERROR.to_owned(),
-        }
-        .into());
-    }
+    let (graph, filter, oneline, refs) = log_stream_arguments(command)?;
     let target = Target::open(global).await?;
-    let result = log::stream_json(
-        &target,
-        graph,
-        git_engine::LogFilter { author, since, until, ..git_engine::LogFilter::default() },
-        oneline,
-        refs,
-        emit,
-    )
-    .await;
+    let result = log::stream_json(&target, graph, filter, oneline, refs, emit).await;
     let closed = target.close().await;
     Failure::settle(result, closed)
 }

@@ -13,7 +13,8 @@ use rustix::fs::{Mode, OFlags, open, openat};
 use shared_errors::Error;
 use tempfile::NamedTempFile;
 
-use super::FOREIGN_STACK_TEXT_MAX_BYTES;
+use super::{FOREIGN_STACK_TEXT_MAX_BYTES, tool_busy};
+use shared_types::ForeignStackTool;
 
 const OPERATION: &str = "stack_interop";
 const SQLITE_HEADER_MAGIC: &[u8] = b"SQLite format 3\0";
@@ -79,15 +80,15 @@ pub(crate) fn non_empty_entry_present(path: &Path) -> Result<bool, Error> {
     }
 }
 
-pub(crate) fn database_sidecar_busy(database_path: &Path) -> Result<bool, Error> {
+pub(crate) fn ensure_idle(database_path: &Path, tool: ForeignStackTool) -> Result<(), Error> {
     for suffix in BUSY_SIDECAR_SUFFIXES {
         let mut name = database_path.as_os_str().to_os_string();
         name.push(suffix);
         if non_empty_entry_present(&PathBuf::from(name))? {
-            return Ok(true);
+            return Err(tool_busy(tool));
         }
     }
-    Ok(false)
+    Ok(())
 }
 
 pub(crate) fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, Error> {

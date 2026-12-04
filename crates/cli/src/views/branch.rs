@@ -98,11 +98,7 @@ pub fn render(branches: &[BranchRef]) -> String {
     if branches.is_empty() {
         return EMPTY.to_owned();
     }
-    let mut ordered: Vec<_> = branches.iter().collect();
-    ordered.sort_by(|left, right| {
-        (kind_rank(left.kind), &left.name).cmp(&(kind_rank(right.kind), &right.name))
-    });
-    let rows = ordered.into_iter().map(row).collect();
+    let rows = ordered_by_kind(branches).into_iter().map(row).collect();
     render_table(TITLE, HEADERS, rows)
 }
 
@@ -128,6 +124,14 @@ fn row(branch: &BranchRef) -> [String; 6] {
         branch.ahead.to_string(),
         branch.behind.to_string(),
     ]
+}
+
+pub fn ordered_by_kind(branches: &[BranchRef]) -> Vec<&BranchRef> {
+    let mut ordered: Vec<&BranchRef> = branches.iter().collect();
+    ordered.sort_by(|left, right| {
+        (kind_rank(left.kind), &left.name).cmp(&(kind_rank(right.kind), &right.name))
+    });
+    ordered
 }
 
 fn kind_rank(kind: RefKind) -> u8 {

@@ -1,5 +1,6 @@
 use crate::views::{render_table, sanitize};
 use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt, StackLandState};
+use gitvane_core::stack_plan::{StackNameFault, layer_bases, stack_name_fault};
 use gitvane_core::stack_provider_binding::StackProviderBindPreview;
 use shared_types::provider::ProviderRequestState;
 use shared_types::{
@@ -143,7 +144,12 @@ const PLAN_DISCARDED: &str = "discarded stack plan draft\n";
 const PLAN_NOT_DISCARDED: &str = "no stack plan draft to discard\n";
 const PLAN_TITLE_PREFIX: &str = "Stack plan ";
 const PLAN_HEADERS: [&str; 4] = ["ID", "BRANCH", "TITLE", "SOURCE"];
+const PLAN_SHOW_HEADERS: [&str; 5] = ["ID", "BRANCH", "TITLE", "SOURCE", "BASE"];
 const PLAN_SOURCE_EMPTY: &str = "empty";
+const PLAN_VALID: &str = "validation: valid\n";
+const PLAN_NAME_MISSING: &str = "validation: stack name is missing\n";
+const PLAN_NAME_TOO_LONG: &str = "validation: stack name is too long\n";
+const PLAN_NAME_CONTROLS: &str = "validation: stack name contains control characters\n";
 
 pub fn plan(draft: Option<&StackPlanDraft>) -> String {
     let Some(draft) = draft else {
@@ -161,8 +167,40 @@ pub fn plan(draft: Option<&StackPlanDraft>) -> String {
             ]
         })
         .collect();
-    let title = format!("{PLAN_TITLE_PREFIX}{}", sanitize(&draft.display_name));
-    render_table(&title, PLAN_HEADERS, rows)
+    render_table(&plan_title(draft), PLAN_HEADERS, rows)
+}
+
+pub fn plan_show(draft: &StackPlanDraft, trunk: &str) -> String {
+    let rows = draft
+        .layers
+        .iter()
+        .zip(layer_bases(trunk, &draft.layers))
+        .map(|(layer, base)| {
+            [
+                layer.id.to_string(),
+                sanitize(&layer.branch_name),
+                sanitize(&layer.title),
+                plan_source(&layer.source),
+                sanitize(base),
+            ]
+        })
+        .collect();
+    let mut text = render_table(&plan_title(draft), PLAN_SHOW_HEADERS, rows);
+    text.push_str(plan_validation(&draft.display_name));
+    text
+}
+
+fn plan_title(draft: &StackPlanDraft) -> String {
+    format!("{PLAN_TITLE_PREFIX}{}", sanitize(&draft.display_name))
+}
+
+fn plan_validation(display_name: &str) -> &'static str {
+    match stack_name_fault(display_name) {
+        None => PLAN_VALID,
+        Some(StackNameFault::Missing) => PLAN_NAME_MISSING,
+        Some(StackNameFault::TooLong) => PLAN_NAME_TOO_LONG,
+        Some(StackNameFault::Controls) => PLAN_NAME_CONTROLS,
+    }
 }
 
 pub fn plan_discarded(discarded: bool) -> String {

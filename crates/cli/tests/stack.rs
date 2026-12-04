@@ -2,7 +2,7 @@ use crate::common;
 
 use clap::{CommandFactory, Parser};
 use common::{assert_failure, assert_success, close_and_wait, spawn_take};
-use gitvane_cli::commands::stack::{self, StackCommand};
+use gitvane_cli::commands::stack::{self, PlanCommand, StackCommand};
 use gitvane_cli::commands::transport::TokenArgs;
 use gitvane_cli::{Failure, GlobalArgs, Target};
 use gitvane_core::stack_commands::{STACK_SERVICES, StackJobContext, sync_stack_impl};
@@ -241,27 +241,37 @@ fn stacked_fixture() -> StackedFixture {
     stacked_fixture_with_node_edit("feature.txt", "feature\n")
 }
 
-fn verify_create_named_stack_matches_gui_creation_and_rejects_duplicate_branches() {
+fn plan_payload(display_name: &str, branch: &str) -> String {
+    serde_json::json!({
+        "display_name": display_name,
+        "layers": [{
+            "id": 1,
+            "branch_name": branch,
+            "title": "",
+            "source": { "Existing": { "branch": branch } },
+        }],
+    })
+    .to_string()
+}
+
+fn verify_plan_create_stores_the_stack_and_rejects_duplicate_branches() {
     let fixture = common::repository();
     let data_dir = tempfile::tempdir().unwrap();
-    let trunk = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch("feature", &parent, false).unwrap();
     commit_on_branch(&fixture, "feature", fixture.head, "feature work");
+    let payload = plan_payload("Delivery", "feature");
 
-    let arguments = [
-        "stack",
-        "create-named",
-        "--name",
-        "Delivery",
-        "--trunk-branch",
-        &trunk,
-        "--initial-branch",
-        "feature",
-    ];
-    let (exit, created) = json_data(data_dir.path(), &fixture.path, &arguments);
+    let (set_exit, saved) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &["stack", "plan", "set", "--payload", payload.as_str()],
+    );
+    assert_eq!(set_exit, 0, "{saved}");
+    assert_success(&saved, "stack.plan-set", "planSet");
+    let (exit, created) = json_data(data_dir.path(), &fixture.path, &["stack", "plan", "create"]);
     assert_eq!(exit, 0, "{created}");
-    assert_success(&created, "stack.create", "create");
+    assert_success(&created, "stack.plan-create", "planCreate");
     assert_eq!(created["result"]["data"]["displayName"], "Delivery");
     assert_eq!(created["result"]["data"]["nodes"].as_array().unwrap().len(), 1);
 
@@ -269,49 +279,33 @@ fn verify_create_named_stack_matches_gui_creation_and_rejects_duplicate_branches
     assert_eq!(list_exit, 0, "{listed}");
     assert_eq!(listed["result"]["data"]["stacks"].as_array().unwrap().len(), 1);
 
-    let (duplicate_exit, duplicate) = json_data(data_dir.path(), &fixture.path, &arguments);
+    let (resave_exit, resaved) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &["stack", "plan", "set", "--payload", payload.as_str()],
+    );
+    assert_eq!(resave_exit, 0, "{resaved}");
+    let (duplicate_exit, duplicate) =
+        json_data(data_dir.path(), &fixture.path, &["stack", "plan", "create"]);
     assert_ne!(duplicate_exit, 0);
     assert_failure(&duplicate, "stack", "refused");
 }
 
-fn verify_create_named_stack_rejects_invalid_name_without_persisting() {
+fn verify_plan_create_rejects_invalid_name_without_persisting() {
     let fixture = common::repository();
     let data_dir = tempfile::tempdir().unwrap();
-    let trunk = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch("feature", &parent, false).unwrap();
-    let (exit, rejected) = json_data(
+    let payload = plan_payload("  ", "feature");
+    let (set_exit, saved) = json_data(
         data_dir.path(),
         &fixture.path,
-        &[
-            "stack",
-            "create-named",
-            "--name",
-            "  ",
-            "--trunk-branch",
-            &trunk,
-            "--initial-branch",
-            "feature",
-        ],
+        &["stack", "plan", "set", "--payload", payload.as_str()],
     );
+    assert_eq!(set_exit, 0, "{saved}");
+    let (exit, rejected) = json_data(data_dir.path(), &fixture.path, &["stack", "plan", "create"]);
     assert_ne!(exit, 0);
     assert_failure(&rejected, "validation", "invalid_input");
-    let (not_ahead_exit, not_ahead) = json_data(
-        data_dir.path(),
-        &fixture.path,
-        &[
-            "stack",
-            "create-named",
-            "--name",
-            "Delivery",
-            "--trunk-branch",
-            &trunk,
-            "--initial-branch",
-            "feature",
-        ],
-    );
-    assert_ne!(not_ahead_exit, 0);
-    assert_failure(&not_ahead, "validation", "invalid_input");
     let (list_exit, listed) = json_data(data_dir.path(), &fixture.path, &["stack", "list"]);
     assert_eq!(list_exit, 0, "{listed}");
     assert_eq!(listed["result"]["data"]["stacks"].as_array().unwrap().len(), 0);
@@ -446,8 +440,8 @@ fn create_then_list_returns_exactly_one_stack() {
     assert_eq!(stacks.len(), 1, "expected exactly 1 stack after create, found {}", stacks.len());
     assert_eq!(stacks[0]["id"], stacked.stack_id);
     assert_eq!(stacks[0]["trunkBranch"], stacked.trunk_branch);
-    verify_create_named_stack_matches_gui_creation_and_rejects_duplicate_branches();
-    verify_create_named_stack_rejects_invalid_name_without_persisting();
+    verify_plan_create_stores_the_stack_and_rejects_duplicate_branches();
+    verify_plan_create_rejects_invalid_name_without_persisting();
 }
 
 #[test]
@@ -1088,26 +1082,12 @@ fn clap_parses_every_stack_subcommand_shape() {
         Command::Stack { command: StackCommand::Create { payload: "{}".to_owned() } }
     );
 
-    let cli = gitvane_cli::Cli::try_parse_from([
-        "gv",
-        "stack",
-        "create-named",
-        "--name",
-        "Delivery",
-        "--trunk-branch",
-        "main",
-        "--initial-branch",
-        "feature",
-    ])
-    .unwrap();
+    let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "plan", "set", "--payload", "{}"])
+        .unwrap();
     assert_eq!(
         cli.command,
         Command::Stack {
-            command: StackCommand::CreateNamed {
-                name: "Delivery".to_owned(),
-                trunk_branch: "main".to_owned(),
-                initial_branch: "feature".to_owned(),
-            }
+            command: StackCommand::Plan { command: PlanCommand::Set { payload: "{}".to_owned() } }
         }
     );
 
@@ -1550,15 +1530,7 @@ fn every_stack_mutation_is_refused_as_busy_under_a_held_lease() {
     let node = stacked.node_branch.as_str();
     let mutations: Vec<Vec<&str>> = vec![
         vec!["create", "--payload", stacked.payload.as_str()],
-        vec![
-            "create-named",
-            "--name",
-            "Other",
-            "--trunk-branch",
-            stacked.trunk_branch.as_str(),
-            "--initial-branch",
-            node,
-        ],
+        vec!["plan", "create"],
         vec!["update", stack_id, "--payload", stacked.payload.as_str()],
         vec!["delete", stack_id],
         vec!["adopt", UNKNOWN_OPERATION],
@@ -2694,6 +2666,7 @@ fn confirm_actions_create_pull_requests_with_parent_bases() {
                 credentials: &NoSubmissionCredentials,
                 report_warning: &|_| {},
                 record_created_binding: &record,
+                layer_title: &|_| Ok(None),
             };
             for action in &actions {
                 assert!(matches!(
@@ -2779,6 +2752,7 @@ fn uncertain_pull_request_write_stops_submission() {
                     credentials: &NoSubmissionCredentials,
                     report_warning: &|_| {},
                     record_created_binding: &|_, _| panic!("uncertain write cannot bind"),
+                    layer_title: &|_| Ok(None),
                 },
             )
             .unwrap()
@@ -2862,6 +2836,7 @@ fn confirmed_creation_binding_failure_returns_local_error_and_remains_recoverabl
                     record_created_binding: &|_, _| {
                         Err(Error::Validation { reason: "local binding rejected".to_owned() })
                     },
+                    layer_title: &|_| Ok(None),
                 },
             )
             .err()

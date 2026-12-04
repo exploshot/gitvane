@@ -7,6 +7,7 @@ use shared_types::{
     StackPreview, StackPreviewEdge, StackRestorePoint, StackRestorePointStatus, StackStepState,
     StackSubmissionAction, StackSubmissionPreview, StackSubmissionReceipt, WorktreeOverlapReport,
 };
+use store::{StackPlanDraft, StackPlanLayerSource};
 
 const OVERLAP_TITLE: &str = "Worktree overlaps";
 const OVERLAP_HEADERS: [&str; 3] = ["LEFT", "RIGHT", "PATH"];
@@ -135,6 +136,46 @@ pub fn show(stack: &Stack) -> String {
 
 pub fn create(stack: &Stack) -> String {
     format!("created stack {}\n", sanitize(stack.id.as_str()))
+}
+
+const PLAN_ABSENT: &str = "no stack plan draft\n";
+const PLAN_DISCARDED: &str = "discarded stack plan draft\n";
+const PLAN_NOT_DISCARDED: &str = "no stack plan draft to discard\n";
+const PLAN_TITLE_PREFIX: &str = "Stack plan ";
+const PLAN_HEADERS: [&str; 4] = ["ID", "BRANCH", "TITLE", "SOURCE"];
+const PLAN_SOURCE_EMPTY: &str = "empty";
+
+pub fn plan(draft: Option<&StackPlanDraft>) -> String {
+    let Some(draft) = draft else {
+        return PLAN_ABSENT.to_owned();
+    };
+    let rows = draft
+        .layers
+        .iter()
+        .map(|layer| {
+            [
+                layer.id.to_string(),
+                sanitize(&layer.branch_name),
+                sanitize(&layer.title),
+                plan_source(&layer.source),
+            ]
+        })
+        .collect();
+    let title = format!("{PLAN_TITLE_PREFIX}{}", sanitize(&draft.display_name));
+    render_table(&title, PLAN_HEADERS, rows)
+}
+
+pub fn plan_discarded(discarded: bool) -> String {
+    let text = if discarded { PLAN_DISCARDED } else { PLAN_NOT_DISCARDED };
+    text.to_owned()
+}
+
+fn plan_source(source: &StackPlanLayerSource) -> String {
+    match source {
+        StackPlanLayerSource::Existing { branch } => format!("existing {}", sanitize(branch)),
+        StackPlanLayerSource::Commits { oids } => format!("{} commits", oids.len()),
+        StackPlanLayerSource::Empty => PLAN_SOURCE_EMPTY.to_owned(),
+    }
 }
 
 const BIND_PROVIDER_TITLE: &str = "Provider bindings";

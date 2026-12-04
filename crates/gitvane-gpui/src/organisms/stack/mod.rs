@@ -49,6 +49,7 @@ pub struct StackSide<'a> {
 fn body_content(
     body: &StackBody,
     draft: bool,
+    plan: Option<StackPlanSurface>,
     side: StackSide<'_>,
     on_action: &StackHandler,
 ) -> Div {
@@ -59,30 +60,31 @@ fn body_content(
             Some(copy::STACK_REPOSITORY_UNAVAILABLE),
             STACK_UNAVAILABLE_SELECTOR,
         )),
-        StackBody::Sections(sections) => div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .child(
-                div()
+        StackBody::Sections(sections) => {
+            let main = match plan {
+                Some(plan) => stack_plan_surface(plan.view, &plan.on_action).into_any_element(),
+                None => div()
                     .flex()
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
                     .gap(px(theme::STACK_CENTRE_GAP_PX))
                     .child(stack_rail(sections, draft, on_action))
-                    .child(centre_column(sections, on_action)),
+                    .child(centre_column(sections, on_action))
+                    .into_any_element(),
+            };
+            div().flex().flex_1().min_h_0().child(main).child(split_gutter(side.handle)).child(
+                inspector_panel(
+                    side.layout,
+                    match sections.inspector {
+                        Some(_) => copy::STACK_DETAILS_TITLE,
+                        None => copy::STACK_OPERATIONS_AND_RESTORE,
+                    },
+                    &side.on_intent,
+                    side_body(sections, on_action).into_any_element(),
+                ),
             )
-            .child(split_gutter(side.handle))
-            .child(inspector_panel(
-                side.layout,
-                match sections.inspector {
-                    Some(_) => copy::STACK_DETAILS_TITLE,
-                    None => copy::STACK_OPERATIONS_AND_RESTORE,
-                },
-                &side.on_intent,
-                side_body(sections, on_action).into_any_element(),
-            )),
+        }
     }
 }
 
@@ -146,8 +148,5 @@ pub fn stack_panel(
                 Box::new(action_click(on_action, StackAction::Cancel)),
             )
         }))
-        .child(match plan {
-            Some(plan) => stack_plan_surface(plan.view, &plan.on_action).into_any_element(),
-            None => body_content(body, draft, side, on_action).into_any_element(),
-        })
+        .child(body_content(body, draft, plan, side, on_action))
 }

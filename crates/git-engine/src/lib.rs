@@ -435,7 +435,7 @@ mod stack_graph;
 pub use stack_graph::{
     BlockedJoin, CommitAncestry, JoinGateQuery, JoinMergeGate, JoinSecondaryParent,
     STACK_MAX_EDGES, STACK_MAX_NODES, ValidatedStack, reconcile_stack, stack_subtree_branches,
-    validate_stack, validate_stack_membership,
+    validate_stack, validate_stack_membership, validated_branch_name,
 };
 
 mod stack_navigation;

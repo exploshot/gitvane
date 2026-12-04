@@ -4,10 +4,9 @@ Generated from Cargo.lock.
 Each entry lists the package's declared license. Upstream package distributions
 contain the corresponding license texts and copyright notices.
 
-Cargo packages: 985
+Cargo packages: 982
 
 Cargo:
-Inflector@0.11.4 | BSD-2-Clause
 accesskit@0.24.1 | MIT OR Apache-2.0
 accesskit_atspi_common@0.19.1 | MIT OR Apache-2.0
 accesskit_consumer@0.38.0 | MIT OR Apache-2.0
@@ -699,8 +698,6 @@ smallvec@1.16.1 | MIT OR Apache-2.0
 smol@2.0.2 | Apache-2.0 OR MIT
 smol_str@0.3.7 | MIT OR Apache-2.0
 socket2@0.6.5 | MIT OR Apache-2.0
-specta-macros@2.0.0-rc.17 | MIT
-specta@2.0.0-rc.20 | MIT
 spin@0.10.1 | MIT
 spin@0.9.9 | MIT
 spirv@0.4.0+sdk-1.4.341.0 | Apache-2.0

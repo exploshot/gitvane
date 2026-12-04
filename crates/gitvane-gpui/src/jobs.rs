@@ -384,6 +384,10 @@ pub fn is_endpoint_unsupported(error: &Error) -> bool {
     matches!(error, Error::RepositoryEndpointUnsupported { .. })
 }
 
+pub fn is_scheduler_shutdown(error: &Error) -> bool {
+    matches!(error, Error::JobCancelled { cause: JobCancellationCause::SchedulerShutdown, .. })
+}
+
 pub fn is_superseded(error: &Error) -> bool {
     matches!(
         error,

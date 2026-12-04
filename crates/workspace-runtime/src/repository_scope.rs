@@ -319,8 +319,26 @@ impl RepositoryScope {
 
     fn insert_prepared(
         entries: &mut RwLockWriteGuard<'_, RepositoryScopeState>,
-        prepared: PreparedScopeEntry,
+        mut prepared: PreparedScopeEntry,
     ) -> shared_errors::Result<Option<ScopeEntry>> {
+        #[cfg(unix)]
+        if let Some(fresh) = prepared.common_pin.as_ref()
+            && prepared.granted_common.is_some()
+            && let Some(shared) = entries.entries.values().find_map(|existing| {
+                (existing.granted_common == prepared.granted_common)
+                    .then_some(existing.common_pin.as_ref())
+                    .flatten()
+            })
+            && same_directory(shared, fresh).map_err(|error| {
+                classify_authorized_repository_path_error(
+                    &prepared.entry.canonical,
+                    error,
+                    REPOSITORY_SCOPE_IDENTITY_OPERATION,
+                )
+            })?
+        {
+            prepared.common_pin = Some(std::sync::Arc::clone(shared));
+        }
         let generation = entries.generation.checked_add(1).ok_or_else(|| {
             shared_errors::Error::Ipc { detail: REPOSITORY_GRANT_GENERATION_EXHAUSTED.to_string() }
         })?;
@@ -675,16 +693,30 @@ impl RepositoryScope {
             return Ok(());
         }
         let source_text = source.to_str().ok_or_else(|| refuse_repository(source))?;
-        let source_common =
-            git_engine::repository_identity(source_text).map_err(|_| refuse_repository(source))?;
-        if source_common != common {
-            return Err(refuse_repository(source));
-        }
         let registered: HashSet<PathBuf> = git_engine::list_worktrees(source_text)?
             .into_iter()
             .filter(|worktree| !worktree.prunable)
             .map(|worktree| PathBuf::from(worktree.path))
             .collect();
+        self.grant_listed_linked_worktrees(source, common, &registered, paths)
+    }
+
+    pub fn grant_listed_linked_worktrees(
+        &self,
+        source: &Path,
+        common: &Path,
+        registered: &HashSet<PathBuf>,
+        paths: &[&Path],
+    ) -> shared_errors::Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let source_text = source.to_str().ok_or_else(|| refuse_repository(source))?;
+        let source_common =
+            git_engine::repository_identity(source_text).map_err(|_| refuse_repository(source))?;
+        if source_common != common {
+            return Err(refuse_repository(source));
+        }
         let mut identities = HashSet::new();
         let mut prepared = Vec::with_capacity(paths.len());
         for path in paths {

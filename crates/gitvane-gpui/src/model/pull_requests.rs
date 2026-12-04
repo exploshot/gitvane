@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use gitvane_core::dashboard_pull_requests::{
-    DashboardPullRequestAccount, DashboardPullRequestCounts, DashboardPullRequestFilter,
-    DashboardPullRequestGroup, DashboardPullRequestNotice, DashboardPullRequestRow,
-    DashboardPullRequests, HiddenByFilter,
+    DashboardInboxFailure, DashboardPullRequestAccount, DashboardPullRequestCounts,
+    DashboardPullRequestFilter, DashboardPullRequestGroup, DashboardPullRequestNotice,
+    DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
 };
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{ErrorClass, error_class_for_code};
@@ -54,7 +54,7 @@ pub fn notice_text(notice: DashboardPullRequestNotice) -> String {
     match notice {
         DashboardPullRequestNotice::Reconnect => copy::PR_NOTICE_RECONNECT.to_owned(),
         DashboardPullRequestNotice::NeverSynced => copy::PR_NOTICE_NEVER_SYNCED.to_owned(),
-        DashboardPullRequestNotice::Incomplete => copy::PR_NOTICE_INCOMPLETE.to_owned(),
+        DashboardPullRequestNotice::Incomplete(_) => copy::PR_NOTICE_INCOMPLETE.to_owned(),
         DashboardPullRequestNotice::Truncated => copy::PR_NOTICE_TRUNCATED.to_owned(),
         DashboardPullRequestNotice::TeamUnavailable => copy::PR_NOTICE_TEAM_UNAVAILABLE.to_owned(),
         DashboardPullRequestNotice::TeamCurrent { teams } => copy::pr_notice_team_current(teams),
@@ -64,17 +64,40 @@ pub fn notice_text(notice: DashboardPullRequestNotice) -> String {
     }
 }
 
+fn notice_reason(notice: DashboardPullRequestNotice) -> Option<&'static str> {
+    match notice {
+        DashboardPullRequestNotice::Incomplete(failure) => Some(match failure {
+            DashboardInboxFailure::Authentication => copy::PR_NOTICE_REASON_AUTHENTICATION,
+            DashboardInboxFailure::RateLimited => copy::PR_NOTICE_REASON_RATE_LIMITED,
+            DashboardInboxFailure::Offline => copy::PR_NOTICE_REASON_OFFLINE,
+            DashboardInboxFailure::Other => copy::PR_NOTICE_REASON_OTHER,
+        }),
+        DashboardPullRequestNotice::Reconnect
+        | DashboardPullRequestNotice::NeverSynced
+        | DashboardPullRequestNotice::Truncated
+        | DashboardPullRequestNotice::TeamUnavailable
+        | DashboardPullRequestNotice::TeamCurrent { .. }
+        | DashboardPullRequestNotice::TeamRefreshed { .. } => None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestNotice {
     pub text: String,
     pub login: Option<String>,
+    pub reason: Option<&'static str>,
     pub informational: bool,
 }
 
 impl PullRequestNotice {
+    pub fn detail(&self) -> Option<String> {
+        let parts: Vec<&str> = self.login.as_deref().into_iter().chain(self.reason).collect();
+        (!parts.is_empty()).then(|| parts.join(copy::PR_NOTICE_DETAIL_SEPARATOR))
+    }
+
     pub fn identity(&self) -> String {
-        match &self.login {
-            Some(login) => format!("{login}: {}", self.text),
+        match self.detail() {
+            Some(detail) => format!("{detail}: {}", self.text),
             None => self.text.clone(),
         }
     }
@@ -89,11 +112,13 @@ fn collect_notices<'a>(
         let group_notice = group.notice.map(|notice| PullRequestNotice {
             text: notice_text(notice),
             login: None,
+            reason: notice_reason(notice),
             informational: notice.is_informational(),
         });
         let account_notices = group.account_notices.iter().map(|account| PullRequestNotice {
             text: notice_text(account.notice),
             login: account.login.clone(),
+            reason: notice_reason(account.notice),
             informational: account.notice.is_informational(),
         });
         for notice in group_notice.into_iter().chain(account_notices) {

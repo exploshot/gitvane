@@ -7,7 +7,7 @@ use shared_errors::Error;
 use shared_types::provider::{ProviderAccountListing, ProviderAccountView, ProviderKind};
 use shared_types::pull_request_inbox::{
     PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxFilter, PrInboxListRequest,
-    PrInboxPage, PrInboxPollOutcome, PrInboxRow, PrInboxSyncSummary,
+    PrInboxPage, PrInboxPollOutcome, PrInboxRow, PrInboxStaleReason, PrInboxSyncSummary,
 };
 use shared_types::{PR_INBOX_LIST_LIMIT, PrTeamMembershipStatus};
 
@@ -51,10 +51,32 @@ impl DashboardPullRequestFilter {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DashboardInboxFailure {
+    Authentication,
+    RateLimited,
+    Offline,
+    Other,
+}
+
+impl From<&PrInboxStaleReason> for DashboardInboxFailure {
+    fn from(reason: &PrInboxStaleReason) -> Self {
+        match reason {
+            PrInboxStaleReason::Authentication => Self::Authentication,
+            PrInboxStaleReason::RateLimited { .. } => Self::RateLimited,
+            PrInboxStaleReason::Offline => Self::Offline,
+            PrInboxStaleReason::RefreshStalled
+            | PrInboxStaleReason::Provider(_)
+            | PrInboxStaleReason::InvalidPage
+            | PrInboxStaleReason::PageCap => Self::Other,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DashboardPullRequestNotice {
     Reconnect,
     NeverSynced,
-    Incomplete,
+    Incomplete(DashboardInboxFailure),
     Truncated,
     TeamUnavailable,
     TeamCurrent { teams: usize },
@@ -218,10 +240,12 @@ pub fn status_notice(
     bucket: PrInboxBucket,
     status: &PrInboxAccountStatus,
 ) -> Option<DashboardPullRequestNotice> {
-    match status.state {
+    match &status.state {
         PrInboxAccountState::ReconnectRequired => Some(DashboardPullRequestNotice::Reconnect),
         PrInboxAccountState::NeverSynced => Some(DashboardPullRequestNotice::NeverSynced),
-        PrInboxAccountState::Failed { .. } => Some(DashboardPullRequestNotice::Incomplete),
+        PrInboxAccountState::Failed { reason } => {
+            Some(DashboardPullRequestNotice::Incomplete(reason.into()))
+        }
         PrInboxAccountState::Truncated => Some(DashboardPullRequestNotice::Truncated),
         PrInboxAccountState::Complete
         | PrInboxAccountState::Partial
@@ -404,10 +428,15 @@ fn page_notice(page: &PrInboxPage) -> Option<DashboardPullRequestNotice> {
     if any_state(&statuses, |state| matches!(state, PrInboxAccountState::NeverSynced)) {
         return Some(DashboardPullRequestNotice::NeverSynced);
     }
-    if statuses.is_empty()
-        || any_state(&statuses, |state| matches!(state, PrInboxAccountState::Failed { .. }))
-    {
-        return Some(DashboardPullRequestNotice::Incomplete);
+    if statuses.is_empty() {
+        return Some(DashboardPullRequestNotice::Incomplete(DashboardInboxFailure::Other));
+    }
+    let failure = statuses.iter().find_map(|status| match &status.state {
+        PrInboxAccountState::Failed { reason } => Some(DashboardInboxFailure::from(reason)),
+        _ => None,
+    });
+    if let Some(failure) = failure {
+        return Some(DashboardPullRequestNotice::Incomplete(failure));
     }
     if page.truncated
         || any_state(&statuses, |state| matches!(state, PrInboxAccountState::Truncated))

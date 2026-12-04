@@ -391,11 +391,12 @@ impl PullRequestPanel {
                 messages.dismiss_key(key, cx);
             }
             for (key, notice) in fresh {
+                let detail = notice.detail();
                 messages.push_keyed_severity(
                     key,
                     MessageSeverity::Warning,
                     notice.text,
-                    notice.login,
+                    detail,
                     cx,
                 );
             }

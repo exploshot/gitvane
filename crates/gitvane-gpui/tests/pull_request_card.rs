@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
 use gitvane_core::dashboard_pull_requests::{
-    DashboardAccountNotice, DashboardPullRequestAccount, DashboardPullRequestCounts,
-    DashboardPullRequestFilter, DashboardPullRequestGroup, DashboardPullRequestNotice,
-    DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter, dashboard_default_filter,
+    DashboardAccountNotice, DashboardInboxFailure, DashboardPullRequestAccount,
+    DashboardPullRequestCounts, DashboardPullRequestFilter, DashboardPullRequestGroup,
+    DashboardPullRequestNotice, DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
+    dashboard_default_filter,
 };
 use gitvane_gpui::atoms::BadgeTone;
 use gitvane_gpui::copy;
@@ -28,7 +29,7 @@ const PULL_REQUEST_ID: &str = "pr-7";
 const ALL_NOTICES: [DashboardPullRequestNotice; 7] = [
     DashboardPullRequestNotice::Reconnect,
     DashboardPullRequestNotice::NeverSynced,
-    DashboardPullRequestNotice::Incomplete,
+    DashboardPullRequestNotice::Incomplete(DashboardInboxFailure::Other),
     DashboardPullRequestNotice::Truncated,
     DashboardPullRequestNotice::TeamUnavailable,
     DashboardPullRequestNotice::TeamCurrent { teams: 2 },

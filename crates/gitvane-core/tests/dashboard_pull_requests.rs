@@ -1,5 +1,5 @@
 use gitvane_core::dashboard_pull_requests::{
-    DASHBOARD_PULL_REQUEST_BUCKETS, DASHBOARD_PULL_REQUEST_FETCH_LIMIT,
+    DASHBOARD_PULL_REQUEST_BUCKETS, DASHBOARD_PULL_REQUEST_FETCH_LIMIT, DashboardInboxFailure,
     DashboardPullRequestAccount, DashboardPullRequestFilter, DashboardPullRequestNotice,
     DashboardPullRequests, HiddenByFilter, accounts_exist, dashboard_default_filter,
     dashboard_inbox_request, dashboard_pull_request_accounts_exist, load_dashboard_pull_requests,
@@ -233,7 +233,7 @@ fn group_notice_follows_each_account_state() {
         (PrInboxAccountState::Partial, None),
         (
             PrInboxAccountState::Failed { reason: PrInboxStaleReason::Offline },
-            Some(DashboardPullRequestNotice::Incomplete),
+            Some(DashboardPullRequestNotice::Incomplete(DashboardInboxFailure::Offline)),
         ),
         (PrInboxAccountState::Truncated, Some(DashboardPullRequestNotice::Truncated)),
         (PrInboxAccountState::Complete, None),
@@ -284,11 +284,8 @@ fn group_notice_prefers_reconnect_then_never_synced() {
 fn group_notice_reports_missing_statuses_and_truncated_pages() {
     let view = build_with_states(Vec::new(), Vec::new());
     assert_eq!(view.groups.len(), DASHBOARD_PULL_REQUEST_BUCKETS.len());
-    assert!(
-        view.groups
-            .iter()
-            .all(|group| group.notice == Some(DashboardPullRequestNotice::Incomplete))
-    );
+    assert!(view.groups.iter().all(|group| group.notice
+        == Some(DashboardPullRequestNotice::Incomplete(DashboardInboxFailure::Other))));
     let mut truncated =
         page(PrInboxBucket::Authored, Vec::new(), vec![complete(GITHUB_CONNECTION)]);
     truncated.truncated = true;

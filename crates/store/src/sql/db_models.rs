@@ -37,6 +37,12 @@ impl PullRequestRefreshFacts {
 
 impl From<&StoredPullRequest> for PullRequestRefreshFacts {
     fn from(stored: &StoredPullRequest) -> Self {
+        Self::from(&stored.view)
+    }
+}
+
+impl From<&PullRequestFilterView> for PullRequestRefreshFacts {
+    fn from(stored: &PullRequestFilterView) -> Self {
         Self {
             id: stored.id.clone(),
             provider_repository_id: stored.provider_repository_id.clone(),

@@ -429,24 +429,17 @@ fn stage_metadata(
             .clone()
             .or_else(|| previous.and_then(|stored| stored.conflict_attempt_head_oid.clone()))
     };
-    let conflict_retry_after = if conflict_target_changed
+    let conflict_supplied = conflict_target_changed
         || record.facts.conflict_attempt_head_oid.is_some()
-        || (presence.has_conflict && record.facts.has_conflict.is_some())
-    {
+        || (presence.has_conflict && record.facts.has_conflict.is_some());
+    let conflict_retry_after = if conflict_supplied {
         record.facts.conflict_retry_after
     } else {
         previous.and_then(|stored| stored.conflict_retry_after)
     };
-    let conflict_attempts = if conflict_target_changed
-        || record.facts.conflict_attempt_head_oid.is_some()
-        || (presence.has_conflict && record.facts.has_conflict.is_some())
-    {
-        record.facts.conflict_attempts
-    } else {
-        match previous {
-            Some(stored) => stored.conflict_attempts,
-            None => 0,
-        }
+    let conflict_attempts = match previous {
+        Some(stored) if !conflict_supplied => stored.conflict_attempts,
+        _ => record.facts.conflict_attempts,
     };
     let change_size_fetched = record.facts.change_size_status.is_some();
     let change_size_head_oid = if repository_changed || change_size_fetched {

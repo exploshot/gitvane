@@ -1722,13 +1722,21 @@ fn conflict_attempts_for_head(cached: Option<&store::PullRequestRecord>, head_oi
     }
 }
 
-fn conflict_retry_deadline(now: i64, attempts: u32) -> Result<i64, Error> {
-    let exponent = attempts.saturating_sub(1).min(CONFLICT_RETRY_MAX_EXPONENT);
-    let delay = CONFLICT_DETAIL_RETRY_SECONDS
-        .saturating_mul(1_i64 << exponent)
+struct ConflictBackoff {
+    retry_after: i64,
+    attempts: u32,
+}
+
+fn advance_conflict_backoff(prior_attempts: u32, now: i64) -> Result<ConflictBackoff, Error> {
+    let attempts = prior_attempts
+        .checked_add(1)
+        .ok_or_else(|| Error::Validation { reason: CONFLICT_ATTEMPTS_INVALID.to_owned() })?;
+    let delay = (CONFLICT_DETAIL_RETRY_SECONDS << prior_attempts.min(CONFLICT_RETRY_MAX_EXPONENT))
         .min(CONFLICT_DETAIL_MAX_RETRY_SECONDS);
-    now.checked_add(delay)
-        .ok_or_else(|| Error::Validation { reason: CONFLICT_RETRY_TIME_INVALID.to_owned() })
+    let retry_after = now
+        .checked_add(delay)
+        .ok_or_else(|| Error::Validation { reason: CONFLICT_RETRY_TIME_INVALID.to_owned() })?;
+    Ok(ConflictBackoff { retry_after, attempts })
 }
 
 pub struct AdapterPageSource<'a> {
@@ -1745,7 +1753,8 @@ pub struct AdapterPageSource<'a> {
 
 pub const CONFLICT_DETAIL_RETRY_SECONDS: i64 = 60;
 const CONFLICT_DETAIL_MAX_RETRY_SECONDS: i64 = 900;
-const CONFLICT_RETRY_MAX_EXPONENT: u32 = 16;
+const CONFLICT_RETRY_MAX_EXPONENT: u32 = 4;
+const CONFLICT_ATTEMPTS_INVALID: &str = "conflict detail attempt count overflowed";
 const CONFLICT_RETRY_TIME_INVALID: &str = "conflict detail retry time overflowed";
 const PAGE_ERROR_LOCK_FAILED: &str = "pull request page error lock failed";
 const PULL_REQUEST_NUMBER_OUT_OF_RANGE: &str = "pull request number exceeds the store range";
@@ -1914,12 +1923,12 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                                 item.facts.conflict_attempts = 0;
                             }
                             None => {
-                                let attempts =
-                                    conflict_attempts_for_head(cached.as_ref(), &item.head_oid)
-                                        .saturating_add(1);
-                                item.facts.conflict_retry_after =
-                                    Some(conflict_retry_deadline(now, attempts)?);
-                                item.facts.conflict_attempts = attempts;
+                                let backoff = advance_conflict_backoff(
+                                    conflict_attempts_for_head(cached.as_ref(), &item.head_oid),
+                                    now,
+                                )?;
+                                item.facts.conflict_retry_after = Some(backoff.retry_after);
+                                item.facts.conflict_attempts = backoff.attempts;
                             }
                         }
                     }
@@ -2018,10 +2027,9 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             item.facts.conflict_attempts = cached_attempts;
                         }
                         _ => {
-                            let attempts = cached_attempts.saturating_add(1);
-                            item.facts.conflict_retry_after =
-                                Some(conflict_retry_deadline(now, attempts)?);
-                            item.facts.conflict_attempts = attempts;
+                            let backoff = advance_conflict_backoff(cached_attempts, now)?;
+                            item.facts.conflict_retry_after = Some(backoff.retry_after);
+                            item.facts.conflict_attempts = backoff.attempts;
                         }
                     }
                 }

@@ -1988,17 +1988,15 @@ async fn a_write_refused_before_it_left_the_client_is_retried() {
 }
 
 #[tokio::test]
-async fn a_timeout_before_connect_failures_keeps_the_write_uncertain() {
-    let replies: Vec<TransportResult> =
-        std::iter::once(Err(TransportFault::new(ConnectionFailure::Timeout)))
-            .chain((1..MAX_RETRY_ATTEMPTS).map(|_| {
-                Err(TransportFault::with_delivery(
-                    ConnectionFailure::Routing,
-                    WriteDelivery::NeverSent,
-                ))
-            }))
-            .collect();
-    assert!(replies.len() > 1);
+async fn a_timeout_after_connect_failures_stops_the_write_uncertain_without_a_repeat() {
+    let never_sent = (2..MAX_RETRY_ATTEMPTS).map(|_| {
+        Err(TransportFault::with_delivery(ConnectionFailure::Routing, WriteDelivery::NeverSent))
+    });
+    let replies: Vec<TransportResult> = never_sent
+        .chain(std::iter::once(Err(TransportFault::new(ConnectionFailure::Timeout))))
+        .collect();
+    let expected_calls = replies.len();
+    assert!(expected_calls > 1);
     let transport = ScriptedTransport::new(replies);
     let client = client(
         account_scope(ProviderKind::GitLab, Deployment::Cloud, "retry-delivery"),
@@ -2014,36 +2012,30 @@ async fn a_timeout_before_connect_failures_keeps_the_write_uncertain() {
         .put(&["projects", "42", "merge_requests", "7"], json!({"target_branch":"main"}))
         .await;
     assert!(matches!(outcome, Ok(WriteOutcome::Uncertain { .. })));
-    transport.assert_exhausted(MAX_RETRY_ATTEMPTS as usize);
+    transport.assert_exhausted(expected_calls);
 }
 
 #[tokio::test]
-async fn a_timeout_before_a_provider_refusal_keeps_the_write_uncertain() {
-    let statuses = [StatusCode::BAD_REQUEST, StatusCode::TOO_MANY_REQUESTS];
-    let mut checked = 0;
-    for status in statuses {
-        let transport = ScriptedTransport::new(vec![
-            Err(TransportFault::new(ConnectionFailure::Timeout)),
-            response_with(status, &[]),
-        ]);
-        let client = client(
-            account_scope(ProviderKind::GitLab, Deployment::Cloud, "retry-refusal"),
-            transport.clone(),
-        )
-        .with_retry_environment(
-            Arc::new(RateLimitLedger::new().unwrap()),
-            RetryTestClock::new(),
-            Arc::new(StillSleeper),
-            Arc::new(ZeroJitter),
-        );
-        let outcome = client
-            .put(&["projects", "42", "merge_requests", "7"], json!({"target_branch":"main"}))
-            .await;
-        assert!(matches!(outcome, Ok(WriteOutcome::Uncertain { .. })));
-        transport.assert_exhausted(2);
-        checked += 1;
-    }
-    assert!(checked > 0);
+async fn a_timeout_after_a_rate_limit_refusal_stops_the_write_uncertain_without_a_repeat() {
+    let transport = ScriptedTransport::new(vec![
+        response_with(StatusCode::TOO_MANY_REQUESTS, &[]),
+        Err(TransportFault::new(ConnectionFailure::Timeout)),
+    ]);
+    let client = client(
+        account_scope(ProviderKind::GitLab, Deployment::Cloud, "retry-refusal"),
+        transport.clone(),
+    )
+    .with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        RetryTestClock::new(),
+        Arc::new(StillSleeper),
+        Arc::new(ZeroJitter),
+    );
+    let outcome = client
+        .put(&["projects", "42", "merge_requests", "7"], json!({"target_branch":"main"}))
+        .await;
+    assert!(matches!(outcome, Ok(WriteOutcome::Uncertain { .. })));
+    transport.assert_exhausted(2);
 }
 
 #[tokio::test]

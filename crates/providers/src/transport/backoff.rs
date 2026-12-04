@@ -173,14 +173,10 @@ impl BackoffPolicy {
         if !safe_to_repeat(context.method, context.delivery) {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat });
         }
-        if context.failure == ConnectionFailure::ServerUnavailable
-            && !read_only_method(context.method)
-        {
-            return Ok(RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat });
-        }
-        if context.failure == ConnectionFailure::Timeout
-            && context.delivery == WriteDelivery::Unconfirmed
-            && !read_only_method(context.method)
+        if !read_only_method(context.method)
+            && (context.failure == ConnectionFailure::ServerUnavailable
+                || (context.failure == ConnectionFailure::Timeout
+                    && context.delivery == WriteDelivery::Unconfirmed))
         {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat });
         }

@@ -11,7 +11,7 @@ use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
 
 use crate::provider_adapter::{
-    Adapter, CONFLICT_DETAIL_RETRY_SECONDS, sync_pull_requests_for_adapter_refreshing_facts,
+    Adapter, CONFLICT_DETAIL_RETRY_SECONDS, sync_pull_requests_for_adapter_with_progress,
 };
 
 const INVALID_RETRY_TIME: &str = "conflict retry deadline is not representable";
@@ -407,12 +407,14 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                     web_url: connection.account().web_origin.clone(),
                     can_write: false,
                 };
-                let sync = sync_pull_requests_for_adapter_refreshing_facts(
+                let sync = sync_pull_requests_for_adapter_with_progress(
                     &self.sql,
                     connection.adapter(),
                     connection.account(),
                     &repository,
                     &SystemClock,
+                    None,
+                    true,
                 );
                 let result = tokio::select! {
                     _ = cancellation.cancelled() => return Ok(FactRefreshResult::Cancelled),

@@ -2139,7 +2139,8 @@ pub async fn sync_pull_requests_with_progress<S: PullRequestPageSource, T: TeamM
             .await?;
     let counting = CountingPageSource::new(source, progress);
     let synced =
-        pull_request_sync::sync_pull_requests(store, scope, &counting, clock, refresh_facts).await;
+        pull_request_sync::sync_pull_requests_from(store, scope, &counting, clock, refresh_facts)
+            .await;
     counting.report_degradation();
     let state = synced?;
     let (pages_walked, skipped) = counting.totals();

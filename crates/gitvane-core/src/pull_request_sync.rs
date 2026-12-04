@@ -213,13 +213,19 @@ impl AttemptContext<'_> {
     async fn timestamp_or_fail(&self, expected_revision: i64, last_valid: i64) -> Result<i64> {
         match self.clock.unix_seconds() {
             Ok(timestamp) => Ok(timestamp),
-            Err(original) => Err(self.fail(expected_revision, last_valid, original).await),
+            Err(original) => {
+                let failure = classify_error_to_sync_failure(&original);
+                Err(self.fail_with(failure, expected_revision, last_valid, original).await)
+            }
         }
     }
 
-    async fn fail(&self, expected_revision: i64, failed_at: i64, original: Error) -> Error {
+    async fn fail(&self, expected_revision: i64, last_valid: i64, original: Error) -> Error {
         let failure = classify_error_to_sync_failure(&original);
-        self.fail_with(failure, expected_revision, failed_at, original).await
+        match self.timestamp_or_fail(expected_revision, last_valid).await {
+            Ok(failed_at) => self.fail_with(failure, expected_revision, failed_at, original).await,
+            Err(clock_error) => clock_error,
+        }
     }
 
     async fn fail_with(
@@ -284,6 +290,15 @@ pub struct IncrementalSyncPasses {
 }
 
 pub async fn sync_pull_requests<S: PullRequestPageSource>(
+    store: &SqlStore,
+    scope: &PullRequestSyncScope,
+    source: &S,
+    clock: &dyn Clock,
+) -> Result<StoreSyncState> {
+    sync_pull_requests_from(store, scope, source, clock, false).await
+}
+
+pub async fn sync_pull_requests_from<S: PullRequestPageSource>(
     store: &SqlStore,
     scope: &PullRequestSyncScope,
     source: &S,

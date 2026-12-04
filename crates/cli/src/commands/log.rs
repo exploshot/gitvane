@@ -747,23 +747,12 @@ async fn seed_filter(
 async fn decorations(target: &Target) -> Result<HashMap<String, Vec<String>>, Failure> {
     let result = target.read(ReadOperation::BranchRefs {}).await?;
     expect_read!(&result, Branches(branches), COMMAND);
-    let mut ordered: Vec<&BranchRef> = branches.iter().collect();
-    ordered.sort_by(|left, right| {
-        (kind_rank(left.kind), &left.name).cmp(&(kind_rank(right.kind), &right.name))
-    });
+    let ordered = views::ordered_by_kind(branches);
     let mut map: HashMap<String, Vec<String>> = HashMap::new();
     for branch in ordered {
         map.entry(branch.target_sha.clone()).or_default().push(label(branch));
     }
     Ok(map)
-}
-
-fn kind_rank(kind: RefKind) -> u8 {
-    match kind {
-        RefKind::LocalBranch => 0,
-        RefKind::RemoteBranch => 1,
-        RefKind::Tag => 2,
-    }
 }
 
 fn label(branch: &BranchRef) -> String {

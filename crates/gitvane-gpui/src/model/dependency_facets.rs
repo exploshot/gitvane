@@ -9,7 +9,7 @@ use shared_types::{
 };
 
 use super::dependency_compare::DeltaKind;
-use super::dependency_insights::{NodeFacts, ecosystem_label};
+use super::dependency_insights::NodeFacts;
 use crate::copy;
 
 const MANIFEST_SLUG_PREFIX: &str = "manifest-";
@@ -191,7 +191,7 @@ impl FacetValue {
             Self::Change(kind) => slugify(kind.label()),
             Self::Status(status) => slugify(status.label()),
             Self::Update(kind) => slugify(update_label(kind)),
-            Self::Ecosystem(ecosystem) => slugify(ecosystem_label(ecosystem)),
+            Self::Ecosystem(ecosystem) => slugify(copy::ecosystem_label(ecosystem)),
             Self::Manifest(index) => format!("{MANIFEST_SLUG_PREFIX}{index}"),
             Self::Relation(relation) => slugify(relation.label()),
         }
@@ -274,7 +274,7 @@ impl FacetSelection<'_> {
             FacetGroup::Status => labelled(STATUS_FACETS, FacetValue::Status, StatusFacet::label),
             FacetGroup::Update => labelled(UPDATE_FACETS, FacetValue::Update, update_label),
             FacetGroup::Ecosystem => {
-                labelled(ecosystems.iter().copied(), FacetValue::Ecosystem, ecosystem_label)
+                labelled(ecosystems.iter().copied(), FacetValue::Ecosystem, copy::ecosystem_label)
             }
             FacetGroup::Manifest => self
                 .manifests

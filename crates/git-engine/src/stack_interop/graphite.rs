@@ -13,8 +13,8 @@ use crate::repository::git_err;
 use crate::validation::{is_canonical_oid_hex, local_branch_name_is_valid};
 
 use super::source::{
-    bounded_row_count, bounded_text, database_sidecar_busy, diesel_err, entry_present,
-    open_database_copy, read_bounded, table_columns, table_present,
+    bounded_row_count, bounded_text, diesel_err, ensure_idle, entry_present, open_database_copy,
+    read_bounded, table_columns, table_present,
 };
 use super::{
     FOREIGN_STACK_DATABASE_MAX_BYTES, FOREIGN_STACK_JSON_MAX_BYTES, FOREIGN_STACK_MAX_BRANCHES,
@@ -304,9 +304,9 @@ fn read_database(common_dir: &Path) -> Result<Option<ForeignRead>, Error> {
     if !entry_present(&database_path)? {
         return Ok(None);
     }
-    ensure_idle(&database_path)?;
+    ensure_idle(&database_path, TOOL)?;
     let database_bytes = read_bounded(&database_path, FOREIGN_STACK_DATABASE_MAX_BYTES)?;
-    ensure_idle(&database_path)?;
+    ensure_idle(&database_path, TOOL)?;
     let copy = open_database_copy(database_bytes)?;
     let mut typed = copy.diesel_connection()?;
     let version = detected_version(&copy.connection, &mut typed)?;
@@ -329,13 +329,6 @@ fn read_database(common_dir: &Path) -> Result<Option<ForeignRead>, Error> {
         stacks,
         skipped,
     }))
-}
-
-fn ensure_idle(database_path: &Path) -> Result<(), Error> {
-    if database_sidecar_busy(database_path)? {
-        return Err(tool_busy(TOOL));
-    }
-    Ok(())
 }
 
 fn repo_config(common_dir: &Path) -> Result<RepoConfig, Error> {

@@ -8,13 +8,13 @@ use shared_errors::Error;
 use shared_types::{ForeignStackTool, StackUnimportableItem, StackUnimportableReason};
 
 use super::source::{
-    TableColumn, bounded_row_count, bounded_text, database_sidecar_busy, diesel_err, entry_present,
+    TableColumn, bounded_row_count, bounded_text, diesel_err, ensure_idle, entry_present,
     open_database_copy, read_bounded_beneath, sqlite_err, table_present, table_shape,
 };
 use super::{
     FOREIGN_STACK_DATABASE_MAX_BYTES, FOREIGN_STACK_MAX_BRANCHES, FOREIGN_STACK_MAX_STACKS,
     ForeignBranch, ForeignFork, ForeignRead, ForeignStack, ForeignStackDetection,
-    schema_unsupported, tool_busy,
+    schema_unsupported,
 };
 use crate::ref_prefixes::REMOTE_BRANCH_REF_PREFIX;
 use crate::repository::git_err;
@@ -158,9 +158,9 @@ pub(crate) fn read(git: &Repository) -> Result<Option<ForeignRead>, Error> {
     if !entry_present(&database_path)? {
         return Ok(None);
     }
-    ensure_idle(&database_path)?;
+    ensure_idle(&database_path, TOOL)?;
     let bytes = read_bounded_beneath(&root, &relative, FOREIGN_STACK_DATABASE_MAX_BYTES)?;
-    ensure_idle(&database_path)?;
+    ensure_idle(&database_path, TOOL)?;
     let copy = open_database_copy(bytes)?;
     let mut typed = copy.diesel_connection()?;
     supported_schema(&copy.connection, &mut typed)?;
@@ -239,13 +239,6 @@ fn database_location(git: &Repository) -> Result<(PathBuf, PathBuf, String), Err
 
 fn invalid_storage_path() -> Error {
     Error::Validation { reason: INVALID_STORAGE_PATH_REASON.to_string() }
-}
-
-fn ensure_idle(database_path: &Path) -> Result<(), Error> {
-    if database_sidecar_busy(database_path)? {
-        return Err(tool_busy(TOOL));
-    }
-    Ok(())
 }
 
 fn supported_schema(connection: &Connection, typed: &mut SqliteConnection) -> Result<(), Error> {

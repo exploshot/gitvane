@@ -1722,9 +1722,17 @@ impl HistoryIndexService {
         self.layout_validation_reads.load(Ordering::Acquire)
     }
 
+    fn cancellation(&self) -> Error {
+        if self.stopped.load(Ordering::Acquire) {
+            Error::HistoryIndexServiceStopped
+        } else {
+            Error::HistoryIndexCancelled
+        }
+    }
+
     fn accepts(&self, admission: &HistoryAdmission) -> Result<()> {
         if self.stopped.load(Ordering::Acquire) {
-            return Err(Error::HistoryIndexCancelled);
+            return Err(Error::HistoryIndexServiceStopped);
         }
         if !Arc::ptr_eq(&self.scope, &admission.scope) {
             return Err(Error::RepositoryNotInSession { path: None });
@@ -1815,7 +1823,7 @@ impl HistoryIndexService {
         let shutdown =
             self.shutdown_lock.lock().map_err(|_| invalid("history shutdown lock poisoned"))?;
         if self.stopped.load(Ordering::Acquire) {
-            return Err(Error::HistoryIndexCancelled);
+            return Err(Error::HistoryIndexServiceStopped);
         }
         self.validate(&admission)?;
         let retained_admission = admission.clone();
@@ -1836,7 +1844,7 @@ impl HistoryIndexService {
         let mut entries =
             self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
         if self.stopped.load(Ordering::Acquire) {
-            return Err(Error::HistoryIndexCancelled);
+            return Err(Error::HistoryIndexServiceStopped);
         }
         if let Some(status) = self.reclaim_or_reuse_entry(
             &entries,
@@ -2127,7 +2135,7 @@ impl HistoryIndexService {
         snapshot: &str,
     ) -> Result<HistoryIndexStatus> {
         if self.stopped.load(Ordering::Acquire) {
-            return Err(Error::HistoryIndexCancelled);
+            return Err(Error::HistoryIndexServiceStopped);
         }
         self.validate(admission)?;
         let canonical_repo = admission.repository_key().to_path_buf();
@@ -2140,7 +2148,7 @@ impl HistoryIndexService {
             return Err(error.clone());
         }
         if entry.cancel.load(Ordering::Acquire) {
-            return Err(Error::HistoryIndexCancelled);
+            return Err(self.cancellation());
         }
         let running = entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
         let status = match store::get_commit_index_status(&self.db, &entry.store_key)? {
@@ -2295,7 +2303,7 @@ impl HistoryIndexService {
             return Err(error.clone());
         }
         if entry.cancel.load(Ordering::Acquire) {
-            return Err(Error::HistoryIndexCancelled);
+            return Err(self.cancellation());
         }
         let pin_changed = pinned_sha.is_some_and(|pin| entry.requested_pin.as_deref() != Some(pin));
         if let Some(pin) = pinned_sha.filter(|_| pin_changed) {
@@ -2416,7 +2424,7 @@ impl HistoryIndexService {
             return Err(error.clone());
         }
         if entry.cancel.load(Ordering::Acquire) {
-            return Err(Error::HistoryIndexCancelled);
+            return Err(self.cancellation());
         }
         Ok(entry.store_key.clone())
     }
@@ -2565,7 +2573,7 @@ impl HistoryIndexService {
             store::CommitPosition::Absent | store::CommitPosition::NotReady => None,
         };
         if cancel.load(Ordering::Acquire) {
-            return Err(Error::HistoryIndexCancelled);
+            return Err(self.cancellation());
         }
         authority.checkpoint()?;
         checkpoint()?;

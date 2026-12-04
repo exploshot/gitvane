@@ -300,6 +300,9 @@ pub enum Error {
 
     #[error("history indexing was cancelled")]
     HistoryIndexCancelled,
+
+    #[error("history index service stopped")]
+    HistoryIndexServiceStopped,
     #[error("microVM refused at {stage}: {reason}")]
     MicroVmRefused { stage: MicroVmStage, reason: MicroVmRefusal },
     #[error("microVM failed at {stage} for session {session_id}: {cause:?}")]

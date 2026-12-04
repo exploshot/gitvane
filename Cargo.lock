@@ -3,12 +3,6 @@
 version = 4
 
 [[package]]
-name = "Inflector"
-version = "0.11.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe438c63458706e03479442743baae6c88256498e6431708f6dfc520a26515d3"
-
-[[package]]
 name = "accesskit"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2561,7 +2555,6 @@ dependencies = [
  "sha2 0.10.9",
  "shared-errors",
  "shared-types",
- "specta",
  "store",
  "syn 2.0.119",
  "tar",
@@ -2646,7 +2639,6 @@ dependencies = [
  "sha2 0.10.9",
  "shared-errors",
  "shared-types",
- "specta",
  "store",
  "syn 2.0.119",
  "tempfile",
@@ -7442,7 +7434,6 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "specta",
  "thiserror 1.0.69",
 ]
 
@@ -7458,7 +7449,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "shared-errors",
- "specta",
  "syn 2.0.119",
  "tempfile",
  "url",
@@ -7610,30 +7600,6 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "specta"
-version = "2.0.0-rc.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ccbb212565d2dc177bc15ecb7b039d66c4490da892436a4eee5b394d620c9bc"
-dependencies = [
- "serde",
- "serde_json",
- "specta-macros",
- "thiserror 1.0.69",
-]
-
-[[package]]
-name = "specta-macros"
-version = "2.0.0-rc.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68999d29816965eb9e5201f60aec02a76512139811661a7e8e653abc810b8f72"
-dependencies = [
- "Inflector",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -10004,7 +9970,6 @@ dependencies = [
  "sha2 0.10.9",
  "shared-errors",
  "shared-types",
- "specta",
  "store",
  "tempfile",
  "tokio",

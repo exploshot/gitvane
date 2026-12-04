@@ -1710,6 +1710,27 @@ pub fn account_registration(
     })
 }
 
+fn conflict_attempts_for_head(cached: Option<&store::PullRequestRecord>, head_oid: &str) -> u32 {
+    match cached {
+        Some(record)
+            if record.facts.conflict_attempt_head_oid.as_ref().map(store::CommitOid::as_str)
+                == Some(head_oid) =>
+        {
+            record.facts.conflict_attempts
+        }
+        _ => 0,
+    }
+}
+
+fn conflict_retry_deadline(now: i64, attempts: u32) -> Result<i64, Error> {
+    let exponent = attempts.saturating_sub(1).min(CONFLICT_RETRY_MAX_EXPONENT);
+    let delay = CONFLICT_DETAIL_RETRY_SECONDS
+        .saturating_mul(1_i64 << exponent)
+        .min(CONFLICT_DETAIL_MAX_RETRY_SECONDS);
+    now.checked_add(delay)
+        .ok_or_else(|| Error::Validation { reason: CONFLICT_RETRY_TIME_INVALID.to_owned() })
+}
+
 pub struct AdapterPageSource<'a> {
     adapter: &'a Adapter,
     identity: identity::RepositoryIdentity,
@@ -1723,6 +1744,8 @@ pub struct AdapterPageSource<'a> {
 }
 
 pub const CONFLICT_DETAIL_RETRY_SECONDS: i64 = 60;
+const CONFLICT_DETAIL_MAX_RETRY_SECONDS: i64 = 900;
+const CONFLICT_RETRY_MAX_EXPONENT: u32 = 16;
 const CONFLICT_RETRY_TIME_INVALID: &str = "conflict detail retry time overflowed";
 const PAGE_ERROR_LOCK_FAILED: &str = "pull request page error lock failed";
 const PULL_REQUEST_NUMBER_OUT_OF_RANGE: &str = "pull request number exceeds the store range";
@@ -1885,16 +1908,20 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                         item.facts.has_conflict = conflict;
                         item.facts.presence.has_conflict = true;
                         item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
-                        item.facts.conflict_retry_after = match conflict {
-                            Some(_) => None,
-                            None => {
-                                Some(now.checked_add(CONFLICT_DETAIL_RETRY_SECONDS).ok_or_else(
-                                    || Error::Validation {
-                                        reason: CONFLICT_RETRY_TIME_INVALID.to_owned(),
-                                    },
-                                )?)
+                        match conflict {
+                            Some(_) => {
+                                item.facts.conflict_retry_after = None;
+                                item.facts.conflict_attempts = 0;
                             }
-                        };
+                            None => {
+                                let attempts =
+                                    conflict_attempts_for_head(cached.as_ref(), &item.head_oid)
+                                        .saturating_add(1);
+                                item.facts.conflict_retry_after =
+                                    Some(conflict_retry_deadline(now, attempts)?);
+                                item.facts.conflict_attempts = attempts;
+                            }
+                        }
                     }
                     let cached_head = cached
                         .as_ref()
@@ -1982,13 +2009,21 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                                     == Some(item.head_oid.as_str())
                         })
                         .and_then(|record| record.facts.conflict_retry_after);
+                    let cached_attempts =
+                        conflict_attempts_for_head(cached.as_ref(), &item.head_oid);
                     item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
-                    item.facts.conflict_retry_after = Some(match cached_retry {
-                        Some(retry_after) if retry_after > now => retry_after,
-                        _ => now.checked_add(CONFLICT_DETAIL_RETRY_SECONDS).ok_or_else(|| {
-                            Error::Validation { reason: CONFLICT_RETRY_TIME_INVALID.to_owned() }
-                        })?,
-                    });
+                    match cached_retry {
+                        Some(retry_after) if retry_after > now => {
+                            item.facts.conflict_retry_after = Some(retry_after);
+                            item.facts.conflict_attempts = cached_attempts;
+                        }
+                        _ => {
+                            let attempts = cached_attempts.saturating_add(1);
+                            item.facts.conflict_retry_after =
+                                Some(conflict_retry_deadline(now, attempts)?);
+                            item.facts.conflict_attempts = attempts;
+                        }
+                    }
                 }
             }
             Ok(page)

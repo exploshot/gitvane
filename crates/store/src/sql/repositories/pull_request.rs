@@ -437,6 +437,17 @@ fn stage_metadata(
     } else {
         previous.and_then(|stored| stored.conflict_retry_after)
     };
+    let conflict_attempts = if conflict_target_changed
+        || record.facts.conflict_attempt_head_oid.is_some()
+        || (presence.has_conflict && record.facts.has_conflict.is_some())
+    {
+        record.facts.conflict_attempts
+    } else {
+        match previous {
+            Some(stored) => stored.conflict_attempts,
+            None => 0,
+        }
+    };
     let change_size_fetched = record.facts.change_size_status.is_some();
     let change_size_head_oid = if repository_changed || change_size_fetched {
         record.facts.change_size_head_oid.clone()
@@ -553,6 +564,7 @@ fn stage_metadata(
         first_review_at,
         review_rounds,
         display_json: Some(display_json),
+        conflict_attempts,
     };
     stage_store(snapshot, writes, revisions, previous, &next)?;
     let head_changed = previous.is_some_and(|stored| stored.head_oid != record.head_oid);

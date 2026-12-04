@@ -278,6 +278,7 @@ pub struct PullRequestFacts {
     pub conflict_target_oid: Option<CommitOid>,
     pub conflict_attempt_head_oid: Option<CommitOid>,
     pub conflict_retry_after: Option<i64>,
+    pub conflict_attempts: u32,
     pub is_stacked: Option<bool>,
     pub additions: Option<i64>,
     pub deletions: Option<i64>,

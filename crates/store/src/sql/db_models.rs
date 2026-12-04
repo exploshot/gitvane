@@ -96,6 +96,7 @@ pub struct StoredPullRequest {
     pub(crate) first_review_at: Option<i64>,
     pub(crate) review_rounds: Option<i64>,
     pub(crate) display_json: Option<String>,
+    pub(crate) conflict_attempts: u32,
 }
 
 impl std::ops::Deref for StoredPullRequest {
@@ -191,6 +192,7 @@ impl StoredPullRequest {
                 conflict_target_oid: self.view.conflict_target_oid,
                 conflict_attempt_head_oid: self.view.conflict_attempt_head_oid,
                 conflict_retry_after: self.view.conflict_retry_after,
+                conflict_attempts: self.conflict_attempts,
                 is_stacked: self.view.is_stacked,
                 additions: self.view.additions,
                 deletions: self.view.deletions,
@@ -272,6 +274,7 @@ impl StoredPullRequest {
             display_json: Some(crate::sql::records::serialize_pull_request_display(
                 &record.display,
             )?),
+            conflict_attempts: record.facts.conflict_attempts,
         })
     }
 }

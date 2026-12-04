@@ -2532,6 +2532,12 @@ impl RepositoryView {
                 .into_iter()
                 .map(|(path, read)| (path, WorktreeFailure::of_read(read)))
                 .collect(),
+            Err(error) if is_superseded(&error) => {
+                let requeued =
+                    batch.into_iter().filter(|path| self.worktree_health.is_target(path)).collect();
+                self.retry_worktree_statuses(requeued, cx);
+                return;
+            }
             Err(error) if is_cancelled(&error) => return,
             Err(error) => {
                 let failure = WorktreeFailure::classify(&error);
@@ -2561,7 +2567,11 @@ impl RepositoryView {
                 }
                 Err(failure) => failure,
             };
-            let retryable = failure != WorktreeFailure::EndpointUnsupported;
+            let retryable = !matches!(
+                failure,
+                WorktreeFailure::EndpointUnsupported
+                    | WorktreeFailure::Unavailable(RepositoryUnavailableReason::Missing)
+            );
             let reason = failure.unavailable_reason();
             if let Some(reason) = reason.filter(|_| self.inspects(Path::new(&path))) {
                 self.inspected_working.mark_unavailable(reason);

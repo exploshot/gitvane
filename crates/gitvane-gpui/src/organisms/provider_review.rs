@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, FontWeight, ScrollHandle, SharedString, Stateful, Window,
-    div, px, relative, rgb,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, ScrollHandle, SharedString, Stateful,
+    Window, div, px, relative, rgb,
 };
 
 use super::commit_graph::CardHover;
@@ -600,7 +600,10 @@ fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div 
                 .py(px(theme::REVIEW_CARD_PADDING_Y_PX))
                 .child(clamped_content(
                     div().text_sm().child(markdown_text(REVIEW_DESCRIPTION_ID, text.clone())),
-                    REVIEW_DESCRIPTION_OVERFLOW_ID,
+                    ElementId::from(format!(
+                        "{REVIEW_DESCRIPTION_OVERFLOW_ID}-{}",
+                        header.head_oid
+                    )),
                     header.description_overflows,
                     header.description_expanded,
                     {

@@ -1,5 +1,5 @@
 {
-  description = "NGG dev shell: Rust, node/pnpm, Tauri deps, Dagger, watchexec";
+  description = "NGG dev shell: Rust, node/pnpm, GPUI deps, Dagger, watchexec";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
@@ -85,23 +85,6 @@
             '';
           };
 
-          linuxTauriDeps = with pkgs;
-            lib.optionals stdenv.isLinux [
-              webkitgtk_4_1
-              gtk3
-              cairo
-              gdk-pixbuf
-              glib
-              dbus
-              openssl
-              librsvg
-              libsoup_3
-              patchelf
-              desktop-file-utils
-              shared-mime-info
-              gsettings-desktop-schemas
-            ];
-
           linuxGpuiDeps = with pkgs;
             lib.optionals stdenv.isLinux [
               libxkbcommon
@@ -113,7 +96,7 @@
               freetype
             ];
 
-          darwinTauriDeps = with pkgs;
+          darwinDeps = with pkgs;
             lib.optionals stdenv.isDarwin [ apple-sdk_15 ];
         in
         {
@@ -182,7 +165,7 @@
               pkgs.python3
               pkgs.oras
               pkgs.cosign
-            ] ++ linuxTauriDeps ++ linuxGpuiDeps ++ darwinTauriDeps
+            ] ++ linuxGpuiDeps ++ darwinDeps
             ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
 
             shellHook = ''
@@ -192,7 +175,6 @@
               export GIT_EXEC_PATH="$NGG_GIT_EXEC_PATH"
             '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
               export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath linuxGpuiDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-              export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
               export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
               export LIBGL_DRIVERS_PATH="${pkgs.mesa}/lib/dri"
               export GBM_BACKENDS_PATH="${pkgs.mesa}/lib/gbm"

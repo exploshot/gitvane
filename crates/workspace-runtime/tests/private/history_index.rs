@@ -1692,7 +1692,7 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
     pending_service.shutdown();
     assert!(matches!(
         pending_service.progress(&repo, &token).expect_err("stopped polling"),
-        Error::HistoryIndexCancelled
+        Error::HistoryIndexServiceStopped
     ));
 }
 

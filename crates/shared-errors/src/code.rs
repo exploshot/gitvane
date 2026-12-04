@@ -393,6 +393,7 @@ define_error_codes! {
     Error::HistoryIndexRetry { .. } => "history_index_retry", Busy,
     Error::HistorySnapshotExpired => "history_snapshot_expired", Unavailable,
     Error::HistoryIndexCancelled => "history_index_cancelled", Refused,
+    Error::HistoryIndexServiceStopped => "history_index_service_stopped", Unavailable,
     Error::ProviderResponseField { .. } => "provider_response_field", Transport,
     Error::RevisionNotFound { .. } => "revision_not_found", NotFound,
     Error::RevisionFileNotFound { .. } => "revision_file_not_found", NotFound,

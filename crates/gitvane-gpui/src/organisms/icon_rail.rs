@@ -113,7 +113,7 @@ pub fn icon_rail(
             IconName::GitPullRequest,
             active == ShellPage::PullRequests,
         )
-        .hint(copy::PR_RAIL_TOOLTIP),
+        .hint(copy::PR_CARD_TITLE),
     )
     .child(item(ShellPage::Agents, RAIL_AGENTS_ID, IconName::Bot, active == ShellPage::Agents))
     .child(

@@ -88,7 +88,7 @@ fn list(
             .into_any_element();
     }
     if !inputs.query.is_empty() {
-        return empty_state(copy::PR_SEARCH_EMPTY, None, PR_EMPTY_SELECTOR).into_any_element();
+        return empty_state(copy::REPO_PR_NO_MATCH, None, PR_EMPTY_SELECTOR).into_any_element();
     }
     if view.filter != DashboardPullRequestFilter::All {
         return empty_state(copy::PR_FILTER_EMPTY, None, PR_EMPTY_SELECTOR)
@@ -127,7 +127,7 @@ fn filters_control(
 ) -> Div {
     let trigger = h_flex()
         .gap_1()
-        .child(secondary_button(PR_FILTERS_ID, copy::PR_FILTERS, move |event, window, cx| {
+        .child(secondary_button(PR_FILTERS_ID, copy::PR_NAV_FILTERS, move |event, window, cx| {
             on_filters(event, window, cx)
         }))
         .children((active > 0).then(|| count_badge(active.to_string())));

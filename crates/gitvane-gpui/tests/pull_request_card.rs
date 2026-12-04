@@ -250,7 +250,7 @@ fn connected_row_maps_account_pills_and_age() {
         labels,
         vec![
             (copy::PR_DRAFT, BadgeTone::Neutral),
-            (copy::PR_CHANGES_REQUESTED, BadgeTone::Danger),
+            (copy::PR_FACET_REVIEW_CHANGES, BadgeTone::Danger),
             (CI_LABEL, BadgeTone::Neutral),
         ]
     );

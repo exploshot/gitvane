@@ -197,14 +197,31 @@ pub struct RateLimitLedger {
     accounts: Mutex<BoundedFifoMap<RateLimitState>>,
 }
 
-pub fn resource_header<'a>(headers: &HeaderMap, expected: &'a str) -> &'a str {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResourceHeader {
+    Absent,
+    Known(&'static str),
+    Unrecognised,
+}
+
+pub fn resource_header(headers: &HeaderMap) -> ResourceHeader {
     let mut values = headers.get_all(RATE_LIMIT_RESOURCE_HEADER).iter();
-    let Some(value) = values.next().filter(|_| values.next().is_none()) else {
-        return expected;
+    let Some(value) = values.next() else {
+        return ResourceHeader::Absent;
     };
+    if values.next().is_some() {
+        return ResourceHeader::Unrecognised;
+    }
     match BUDGETED_RESOURCES.into_iter().find(|known| known.as_bytes() == value.as_bytes()) {
-        Some(known) => known,
-        None => expected,
+        Some(known) => ResourceHeader::Known(known),
+        None => ResourceHeader::Unrecognised,
+    }
+}
+
+fn budgeted_resource<'a>(headers: &HeaderMap, expected: &'a str) -> &'a str {
+    match resource_header(headers) {
+        ResourceHeader::Known(resource) => resource,
+        ResourceHeader::Absent | ResourceHeader::Unrecognised => expected,
     }
 }
 
@@ -261,7 +278,7 @@ impl RateLimitLedger {
         headers: &HeaderMap,
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
-        let resource = resource_header(headers, expected_resource);
+        let resource = budgeted_resource(headers, expected_resource);
         self.observe_key(&ledger_key(scope, resource), status, headers, now)
     }
 
@@ -309,7 +326,7 @@ impl RateLimitLedger {
         headers: &HeaderMap,
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
-        let resource = resource_header(headers, expected_resource);
+        let resource = budgeted_resource(headers, expected_resource);
         let mut header_faults = Vec::new();
         let remaining = numeric_or_fault(
             headers,

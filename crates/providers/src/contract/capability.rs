@@ -29,19 +29,15 @@ pub enum Capability {
     ReviewCommentEdit,
     ReviewCommentDelete,
     ReviewCommentMinimize,
-    ReviewDismissal,
-    PendingReview,
 }
 
-pub const GITHUB_REVIEW_COMMENT_CAPABILITIES: [Capability; 8] = [
+pub const GITHUB_REVIEW_COMMENT_CAPABILITIES: [Capability; 6] = [
     Capability::ReviewCommentReply,
     Capability::ReviewThreadResolve,
     Capability::ReviewCommentReaction,
     Capability::ReviewCommentEdit,
     Capability::ReviewCommentDelete,
     Capability::ReviewCommentMinimize,
-    Capability::ReviewDismissal,
-    Capability::PendingReview,
 ];
 
 const LABEL_REVIEW_COMMENT_REPLY: &str = "review comment reply";
@@ -50,9 +46,7 @@ const LABEL_REVIEW_COMMENT_REACTION: &str = "review comment reaction";
 const LABEL_REVIEW_COMMENT_EDIT: &str = "review comment edit";
 const LABEL_REVIEW_COMMENT_DELETE: &str = "review comment deletion";
 const LABEL_REVIEW_COMMENT_MINIMIZE: &str = "review comment minimization";
-const LABEL_REVIEW_DISMISSAL: &str = "review dismissal";
 const LABEL_PROVIDER_WIRE_CAPABILITY: &str = "provider capability";
-const LABEL_PENDING_REVIEW: &str = "pending review";
 
 impl Capability {
     pub fn label(self) -> &'static str {
@@ -89,9 +83,7 @@ impl Capability {
             | Self::ReviewCommentReaction
             | Self::ReviewCommentEdit
             | Self::ReviewCommentDelete
-            | Self::ReviewCommentMinimize
-            | Self::ReviewDismissal
-            | Self::PendingReview => None,
+            | Self::ReviewCommentMinimize => None,
         }
     }
 
@@ -103,8 +95,6 @@ impl Capability {
             Self::ReviewCommentEdit => LABEL_REVIEW_COMMENT_EDIT,
             Self::ReviewCommentDelete => LABEL_REVIEW_COMMENT_DELETE,
             Self::ReviewCommentMinimize => LABEL_REVIEW_COMMENT_MINIMIZE,
-            Self::ReviewDismissal => LABEL_REVIEW_DISMISSAL,
-            Self::PendingReview => LABEL_PENDING_REVIEW,
             Self::RepositoryDiscovery
             | Self::ChangeRequestList
             | Self::ChangeRequestSync

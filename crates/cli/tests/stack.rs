@@ -2666,7 +2666,7 @@ fn confirm_actions_create_pull_requests_with_parent_bases() {
                 credentials: &NoSubmissionCredentials,
                 report_warning: &|_| {},
                 record_created_binding: &record,
-                layer_title: &|_| Ok(None),
+                layer_title: &|branch| Ok(branch.to_string()),
             };
             for action in &actions {
                 assert!(matches!(
@@ -2752,7 +2752,7 @@ fn uncertain_pull_request_write_stops_submission() {
                     credentials: &NoSubmissionCredentials,
                     report_warning: &|_| {},
                     record_created_binding: &|_, _| panic!("uncertain write cannot bind"),
-                    layer_title: &|_| Ok(None),
+                    layer_title: &|branch| Ok(branch.to_string()),
                 },
             )
             .unwrap()
@@ -2836,7 +2836,7 @@ fn confirmed_creation_binding_failure_returns_local_error_and_remains_recoverabl
                     record_created_binding: &|_, _| {
                         Err(Error::Validation { reason: "local binding rejected".to_owned() })
                     },
-                    layer_title: &|_| Ok(None),
+                    layer_title: &|branch| Ok(branch.to_string()),
                 },
             )
             .err()

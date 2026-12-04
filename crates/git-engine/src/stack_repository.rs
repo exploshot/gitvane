@@ -187,11 +187,24 @@ impl StackRepository {
         {
             return Ok(branch);
         }
-        COMMON_TRUNK_BRANCHES
-            .iter()
-            .find(|branch| local_tips.contains_key(**branch))
-            .map(|branch| branch.to_string())
+        self.current_branch_trunk(&local_tips)?
             .ok_or_else(|| Error::Validation { reason: TRUNK_UNRESOLVED_REASON.to_string() })
+    }
+
+    fn current_branch_trunk(
+        &self,
+        local_tips: &BTreeMap<String, Oid>,
+    ) -> Result<Option<String>, Error> {
+        match self.repository.head() {
+            Ok(head) => Ok(head
+                .shorthand()
+                .filter(|branch| head.is_branch() && local_tips.contains_key(*branch))
+                .map(str::to_string)),
+            Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => {
+                Ok(None)
+            }
+            Err(error) => Err(git_err(OPERATION, error)),
+        }
     }
 
     fn origin_head_trunk(

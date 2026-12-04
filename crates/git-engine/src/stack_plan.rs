@@ -10,9 +10,13 @@ use crate::validation::validated_oid;
 
 const OPERATION: &str = "stack_plan";
 const NON_MERGE_MAINLINE: u32 = 0;
+const ROOT_PARENT_COUNT: usize = 0;
 const SINGLE_PARENT: usize = 1;
 const EXISTING_BRANCH_UNRELATED: &str = "existing branch shares no history with the layer below";
 const MERGE_COMMIT_REFUSED: &str = "merge commits cannot be picked into a stack layer";
+const ROOT_COMMIT_REFUSED: &str = "root commits cannot be picked into a stack layer";
+const EXISTING_BRANCH_NOT_AHEAD: &str = "existing branch has no commits above the layer below";
+const ROLLBACK_FAILED: &str = "rolling back the created branches failed";
 const EMPTY_COMMIT_LIST: &str = "layer has no commits to pick";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,12 +82,11 @@ fn resolve_layer(
                     branch_name: branch.clone(),
                     detail: EXISTING_BRANCH_UNRELATED.to_string(),
                 })?;
-            Ok(ResolvedLayer {
-                branch_name: branch.clone(),
-                fork: validated_oid(&fork)?,
-                tip,
-                created: false,
-            })
+            let fork = validated_oid(&fork)?;
+            if fork == tip {
+                return Err(refusal(branch, EXISTING_BRANCH_NOT_AHEAD.to_string()));
+            }
+            Ok(ResolvedLayer { branch_name: branch.clone(), fork, tip, created: false })
         }
         StackPlanSource::Commits { branch_name, oids } => {
             validated_branch_name(branch_name)?;
@@ -115,8 +118,12 @@ fn pick_commits(
     for oid in oids {
         let picked =
             repository.find_commit(validated_oid(oid)?).map_err(|err| git_err(OPERATION, err))?;
-        if picked.parent_count() != SINGLE_PARENT {
-            return Err(refusal(branch_name, format!("{MERGE_COMMIT_REFUSED}: {oid}")));
+        match picked.parent_count() {
+            ROOT_PARENT_COUNT => {
+                return Err(refusal(branch_name, format!("{ROOT_COMMIT_REFUSED}: {oid}")));
+            }
+            SINGLE_PARENT => {}
+            _ => return Err(refusal(branch_name, format!("{MERGE_COMMIT_REFUSED}: {oid}"))),
         }
         tip = pick_onto(repository, branch_name, &picked, tip)?;
     }
@@ -159,8 +166,12 @@ fn create_missing_branches(
             false,
         );
         if let Err(error) = outcome {
-            delete_created_branches(repository, &created)?;
-            return Err(error);
+            return Err(match delete_created_branches(repository, &created) {
+                Ok(()) => error,
+                Err(rollback) => {
+                    refusal(&layer.branch_name, format!("{error}; {ROLLBACK_FAILED}: {rollback}"))
+                }
+            });
         }
         created.push(&layer.branch_name);
     }

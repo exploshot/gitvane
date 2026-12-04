@@ -684,6 +684,17 @@ fn record_pushed_bindings(
     Ok(())
 }
 
+fn layer_title_or_branch(
+    store: &store::SqlStore,
+    repository_identity: &str,
+    branch_name: &str,
+) -> shared_errors::Result<String> {
+    if let Some(title) = store::load_stack_plan_title(store, repository_identity, branch_name)? {
+        return Ok(title);
+    }
+    Ok(branch_name.to_string())
+}
+
 pub struct ActionExecutionContext<'a> {
     pub repo_path: &'a str,
     pub remote_name: &'a str,
@@ -693,7 +704,7 @@ pub struct ActionExecutionContext<'a> {
     pub report_warning: &'a dyn Fn(String),
     pub record_created_binding:
         &'a dyn Fn(&str, &StackProviderBinding) -> shared_errors::Result<()>,
-    pub layer_title: &'a dyn Fn(&str) -> shared_errors::Result<Option<String>>,
+    pub layer_title: &'a dyn Fn(&str) -> shared_errors::Result<String>,
 }
 
 pub fn submission_run_action(
@@ -756,10 +767,7 @@ pub fn submission_run_action(
                 .iter()
                 .find(|layer| layer.branch_name == *branch_name)
                 .ok_or_else(step_mismatch)?;
-            let title = match (context.layer_title)(branch_name)? {
-                Some(title) => title,
-                None => branch_name.clone(),
-            };
+            let title = (context.layer_title)(branch_name)?;
             let outcome = block_on(bound.connection.adapter().create_change_request(
                 &bound.identity,
                 branch_name,
@@ -1007,8 +1015,7 @@ pub fn confirm_stack_submission_impl(
                 store::discard_stack_plan_title(&store, &identity, branch_name)?;
                 Ok(())
             };
-        let layer_title =
-            |branch_name: &str| store::load_stack_plan_title(&store, &identity, branch_name);
+        let layer_title = |branch_name: &str| layer_title_or_branch(&store, &identity, branch_name);
         let result = execute_submission_action(
             &mut journal,
             &id,

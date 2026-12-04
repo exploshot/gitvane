@@ -14,6 +14,7 @@ use crate::stack_commands::{
 const STACK_NAME_MAX_CHARS: usize = 128;
 const INVALID_STACK_NAME: &str =
     "stack name must be nonempty, at most 128 characters, and contain no controls";
+const ROLLBACK_FAILED: &str = "rolling back the created branches failed";
 const NO_PLAN_DRAFT: &str = "there is no stack plan draft for this repository";
 
 pub fn create_stack_from_plan_impl(
@@ -36,23 +37,60 @@ pub fn create_stack_from_plan_impl(
     let materialized = git_engine::materialize_stack_plan(&repo_path, &trunk, &sources)?;
     let titles = layer_titles(&draft);
     let stack = plan_stack(stack_id, identity.clone(), display_name, &trunk, &materialized);
-    store::save_stack_plan_titles(&store, &identity, &titles)?;
-    match create_stack_impl(
+    let persisted = persist_plan(
         services,
-        Arc::clone(&store),
-        repo_path.clone(),
+        &store,
+        &PlanCreation { identity: &identity, repo_path: &repo_path, titles: &titles },
         stack,
         canonical,
         job_context,
-    ) {
-        Ok(stack) => {
-            store::discard_stack_plan_draft(&store, &identity)?;
-            Ok(stack)
+    );
+    persisted.map_err(|error| {
+        match roll_back(&store, &identity, &repo_path, &draft, &materialized, &titles) {
+            Ok(()) => error,
+            Err(rollback) => rollback_failure(&materialized, &error, &rollback),
         }
-        Err(error) => {
-            roll_back(&store, &identity, &repo_path, &materialized, &titles)?;
-            Err(error)
-        }
+    })
+}
+
+struct PlanCreation<'a> {
+    identity: &'a str,
+    repo_path: &'a str,
+    titles: &'a [(String, String)],
+}
+
+fn persist_plan(
+    services: &StackServices,
+    store: &Arc<store::SqlStore>,
+    creation: &PlanCreation<'_>,
+    stack: Stack,
+    canonical: PathBuf,
+    job_context: &dyn StackJobContext,
+) -> Result<Stack> {
+    store::save_stack_plan_titles(store, creation.identity, creation.titles)?;
+    store::discard_stack_plan_draft(store, creation.identity)?;
+    create_stack_impl(
+        services,
+        Arc::clone(store),
+        creation.repo_path.to_string(),
+        stack,
+        canonical,
+        job_context,
+    )
+}
+
+fn rollback_failure(
+    materialized: &[git_engine::MaterializedStackBranch],
+    original: &Error,
+    rollback: &Error,
+) -> Error {
+    Error::BranchMutationRefused {
+        branch_name: materialized
+            .iter()
+            .map(|branch| branch.branch_name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        detail: format!("{original}; {ROLLBACK_FAILED}: {rollback}"),
     }
 }
 
@@ -166,12 +204,14 @@ fn roll_back(
     store: &store::SqlStore,
     repository_identity: &str,
     repo_path: &str,
+    draft: &store::StackPlanDraft,
     materialized: &[git_engine::MaterializedStackBranch],
     titles: &[(String, String)],
 ) -> Result<()> {
     for (branch_name, _) in titles {
         store::discard_stack_plan_title(store, repository_identity, branch_name)?;
     }
+    store::save_stack_plan_draft(store, repository_identity, draft)?;
     for branch in materialized.iter().filter(|branch| branch.created) {
         git_engine::delete_branch(
             repo_path,

@@ -4,7 +4,7 @@ use gpui_base::v_flex;
 
 use super::common::kind_button;
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge,
+    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, TextInput, action_click, badge,
     caps_title, compact_tab, edit_action, icon_button, meta_text, press, press_if, pressable,
     secondary_button, text_input,
 };
@@ -93,9 +93,9 @@ fn commit_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -
 }
 
 fn layer_header(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -> Div {
-    let (status, tone) = match layer.issue {
-        None => (copy::STACK_PLAN_READY, BadgeTone::Success),
-        Some(_) => (copy::STACK_PLAN_NEEDS_ATTENTION, BadgeTone::Warning),
+    let (status, tone) = match layer.attention {
+        false => (copy::STACK_PLAN_READY, BadgeTone::Success),
+        true => (copy::STACK_PLAN_NEEDS_ATTENTION, BadgeTone::Warning),
     };
     div()
         .flex()
@@ -127,11 +127,14 @@ fn layer_header(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) ->
         ))
 }
 
+fn plan_input(label: &'static str, input: TextInput) -> Div {
+    labeled_input(label, input).max_w(px(theme::STACK_PLAN_MAX_WIDTH_PX))
+}
+
 fn layer_card(layer: PlanLayerView, on_action: &PlanHandler) -> Div {
     let index = layer.number - 1;
     let palette = theme::palette();
     let named = layer.kind != PlanSourceKind::Existing;
-    let shown_issue = layer.issue.filter(|_| layer.issue_shown);
     let source = match layer.kind {
         PlanSourceKind::Existing => branch_picker(&layer, index, on_action),
         PlanSourceKind::Commits => commit_picker(&layer, index, on_action),
@@ -147,7 +150,7 @@ fn layer_card(layer: PlanLayerView, on_action: &PlanHandler) -> Div {
         .child(source_tabs(&layer, index, on_action))
         .child(source)
         .children(named.then(|| {
-            labeled_input(
+            plan_input(
                 copy::STACK_PLAN_BRANCH_LABEL,
                 text_input(
                     stack_plan_layer_id(layer.id, STACK_PLAN_PART_BRANCH),
@@ -155,23 +158,19 @@ fn layer_card(layer: PlanLayerView, on_action: &PlanHandler) -> Div {
                     copy::STACK_PLAN_BRANCH_PLACEHOLDER,
                     edit_action(on_action, move |text| Action::SetBranchName(index, text)),
                 )
-                .invalid(shown_issue.is_some()),
+                .invalid(layer.issue.is_some()),
             )
-            .max_w(px(theme::STACK_PLAN_MAX_WIDTH_PX))
         }))
-        .child(
-            labeled_input(
-                copy::STACK_PLAN_TITLE_LABEL,
-                text_input(
-                    stack_plan_layer_id(layer.id, STACK_PLAN_PART_TITLE),
-                    &layer.title,
-                    copy::STACK_PLAN_TITLE_PLACEHOLDER,
-                    edit_action(on_action, move |text| Action::SetTitle(index, text)),
-                ),
-            )
-            .max_w(px(theme::STACK_PLAN_MAX_WIDTH_PX)),
-        )
-        .children(issue_line(shown_issue))
+        .child(plan_input(
+            copy::STACK_PLAN_TITLE_LABEL,
+            text_input(
+                stack_plan_layer_id(layer.id, STACK_PLAN_PART_TITLE),
+                &layer.title,
+                copy::STACK_PLAN_TITLE_PLACEHOLDER,
+                edit_action(on_action, move |text| Action::SetTitle(index, text)),
+            ),
+        ))
+        .children(issue_line(layer.issue))
         .child(meta_text(copy::stack_plan_base_label(&layer.base)))
 }
 
@@ -226,19 +225,16 @@ pub fn stack_plan_surface(view: StackPlanView, on_action: &PlanHandler) -> State
                 Box::new(action_click(on_action, Action::CancelDiscard)),
             )
         }))
-        .child(
-            labeled_input(
-                copy::STACK_PLAN_NAME_LABEL,
-                text_input(
-                    STACK_PLAN_NAME_ID,
-                    &name,
-                    copy::STACK_NAME_PLACEHOLDER,
-                    edit_action(on_action, Action::SetName),
-                )
-                .invalid(name_issue.is_some()),
+        .child(plan_input(
+            copy::STACK_PLAN_NAME_LABEL,
+            text_input(
+                STACK_PLAN_NAME_ID,
+                &name,
+                copy::STACK_NAME_PLACEHOLDER,
+                edit_action(on_action, Action::SetName),
             )
-            .max_w(px(theme::STACK_PLAN_MAX_WIDTH_PX)),
-        )
+            .invalid(name_issue.is_some()),
+        ))
         .children(issue_line(name_issue))
         .children(layers.into_iter().map(|layer| layer_card(layer, on_action)))
         .child(secondary_button(

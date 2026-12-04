@@ -361,6 +361,7 @@ pub const HISTORY_SYNC_PAGE_SIZE: usize = 50;
 pub const SYNC_PAGE_SIZE_FLOOR: usize = 10;
 pub const SYNC_PAGE_SIZE_DIVISOR: usize = 2;
 pub(crate) const MAX_CACHED_PAGES: usize = 64;
+pub(crate) const MAX_HEAVY_FETCH_AGE: std::time::Duration = std::time::Duration::from_secs(1800);
 pub(crate) const MAX_CACHED_PAGE_AGE: std::time::Duration = std::time::Duration::from_secs(600);
 
 #[derive(Debug)]

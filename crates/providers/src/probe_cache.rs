@@ -51,6 +51,7 @@ struct Entry<K, P> {
     key: K,
     marker: ChangeMarker,
     page: P,
+    fetched: Instant,
     stored: Instant,
 }
 
@@ -67,7 +68,11 @@ impl<K: PartialEq, P: Clone> ProbeCache<K, P> {
         let entries = self.entries.lock().await;
         entries
             .iter()
-            .find(|entry| entry.key == *key && entry.stored.elapsed() < MAX_CACHED_PAGE_AGE)
+            .find(|entry| {
+                entry.key == *key
+                    && entry.stored.elapsed() < MAX_CACHED_PAGE_AGE
+                    && entry.fetched.elapsed() < MAX_HEAVY_FETCH_AGE
+            })
             .map(|entry| (entry.marker, entry.page.clone()))
     }
 
@@ -84,7 +89,8 @@ impl<K: PartialEq, P: Clone> ProbeCache<K, P> {
         if entries.len() >= MAX_CACHED_PAGES {
             entries.remove(0);
         }
-        entries.push(Entry { key, marker, page, stored: Instant::now() });
+        let now = Instant::now();
+        entries.push(Entry { key, marker, page, fetched: now, stored: now });
     }
 
     pub(crate) async fn clear(&self) {

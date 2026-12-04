@@ -183,7 +183,7 @@ pub(super) fn action_button(
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
     let selector = id.to_string();
-    control_button(id, glyph, Some(label.into()), tooltip.into(), enabled, on_click)
+    control_button(id, glyph, Some(label.into()), tooltip.into(), press_if(enabled, on_click))
         .h(px(theme::REVIEW_ACTION_BUTTON_HEIGHT_PX))
         .debug_selector(move || selector.clone())
         .into_any_element()
@@ -216,30 +216,26 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
             .child(menu_row(
                 REVIEW_COPY_OID_MENU_ID,
                 copy::REVIEW_COPY_OID,
-                ready(props),
                 false,
-                action_click(on_action, ReviewAction::CopyOid),
+                press_if(ready(props), action_click(on_action, ReviewAction::CopyOid)),
             ))
             .child(menu_row(
                 REVIEW_COPY_LINK_ID,
                 copy::REVIEW_COPY_LINK,
-                has_link,
                 false,
-                action_click(on_action, ReviewAction::CopyLink),
+                press_if(has_link, action_click(on_action, ReviewAction::CopyLink)),
             ))
             .child(menu_row(
                 REVIEW_OPEN_PROVIDER_ID,
                 copy::REVIEW_OPEN_BROWSER,
-                has_link,
                 false,
-                action_click(on_action, ReviewAction::OpenProvider),
+                press_if(has_link, action_click(on_action, ReviewAction::OpenProvider)),
             ))
             .child(menu_row(
                 REVIEW_REFRESH_ID,
                 copy::REVIEW_REFRESH,
-                !props.loading,
                 false,
-                action_click(on_action, ReviewAction::Refresh),
+                press_if(!props.loading, action_click(on_action, ReviewAction::Refresh)),
             ))
             .into_any_element()
     });
@@ -249,8 +245,10 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
         IconName::Ellipsis,
         None,
         copy::REVIEW_MORE.into(),
-        ready(props),
-        action_click(on_action, ReviewAction::SetOverflow(!props.overflow_open)),
+        press_if(
+            ready(props),
+            action_click(on_action, ReviewAction::SetOverflow(!props.overflow_open)),
+        ),
     )
     .h(px(theme::REVIEW_ACTION_BUTTON_HEIGHT_PX))
     .debug_selector(|| REVIEW_MORE_ID.to_owned());
@@ -387,8 +385,7 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
                 IconName::Copy,
                 Some(SharedString::from(header.head_short.clone())),
                 copy::REVIEW_COPY_OID.into(),
-                true,
-                action_click(on_action, ReviewAction::CopyOid),
+                press(action_click(on_action, ReviewAction::CopyOid)),
             )
             .debug_selector(|| REVIEW_COPY_OID_ID.to_owned()),
         ),
@@ -429,7 +426,7 @@ pub(super) fn review_header(
                 .items_center()
                 .gap_3()
                 .h(px(theme::REVIEW_HEADER_TITLE_HEIGHT_PX))
-                .child(back_action(REVIEW_BACK_ID, copy::REVIEW_BACK, true, on_back))
+                .child(back_action(REVIEW_BACK_ID, copy::REVIEW_BACK, press(on_back)))
                 .child(heading(title).text_base().flex_1().min_w_0().truncate())
                 .child(pills)
                 .child(actions),

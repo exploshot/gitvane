@@ -1,12 +1,11 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Window, div};
+use gpui::{Div, SharedString, div};
 
-use crate::atoms::{IconButtonKind, IconName, icon_button, muted_text, press_if};
+use crate::atoms::{ClickHandler, IconButtonKind, IconName, icon_button, muted_text};
 
 pub struct HunkStep {
     pub id: &'static str,
     pub label: &'static str,
-    pub enabled: bool,
 }
 
 pub struct HunkStepper {
@@ -17,8 +16,7 @@ pub struct HunkStepper {
 
 pub fn hunk_stepper(
     props: HunkStepper,
-    on_previous: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    on_next: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    (on_previous, on_next): (Option<ClickHandler>, Option<ClickHandler>),
 ) -> Div {
     div()
         .flex()
@@ -29,14 +27,14 @@ pub fn hunk_stepper(
             IconName::ChevronUp,
             props.previous.label,
             IconButtonKind::Compact,
-            press_if(props.previous.enabled, on_previous),
+            on_previous,
         ))
         .child(icon_button(
             props.next.id,
             IconName::ChevronDown,
             props.next.label,
             IconButtonKind::Compact,
-            press_if(props.next.enabled, on_next),
+            on_next,
         ))
         .child(muted_text(props.position))
 }

@@ -2,7 +2,7 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestCounts, DashboardPullRequestFilter,
 };
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Stateful, Svg, Window, div, px, rgb};
+use gpui::{Div, SharedString, Stateful, Svg, div, px, rgb};
 
 use crate::atoms::{
     ClickHandler, IconButtonKind, IconName, IconSize, SurfaceVariant, action_click, control_chrome,
@@ -46,15 +46,11 @@ struct Node {
     count: Option<String>,
     selected: bool,
     cursor: bool,
-    enabled: bool,
     leading: Option<Svg>,
 }
 
-fn node(
-    spec: Node,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let Node { id, label, count, selected, cursor, enabled, leading } = spec;
+fn node(spec: Node, on_click: Option<ClickHandler>) -> Stateful<Div> {
+    let Node { id, label, count, selected, cursor, leading } = spec;
     let palette = theme::palette();
     let selector = id.to_string();
     let frame = div()
@@ -73,8 +69,8 @@ fn node(
         .children(leading)
         .child(div().flex_1().min_w_0().truncate().child(label))
         .children(count.map(count_badge));
-    control_chrome(pressable(frame, id, press_if(enabled, on_click)), enabled)
-        .debug_selector(move || selector)
+    let enabled = on_click.is_some();
+    control_chrome(pressable(frame, id, on_click), enabled).debug_selector(move || selector)
 }
 
 fn inbox(view: &PullRequestNavView<'_>, handlers: &PullRequestNavHandlers<'_>) -> Div {
@@ -89,10 +85,9 @@ fn inbox(view: &PullRequestNavView<'_>, handlers: &PullRequestNavHandlers<'_>) -
                     count: view.counts.map(|counts| counts.of(filter).to_string()),
                     selected: active == Some(filter),
                     cursor: false,
-                    enabled: true,
                     leading: None,
                 },
-                move |event, window, cx| handler(event, window, cx),
+                Some(handler),
             )
         }),
     )
@@ -115,10 +110,9 @@ fn programmes(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_
                 count: None,
                 selected: view.multiplan_selected,
                 cursor: false,
-                enabled: true,
                 leading: None,
             },
-            move |event, window, cx| on_multiplan(event, window, cx),
+            Some(on_multiplan),
         )
     });
     v_flex().child(group_heading(copy::PR_NAV_PROGRAMMES, Some(compose))).children(opener).children(
@@ -134,10 +128,9 @@ fn programmes(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_
                     count: choice.items.map(|items| items.to_string()),
                     selected: view.multiplan_selected && choice.active,
                     cursor: false,
-                    enabled: true,
                     leading: None,
                 },
-                move |event, window, cx| handler(event, window, cx),
+                Some(handler),
             )
         }),
     )
@@ -189,10 +182,9 @@ fn saved_node(
             count: row.count.clone(),
             selected,
             cursor,
-            enabled: row.applicable,
             leading,
         },
-        action_click(on_action, SavedAction::Apply(kind, row.id.clone())),
+        press_if(row.applicable, action_click(on_action, SavedAction::Apply(kind, row.id.clone()))),
     );
     div().group(STASH_ROW_GROUP).relative().flex().child(body).child(stash_row_actions(buttons))
 }

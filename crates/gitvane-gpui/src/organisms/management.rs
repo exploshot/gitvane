@@ -296,9 +296,8 @@ pub fn health_base_picker(
                 menu_row(
                     management_health_base_item_id(index),
                     SharedString::from(name.clone()),
-                    true,
                     false,
-                    action_click(on_action, ManagementAction::PickHealthBase(index)),
+                    press(action_click(on_action, ManagementAction::PickHealthBase(index))),
                 )
             }))
             .into_any_element()
@@ -346,8 +345,7 @@ pub fn management_form(
                 toggle(
                     MANAGEMENT_OPTION_ID,
                     option_enabled,
-                    true,
-                    action_click(on_action, ManagementAction::ToggleOption),
+                    press(action_click(on_action, ManagementAction::ToggleOption)),
                 ),
             )
         }))

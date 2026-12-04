@@ -188,9 +188,8 @@ fn source_menu(open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<An
                     id,
                     icon_sized(glyph, IconSize::Control, theme::palette().text),
                     label,
-                    true,
                     false,
-                    action_click(on_action, action),
+                    press(action_click(on_action, action)),
                 ))
             }))
             .into_any_element()

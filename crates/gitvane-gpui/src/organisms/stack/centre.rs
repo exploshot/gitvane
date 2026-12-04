@@ -126,15 +126,13 @@ fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
                     ButtonKind::Primary,
                     STACK_CREATE_ID,
                     copy::STACK_ACTION_CREATE,
-                    true,
-                    action_click(on_action, StackAction::OpenCreate),
+                    press(action_click(on_action, StackAction::OpenCreate)),
                 ))
                 .children(empty.can_import.then(|| {
                     stack_button(
                         STACK_IMPORT_ID,
                         copy::STACK_ACTION_IMPORT,
-                        true,
-                        action_click(on_action, StackAction::OpenImport),
+                        press(action_click(on_action, StackAction::OpenImport)),
                     )
                 })),
         )
@@ -148,15 +146,14 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
         .items_center()
         .gap_2()
         .children(sections.can_preview.then_some(PREVIEW_ACTIONS).into_iter().flatten().map(
-            |(id, label, action)| stack_button(id, label, true, action_click(on_action, action)),
+            |(id, label, action)| stack_button(id, label, press(action_click(on_action, action))),
         ))
         .children(sections.can_submit.then(|| {
             kind_button(
                 ButtonKind::Primary,
                 STACK_SUBMIT_ID,
                 copy::STACK_ACTION_SUBMIT,
-                true,
-                action_click(on_action, StackAction::Submit),
+                press(action_click(on_action, StackAction::Submit)),
             )
         }))
         .children(sections.can_apply.then(|| {
@@ -164,8 +161,7 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
                 ButtonKind::Primary,
                 STACK_APPLY_ID,
                 copy::STACK_ACTION_APPLY,
-                true,
-                action_click(on_action, StackAction::Apply),
+                press(action_click(on_action, StackAction::Apply)),
             )
         }))
         .children((sections.can_apply || sections.can_submit).then(|| {

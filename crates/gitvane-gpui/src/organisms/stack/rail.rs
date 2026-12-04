@@ -25,8 +25,7 @@ fn rail_buttons(sections: &StackSections, on_action: &StackHandler) -> Div {
             stack_button(
                 STACK_CREATE_ID,
                 copy::STACK_ACTION_CREATE,
-                true,
-                action_click(on_action, StackAction::OpenCreate),
+                press(action_click(on_action, StackAction::OpenCreate)),
             )
             .flex_1(),
         )
@@ -34,8 +33,7 @@ fn rail_buttons(sections: &StackSections, on_action: &StackHandler) -> Div {
             stack_button(
                 STACK_IMPORT_ID,
                 copy::STACK_ACTION_IMPORT,
-                true,
-                action_click(on_action, StackAction::OpenImport),
+                press(action_click(on_action, StackAction::OpenImport)),
             )
             .flex_1()
         }))

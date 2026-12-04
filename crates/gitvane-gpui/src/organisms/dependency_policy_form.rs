@@ -52,8 +52,8 @@ pub(super) fn kind_segments(
                 focus,
                 dependency_policy_kind_id(index),
                 copy::dependency_policy_kind_label(*kind),
-                (selected == Some(*kind), enabled),
-                action_click(on_action, DependencyAction::OpenPolicyForm(*kind)),
+                selected == Some(*kind),
+                press_if(enabled, action_click(on_action, DependencyAction::OpenPolicyForm(*kind))),
             )
         })
         .collect()
@@ -109,8 +109,7 @@ fn waiver_fieldset(
                     toggle(
                         DEPENDENCY_POLICY_ACK_ID,
                         form.draft.accepted,
-                        true,
-                        action_click(on_action, DependencyAction::TogglePolicyAcknowledged),
+                        press(action_click(on_action, DependencyAction::TogglePolicyAcknowledged)),
                     ),
                     DEPENDENCY_POLICY_ACK_ID,
                     app,
@@ -133,8 +132,11 @@ fn duration_field(
                 focus,
                 dependency_policy_days_id(*days),
                 copy::dependency_policy_duration(*days),
-                (form.draft.days == *days, !capped || *days <= WAIVER_MAX_DAYS),
-                action_click(on_action, DependencyAction::SetPolicyDays(*days)),
+                form.draft.days == *days,
+                press_if(
+                    !capped || *days <= WAIVER_MAX_DAYS,
+                    action_click(on_action, DependencyAction::SetPolicyDays(*days)),
+                ),
             )
         })
         .collect();
@@ -146,10 +148,23 @@ fn duration_field(
         v_flex().gap_1().child(segmented_control(durations)).child(stepper(
             DEPENDENCY_POLICY_DAYS_STEPPER_ID,
             until,
-            (days > POLICY_MIN_DAYS, days < form.max_days),
             Some(focus),
-            action_click(on_action, DependencyAction::SetPolicyDays(days - POLICY_DAYS_STEP)),
-            action_click(on_action, DependencyAction::SetPolicyDays(days + POLICY_DAYS_STEP)),
+            (
+                press_if(
+                    days > POLICY_MIN_DAYS,
+                    action_click(
+                        on_action,
+                        DependencyAction::SetPolicyDays(days - POLICY_DAYS_STEP),
+                    ),
+                ),
+                press_if(
+                    days < form.max_days,
+                    action_click(
+                        on_action,
+                        DependencyAction::SetPolicyDays(days + POLICY_DAYS_STEP),
+                    ),
+                ),
+            ),
         )),
     )
 }
@@ -171,8 +186,8 @@ pub fn dependency_policy_form(
                 focus,
                 dependency_policy_scope_id(index),
                 scope_label(*scope),
-                (draft.scope == *scope, true),
-                action_click(on_action, DependencyAction::SetPolicyScope(*scope)),
+                draft.scope == *scope,
+                press(action_click(on_action, DependencyAction::SetPolicyScope(*scope))),
             )
         })
         .collect();

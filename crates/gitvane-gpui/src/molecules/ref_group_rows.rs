@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use crate::atoms::{
-    IconName, IconSize, TooltipExt, count_badge, hover_reveal, icon_sized, press, press_if,
+    ClickHandler, IconName, IconSize, TooltipExt, count_badge, hover_reveal, icon_sized, press,
     pressable,
 };
 use crate::copy;
@@ -82,11 +82,7 @@ impl BranchDropWiring {
     }
 }
 
-pub fn remote_fetch_button(
-    remote: &str,
-    enabled: bool,
-    on_fetch: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+pub fn remote_fetch_button(remote: &str, on_fetch: Option<ClickHandler>) -> Stateful<Div> {
     let selector = remote_fetch_selector(remote);
     pressable(
         div()
@@ -98,7 +94,7 @@ pub fn remote_fetch_button(
             .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
             .child(icon_sized(IconName::Download, IconSize::Nav, theme::palette().text_secondary)),
         remote_fetch_id(remote),
-        press_if(enabled, on_fetch),
+        on_fetch,
     )
     .debug_selector(move || selector)
     .hint(copy::sidebar_fetch_remote(remote))

@@ -6,7 +6,7 @@ use gpui::{AnyElement, Div, FocusHandle, SharedString, div, px};
 use super::switcher::{
     Switcher, SwitcherChoice, SwitcherPanel, choice_row, switcher_button, switcher_dropdown,
 };
-use crate::atoms::{ActionHandler, IconName, IconSize, action_click, icon_sized};
+use crate::atoms::{ActionHandler, IconName, IconSize, action_click, icon_sized, press};
 use crate::molecules::DropdownAlign;
 use crate::theme;
 
@@ -88,11 +88,10 @@ pub fn facet_dropdown<A: Clone + 'static>(
             label: Some(label),
             tooltip: SharedString::from(title),
             accent: false,
-            enabled: true,
             badge,
         },
         focus,
-        Box::new(action_click(on_action, toggle)),
+        press(action_click(on_action, toggle)),
     );
     let panel = open.then(|| SwitcherPanel {
         title,

@@ -28,7 +28,7 @@ fn row(item: OverflowItem) -> Div {
         .flex()
         .items_center()
         .debug_selector(move || selector.clone())
-        .child(div().flex_1().child(menu_row(id, label, true, false, on_click)))
+        .child(div().flex_1().child(menu_row(id, label, false, Some(on_click))))
         .children(selected.map(|selector| {
             div()
                 .flex_none()

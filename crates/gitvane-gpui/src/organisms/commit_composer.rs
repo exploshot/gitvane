@@ -5,7 +5,7 @@ use gpui::{App, Div, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{
     ButtonKind, ClickHandler, IconName, IconSize, SurfaceVariant, TextInput, button,
-    chevron_action, muted_text, press_if, surface, text_action, toggle,
+    chevron_action, muted_text, press, press_if, surface, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -102,7 +102,10 @@ fn toggle_row(
     enabled: bool,
     on_click: ClickHandler,
 ) -> Div {
-    option_row(label, toggle(id, on, enabled, move |event, window, cx| on_click(event, window, cx)))
+    option_row(
+        label,
+        toggle(id, on, press_if(enabled, move |event, window, cx| on_click(event, window, cx))),
+    )
 }
 
 pub fn commit_composer(
@@ -175,8 +178,7 @@ pub fn commit_composer(
                             IconSize::Tiny,
                             false,
                         ),
-                        true,
-                        move |event, window, cx| on_options(event, window, cx),
+                        press(move |event, window, cx| on_options(event, window, cx)),
                     ))
                     .children(props.options_open.then(|| {
                         v_flex()

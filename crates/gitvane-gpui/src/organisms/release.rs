@@ -32,8 +32,7 @@ fn tag_picker(
                 toggle(
                     release_pick_id(end.slug(), index),
                     model.selected(end) == Some(tag.as_str()),
-                    true,
-                    action_click(on_action, ReleaseAction::Pick(end, tag.clone())),
+                    press(action_click(on_action, ReleaseAction::Pick(end, tag.clone()))),
                 ),
             )
         },

@@ -218,20 +218,20 @@ fn hunk_navigation(file: &ConflictFile, on_action: &ActionHandler<OperationActio
     };
     hunk_stepper(
         HunkStepper {
-            previous: HunkStep {
-                id: CONFLICT_PREVIOUS_HUNK_ID,
-                label: copy::HUNK_PREVIOUS,
-                enabled: position.is_some_and(|(current, _)| current > 1),
-            },
-            next: HunkStep {
-                id: CONFLICT_NEXT_HUNK_ID,
-                label: copy::HUNK_NEXT,
-                enabled: position.is_some_and(|(current, total)| current < total),
-            },
+            previous: HunkStep { id: CONFLICT_PREVIOUS_HUNK_ID, label: copy::HUNK_PREVIOUS },
+            next: HunkStep { id: CONFLICT_NEXT_HUNK_ID, label: copy::HUNK_NEXT },
             position: SharedString::from(position_label),
         },
-        action_click(on_action, OperationAction::PreviousHunk),
-        action_click(on_action, OperationAction::NextHunk),
+        (
+            press_if(
+                position.is_some_and(|(current, _)| current > 1),
+                action_click(on_action, OperationAction::PreviousHunk),
+            ),
+            press_if(
+                position.is_some_and(|(current, total)| current < total),
+                action_click(on_action, OperationAction::NextHunk),
+            ),
+        ),
     )
 }
 

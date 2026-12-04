@@ -7,8 +7,8 @@ use shared_types::PolicyKind;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, action_click, badge, count_badge,
-    hollow_dot, icon_button, icon_sized, meta_text, mono_text, outline_chip, press, pressable,
-    status_dot, tinted_badge,
+    hollow_dot, icon_button, icon_sized, meta_text, mono_text, outline_chip, press, press_if,
+    pressable, status_dot, tinted_badge,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -209,24 +209,24 @@ fn row_menu(
         .child(menu_row(
             dependencies_part_id(DEPENDENCIES_PART_MENU_OPEN, key),
             copy::DEPENDENCY_ROW_MENU_OPEN,
-            true,
             false,
-            action_click(on_action, DependencyAction::SelectRow(key)),
+            press(action_click(on_action, DependencyAction::SelectRow(key))),
         ))
         .child(menu_row(
             dependencies_part_id(DEPENDENCIES_PART_MENU_COPY, key),
             copy::DEPENDENCY_ROW_MENU_COPY_URL,
-            true,
             false,
-            action_click(on_action, DependencyAction::CopyPackageUrl(key)),
+            press(action_click(on_action, DependencyAction::CopyPackageUrl(key))),
         ))
         .children(POLICY_KINDS.into_iter().map(|kind| {
             menu_row(
                 dependencies_part_id(DEPENDENCIES_PART_MENU_POLICY, format!("{key}-{kind:?}")),
                 copy::dependency_policy_kind_label(kind),
-                kind != PolicyKind::Stay || row.stay_allowed,
                 false,
-                action_click(on_action, DependencyAction::RowPolicy(key, kind)),
+                press_if(
+                    kind != PolicyKind::Stay || row.stay_allowed,
+                    action_click(on_action, DependencyAction::RowPolicy(key, kind)),
+                ),
             )
         }))
         .into_any_element()

@@ -4,7 +4,7 @@ use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px};
 use shared_types::remote_connect::RemoteDirectoryEntry;
 
 use crate::atoms::{
-    ActionHandler, FocusRing, action_click, dialog_panel, edit_action, secondary_button,
+    ActionHandler, FocusRing, action_click, dialog_panel, edit_action, press, secondary_button,
     section_title, text_input,
 };
 use crate::copy;
@@ -46,7 +46,7 @@ fn list_row(
     let selector = id.to_string();
     div()
         .debug_selector(move || selector)
-        .child(menu_row(id, label, true, false, action_click(on_action, action)))
+        .child(menu_row(id, label, false, press(action_click(on_action, action))))
         .into_any_element()
 }
 
@@ -230,8 +230,8 @@ fn target_tabs(form: &SourceForm, on_action: &Handler, focus: &FocusRing, cx: &A
                     (focus, cx),
                     source_target_id(target.slug()),
                     target.label(),
-                    (form.target() == target, true),
-                    action_click(on_action, SourceDialogAction::SelectTarget(target)),
+                    form.target() == target,
+                    press(action_click(on_action, SourceDialogAction::SelectTarget(target))),
                 )
             })
             .collect(),

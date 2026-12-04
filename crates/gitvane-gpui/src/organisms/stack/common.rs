@@ -1,8 +1,8 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px};
+use gpui::{Div, SharedString, Stateful, div, px};
 
 use super::StackHandler;
-use crate::atoms::{ButtonKind, badge, button, press_if, section_title, status_dot};
+use crate::atoms::{ButtonKind, ClickHandler, badge, button, section_title, status_dot};
 use crate::model::{StackChip, StackEntry};
 use crate::molecules::action_row;
 use crate::organisms::pull_request_states::skeleton_rows;
@@ -39,19 +39,17 @@ pub fn kind_button(
     kind: ButtonKind,
     id: &'static str,
     label: &'static str,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
-    button(kind, id, label, press_if(enabled, on_click)).debug_selector(move || id.to_owned())
+    button(kind, id, label, on_click).debug_selector(move || id.to_owned())
 }
 
 pub fn stack_button(
     id: &'static str,
     label: &'static str,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
-    kind_button(ButtonKind::Secondary, id, label, enabled, on_click)
+    kind_button(ButtonKind::Secondary, id, label, on_click)
 }
 
 pub fn loading_body() -> Div {

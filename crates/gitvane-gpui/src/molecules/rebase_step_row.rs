@@ -8,7 +8,7 @@ use shared_types::RebaseAction;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ClickHandler, IconButtonKind, IconName, MouseDownHandler, badge,
-    edit_action, icon_button, muted_text, press_if, secondary_button, text_input,
+    edit_action, icon_button, muted_text, press, press_if, secondary_button, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -60,10 +60,15 @@ fn action_menu(index: usize, on_pick: &ActionHandler<RebaseAction>) -> AnyElemen
                     let id = id.clone();
                     move || id.to_string()
                 })
-                .child(menu_row(id, action_label(action), true, false, move |_, _, cx| {
-                    cx.stop_propagation();
-                    pick(action, cx)
-                }))
+                .child(menu_row(
+                    id,
+                    action_label(action),
+                    false,
+                    press(move |_, _, cx| {
+                        cx.stop_propagation();
+                        pick(action, cx)
+                    }),
+                ))
         }))
         .into_any_element()
 }

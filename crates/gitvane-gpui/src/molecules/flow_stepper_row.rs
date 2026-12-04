@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div};
 
-use crate::atoms::{ActionHandler, muted_text, stepper};
+use crate::atoms::{ActionHandler, muted_text, press_if, stepper};
 use crate::copy;
 use crate::model::{FlowAction, FlowStepper, StepperState};
 
@@ -26,10 +26,11 @@ pub fn flow_stepper_row(
         stepper(
             key,
             div().child(value),
-            (state.can_decrease, state.can_increase),
             None,
-            adjust(false),
-            adjust(true),
+            (
+                press_if(state.can_decrease, adjust(false)),
+                press_if(state.can_increase, adjust(true)),
+            ),
         ),
     )
 }

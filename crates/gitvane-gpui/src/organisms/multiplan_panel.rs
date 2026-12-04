@@ -260,8 +260,7 @@ fn state_body(
                     .child(toggle(
                         MULTIPLAN_CONFIRM_ID,
                         approval.confirmed,
-                        approval.can_confirm,
-                        on_confirm,
+                        approval.can_confirm.then_some(on_confirm),
                     ))
                     .child(muted_text(copy::MULTIPLAN_APPROVAL_CONFIRM)),
             )

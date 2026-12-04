@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, Window, div};
 
-use crate::atoms::{TooltipExt, muted_text, toggle};
+use crate::atoms::{TooltipExt, muted_text, press_if, toggle};
 use crate::copy;
 
 pub fn review_mark_toggle(
@@ -17,5 +17,8 @@ pub fn review_mark_toggle(
         .items_center()
         .gap_2()
         .child(muted_text(copy::REVIEW_MARK_LABEL))
-        .child(toggle(id, on, enabled, on_click).when_some(hint, |toggle, hint| toggle.hint(hint)))
+        .child(
+            toggle(id, on, press_if(enabled, on_click))
+                .when_some(hint, |toggle, hint| toggle.hint(hint)),
+        )
 }

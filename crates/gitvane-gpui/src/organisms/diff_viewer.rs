@@ -11,7 +11,7 @@ use shared_types::{DiffLineOrigin, DiffSide};
 use crate::atoms::{
     ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow, TokenHover,
     TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top, flow_width_px, flow_window,
-    focus_ring, icon_button, jump_to_row, line_background, muted_text, press, pressable,
+    focus_ring, icon_button, jump_to_row, line_background, muted_text, press, press_if, pressable,
     scrolled_rows, secondary_button, text_input, virtual_list,
 };
 use crate::copy;
@@ -434,20 +434,16 @@ fn hunk_navigation(props: &DiffViewer, top: usize) -> Option<Div> {
     let next = Rc::clone(props.on_hunk_step);
     Some(hunk_stepper(
         HunkStepper {
-            previous: HunkStep {
-                id: DIFF_PREVIOUS_HUNK_ID,
-                label: copy::HUNK_PREVIOUS,
-                enabled: props.model.hunk_step(top, false).is_some(),
-            },
-            next: HunkStep {
-                id: DIFF_NEXT_HUNK_ID,
-                label: copy::HUNK_NEXT,
-                enabled: props.model.hunk_step(top, true).is_some(),
-            },
+            previous: HunkStep { id: DIFF_PREVIOUS_HUNK_ID, label: copy::HUNK_PREVIOUS },
+            next: HunkStep { id: DIFF_NEXT_HUNK_ID, label: copy::HUNK_NEXT },
             position: SharedString::from(copy::hunk_position(current, total)),
         },
-        move |_, _, cx| previous(false, cx),
-        move |_, _, cx| next(true, cx),
+        (
+            press_if(props.model.hunk_step(top, false).is_some(), move |_, _, cx| {
+                previous(false, cx)
+            }),
+            press_if(props.model.hunk_step(top, true).is_some(), move |_, _, cx| next(true, cx)),
+        ),
     ))
 }
 
@@ -501,9 +497,8 @@ fn choice_switch<T: Copy + PartialEq + 'static>(
                     id: SharedString::from(id),
                     label: SharedString::from(label),
                     active: current == Some(choice),
-                    enabled: true,
                     focus: None,
-                    on_click: Box::new(move |_, _, cx| action(choice, cx)),
+                    on_click: press(move |_, _, cx| action(choice, cx)),
                 }
             })
             .collect(),
@@ -538,9 +533,8 @@ fn toggle(id: &'static str, label: &'static str, active: bool, action: &FocusAct
         id: SharedString::from(id),
         label: SharedString::from(label),
         active,
-        enabled: true,
         focus: None,
-        on_click: Box::new(move |_, _, cx| action(cx)),
+        on_click: press(move |_, _, cx| action(cx)),
     }])
 }
 

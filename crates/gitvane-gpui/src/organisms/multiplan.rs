@@ -533,8 +533,7 @@ fn window_editor(tab: &MultiplanTab, on: &Act) -> Div {
                 .child(toggle(
                     MULTIPLAN_WINDOW_ENABLED_ID,
                     tab.window_enabled(),
-                    !busy,
-                    tap(on, MultiplanAction::WindowEnabled),
+                    press_if(!busy, tap(on, MultiplanAction::WindowEnabled)),
                 ))
                 .child(muted_text(copy::MULTIPLAN_WINDOW_ENABLED)),
         )
@@ -599,8 +598,10 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, on: &Act) -> Div {
                     .child(toggle(
                         prefixed_id(MULTIPLAN_ADD_PREFIX, &pr.id),
                         tab.nearby_checked(&pr.id),
-                        !tab.busy(),
-                        tap(on, MultiplanAction::ToggleNearby(pr.id.clone())),
+                        press_if(
+                            !tab.busy(),
+                            tap(on, MultiplanAction::ToggleNearby(pr.id.clone())),
+                        ),
                     ))
                     .child(meta_text(pr.key.clone()))
                     .child(

@@ -110,7 +110,7 @@ fn heading_row(
     let fetch = (kind == RefSectionKind::Remotes).then(|| {
         let fetch = Rc::clone(&actions.fetch_remote);
         let remote = heading.to_owned();
-        remote_fetch_button(heading, can_fetch, move |_, _, cx| fetch(&remote, cx))
+        remote_fetch_button(heading, press_if(can_fetch, move |_, _, cx| fetch(&remote, cx)))
     });
     group_heading(heading, fetch)
 }

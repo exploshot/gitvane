@@ -97,18 +97,16 @@ pub fn text_action(
 pub fn back_action(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
-    chevron_action(id, label, (IconName::ChevronLeft, IconSize::Tiny, true), enabled, on_click)
+    chevron_action(id, label, (IconName::ChevronLeft, IconSize::Tiny, true), on_click)
 }
 
 pub fn chevron_action(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     (glyph, size, leading): (IconName, IconSize, bool),
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let accent = theme::palette().accent;
     let chevron = icon_sized(glyph, size, accent);
@@ -118,7 +116,7 @@ pub fn chevron_action(
     } else {
         body.child(label.into()).child(chevron)
     };
-    pressable(body, id, press_if(enabled, on_click))
+    pressable(body, id, on_click)
 }
 
 pub fn control_button(
@@ -126,10 +124,9 @@ pub fn control_button(
     glyph: IconName,
     label: Option<SharedString>,
     tooltip: SharedString,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
-    control_button_bare(id, glyph, label, enabled, on_click).hint(tooltip)
+    control_surface(id, glyph, label, on_click).hint(tooltip)
 }
 
 pub fn control_button_bare(
@@ -139,7 +136,17 @@ pub fn control_button_bare(
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    control_surface(id, glyph, label, press_if(enabled, on_click))
+}
+
+fn control_surface(
+    id: impl Into<ElementId>,
+    glyph: IconName,
+    label: Option<SharedString>,
+    on_click: Option<ClickHandler>,
+) -> Stateful<Div> {
     let id: ElementId = id.into();
+    let enabled = on_click.is_some();
     control_chrome(
         pressable(
             div()
@@ -153,7 +160,7 @@ pub fn control_button_bare(
                 .child(control_glyph(&id, glyph))
                 .children(label),
             id,
-            press_if(enabled, on_click),
+            on_click,
         ),
         enabled,
     )

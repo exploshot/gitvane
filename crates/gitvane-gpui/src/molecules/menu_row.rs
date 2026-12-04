@@ -6,7 +6,7 @@ use gpui::{
     px, rgb,
 };
 
-use crate::atoms::{TooltipExt, named, press_if, pressable};
+use crate::atoms::{ClickHandler, TooltipExt, named, press_if, pressable};
 use crate::theme;
 
 pub type ContextRequest = Rc<dyn Fn(&str, Point<Pixels>, &mut App)>;
@@ -36,13 +36,12 @@ fn menu_body(label: impl IntoElement, shortcut: Option<SharedString>, destructiv
 pub fn menu_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
-    enabled: bool,
     destructive: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let label = label.into();
     named(
-        pressable(menu_body(label.clone(), None, destructive), id, press_if(enabled, on_click)),
+        pressable(menu_body(label.clone(), None, destructive), id, on_click),
         Role::MenuItem,
         label,
     )
@@ -56,17 +55,12 @@ pub fn icon_menu_row(
     id: impl Into<ElementId>,
     glyph: Svg,
     label: impl Into<SharedString>,
-    enabled: bool,
     destructive: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let label = label.into();
     named(
-        pressable(
-            menu_body(icon_label(glyph, label.clone()), None, destructive),
-            id,
-            press_if(enabled, on_click),
-        ),
+        pressable(menu_body(icon_label(glyph, label.clone()), None, destructive), id, on_click),
         Role::MenuItem,
         label,
     )

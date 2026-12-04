@@ -213,13 +213,17 @@ fn number_control(
                         handlers,
                     ),
                 ),
-                (
-                    enabled && shown.is_some_and(|from| from > bounds.min),
-                    enabled && shown.is_some_and(|from| from < bounds.max),
-                ),
                 None,
-                step_click(false),
-                step_click(true),
+                (
+                    press_if(
+                        enabled && shown.is_some_and(|from| from > bounds.min),
+                        step_click(false),
+                    ),
+                    press_if(
+                        enabled && shown.is_some_and(|from| from < bounds.max),
+                        step_click(true),
+                    ),
+                ),
             ))
             .children(slider)
             .child(muted_text(copy::number_range(&bounds))),
@@ -261,8 +265,7 @@ fn control(
         SettingDisplay::Toggle(on) => div().child(toggle(
             setting_control_id(key, copy::ACTION_ENABLE),
             *on,
-            true,
-            set_click(&handlers.edit, key, SettingValue::Toggle(!on)),
+            press(set_click(&handlers.edit, key, SettingValue::Toggle(!on))),
         )),
         SettingDisplay::UnsetToggle => unset_toggle_control(key, handlers),
         SettingDisplay::Choice { options: [only], current } if only.value == current.as_str() => {

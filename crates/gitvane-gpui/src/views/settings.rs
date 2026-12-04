@@ -1487,8 +1487,7 @@ impl Render for SettingsView {
         let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(back_action(
             SETTINGS_CLOSE_ID,
             copy::SETTINGS_CLOSE,
-            true,
-            cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)),
+            press(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
         ));
         let controls = self.managed.is_none().then(|| {
             [text_action(

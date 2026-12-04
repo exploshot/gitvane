@@ -68,8 +68,10 @@ fn anonymous_row(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
         .child(toggle(
             FEEDBACK_ANONYMOUS_ID,
             form.anonymous(),
-            !form.locked(),
-            action_click(props.on_action, FeedbackAction::ToggleAnonymous),
+            press_if(
+                !form.locked(),
+                action_click(props.on_action, FeedbackAction::ToggleAnonymous),
+            ),
         ))
         .child(section_title(copy::FEEDBACK_ANONYMOUS))
 }
@@ -84,8 +86,11 @@ fn kind_row(form: &FeedbackForm, props: &FeedbackDialogProps, cx: &App) -> Div {
                 (props.focus, cx),
                 feedback_kind_id(index),
                 kind.name.clone(),
-                (form.kind() == Some(index), !form.locked()),
-                action_click(props.on_action, FeedbackAction::SelectKind(index)),
+                form.kind() == Some(index),
+                press_if(
+                    !form.locked(),
+                    action_click(props.on_action, FeedbackAction::SelectKind(index)),
+                ),
             )
         })
         .collect();
@@ -196,8 +201,10 @@ fn attachments_section(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div 
                 .child(toggle(
                     FEEDBACK_LOGS_ID,
                     form.has_logs(),
-                    idle && (form.has_logs() || form.attachment_slots() > 0),
-                    action_click(props.on_action, FeedbackAction::ToggleLogs),
+                    press_if(
+                        idle && (form.has_logs() || form.attachment_slots() > 0),
+                        action_click(props.on_action, FeedbackAction::ToggleLogs),
+                    ),
                 ))
                 .child(section_title(copy::FEEDBACK_LOGS)),
         )

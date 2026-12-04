@@ -9,7 +9,7 @@ use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, FocusRing, IconName, TooltipExt, action_click, button,
-    caps_title, control_button, icon_badge, meta_text, muted_text, press, ref_chip,
+    caps_title, control_button, icon_badge, meta_text, muted_text, press, press_if, ref_chip,
     secondary_button, section_title, text_action, toggle, toolbar_divider,
 };
 use crate::copy;
@@ -73,7 +73,7 @@ impl ToolbarState<'_> {
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Stateful<Div> {
         let selector = id.clone();
-        let button = control_button(id.clone(), glyph, label, tooltip, enabled, on_click)
+        let button = control_button(id.clone(), glyph, label, tooltip, press_if(enabled, on_click))
             .debug_selector(move || selector.to_string());
         self.focusable(button, id)
     }
@@ -482,7 +482,7 @@ fn toggle_row(
     state: &ToolbarState,
     handlers: &ToolbarHandlers,
 ) -> Div {
-    let switch = toggle(id, on, true, action_click(handlers.command, action))
+    let switch = toggle(id, on, press(action_click(handlers.command, action)))
         .debug_selector(move || id.to_owned());
     option_row(label, state.focusable(switch, id))
         .justify_between()

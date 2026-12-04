@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseDownEvent, Role,
-    SharedString, Stateful, Window, div, px, rgb,
+    AnyElement, App, Div, ElementId, FocusHandle, FontWeight, MouseDownEvent, Role, SharedString,
+    Stateful, Window, div, px, rgb,
 };
 
 use crate::atoms::{
@@ -17,9 +17,8 @@ pub struct Segment {
     pub id: SharedString,
     pub label: SharedString,
     pub active: bool,
-    pub enabled: bool,
     pub focus: Option<FocusHandle>,
-    pub on_click: ClickHandler,
+    pub on_click: Option<ClickHandler>,
 }
 
 pub struct Switcher {
@@ -28,7 +27,6 @@ pub struct Switcher {
     pub label: Option<SharedString>,
     pub tooltip: SharedString,
     pub accent: bool,
-    pub enabled: bool,
     pub badge: Option<usize>,
 }
 
@@ -55,29 +53,23 @@ pub fn focus_segment(
     (ring, cx): FocusWire<'_>,
     id: SharedString,
     label: impl Into<SharedString>,
-    (active, enabled): (bool, bool),
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    active: bool,
+    on_click: Option<ClickHandler>,
 ) -> Segment {
-    Segment {
-        focus: Some(ring.handle(&id, cx)),
-        id,
-        label: label.into(),
-        active,
-        enabled,
-        on_click: Box::new(on_click),
-    }
+    Segment { focus: Some(ring.handle(&id, cx)), id, label: label.into(), active, on_click }
 }
 
 fn segment(segment: Segment) -> AnyElement {
-    let Segment { id, label, active, enabled, focus, on_click } = segment;
+    let Segment { id, label, active, focus, on_click } = segment;
     let selector = id.clone();
+    let enabled = on_click.is_some();
     let tab = control_chrome(
         named(
             pressable(
                 toolbar_tab(div().debug_selector(move || selector.to_string()), active)
                     .child(label.clone()),
                 id,
-                enabled.then_some(on_click),
+                on_click,
             ),
             Role::Button,
             label,
@@ -97,10 +89,11 @@ pub fn segmented_control(segments: Vec<Segment>) -> Div {
 pub fn switcher_button(
     switcher: Switcher,
     focus: &FocusHandle,
-    on_click: ClickHandler,
+    on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let palette = theme::palette();
-    let Switcher { id, glyph, label, tooltip, accent, enabled, badge } = switcher;
+    let Switcher { id, glyph, label, tooltip, accent, badge } = switcher;
+    let enabled = on_click.is_some();
     let selector = id.clone();
     let name = match &label {
         Some(label) => label.clone(),
@@ -127,7 +120,7 @@ pub fn switcher_button(
                     .children(badge.map(|count| count_badge(count.to_string())))
                     .child(icon_sized(IconName::ChevronDown, IconSize::Chip, palette.text_muted)),
                 id,
-                enabled.then_some(on_click),
+                on_click,
             ),
             Role::Button,
             name,

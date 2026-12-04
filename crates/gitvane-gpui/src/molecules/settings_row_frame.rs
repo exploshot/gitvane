@@ -7,7 +7,7 @@ use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, TextInput, action_click, badge, chevron_action,
-    muted_text, press, section_title, text_action,
+    muted_text, press, press_if, section_title, text_action,
 };
 use crate::element_ids::{choice_id, select_trigger_selector};
 use crate::theme;
@@ -125,9 +125,8 @@ pub fn select_row<A: Clone + 'static>(
                 menu_row(
                     choice_id(selector, index),
                     text,
-                    true,
                     false,
-                    action_click(on_action, action),
+                    press(action_click(on_action, action)),
                 )
             }))
             .into_any_element()
@@ -139,8 +138,7 @@ pub fn select_row<A: Clone + 'static>(
         selector,
         value,
         (IconName::ChevronDown, IconSize::Chip, false),
-        enabled,
-        action_click(on_action, set_open(!open)),
+        press_if(enabled, action_click(on_action, set_open(!open))),
     )
     .debug_selector(move || trigger_selector);
     let trigger = if enabled {

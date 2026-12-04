@@ -53,16 +53,14 @@ fn inspector_header(inspector: &StackInspector, on_action: &StackHandler) -> Div
                     stack_button(
                         STACK_INSPECTOR_CHECKOUT_ID,
                         copy::STACK_ACTION_CHECKOUT,
-                        true,
-                        action_click(on_action, action),
+                        press(action_click(on_action, action)),
                     )
                 }))
                 .children(inspector.open_pull_request.map(|action| {
                     stack_button(
                         STACK_INSPECTOR_OPEN_PR_ID,
                         copy::STACK_ACTION_OPEN_PR,
-                        true,
-                        action_click(on_action, action),
+                        press(action_click(on_action, action)),
                     )
                 })),
         )
@@ -113,8 +111,7 @@ fn branch_details(inspector: &StackInspector, on_action: &StackHandler) -> Div {
                     stack_button(
                         STACK_RESTACK_SUBTREE_ID,
                         copy::STACK_ACTION_RESTACK_SUBTREE,
-                        true,
-                        action_click(on_action, StackAction::PreviewSubtree),
+                        press(action_click(on_action, StackAction::PreviewSubtree)),
                     )
                     .w_full(),
                 )
@@ -122,8 +119,7 @@ fn branch_details(inspector: &StackInspector, on_action: &StackHandler) -> Div {
                     stack_button(
                         STACK_SUBMIT_SUBTREE_ID,
                         copy::STACK_ACTION_SUBMIT_SUBTREE,
-                        true,
-                        action_click(on_action, StackAction::SubmitSubtree),
+                        press(action_click(on_action, StackAction::SubmitSubtree)),
                     )
                     .w_full(),
                 ),

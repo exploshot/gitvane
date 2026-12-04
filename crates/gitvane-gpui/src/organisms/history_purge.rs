@@ -70,7 +70,7 @@ fn switch(
     action: PurgeAction,
     on_action: &PurgeHandler,
 ) -> Div {
-    option_row(label, toggle(id, on, true, action_click(on_action, action)))
+    option_row(label, toggle(id, on, press(action_click(on_action, action))))
 }
 
 fn size_audit(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
@@ -125,8 +125,7 @@ fn size_report(
                 toggle(
                     purge_blob_id(index),
                     model.blob_selected(index),
-                    true,
-                    action_click(on_action, PurgeAction::ToggleBlob(index)),
+                    press(action_click(on_action, PurgeAction::ToggleBlob(index))),
                 ),
             )
         }))

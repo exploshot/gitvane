@@ -31,9 +31,11 @@ fn scope_row(model: &AgentChannelsModel, on_action: &Handler) -> Div {
             id: agent_tooling_scope_id(&format!("{scope:?}")),
             label: copy::tooling_scope(scope).into(),
             active: model.scope() == Some(scope),
-            enabled: model.scope().is_some(),
             focus: None,
-            on_click: Box::new(action_click(on_action, ChannelAction::SetScope(scope))),
+            on_click: press_if(
+                model.scope().is_some(),
+                action_click(on_action, ChannelAction::SetScope(scope)),
+            ),
         })
         .collect();
     option_row(copy::AGENT_TOOLING_SCOPE, segmented_control(segments))
@@ -88,8 +90,7 @@ fn server_row(server: &McpServerStatus, on_action: &Handler) -> Div {
         .child(toggle(
             agent_tooling_server_id(&server.server_id),
             active,
-            server.definition.is_some() || active,
-            action_click(on_action, action),
+            press_if(server.definition.is_some() || active, action_click(on_action, action)),
         ))
 }
 

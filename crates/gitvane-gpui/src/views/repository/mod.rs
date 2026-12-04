@@ -30,9 +30,9 @@ use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
     SearchInput, SurfaceVariant, TextInput, flow_width_px, icon_button, icon_sized, jump_to_row,
-    keep_top, muted_text, press, reveal_row, scrolled_rows, scrolled_top, secondary_button,
-    split_gutter, split_pane_handle, surface, text_action, text_input, toolbar_divider,
-    viewport_rows,
+    keep_top, muted_text, press, press_if, reveal_row, scrolled_rows, scrolled_top,
+    secondary_button, split_gutter, split_pane_handle, surface, text_action, text_input,
+    toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -2968,7 +2968,7 @@ impl RepositoryView {
 
     fn switcher_trigger(
         &self,
-        menu: SwitcherMenu,
+        (menu, enabled): (SwitcherMenu, bool),
         switcher: Switcher,
         panel: Option<SwitcherPanel>,
         align: DropdownAlign,
@@ -2976,7 +2976,8 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Div {
         let focus = self.toolbar_focus.handle(&switcher.id, cx);
-        let on_click = Box::new(
+        let on_click = press_if(
+            enabled,
             cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_switcher(menu, cx)),
         );
         switcher_dropdown(
@@ -3003,7 +3004,7 @@ impl RepositoryView {
     fn footer_row(id: &'static str, label: &'static str, on_click: ClickHandler) -> AnyElement {
         div()
             .debug_selector(|| id.to_owned())
-            .child(menu_row(id, label, true, false, on_click))
+            .child(menu_row(id, label, false, Some(on_click)))
             .into_any_element()
     }
 
@@ -3223,14 +3224,13 @@ impl RepositoryView {
             .then(|| self.switcher_panel(SwitcherMenu::Remotes, cx));
         let id: SharedString = REMOTES_SWITCHER_ID.into();
         self.switcher_trigger(
-            SwitcherMenu::Remotes,
+            (SwitcherMenu::Remotes, count.is_some()),
             Switcher {
                 id,
                 glyph: Some(IconName::Server),
                 label: label.map(SharedString::from),
                 tooltip: copy::REMOTES_SWITCHER_TOOLTIP.into(),
                 accent: false,
-                enabled: count.is_some(),
                 badge: None,
             },
             panel,
@@ -3828,9 +3828,8 @@ impl RepositoryView {
         let compare_form = menu_row(
             HISTORY_COMPARE_FORM_MENU_ID,
             copy::COMPARE_FORM_ACTION,
-            true,
             false,
-            cx.listener(|this, _: &ClickEvent, _, cx| this.open_compare_form(cx)),
+            press(cx.listener(|this, _: &ClickEvent, _, cx| this.open_compare_form(cx))),
         );
         let panel = self.history_menu_open.then(|| v_flex().child(compare_form).into_any_element());
         let menu = dropdown_host(
@@ -4503,9 +4502,8 @@ impl RepositoryView {
             id: id.into(),
             label: label.into(),
             active,
-            enabled: matches!(self.state, RepositoryState::Ready(_)),
             focus: Some(self.toolbar_focus.handle(&id.into(), cx)),
-            on_click,
+            on_click: matches!(self.state, RepositoryState::Ready(_)).then_some(on_click),
         }
     }
 
@@ -4652,7 +4650,7 @@ impl RepositoryView {
             .switcher_open(SwitcherMenu::Repository)
             .then(|| self.switcher_panel(SwitcherMenu::Repository, cx));
         let repository = self.switcher_trigger(
-            SwitcherMenu::Repository,
+            (SwitcherMenu::Repository, true),
             Switcher {
                 id: REPOSITORY_SWITCHER_ID.into(),
                 glyph: None,
@@ -4669,7 +4667,6 @@ impl RepositoryView {
                 }
                 .into(),
                 accent: false,
-                enabled: true,
                 badge: None,
             },
             repository_panel,
@@ -4689,14 +4686,13 @@ impl RepositoryView {
             .switcher_open(SwitcherMenu::Branch)
             .then(|| self.switcher_panel(SwitcherMenu::Branch, cx));
         let branch = self.switcher_trigger(
-            SwitcherMenu::Branch,
+            (SwitcherMenu::Branch, enabled && !self.ref_actions_pending()),
             Switcher {
                 id: BRANCH_SWITCHER_ID.into(),
                 glyph: Some(IconName::GitBranch),
                 label: Some(branch_label),
                 tooltip: branch_tooltip.into(),
                 accent: true,
-                enabled: enabled && !self.ref_actions_pending(),
                 badge: None,
             },
             branch_panel,

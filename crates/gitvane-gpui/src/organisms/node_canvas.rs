@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, IconName, action_click, control_button, edge_layer, meta_text, secondary_button,
-    skeleton_line,
+    ActionHandler, IconName, action_click, control_button, edge_layer, meta_text, press,
+    secondary_button, skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -252,7 +252,7 @@ fn fit_control(
     let at = canvas_centre(bounds);
     let zoom = |id: &'static str, glyph, tooltip: &'static str, direction| {
         let action = CanvasAction::Zoom { direction, at };
-        control_button(id, glyph, None, tooltip.into(), true, action_click(on_action, action))
+        control_button(id, glyph, None, tooltip.into(), press(action_click(on_action, action)))
             .debug_selector(move || id.to_owned())
     };
     let percent = div()
@@ -267,8 +267,7 @@ fn fit_control(
             IconName::ScanSearch,
             Some(copy::CONSTELLATION_FIT_WIDTH.into()),
             copy::CONSTELLATION_FIT_WIDTH_HINT.into(),
-            true,
-            action_click(on_action, CanvasAction::FitWidth),
+            press(action_click(on_action, CanvasAction::FitWidth)),
         )
         .debug_selector(|| NODE_CANVAS_FIT_WIDTH_ID.to_owned())
     });
@@ -289,8 +288,7 @@ fn fit_control(
                 IconName::Maximize2,
                 None,
                 copy::CONSTELLATION_FIT.into(),
-                true,
-                action_click(on_action, CanvasAction::Fit),
+                press(action_click(on_action, CanvasAction::Fit)),
             )
             .debug_selector(|| NODE_CANVAS_FIT_ID.to_owned()),
         )

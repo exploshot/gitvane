@@ -34,9 +34,8 @@ fn more_menu(
         menu_row(
             flow_action_id(&summary.id, label),
             label,
-            !model.pending(),
             false,
-            action_click(on_action, action),
+            press_if(!model.pending(), action_click(on_action, action)),
         )
     }));
     let trigger = icon_button(

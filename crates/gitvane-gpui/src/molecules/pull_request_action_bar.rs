@@ -96,9 +96,8 @@ fn merge_methods_panel<A: Clone + 'static>(
             menu_row(
                 choice_id(REPO_PR_MERGE_METHODS_ID, index),
                 merge_method_label(method),
-                true,
                 false,
-                action_click(on_action, wrap(PullRequestBarAction::Merge(method))),
+                press(action_click(on_action, wrap(PullRequestBarAction::Merge(method)))),
             )
         }))
         .into_any_element()

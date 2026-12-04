@@ -77,10 +77,14 @@ fn add_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div
         [stepper(
             MODEL_CONCURRENCY_KEY,
             muted_text(form.cap().to_string()),
-            (form.cap() > theme::MODEL_MIN_CONCURRENCY, true),
             None,
-            action_click(on_action, ModelFormAction::FewerRuns),
-            action_click(on_action, ModelFormAction::MoreRuns),
+            (
+                press_if(
+                    form.cap() > theme::MODEL_MIN_CONCURRENCY,
+                    action_click(on_action, ModelFormAction::FewerRuns),
+                ),
+                press(action_click(on_action, ModelFormAction::MoreRuns)),
+            ),
         )
         .into_any_element()],
     );

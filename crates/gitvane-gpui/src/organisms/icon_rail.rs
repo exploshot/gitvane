@@ -53,9 +53,8 @@ fn account_menu(
             .child(div().debug_selector(|| ACCOUNT_MANAGE_ID.to_owned()).child(menu_row(
                 ACCOUNT_MANAGE_ID,
                 copy::ACCOUNT_MANAGE,
-                true,
                 false,
-                action_click(on_chrome, ChromeAction::ManageAccounts),
+                press(action_click(on_chrome, ChromeAction::ManageAccounts)),
             )))
             .into_any_element()
     });

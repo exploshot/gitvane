@@ -117,9 +117,8 @@ fn picker_rows(picker: Picker, highlight: Option<usize>, on_action: &ContextHand
                 menu_row(
                     entry.id,
                     entry.label,
-                    true,
                     entry.danger,
-                    action_click(on_action, entry.action),
+                    press(action_click(on_action, entry.action)),
                 ),
                 highlight == Some(index),
             )

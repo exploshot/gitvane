@@ -3,7 +3,7 @@ use gpui::{Div, SharedString, Stateful, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
-    muted_text, press_if, toggle,
+    muted_text, press, press_if, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -43,7 +43,7 @@ fn switch(
     action: DependencyAction,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    labelled_row(label, toggle(id, on, true, action_click(on_action, action)))
+    labelled_row(label, toggle(id, on, press(action_click(on_action, action))))
 }
 
 fn data_row(

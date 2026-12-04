@@ -57,7 +57,7 @@ fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettin
                 let id = repo_settings_action_id(index, label);
                 let click = action_click(on_action, action.clone());
                 match entry.toggled {
-                    Some(on) => toggle(id, on, true, click).into_any_element(),
+                    Some(on) => toggle(id, on, press(click)).into_any_element(),
                     None => text_action(id, *label, press(click)).into_any_element(),
                 }
             }))
@@ -226,8 +226,7 @@ pub fn repository_settings_panel(
         back_action(
             REPO_SETTINGS_CLOSE_ID,
             copy::REPO_SETTINGS_CLOSE,
-            true,
-            action_click(on_action, RepositorySettingsAction::Close),
+            press(action_click(on_action, RepositorySettingsAction::Close)),
         ),
         tree(tab, on_action),
         settings_page(Some(header), groups),

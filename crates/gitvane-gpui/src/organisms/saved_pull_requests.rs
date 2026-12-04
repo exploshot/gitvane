@@ -4,8 +4,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, TextInput, action_click, button, edit_action, muted_text, press_if,
-    secondary_button, text_action, text_input, toggle,
+    ActionHandler, ButtonKind, TextInput, action_click, button, edit_action, muted_text, press,
+    press_if, secondary_button, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -103,9 +103,8 @@ fn clause_menu(index: usize, on_action: &SavedHandler) -> AnyElement {
                 menu_row(
                     id,
                     option.label(),
-                    true,
                     false,
-                    action_click(on_action, SavedAction::PickField(index, option)),
+                    press(action_click(on_action, SavedAction::PickField(index, option))),
                 ),
                 &selector,
             )
@@ -140,8 +139,7 @@ fn clause_row(index: usize, clause: &Clause, editor: &ViewEditor, on_action: &Sa
             toggle(
                 negate_id.clone(),
                 clause.negated,
-                true,
-                action_click(on_action, SavedAction::ToggleNegated(index)),
+                press(action_click(on_action, SavedAction::ToggleNegated(index))),
             ),
             &negate_id,
         ))
@@ -341,8 +339,7 @@ pub fn filter_popover(
                         toggle(
                             PR_FILTER_DRAFTS_ID,
                             saved.draft_includes_drafts(),
-                            true,
-                            action_click(on_action, SavedAction::ToggleDrafts),
+                            press(action_click(on_action, SavedAction::ToggleDrafts)),
                         ),
                         PR_FILTER_DRAFTS_ID,
                     ))

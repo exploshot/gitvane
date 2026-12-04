@@ -8,7 +8,7 @@ use shared_types::agent_bus::{
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconName, action_click, badge, button, input_field,
-    meta_text, press_if, secondary_button,
+    meta_text, press, press_if, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -53,9 +53,8 @@ fn mailbox_row(mailbox: &BusMailbox, on_action: &Handler) -> Div {
             id: agent_bus_mode_id(&principal.0, &format!("{mode:?}")),
             label: copy::bus_mailbox_mode(mode).into(),
             active: mailbox.mode == mode,
-            enabled: true,
             focus: None,
-            on_click: Box::new(action_click(
+            on_click: press(action_click(
                 on_action,
                 ChannelAction::SetMode(principal.clone(), mode),
             )),

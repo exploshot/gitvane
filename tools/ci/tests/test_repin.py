@@ -205,17 +205,9 @@ fn unix_only() {}
         self.assertEqual(repin.assignment_value(normalized, 'CONSOLIDATED_TESTS')['store'][1], 5)
         self.assertEqual(repin.assignment_value(normalized, 'FEATURE_TESTS')[-1], 4)
 
-    def test_documented_count_updates_one_match(self):
-        source = '`GcAgentsView`, `GcSettingsView`) over ~190 components and 3 Pinia stores.\n'
-        pattern = repin.DOC_COUNT_PATTERNS['Pinia stores']
-        self.assertEqual(repin.docs_count(source, pattern, 'Pinia stores', 4), source.replace('3 Pinia', '4 Pinia'))
-        with self.assertRaisesRegex(ValueError, 'expected one'):
-            repin.docs_count('no store count', pattern, 'Pinia stores', 4)
-
     def test_documented_counts_refuse_unrelated_examples_when_targets_change(self):
         cases = (
             ('typed IPC commands', '| `src-tauri/` | shell with changed wording | future |'),
-            ('Pinia stores', '`GcAgentsView`, `GcSettingsView`) over ~190 components with a changed count.'),
         )
         for label, target in cases:
             with self.subTest(label=label):

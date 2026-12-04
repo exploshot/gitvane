@@ -96,7 +96,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-override GATED_TARGETS := install-cli build-cli fmt lint test generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile generate-license-notices test-store-sql lint-musl generate-tauri-mcp-lockfile generate-tauri-mcp-cargo-lockfile test-tauri-mcp check-tauri-mcp test-history-index test-package soak test-review-integration test-review-scale test-tauri-wdio test-watch-recovery test-lease-contracts test-repository-leases test-review-contracts test-daemon-lifecycle test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-fe test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-e2e-auto-fast-fixtures test-e2e-auto-fast test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus typecheck lint-fe verify-fast verify test-youtrack test-hooks test-agentq test-agentq-web _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures build tauri-build _tauri-build tauri-macos-experimental-build _tauri-macos-experimental-build tauri-bundle gpui-macos-binary gpui-linux-binary
+override GATED_TARGETS := install-cli build-cli fmt lint test generate-lockfile generate-web-lockfile generate-cargo-lockfile generate-license-notices test-store-sql lint-musl generate-tauri-mcp-lockfile generate-tauri-mcp-cargo-lockfile test-tauri-mcp check-tauri-mcp test-history-index test-package soak test-review-integration test-review-scale test-tauri-wdio test-watch-recovery test-lease-contracts test-repository-leases test-review-contracts test-daemon-lifecycle test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-e2e-auto-fast-fixtures test-e2e-auto-fast test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks test-agentq test-agentq-web _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures build tauri-build _tauri-build tauri-macos-experimental-build _tauri-macos-experimental-build tauri-bundle gpui-macos-binary gpui-linux-binary
 override GATE_WRAP :=
 ifneq ($(filter $(GATED_TARGETS),$(MAKECMDGOALS)),)
 ifneq ($(shell $(GATE_PRECOMMAND) python3 $(GATE_SCRIPT) lock-held --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" && echo held),held)
@@ -110,7 +110,7 @@ $(MAKECMDGOALS): gate-wrapped
 gate-wrapped:
 	@python3 $(GATE_SCRIPT) locked-shell --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --wait "$${TE_GATE_LOCK_WAIT}" --goal "$(MAKECMDGOALS)" --log "$(if $(filter verify-fast,$(MAKECMDGOALS)),$(GATE_FAST_LOG),$(GATE_LOG))" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- -eu -o pipefail -c '$(MAKE) --no-print-directory $(MAKECMDGOALS)'
 else
-.PHONY: fmt lint test test-fe verify-fast verify generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile generate-license-notices lint-musl typecheck lint-fe test-repository-leases build _tauri-build _tauri-macos-experimental-build
+.PHONY: fmt lint test verify-fast verify generate-lockfile generate-web-lockfile generate-cargo-lockfile generate-license-notices lint-musl test-repository-leases build _tauri-build _tauri-macos-experimental-build
 
 .PHONY: submodules
 $(GATED_TARGETS): | submodules
@@ -178,61 +178,6 @@ lint:
 
 test:
 	$(DAGGER_RUN) test --source=.
-	$(DAGGER_RUN) vitest --source=.
-
-generate-types:
-	$(DAGGER_RUN) generate-types --source=. export --path=src/types/generated
-
-check-ipc-bindings:
-	$(DAGGER_RUN) check-ipc-bindings --source=.
-
-IPC_BINDINGS_CONTRACT := tools/ci/contracts/ipc-bindings-v1.json
-override GITHUB_SCHEMA_SUBMODULE := crates/providers/graphql/octokit
-override GITHUB_SCHEMA_FILE := schema.graphql
-override GITLINK_OBJECT_TYPE := commit
-override IPC_BASELINE_SLOT_CHECK = $(if $(DAGGER_CACHE_SLOT),$(GATE_PRECOMMAND) python3 tools/ci/module_cache_slot.py "$$baseline_source/ci"; ,)
-
-capture-ipc-bindings-contract:
-	@set -eu; \
-	temporary=; baseline_source=; baseline_export=; \
-	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
-		if [ -n "$$temporary" ]; then $(GATE_PRECOMMAND) rm -f "$$temporary" || status=1; fi; \
-		if [ -n "$$baseline_export" ]; then $(GATE_PRECOMMAND) rm -rf "$$baseline_export" || status=1; fi; \
-		if [ -n "$$baseline_source" ]; then $(GATE_PRECOMMAND) rm -rf "$$baseline_source" || status=1; fi; \
-		exit "$$status"; }; \
-	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
-	baseline="$${IPC_BASELINE_COMMIT:-}"; \
-	test -n "$$baseline" || { echo "capture-ipc-bindings-contract: IPC_BASELINE_COMMIT is required" >&2; exit 1; }; \
-	resolved=$$($(GATE_PRECOMMAND) git rev-parse "$$baseline^{commit}"); \
-	test "$$baseline" = "$$resolved" || { echo "capture-ipc-bindings-contract: baseline must be a full commit SHA" >&2; exit 1; }; \
-	$(GATE_PRECOMMAND) git merge-base --is-ancestor "$$baseline" HEAD || { echo "capture-ipc-bindings-contract: baseline must be an ancestor of HEAD" >&2; exit 1; }; \
-	status=$$($(GATE_PRECOMMAND) git status --porcelain=v1 --untracked-files=all); \
-	test -z "$$status" || { echo "capture-ipc-bindings-contract: worktree must be pristine" >&2; exit 1; }; \
-	ticket="$${IPC_REBASELINE_TICKET:-}"; \
-	manifest_commit="$$baseline"; rebaseline_argument=; \
-	if [ -n "$$ticket" ]; then \
-		[[ "$$ticket" =~ ^NGG-[1-9][0-9]*$$ ]] || { echo "capture-ipc-bindings-contract: IPC_REBASELINE_TICKET must name a YouTrack issue such as NGG-323" >&2; exit 1; }; \
-		manifest_commit=$$($(GATE_PRECOMMAND) git rev-parse 'HEAD^{commit}'); \
-		rebaseline_argument="--rebaseline-ticket=$$ticket"; \
-		echo "capture-ipc-bindings-contract: $$ticket declares an intentional IPC change; rebaselining $$baseline to $$manifest_commit"; \
-	fi; \
-	workspace=$$(pwd -P); \
-	baseline_source=$$($(GATE_PRECOMMAND) mktemp -d "$${TMPDIR:-/tmp}/ngg-ipc-baseline.XXXXXX"); \
-	baseline_export=$$($(GATE_PRECOMMAND) mktemp -d "$${TMPDIR:-/tmp}/ngg-ipc-export.XXXXXX"); \
-	$(GATE_PRECOMMAND) bash -o pipefail -c 'git archive "$$1" | tar -x -C "$$2"' -- "$$baseline" "$$baseline_source"; \
-	schema_link=$$($(GATE_PRECOMMAND) git ls-tree "$$baseline" -- "$(GITHUB_SCHEMA_SUBMODULE)"); \
-	if [ -n "$$schema_link" ]; then \
-		read -r schema_mode schema_type schema_commit schema_path <<< "$$schema_link"; \
-		test "$$schema_type" = "$(GITLINK_OBJECT_TYPE)" || { echo "capture-ipc-bindings-contract: $$schema_path is not a submodule in $$baseline" >&2; exit 1; }; \
-		$(GATE_PRECOMMAND) bash -o pipefail -c 'mkdir -p "$$4/$$1" && git -C "$$1" archive "$$2" "$$3" | tar -x -C "$$4/$$1"' -- "$(GITHUB_SCHEMA_SUBMODULE)" "$$schema_commit" "$(GITHUB_SCHEMA_FILE)" "$$baseline_source"; \
-	fi; \
-	$(IPC_BASELINE_SLOT_CHECK)$(WATCH_DAGGER_CALL) -m "$$baseline_source/ci"$(DAGGER_CACHE_SLOT_ARG) generate-types --source="$$baseline_source" export --path="$$baseline_export/generated"; \
-	baseline_bindings="$$baseline_export/generated/bindings.ts"; \
-	test -f "$$baseline_bindings" && test ! -L "$$baseline_bindings" && test -s "$$baseline_bindings" || { echo "capture-ipc-bindings-contract: baseline generation produced no regular bindings file" >&2; exit 1; }; \
-	temporary=$$($(GATE_PRECOMMAND) mktemp "$$workspace/.gate.ipc-bindings-v1.XXXXXX"); \
-	$(WATCH_DAGGER_CALL) -m "$$workspace/ci"$(DAGGER_CACHE_SLOT_ARG) ipc-bindings-contract --source="$$workspace" --baseline-bindings="$$baseline_bindings" --baseline-commit="$$manifest_commit" $$rebaseline_argument export --path="$$temporary"; \
-	test -s "$$temporary" || { echo "capture-ipc-bindings-contract: capture produced no manifest" >&2; exit 1; }; \
-	$(GATE_PRECOMMAND) mv "$$temporary" "$(IPC_BINDINGS_CONTRACT)"; temporary=
 
 override define export-lockfile
 	@temporary=$$($(GATE_PRECOMMAND) mktemp "$(dir $(1)).$(notdir $(1)).XXXXXX"); \
@@ -356,9 +301,6 @@ test-owned-worker:
 	@set -eu; \
 	$(DAGGER_RUN) owned-worker-tests --source=.
 
-test-fe:
-	$(DAGGER_RUN) vitest --source=.
-
 .PHONY: test-cargo-snapshot
 test-cargo-snapshot:
 	@set -eu; \
@@ -464,12 +406,6 @@ test-e2e-driver-incus:
 	@set -eu; \
 	test -n "$(INCUS_ENDPOINT)" && test -f "$(E2E_PUBLIC_KEY)" && test -f "$(INCUS_CA)" && test -f "$(INCUS_CERT)" && test -f "$(INCUS_KEY)" || { echo 'Set INCUS_ENDPOINT, E2E_PUBLIC_KEY, INCUS_CA, INCUS_CERT and INCUS_KEY' >&2; exit 1; }; \
 	$(DAGGER_RUN) e-2-e-incus-driver --source=. --endpoint="$(INCUS_ENDPOINT)" --public-key="$(E2E_PUBLIC_KEY)" --ca="file:$(INCUS_CA)" --certificate="file:$(INCUS_CERT)" --key="file:$(INCUS_KEY)"
-
-typecheck:
-	$(DAGGER_RUN) typecheck --source=.
-
-lint-fe:
-	$(DAGGER_RUN) eslint --source=.
 
 verify-fast:
 	@trap 'status=$$?; trap - EXIT; $(GATE_PRECOMMAND) rm -f "$(GATE_RAW_LOG).fast.verdict" || status=1; exit "$$status"' EXIT; \
@@ -670,7 +606,6 @@ BUILD_TAURI_GOAL = $(if $(filter 1,$(words $(BUILD_TAURI_TARGET))),$(if $(filter
 build:
 	@set -eu; \
 		test -n "$(BUILD_TAURI_GOAL)" || { echo "build: unsupported host $(CLI_HOST_OS)/$(CLI_HOST_ARCH) or TAURI_TARGET '$(BUILD_TAURI_TARGET)'" >&2; exit 2; }; \
-		$(DAGGER_RUN) generate-types --source=. export --path=src/types/generated; \
 		TAURI_TARGET="$(BUILD_TAURI_TARGET)"; export TAURI_TARGET; \
 		if [ "$(BUILD_TAURI_GOAL)" = _tauri-build ]; then \
 			case "$$TAURI_QA_MCP" in true|false) ;; *) echo "TAURI_QA_MCP must be true or false" >&2; exit 2;; esac; \

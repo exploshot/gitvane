@@ -116,7 +116,6 @@ const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'
 const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
 const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests-snapshot-v1`
-const CARGO_GENERATED_TYPES_VOLUME = `${CARGO_CACHE_PREFIX}-generated-types`
 const CARGO_TAURI_MCP_VOLUME = `${CARGO_CACHE_PREFIX}-tauri-mcp`
 const CARGO_NATIVE_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-native-build`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
@@ -151,17 +150,7 @@ const ROOT_ONLY_TESTS = [
   { package: 'git-engine', target: 'git_engine_integration', name: `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}` },
 ]
 const ROOT_ONLY_SKIP_ARGS = ROOT_ONLY_TESTS.flatMap(test => ['--skip', test.name])
-const RUST_SOURCE = ['CLAUDE.md', 'src/constants/branchHealth.ts', 'src/stores/**', 'src/components/organisms/*.vue', 'src/components/views/*.vue', 'src/composables/*.ts', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/gitvane-gpui.nix', 'flake.nix', 'nix/verify-guest-kernel.py', 'src-tauri/**', 'packaging/linux/apparmor/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
-const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
-const FRONTEND_TEST_SOURCE = ['crates/shared-errors/src/agent_run.rs', 'crates/shared-errors/src/agent_tooling.rs', 'crates/shared-errors/src/code.rs', 'crates/store/src/schema.rs', 'crates/workspace-runtime/src/preview_react_adapter.js', 'crates/workspace-runtime/src/vue_preview_adapter.js', 'crates/agents/src/microvm/preview_svelte_adapter.js', 'crates/agents/src/microvm/preview_svelte_plugin.mjs', 'crates/shared-types/src/**', 'src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/remote_path.rs', 'crates/shared-types/src/review_order.rs', 'crates/shared-types/src/ipc_refusal.rs', 'crates/shared-types/src/dependency_insights.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
-const VITEST_FAILURE_SUMMARY = 'tools/ci/vitest_failure_summary.mjs'
-const VITEST_FAILURE_REPORT = '/tmp/vitest-results.json'
-const VITEST_OUTPUT_LOG = '/tmp/vitest-output.log'
-const VITEST_OUTPUT_TAIL_LINES = 80
-const VITEST_GATE_WORKERS = 2
-const ESLINT_SOURCE = ['**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts', '**/*.vue']
-const ESLINT_SOURCE_IGNORE = ['vendor/**', 'dist/**', 'docs/**', 'node_modules/**', 'src/types/generated/**', 'src-tauri/**', 'ci/**', 'tools/agent-queue/web/**', 'tools/tauri-mcp/**', '.claude/**', 'crates/**']
-const ESLINT_INSTALL_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']
+const RUST_SOURCE = ['CLAUDE.md', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/gitvane-gpui.nix', 'flake.nix', 'nix/verify-guest-kernel.py', 'src-tauri/**', 'packaging/linux/apparmor/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
 const AGENTQ_SOURCE = ['tools/agent-queue/**']
 const AGENTQ_SOURCE_IGNORE = ['tools/agent-queue/web/**']
 const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh']
@@ -174,7 +163,7 @@ const PARALLEL_UNITTEST = 'tools/ci/parallel_unittest.py'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['rust-toolchain.toml', '.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', 'ci/src/**', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/indexed_history_scale.js', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/gitvane-core/tests', 'crates/agents/tests/**', 'tools/tauri-mcp/vendor/**/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'package.json', 'pnpm-lock.yaml', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'src-tauri/**', 'packaging/linux/apparmor/**', 'src-tauri/Cargo.toml', 'src-tauri/src/dev/generate_types.rs', 'src-tauri/src/lib.rs', 'src-tauri/tests/*.rs', 'src-tauri/tests/ngg/main.rs', 'Cargo.toml', 'Cargo.lock', 'tools/tauri-wdio/README.md', 'tools/tauri-wdio/run.mjs', 'crates/shared-types/src/remote_protocol.rs', 'qa/ipc-mock.ts', 'src/**', 'src/stores/**', 'CLAUDE.md', 'README.md', '.github/workflows/desktop-bundles.yml', 'docs/architecture-plan.md', 'docs/install-testers.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts', 'tools/tauri-wdio/**']
+const CI_TEST_SOURCE = ['rust-toolchain.toml', '.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', 'ci/src/**', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/indexed_history_scale.js', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/gitvane-core/tests', 'crates/agents/tests/**', 'tools/tauri-mcp/vendor/**/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'package.json', 'pnpm-lock.yaml', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'src-tauri/**', 'packaging/linux/apparmor/**', 'src-tauri/Cargo.toml', 'src-tauri/src/dev/generate_types.rs', 'src-tauri/src/lib.rs', 'src-tauri/tests/*.rs', 'src-tauri/tests/ngg/main.rs', 'Cargo.toml', 'Cargo.lock', 'tools/tauri-wdio/README.md', 'tools/tauri-wdio/run.mjs', 'crates/shared-types/src/remote_protocol.rs', 'CLAUDE.md', 'README.md', '.github/workflows/desktop-bundles.yml', 'docs/architecture-plan.md', 'docs/install-testers.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile', 'tools/tauri-wdio/**']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*', 'crates/providers/graphql/octokit/**', '!crates/providers/graphql/octokit/schema.graphql']
@@ -185,13 +174,6 @@ const AGENTQ_WEB_LOCKFILE_EMPTY = 'tools/agent-queue/web/pnpm-lock.yaml: generat
 const AGENTQ_WEB_LOCKFILE_INVALID = 'tools/agent-queue/web/pnpm-lock.yaml: lockfile does not satisfy manifests or dependency resolution failed'
 const PNPM_LOCKFILE = '/src/pnpm-lock.yaml'
 const CARGO_LOCKFILE = '/src/Cargo.lock'
-const GENERATED_TYPES_PATH = '/src/src/types/generated'
-const GENERATED_BINDINGS_PATH = `${GENERATED_TYPES_PATH}/bindings.ts`
-const IPC_BINDINGS_CONTRACT = '/src/tools/ci/contracts/ipc-bindings-v1.json'
-const IPC_BINDINGS_CONTRACT_OUTPUT = '/ipc-bindings-contract.json'
-const IPC_BINDINGS_CONTRACT_TOOL = '/src/tools/ci/ipc_bindings_contract.py'
-const IPC_BASELINE_BINDINGS_PATH = '/ipc-baseline-bindings.ts'
-const IPC_REBASELINE_TICKET = /^NGG-[1-9][0-9]*$/
 const MUSL_IMAGE = 'rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235'
 const MUSL_RUNTIME_IMAGE = 'alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40'
 const MUSL_PACKAGES = ['build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git']
@@ -903,42 +885,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .stdout()
   }
 
-  private rawGeneratedTypes(source: Directory, cargoJobs: number): Container {
-    return this.rustToolchainContainer(source, cargoJobs, CARGO_GENERATED_TYPES_VOLUME)
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--features', 'generate-types', '--bin', 'generate_types'])
-      .withExec([`${CARGO_TARGET_PATH}/debug/generate_types`])
-      .withExec(['python3', 'tools/ci/ipc_bindings_freshness.py', 'stamp'])
-  }
-
-  private checkedGeneratedTypes(source: Directory, cargoJobs: number): Container {
-    return this.rawGeneratedTypes(source, cargoJobs)
-      .withExec([
-        'python3',
-        IPC_BINDINGS_CONTRACT_TOOL,
-        'check',
-        '--bindings',
-        GENERATED_BINDINGS_PATH,
-        '--contract',
-        IPC_BINDINGS_CONTRACT,
-      ])
-  }
-
-  private generatedTypes(source: Directory, cargoJobs: number): Directory {
-    return this.checkedGeneratedTypes(source, cargoJobs).directory(GENERATED_TYPES_PATH)
-  }
-
-  private frontendContainer(source: Directory, cargoJobs: number): Container {
-    return this.withGeneratedTypes(
-      this.nodeContainer(dag.directory().withDirectory('/', source, { include: FRONTEND_SOURCE })),
-      source,
-      cargoJobs,
-    )
-  }
-
-  private withGeneratedTypes(container: Container, source: Directory, cargoJobs: number): Container {
-    return container.withMountedDirectory(GENERATED_TYPES_PATH, this.generatedTypes(source, cargoJobs))
-  }
-
   @func()
   lock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
     return this.nodeContainer(source)
@@ -1505,13 +1451,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: CI_TEST_SOURCE }))
         .withMountedDirectory(`${SOURCE_FILTER_PROBE}/original`, probe)
         .withMountedDirectory(`${SOURCE_FILTER_PROBE}/source`, dag.directory().withDirectory('/', probe, { exclude: SOURCE_IGNORE }))
-        .withMountedDirectory(`${SOURCE_FILTER_PROBE}/eslint`, dag.directory().withDirectory('/', probe, { include: ESLINT_SOURCE, exclude: ESLINT_SOURCE_IGNORE }))
         .withMountedDirectory(`${SOURCE_FILTER_PROBE}/youtrack`, dag.directory().withDirectory('/', probe, { include: YOUTRACK_SOURCE }))
         .withEnvVariable('NGG_SOURCE_FILTER_PROBE', SOURCE_FILTER_PROBE)
         .withWorkdir('/src'),
       runId,
     )
-      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/sidecar-bundle.test.mjs', 'ci/tests/vitest-failure-summary.test.mjs'])
+      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/sidecar-bundle.test.mjs'])
       .withExec(['node', '--test', 'tools/ci/tests/cache_slots.test.mjs'])
       .withExec(['node', '--test', 'tools/e2e/tests/test_indexed_history_scale.mjs'])
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or any(test.id().startswith('test_source_filters.MountedSourceFilters.') for test, _ in result.skipped))"])
@@ -1684,9 +1629,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       muslClippy: () => this.muslClippyBody(source, runId, sizing.cargoJobs),
       muslDaemonTests: () => this.muslDaemonTestsBody(source, runId, sizing.cargoJobs),
       gitCredentialAttributes: () => this.gitCredentialAttributesBody(source, runId, sizing.cargoJobs),
-      typecheck: () => this.typecheckBody(source, runId, sizing.cargoJobs),
-      eslint: () => this.eslint(source, runId),
-      vitest: () => this.vitestBody(source, runId, sizing.cargoJobs),
       agentqTests: () => this.agentqTests(source, runId),
       youtrackTests: () => this.youtrackTests(source, runId),
       hookTests: () => this.hookTests(source, runId),
@@ -1695,7 +1637,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       tauriWdio: () => this.tauriWdioBody(source, runId, sizing.cargoJobs),
       ciTests: () => this.ciTests(source, runId),
       licenseAudit: () => this.licenseAuditBody(source, runId, sizing.cargoJobs),
-      ipcBindings: () => this.checkedGeneratedTypes(source, sizing.cargoJobs).stdout(),
       repositoryLeaseTests: () => this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, repositoryLeaseRust),
     }
     const macosClippyRunner = macosSdk === undefined
@@ -1770,107 +1711,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withFile('/tmp/cargo-license-metadata.json', rust.file('/tmp/cargo-license-metadata.json'))
       .withFile('/tmp/npm-license-audit.json', npm.file('/tmp/npm-license-audit.json'))
       .withExec(['python3', 'tools/ci/license_inventory.py', 'Cargo.lock', '/tmp/cargo-license-metadata.json', '/tmp/npm-license-audit.json', 'THIRD_PARTY_NOTICES.txt', ...inventoryFlags])
-  }
-
-  @func()
-  async vitest(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
-    await this.fetchCargoRegistry(source)
-    return this.vitestBody(source, runId, cargoJobs)
-  }
-
-  private async vitestBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
-    return this.withLaneRunId(this.frontendContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
-      .withDirectory('/src', dag.directory().withDirectory('/', source, { include: FRONTEND_TEST_SOURCE }))
-      .withFile(`/src/${VITEST_FAILURE_SUMMARY}`, source.file(VITEST_FAILURE_SUMMARY))
-      .withExec(['pnpm', 'install', '--frozen-lockfile'])
-      .withExec(['sh', '-c', `pnpm test --maxWorkers=${VITEST_GATE_WORKERS} --minWorkers=${VITEST_GATE_WORKERS} --reporter=default --reporter=json --outputFile=${VITEST_FAILURE_REPORT} >${VITEST_OUTPUT_LOG} 2>&1; vitest_status=$?; node ${VITEST_FAILURE_SUMMARY} ${VITEST_FAILURE_REPORT}; summary_status=$?; if [ "$summary_status" -ne 0 ]; then tail -n ${VITEST_OUTPUT_TAIL_LINES} ${VITEST_OUTPUT_LOG}; exit "$summary_status"; fi; exit "$vitest_status"`])
-      .stdout()
-  }
-
-  @func()
-  async typecheck(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
-    await this.fetchCargoRegistry(source)
-    return this.typecheckBody(source, runId, cargoJobs)
-  }
-
-  private async typecheckBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
-    return this.withLaneRunId(this.frontendContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
-      .withExec(['pnpm', 'install', '--frozen-lockfile'])
-      .withExec(['pnpm', 'typecheck'])
-      .withExec(['pnpm', 'exec', 'vite', 'build'])
-      .stdout()
-  }
-
-  @func()
-  async eslint(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
-    return this.withLaneRunId(this.nodeContainer(dag.directory().withDirectory('/', source, { include: ESLINT_INSTALL_SOURCE })), runId)
-      .withExec(['pnpm', 'install', '--frozen-lockfile'])
-      .withDirectory('/src', dag.directory().withDirectory('/', source, { include: ESLINT_SOURCE, exclude: ESLINT_SOURCE_IGNORE }))
-      .withExec(['pnpm', 'lint'])
-      .stdout()
-  }
-
-  @func()
-  async generateTypes(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<Directory> {
-    await this.fetchCargoRegistry(source)
-    return this.generateTypesBody(source)
-  }
-
-  private async generateTypesBody(source: Directory): Promise<Directory> {
-    return this.rawGeneratedTypes(source, await this.probedCargoJobs(source)).directory(GENERATED_TYPES_PATH)
-  }
-
-  @func()
-  async checkIpcBindings(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    await this.fetchCargoRegistry(source)
-    return this.checkIpcBindingsBody(source)
-  }
-
-  private async checkIpcBindingsBody(source: Directory): Promise<string> {
-    return this.checkedGeneratedTypes(source, await this.probedCargoJobs(source)).stdout()
-  }
-
-  @func()
-  async ipcBindingsContract(
-    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
-    baselineBindings: File,
-    baselineCommit: string,
-    rebaselineTicket: string = '',
-  ): Promise<File> {
-    await this.fetchCargoRegistry(source)
-    return this.ipcBindingsContractBody(source, baselineBindings, baselineCommit, rebaselineTicket)
-  }
-
-  private async ipcBindingsContractBody(
-    source: Directory,
-    baselineBindings: File,
-    baselineCommit: string,
-    rebaselineTicket: string = '',
-  ): Promise<File> {
-    if (!/^[0-9a-f]{40}$/.test(baselineCommit)) {
-      throw new Error('baseline commit metadata must be a 40-character lowercase Git commit ID')
-    }
-    if (rebaselineTicket.length > 0 && !IPC_REBASELINE_TICKET.test(rebaselineTicket)) {
-      throw new Error('rebaseline ticket must name a YouTrack issue such as NGG-323')
-    }
-    return this.rawGeneratedTypes(source, await this.probedCargoJobs(source))
-      .withFile(IPC_BASELINE_BINDINGS_PATH, baselineBindings)
-      .withExec([
-        'python3',
-        IPC_BINDINGS_CONTRACT_TOOL,
-        'capture',
-        '--bindings',
-        GENERATED_BINDINGS_PATH,
-        '--baseline-bindings',
-        IPC_BASELINE_BINDINGS_PATH,
-        '--baseline-commit',
-        baselineCommit,
-        '--rebaseline-ticket',
-        rebaselineTicket,
-        '--output',
-        IPC_BINDINGS_CONTRACT_OUTPUT,
-      ])
-      .file(IPC_BINDINGS_CONTRACT_OUTPUT)
   }
 
   @func()
@@ -2139,9 +1979,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private linuxTauriBuilder(source: Directory, target: string, cargoJobs: number, profile: string, bundles: string[], flags: string[], sidecars?: Directory, daemonArtifacts?: Map<string, Directory>): Container {
-    const frontend = this.frontendContainer(source, cargoJobs)
-      .withExec(['pnpm', 'install', '--frozen-lockfile'])
-      .withExec(['pnpm', 'build'])
     const overlay = JSON.stringify({ build: {
       beforeBuildCommand: '',
       runner: { cmd: '/src/tools/ci/tauri-cargo.sh', cwd: '/src' },
@@ -2161,9 +1998,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withEnvVariable(TAURI_APPIMAGE_APPDIR_VARIABLE, `${CARGO_TARGET_PATH}/${target}/${profile}/bundle/appimage/${TAURI_APPIMAGE_APPDIR}`)
       .withExec(['chmod', '+x', TAURI_APPIMAGE_PATCHELF])
       .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
-      .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))
-      .withMountedDirectory('/src/dist', frontend.directory('/src/dist'))
-      .withExec(['python3', '/src/tools/ci/tauri_frontend_fingerprint.py'])
       .withExec(['chmod', '+x', '/src/tools/ci/tauri-cargo.sh'])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER, '--target', target, ...(profile === 'release' ? ['--release'] : [])])
       .withExec(['install', '-D', '-m', '0755', `${CARGO_TARGET_PATH}/${target}/${profile}/${TAURI_STRUCTURAL_HELPER}`, `${TAURI_STRUCTURAL_HELPER_BUNDLE}-${target}`])
@@ -2232,9 +2066,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const architecture = MACOS_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(MACOS_TARGET_UNSUPPORTED)
     const cargoJobs = await (qaMcp ? this.probedCargoJobs(source) : this.probedReleaseCargoJobs(source))
-    const frontend = this.frontendContainer(source, cargoJobs)
-      .withExec(['pnpm', 'install', '--frozen-lockfile'])
-      .withExec(['pnpm', 'build'])
     const overlay = JSON.stringify({ build: {
       beforeBuildCommand: '',
       runner: { cmd: '/src/tools/ci/tauri-zigbuild.sh', cwd: '/src' },
@@ -2252,9 +2083,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .with(current => qaMcp ? current : withMacosReleaseProfile(current))
     const builder = this.withCargoTargetCache(container, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-${qaMcp ? CARGO_DEBUG_MCP_PROFILE : CARGO_RELEASE_DEFAULT_PROFILE}`)
       .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
-      .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))
-      .withMountedDirectory('/src/dist', frontend.directory('/src/dist'))
-      .withExec(['python3', '/src/tools/ci/tauri_frontend_fingerprint.py'])
       .withExec(['chmod', '+x', '/src/tools/ci/tauri-zigbuild.sh'])
       .withExec(['cargo', 'zigbuild', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER, '--target', target, ...(qaMcp ? [] : ['--release'])])
       .withExec(['sh', '-ec', `file target/${target}/${profile}/${TAURI_STRUCTURAL_HELPER} | grep -E 'Mach-O 64-bit ${architecture} executable'`])

@@ -1,6 +1,5 @@
 import ast
 import fnmatch
-import json
 import os
 from pathlib import Path
 import re
@@ -15,7 +14,7 @@ HOOKS_DIRECTORY = ROOT / '.claude/hooks'
 HOOK_MODULE_IMPORT = re.compile(r'^\s*from (\w+) import', re.M)
 REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py',
                   '.claude/hooks/session-start.sh'}
-PUBLIC_SOURCE_FUNCTIONS = 68
+PUBLIC_SOURCE_FUNCTIONS = 63
 
 
 class SourceFilters(unittest.TestCase):
@@ -148,14 +147,6 @@ class SourceFilters(unittest.TestCase):
         self.assertEqual(len(public_source), PUBLIC_SOURCE_FUNCTIONS)
         self.assertEqual(len(decorated), PUBLIC_SOURCE_FUNCTIONS - 1)
 
-    def test_eslint_mount_preserves_all_config_exclusions(self):
-        ignores = self.read_array((ROOT / 'eslint.config.js').read_text(), r'ignores:\s*(\[[^\]]*\])')
-        mounted = self.ci_array('ESLINT_SOURCE_IGNORE')
-        self.assertIn('.claude/**', ignores)
-        self.assertIn('.claude/**', mounted)
-        self.assertEqual(set(ignores) - set(mounted), set())
-        self.assertEqual(set(mounted) - set(ignores), {'tools/tauri-mcp/**'})
-
     def test_only_required_youtrack_hooks_are_included(self):
         includes = self.ci_array('YOUTRACK_SOURCE')
         self.assertIn('tools/youtrack/**', includes)
@@ -181,9 +172,7 @@ class SourceFilters(unittest.TestCase):
         self.assertIn("LANE_POPULATION, LANE_POPULATION_HEADERS", source)
         includes = self.ci_array('CI_TEST_SOURCE')
         self.assertIn('ci/tests/**', includes)
-        self.assertIn('src/stores/**', includes)
         self.assertIn('ci/src/index.ts', includes)
-        self.assertIn('eslint.config.js', includes)
         self.assertIn('Makefile', includes)
         self.assertIn('ci-tests --source=.', (ROOT / 'Makefile').read_text())
         self.assertIn('repository-lease-tests --source=.', (ROOT / 'Makefile').read_text())
@@ -205,7 +194,6 @@ class SourceFilters(unittest.TestCase):
             'crates/store/src/schema.rs',
             'crates/agents/src/lib.rs',
             'crates/cli/src/commands/mod.rs',
-            'src/**',
             'Cargo.toml',
         }
         self.assertGreater(len(required), 0)
@@ -222,37 +210,6 @@ class SourceFilters(unittest.TestCase):
         for text in samples:
             with self.subTest(text=text), self.assertRaises(AssertionError):
                 self.read_array(text, r'const SOURCE_IGNORE = (\[[^\]]*\])')
-
-
-class FrontendSourceCoverage(unittest.TestCase):
-    def test_agent_run_failure_spec_sources_are_mounted(self):
-        includes = SourceFilters().ci_array('FRONTEND_TEST_SOURCE')
-        spec = (ROOT / 'src/tests/agentRunFailureText.spec.ts').read_text()
-        self.assertIn("../../crates/shared-errors/src/agent_run.rs?raw", spec)
-        self.assertIn('crates/shared-errors/src/agent_run.rs', includes)
-        self.assertTrue((ROOT / 'crates/shared-errors/src/agent_run.rs').is_file())
-        self.assertIn("../../crates/shared-errors/src/agent_tooling.rs?raw", spec)
-        self.assertIn('crates/shared-errors/src/agent_tooling.rs', includes)
-        self.assertTrue((ROOT / 'crates/shared-errors/src/agent_tooling.rs').is_file())
-
-    def imported_directories(self):
-        tsconfig = json.loads((ROOT / 'tsconfig.json').read_text())
-        directories = {entry.split('/', 1)[0] for entry in tsconfig['include'] if '/' in entry}
-        vite_text = (ROOT / 'vite.config.ts').read_text()
-        directories.update(re.findall(r"new URL\('\./([^/']+)", vite_text))
-        for block in re.findall(r'include:\s*\[([^\]]*)\]', vite_text):
-            for item in re.findall(r"'([^']+)'", block):
-                if '/' in item:
-                    directories.add(item.split('/', 1)[0])
-        return directories
-
-    def test_frontend_import_directories_are_covered_by_the_dagger_globs(self):
-        directories = self.imported_directories()
-        self.assertGreater(len(directories), 0)
-        frontend = SourceFilters().ci_array('FRONTEND_SOURCE') + SourceFilters().ci_array('FRONTEND_TEST_SOURCE')
-        for directory in sorted(directories):
-            covered = any(entry == directory or entry.startswith(directory + '/') for entry in frontend)
-            self.assertTrue(covered, directory)
 
 
 class MountedSourceFilters(unittest.TestCase):
@@ -277,11 +234,6 @@ class MountedSourceFilters(unittest.TestCase):
         self.assertGreater(len(expected), 0)
         self.assertEqual(mounted, expected)
         self.assertEqual(mounted & self.nested, set())
-
-    def test_actual_dagger_eslint_mount_excludes_nested_sources(self):
-        mounted = self.files('eslint')
-        self.assertIn('src/control.ts', self.original)
-        self.assertEqual(mounted, {'src/control.ts'})
 
     def test_youtrack_mount_covers_hooks_without_unrelated_claude_files(self):
         claude_files = {path for path in self.original if path.startswith('.claude/')}

@@ -39,8 +39,8 @@ use crate::contract::{
 };
 use crate::github_graphql::{
     PullRequestInboxPage, PullRequestSyncPage, ReadQuery, pull_request_hover_review,
-    pull_request_inbox_page, pull_request_review_threads, pull_request_sync_page,
-    pull_request_timeline, review_thread_comments,
+    pull_request_inbox_page, pull_request_inbox_probe, pull_request_review_threads,
+    pull_request_sync_page, pull_request_sync_probe, pull_request_timeline, review_thread_comments,
 };
 use crate::wire::invalid;
 use backoff::{
@@ -427,6 +427,23 @@ impl GitHubSyncRequest {
         }
     }
 
+    pub(crate) fn probe_variables(&self) -> Result<pull_request_sync_probe::Variables> {
+        use PullRequestSyncPass::{Full, History, Open};
+        use pull_request_sync_probe::PullRequestState::{CLOSED, MERGED, OPEN};
+        let states = match self.pass {
+            Open => vec![OPEN],
+            History => vec![MERGED, CLOSED],
+            Full => vec![OPEN, MERGED, CLOSED],
+        };
+        Ok(pull_request_sync_probe::Variables {
+            owner: self.owner.clone(),
+            name: self.name.clone(),
+            cursor: self.cursor.clone(),
+            states,
+            page_size: to_graphql_int(self.page_size)?,
+        })
+    }
+
     pub(crate) fn owner(&self) -> &str {
         &self.owner
     }
@@ -462,6 +479,14 @@ impl GitHubInboxRequest {
 
     pub fn cursor(&self) -> Option<&str> {
         self.cursor.as_deref()
+    }
+
+    pub(crate) fn probe_variables(&self) -> Result<pull_request_inbox_probe::Variables> {
+        Ok(pull_request_inbox_probe::Variables {
+            search: self.search().to_owned(),
+            cursor: self.cursor.clone(),
+            page_size: to_graphql_int(INBOX_GRAPHQL_PAGE_SIZE)?,
+        })
     }
 
     pub fn search(&self) -> &'static str {
@@ -523,7 +548,7 @@ fn to_graphql_int(value: usize) -> Result<i64> {
     i64::try_from(value).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))
 }
 
-const INBOX_GRAPHQL_PAGE_SIZE: usize = 40;
+pub(crate) const INBOX_GRAPHQL_PAGE_SIZE: usize = 40;
 
 const GITLAB_REVIEWERS_QUERY: &str = r#"query GitLabMergeRequestReviewerStates($projectPath: ID!, $iids: [String!]!, $pageSize: Int!, $reviewerSize: Int!) {
   project(fullPath: $projectPath) {
@@ -1485,13 +1510,17 @@ impl ApiClient {
         &self,
         variables: Q::Variables,
     ) -> Result<Q::ResponseData> {
+        self.execute_github_response::<Q>(variables).await?.into_data().map(|(data, _)| data)
+    }
+
+    pub(crate) async fn execute_github_response<Q: ReadQuery>(
+        &self,
+        variables: Q::Variables,
+    ) -> Result<GraphQlResponse> {
         let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
         let body = Q::build_query(variables);
         let payload = serde_json::to_value(&body).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
-        let response = self
-            .execute_graphql(url, payload, body.operation_name, BackoffPolicy::bounded())
-            .await?;
-        response.into_data().map(|(data, _)| data)
+        self.execute_graphql(url, payload, body.operation_name, BackoffPolicy::bounded()).await
     }
 
     pub(crate) async fn execute_gitlab_base_refs(

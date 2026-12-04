@@ -380,6 +380,12 @@ impl Adapter {
         }
     }
 
+    pub async fn forget_cached_pages(&self) {
+        if let Self::GitHub(adapter) = self {
+            adapter.forget_cached_pages().await;
+        }
+    }
+
     pub async fn list_pull_request_inbox_page(
         &self,
         bucket: PrInboxBucket,
@@ -1745,7 +1751,7 @@ pub struct AdapterPageSource<'a> {
     store: &'a store::SqlStore,
     clock: &'a dyn Clock,
     repository_id: store::RecordId,
-    refresh_pending_conflicts: bool,
+    full_refresh: bool,
     page_error: Mutex<Option<Error>>,
     seen_checkpoints: Mutex<BTreeSet<String>>,
     page_budget: SyncPageBudget,
@@ -1771,7 +1777,7 @@ impl<'a> AdapterPageSource<'a> {
         store: &'a store::SqlStore,
         clock: &'a dyn Clock,
         repository_id: store::RecordId,
-        refresh_pending_conflicts: bool,
+        full_refresh: bool,
     ) -> Self {
         Self {
             adapter,
@@ -1779,7 +1785,7 @@ impl<'a> AdapterPageSource<'a> {
             store,
             clock,
             repository_id,
-            refresh_pending_conflicts,
+            full_refresh,
             page_error: Mutex::new(None),
             seen_checkpoints: Mutex::new(BTreeSet::new()),
             page_budget: SyncPageBudget::unbounded(),
@@ -1837,6 +1843,9 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
         cursor: PullRequestSyncCursor,
     ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage, Error>> + Send + '_>> {
         Box::pin(async move {
+            if self.full_refresh {
+                self.adapter.forget_cached_pages().await;
+            }
             let mut page = self
                 .adapter
                 .sync_pull_requests_budgeted(&self.identity, cursor, &self.page_budget)
@@ -1881,7 +1890,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                     {
                         item.facts.has_conflict = record.facts.has_conflict;
                     }
-                    if self.refresh_pending_conflicts
+                    if self.full_refresh
                         && item.facts.presence.has_conflict
                         && item.facts.has_conflict.is_none()
                         && (!cached_target_matches

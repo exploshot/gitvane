@@ -9,10 +9,9 @@ use git_engine::{
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
-    ObservedBranchTip, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackMergeKind,
-    StackMergedParent, StackNativeChainOverride, StackNavigationLink, StackNode, StackNodeOutcome,
-    StackProvenance, StackProviderBinding, StackProviderProjection, StackSubmissionObservedTip,
-    StackSubmissionRemoteTip,
+    ObservedBranchTip, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNativeChainOverride,
+    StackNavigationLink, StackNode, StackNodeOutcome, StackProvenance, StackProviderBinding,
+    StackProviderProjection, StackSubmissionObservedTip, StackSubmissionRemoteTip,
 };
 
 const TRUNK_SEED: u8 = 0;

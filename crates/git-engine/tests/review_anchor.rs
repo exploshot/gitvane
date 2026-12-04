@@ -1,3 +1,5 @@
+use crate::common::enum_variant_count;
+
 use std::collections::BTreeSet;
 
 use git_engine::{
@@ -133,16 +135,7 @@ fn rejection(error: Error) -> ReviewAnchorRejection {
 }
 
 fn variant_count(name: &str) -> usize {
-    let parsed = syn::parse_file(include_str!("../../shared-types/src/review_anchor.rs"))
-        .expect("valid source");
-    parsed
-        .items
-        .iter()
-        .find_map(|item| match item {
-            syn::Item::Enum(item) if item.ident == name => Some(item.variants.len()),
-            _ => None,
-        })
-        .expect("the enum exists")
+    enum_variant_count(include_str!("../../shared-types/src/review_anchor.rs"), name)
 }
 
 fn resolution_tag(resolution: &AnchorResolution) -> &'static str {

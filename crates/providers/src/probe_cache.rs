@@ -63,9 +63,9 @@ impl<K: PartialEq, P: Clone> ProbeCache<K, P> {
         let now = self.clock.unix_seconds()?;
         let cached = self.entries.lock().await.iter().find_map(|entry| {
             (entry.key == *key
-                && now.saturating_sub(entry.stored) < MAX_CACHED_PAGE_AGE_SECONDS
-                && now.saturating_sub(entry.fetched) < MAX_HEAVY_FETCH_AGE_SECONDS)
-                .then(|| (entry.marker, entry.page.clone()))
+                && (0..MAX_CACHED_PAGE_AGE_SECONDS).contains(&now.saturating_sub(entry.stored))
+                && (0..MAX_HEAVY_FETCH_AGE_SECONDS).contains(&now.saturating_sub(entry.fetched)))
+            .then(|| (entry.marker, entry.page.clone()))
         });
         let Some((marker, page)) = cached else {
             return Ok(None);

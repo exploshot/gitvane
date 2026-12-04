@@ -5,6 +5,7 @@ const PLAN_SHOW_COMMAND: &str = "stack.plan-show";
 const PLAN_SET_COMMAND: &str = "stack.plan-set";
 const PLAN_DISCARD_COMMAND: &str = "stack.plan-discard";
 const PLAN_CREATE_COMMAND: &str = "stack.plan-create";
+const TOKEN_WITHOUT_SUBMIT: &str = "token options apply only with --submit";
 const INVALID_PLAN_JSON: &str = "invalid stack plan JSON payload";
 
 pub(super) async fn run(local: &Local, command: PlanCommand) -> Result<Output, Failure> {
@@ -51,6 +52,9 @@ async fn discard(local: &Local) -> Result<Output, Failure> {
 }
 
 async fn create(local: &Local, submit: bool, token: TokenArgs) -> Result<Output, Failure> {
+    if !submit && token.selected() {
+        return Err(Error::Validation { reason: TOKEN_WITHOUT_SUBMIT.to_string() }.into());
+    }
     let store = open_store().await?;
     let created = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {

@@ -32,7 +32,7 @@ pub fn create_stack_from_plan_impl(
         git_engine::StackRepository::open(&repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?
             .default_trunk_branch()?;
     let stack_id = StackId::new(store::RecordId::generate()?.as_str().to_string());
-    reject_owned_branches(services, &store, &identity, &draft, &stack_id)?;
+    reject_owned_branches(services, &store, &identity, &draft)?;
     let sources: Vec<git_engine::StackPlanSource> = draft.layers.iter().map(plan_source).collect();
     let materialized = git_engine::materialize_stack_plan(&repo_path, &trunk, &sources)?;
     let titles = layer_titles(&draft);
@@ -134,7 +134,6 @@ fn reject_owned_branches(
     store: &store::SqlStore,
     repository_identity: &str,
     draft: &store::StackPlanDraft,
-    new_stack_id: &StackId,
 ) -> Result<()> {
     for stack in stacks_for_repository(services, store, repository_identity)? {
         let owned = stack
@@ -146,7 +145,7 @@ fn reject_owned_branches(
                 reason: StackRejection::BranchInTwoStacks {
                     branch_name: node.branch_name.clone(),
                     stack_id: stack.id.as_str().to_string(),
-                    other_stack_id: new_stack_id.as_str().to_string(),
+                    other_stack_id: draft.display_name.clone(),
                 },
             });
         }

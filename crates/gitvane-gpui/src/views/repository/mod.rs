@@ -4595,12 +4595,13 @@ impl RepositoryView {
         let (active, rest) = segments.into_iter().partition::<Vec<_>, _>(|segment| segment.active);
         let items = rest
             .into_iter()
-            .filter(|segment| segment.enabled)
-            .map(|segment| OverflowItem {
-                id: view_menu_item_id(&segment.id),
-                label: segment.label,
-                selected: None,
-                on_click: segment.on_click,
+            .filter_map(|Segment { id, label, on_click, .. }| {
+                on_click.map(|on_click| OverflowItem {
+                    id: view_menu_item_id(&id),
+                    label,
+                    selected: None,
+                    on_click,
+                })
             })
             .collect();
         let menu = overflow_menu(

@@ -3,10 +3,11 @@ use reqwest::{Method, header::HeaderMap};
 use serde_json::Value;
 use shared_errors::{DispatchPhase, Error, Result};
 
+use super::backoff::BackoffPolicy;
 use super::diagnostics::{BodyExpectation, WriteDelivery};
 use super::{
     ApiClient, AttemptPlan, GRAPHQL_ERROR_FORBIDDEN, GRAPHQL_ERROR_NOT_FOUND,
-    GRAPHQL_ERROR_RATE_LIMITED, GRAPHQL_SEGMENT, MAX_REQUEST_BYTES, confirmed_outcome,
+    GRAPHQL_ERROR_RATE_LIMITED, GRAPHQL_SEGMENT, confirmed_outcome, encode_request,
     graphql_error_category, uncertain_decode_detail, validate_graphql_envelope, write_outcome_for,
 };
 use crate::contract::{
@@ -19,8 +20,6 @@ const ERROR_TYPE_UNPROCESSABLE: &str = "UNPROCESSABLE";
 const NOT_FOUND_STATUS: u16 = 404;
 const UNPROCESSABLE_STATUS: u16 = 422;
 const MUTATION_NOT_GITHUB: &str = "GitHub review mutations require a GitHub account";
-const MUTATION_NOT_ENCODABLE: &str = "provider mutation could not be encoded";
-const MUTATION_TOO_LARGE: &str = "provider mutation exceeds its size limit";
 const MUTATION_NOT_FOUND: &str = "the provider could not find the mutation target";
 const MUTATION_UNPROCESSABLE: &str = "the provider refused the mutation as unprocessable";
 const MUTATION_RESULT_UNDECODABLE: &str = "the provider mutation response could not be decoded";
@@ -66,18 +65,11 @@ impl ApiClient {
             return Err(pre_send(invalid(MUTATION_NOT_GITHUB)));
         }
         let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[]).map_err(pre_send)?;
-        let bytes =
-            serde_json::to_vec(&body).map_err(|_| pre_send(invalid(MUTATION_NOT_ENCODABLE)))?;
-        if bytes.len() > MAX_REQUEST_BYTES {
-            return Err(pre_send(invalid(MUTATION_TOO_LARGE)));
-        }
+        let bytes = encode_request(&body).map_err(pre_send)?;
         let attempted = match self
             .attempt_classified(
                 Method::POST,
-                AttemptPlan {
-                    graphql_operation: Some(operation),
-                    ..AttemptPlan::standard(Method::POST)
-                },
+                AttemptPlan::new(Method::POST, BackoffPolicy::bounded(), Some(operation)),
                 url.clone(),
                 Some(bytes),
                 &HeaderMap::new(),

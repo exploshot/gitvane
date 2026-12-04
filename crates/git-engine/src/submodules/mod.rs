@@ -1073,7 +1073,7 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         }
         SubmodulePresence::Refused { reason } => {
             return Err(Error::Validation {
-                reason: format!("{SUBMODULE_WORKTREE_REFUSED_REASON}: {}", refusal_text(*reason)),
+                reason: format!("{SUBMODULE_WORKTREE_REFUSED_REASON}: {}", refusal_text(reason)),
             });
         }
         SubmodulePresence::Missing | SubmodulePresence::Empty => {}

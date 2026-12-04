@@ -340,9 +340,11 @@ pub fn ci_collect_failure(error: Failure) -> Result<Output, Failure> {
 async fn collect(number: Option<u64>, target: &Target) -> Result<CiInsights, Failure> {
     let directory = data_dir::app_data_dir()?;
     let sql = Arc::new(store::open_peer_sql_store(&directory)?);
-    let service =
-        gitvane_core::provider_service::ProviderService::new(Arc::clone(&sql), Arc::clone(&sql))?
-            .with_caller(SpendCaller::Cli);
+    let service = gitvane_core::provider_service::ProviderService::new(
+        Arc::clone(&sql),
+        Arc::clone(&sql),
+        SpendCaller::Cli,
+    )?;
     service.restore().await?;
     let linked = match target {
         Target::Local(local) => linked_account(&sql, local).await?,

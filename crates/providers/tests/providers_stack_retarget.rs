@@ -10,8 +10,8 @@ use providers::contract::{
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::PageCursor;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportFault, TransportResult,
-    diagnostics::ConnectionFailure,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportFault,
+    TransportResult, diagnostics::ConnectionFailure,
 };
 use providers::{
     github::{GithubAdapter, parse_provider_stack},
@@ -106,7 +106,7 @@ fn client(scope: AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
         ApiToken::new(SECRET).unwrap(),
     )
     .unwrap();
-    ApiClient::new(credential, transport).unwrap()
+    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
 }
 fn identity(scope: &AccountScope) -> RepositoryIdentity {
     RepositoryIdentity::new(

@@ -1,3 +1,4 @@
+use providers::transport::SpendCaller;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -109,12 +110,14 @@ fn adapter(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> GithubAda
     .unwrap();
     let clock = Arc::new(TestClock(AtomicI64::new(NOW_SECONDS)));
     let sleeper = Arc::new(AdvancingSleeper { clock: clock.clone() });
-    let client = ApiClient::new(credential, transport).unwrap().with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        clock,
-        sleeper,
-        Arc::new(TestJitter),
-    );
+    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
+        .unwrap()
+        .with_retry_environment(
+            Arc::new(RateLimitLedger::new().unwrap()),
+            clock,
+            sleeper,
+            Arc::new(TestJitter),
+        );
     GithubAdapter::new(client).unwrap()
 }
 

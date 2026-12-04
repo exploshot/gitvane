@@ -12,8 +12,8 @@ use providers::contract::{
 };
 use providers::github::GithubAdapter;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult, jitter::Jitter,
-    origin::InstanceOrigin, rate_limit::RateLimitLedger,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
+    jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger,
 };
 use reqwest::{
     Request, StatusCode,
@@ -138,12 +138,14 @@ fn adapter(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> GithubAda
     .unwrap();
     let clock = Arc::new(TestClock(AtomicI64::new(NOW_SECONDS)));
     let sleeper = Arc::new(AdvancingSleeper { clock: clock.clone() });
-    let client = ApiClient::new(credential, transport).unwrap().with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        clock,
-        sleeper,
-        Arc::new(TestJitter),
-    );
+    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
+        .unwrap()
+        .with_retry_environment(
+            Arc::new(RateLimitLedger::new().unwrap()),
+            clock,
+            sleeper,
+            Arc::new(TestJitter),
+        );
     GithubAdapter::new(client).unwrap()
 }
 

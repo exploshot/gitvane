@@ -7,6 +7,7 @@ use gitvane_core::dashboard_pull_requests::{
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::pull_request_inbox::PrInboxChangeSink;
 use gitvane_core::pull_request_inbox_watch::PrInboxWatchSink;
+use providers::transport::SpendCaller;
 use shared_errors::Error;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
@@ -500,8 +501,11 @@ fn watch_sink_fails_when_every_subscriber_is_gone() {
 #[tokio::test]
 async fn environment_opens_a_data_dir_without_tauri() {
     let directory = tempfile::tempdir().expect("data directory");
-    let environment = ProviderEnvironment::open(&directory.path().join(STORE_DIRECTORY))
-        .expect("provider environment");
+    let environment = ProviderEnvironment::open(
+        &directory.path().join(STORE_DIRECTORY),
+        SpendCaller::ManualRefresh,
+    )
+    .expect("provider environment");
     assert!(!dashboard_pull_request_accounts_exist(&environment).await.expect("accounts"));
     let view = load_dashboard_pull_requests(&environment, &dashboard_default_filter())
         .await

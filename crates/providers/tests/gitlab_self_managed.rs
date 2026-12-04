@@ -24,7 +24,7 @@ use providers::contract::identity::{
 use providers::gitlab::{GitlabAdapter, GitlabDraftNote, MINIMUM_GITLAB_VERSION};
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::PageCursor;
-use providers::transport::{ApiClient, ReqwestTransport, TransportConfig};
+use providers::transport::{ApiClient, ReqwestTransport, SpendCaller, TransportConfig};
 use serde_json::{Value, json};
 use shared_errors::Error;
 
@@ -172,7 +172,10 @@ impl LocalGitlab {
             ..Default::default()
         })
         .unwrap();
-        GitlabAdapter::new(ApiClient::new(credential, Arc::new(transport)).unwrap()).unwrap()
+        GitlabAdapter::new(
+            ApiClient::new(credential, Arc::new(transport), SpendCaller::ManualRefresh).unwrap(),
+        )
+        .unwrap()
     }
 
     fn finish(self) -> Vec<Vec<u8>> {

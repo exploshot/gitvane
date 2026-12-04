@@ -13,8 +13,8 @@ use providers::github::{GithubAdapter, MAX_VIEWER_TEAM_PAGES};
 use providers::gitlab::GitlabAdapter;
 use providers::transport::backoff::MAX_RETRY_ATTEMPTS;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult, jitter::Jitter,
-    origin::InstanceOrigin, rate_limit::RateLimitLedger,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
+    jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger,
 };
 use reqwest::{
     Request, StatusCode,
@@ -95,12 +95,14 @@ fn client(
         ApiToken::new(FIXTURE_TOKEN).unwrap(),
     )
     .unwrap();
-    ApiClient::new(credential, transport).unwrap().with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        Arc::new(TestClock),
-        Arc::new(TestSleeper(AtomicI64::new(0))),
-        Arc::new(TestJitter),
-    )
+    ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
+        .unwrap()
+        .with_retry_environment(
+            Arc::new(RateLimitLedger::new().unwrap()),
+            Arc::new(TestClock),
+            Arc::new(TestSleeper(AtomicI64::new(0))),
+            Arc::new(TestJitter),
+        )
 }
 
 fn github(transport: Arc<ScriptedTransport>) -> GithubAdapter {

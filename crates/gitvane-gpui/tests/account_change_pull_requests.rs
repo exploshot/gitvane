@@ -1,3 +1,4 @@
+use providers::transport::SpendCaller;
 use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
@@ -87,8 +88,10 @@ fn mount<'a>(
 ) -> (&'a mut VisualTestContext, Entity<RepositoryView>, Arc<store::SqlStore>) {
     cx.executor().allow_parking();
     let database = Arc::new(store::open_app_sql_store(data).expect("store"));
-    let environment =
-        Arc::new(ProviderEnvironment::from_store(Arc::clone(&database)).expect("environment"));
+    let environment = Arc::new(
+        ProviderEnvironment::from_store(Arc::clone(&database), SpendCaller::ManualRefresh)
+            .expect("environment"),
+    );
     let cache = Arc::new(store::open_gui_cache_store(data).expect("cache"));
     let session = Arc::new(
         tokio

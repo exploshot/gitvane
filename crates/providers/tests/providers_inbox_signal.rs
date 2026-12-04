@@ -12,7 +12,7 @@ use providers::contract::{
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
     conditional::ValidatorCapture, jitter::Jitter, origin::InstanceOrigin,
     rate_limit::RateLimitLedger,
 };
@@ -124,12 +124,14 @@ fn client(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient 
         ApiToken::new(FIXTURE_TOKEN).unwrap(),
     )
     .unwrap();
-    ApiClient::new(credential, transport).unwrap().with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        Arc::new(TestClock(AtomicI64::new(NOW_SECONDS))),
-        Arc::new(TestSleeper),
-        Arc::new(TestJitter),
-    )
+    ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
+        .unwrap()
+        .with_retry_environment(
+            Arc::new(RateLimitLedger::new().unwrap()),
+            Arc::new(TestClock(AtomicI64::new(NOW_SECONDS))),
+            Arc::new(TestSleeper),
+            Arc::new(TestJitter),
+        )
 }
 
 fn github(transport: Arc<ScriptedTransport>) -> GithubAdapter {

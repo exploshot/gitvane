@@ -1,3 +1,4 @@
+use providers::transport::SpendCaller;
 use std::sync::Arc;
 
 use gitvane_core::provider_service::{InboxAccountId, ProviderService};
@@ -110,8 +111,9 @@ async fn scoped_service_rejects_account_outside_connected_set() {
         Arc::new(open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"));
     let first = register_account(&store, FIRST_REMOTE_ACCOUNT, FIRST_CREDENTIAL).await;
     let _second = register_account(&store, SECOND_REMOTE_ACCOUNT, SECOND_CREDENTIAL).await;
-    let provider = ProviderService::new(Arc::clone(&store), Arc::clone(&store))
-        .expect("deferred provider service");
+    let provider =
+        ProviderService::new(Arc::clone(&store), Arc::clone(&store), SpendCaller::ManualRefresh)
+            .expect("deferred provider service");
 
     let result = list_pull_request_inbox_service_scoped(
         &provider,

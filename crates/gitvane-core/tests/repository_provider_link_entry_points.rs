@@ -1,3 +1,4 @@
+use providers::transport::SpendCaller;
 use std::sync::Arc;
 #[cfg(unix)]
 use std::sync::mpsc;
@@ -467,7 +468,8 @@ async fn provider_target_resolution_uses_the_selected_remote_and_registered_acco
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
     let provider =
-        ProviderService::new(Arc::clone(&store), Arc::clone(&store)).expect("provider service");
+        ProviderService::new(Arc::clone(&store), Arc::clone(&store), SpendCaller::ManualRefresh)
+            .expect("provider service");
     let mut snapshot = RemoteBranchReviewSnapshot {
         canonical_git_dir: String::new(),
         remote_ref_name: String::new(),
@@ -521,7 +523,8 @@ async fn local_branch_resolution_and_start_check_share_invalid_reference_handlin
     git2::Repository::init(&repository_path).expect("repository initialized");
     let store = Arc::new(open_app_sql_store(&directory.path().join("state")).expect("store"));
     let provider =
-        ProviderService::new(Arc::clone(&store), Arc::clone(&store)).expect("provider service");
+        ProviderService::new(Arc::clone(&store), Arc::clone(&store), SpendCaller::ManualRefresh)
+            .expect("provider service");
     let metadata =
         git_engine::repository_metadata(repository_path.to_str().expect("repository path"))
             .expect("repository metadata");
@@ -558,7 +561,8 @@ async fn local_branch_resolution_and_start_check_share_invalid_reference_handlin
 async fn start_target_reports_disconnected_account() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
-    let provider = ProviderService::new(Arc::clone(&store), store).expect("provider service");
+    let provider = ProviderService::new(Arc::clone(&store), store, SpendCaller::ManualRefresh)
+        .expect("provider service");
     let target = RemoteBranchReviewProviderTarget {
         provider_account_id: RecordId::generate().expect("account id"),
         repository: ProviderRepository {

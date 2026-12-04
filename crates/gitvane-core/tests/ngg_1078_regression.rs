@@ -386,7 +386,7 @@ fn bound_stack_submission_selects_only_the_push_remote_on_the_provider_port() {
         RepositoryIdentity, RepositoryLocator,
     };
     use providers::transport::origin::InstanceOrigin;
-    use providers::transport::{ApiClient, ReqwestTransport};
+    use providers::transport::{ApiClient, ReqwestTransport, SpendCaller};
     use shared_types::provider::ProviderRequestState;
     use shared_types::{
         ProviderRepositoryKey, Stack, StackId, StackNode, StackProvenance, StackProviderBinding,
@@ -437,7 +437,8 @@ fn bound_stack_submission_selects_only_the_push_remote_on_the_provider_port() {
     let transport = ReqwestTransport::new(Default::default()).expect("transport");
     let adapter = Adapter::for_kind(
         ProviderKind::GitLab,
-        ApiClient::new(credential, Arc::new(transport)).expect("API client"),
+        ApiClient::new(credential, Arc::new(transport), SpendCaller::ManualRefresh)
+            .expect("API client"),
     )
     .expect("adapter");
     let identity = RepositoryIdentity::new(

@@ -1,3 +1,4 @@
+use providers::transport::SpendCaller;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::mpsc as blocking_mpsc;
@@ -164,12 +165,14 @@ fn client(scope: &AccountScope, transport: Arc<dyn HttpTransport>) -> ApiClient 
         ApiToken::new(FIXTURE_TOKEN).unwrap(),
     )
     .unwrap();
-    ApiClient::new(credential, transport).unwrap().with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        Arc::new(TestClock(AtomicI64::new(NOW_SECONDS))),
-        Arc::new(TestSleeper),
-        Arc::new(TestJitter),
-    )
+    ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
+        .unwrap()
+        .with_retry_environment(
+            Arc::new(RateLimitLedger::new().unwrap()),
+            Arc::new(TestClock(AtomicI64::new(NOW_SECONDS))),
+            Arc::new(TestSleeper),
+            Arc::new(TestJitter),
+        )
 }
 
 struct BlockingTransport {

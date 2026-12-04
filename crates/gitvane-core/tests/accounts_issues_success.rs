@@ -37,7 +37,7 @@ use providers::issue_tracker::{
     ValidatedTrackerConnection, credential_fingerprint,
 };
 use providers::jira::{JiraClient, JiraCredential, OsJiraCredentialStore};
-use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
+use providers::transport::{HttpTransport, ReqwestTransport, SpendCaller, TransportConfig};
 use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderIssueState, ProviderKind, ProviderProfile,
@@ -286,6 +286,7 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
         Arc::clone(&credentials) as Arc<dyn ApiCredentialStore>,
         Arc::new(providers::oauth::secret::OsOAuthCredentialStore),
         http.clone(),
+        SpendCaller::ManualRefresh,
     )
     .unwrap();
     let request = ProviderConnectRequest {
@@ -314,6 +315,7 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
         Arc::clone(&credentials) as Arc<dyn ApiCredentialStore>,
         Arc::new(providers::oauth::secret::OsOAuthCredentialStore),
         http.clone(),
+        SpendCaller::ManualRefresh,
     )
     .unwrap();
     assert_eq!(restored.accounts().await.unwrap().accounts.len(), 1);

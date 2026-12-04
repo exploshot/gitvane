@@ -187,6 +187,7 @@ pub async fn prepare_oauth_connection(
     completion: SignInCompletion,
     transport: Arc<dyn HttpTransport>,
     sessions: &SessionDependencies,
+    caller: SpendCaller,
 ) -> Result<PreparedOAuthConnection> {
     let kind = completion.kind;
     let api = InstanceOrigin::parse(api_origin(kind))?;
@@ -197,7 +198,7 @@ pub async fn prepare_oauth_connection(
     let token = completion.token.access.to_api_token()?;
     let credential = BoundCredential::new(pending, api, AuthScheme::Bearer, token)?;
     let (client, login) =
-        ApiClient::new(credential, Arc::clone(&transport))?.authenticate().await?;
+        ApiClient::new(credential, Arc::clone(&transport), caller)?.authenticate().await?;
     let scope = client.scope().clone();
     let prepared = OAuthSession::prepare(
         OAuthSessionParts {
@@ -233,7 +234,7 @@ pub async fn prepare_oauth_connection(
         AuthScheme::Bearer,
         prepared.token,
     )?;
-    let client = ApiClient::new(credential, transport)?
+    let client = ApiClient::new(credential, transport, caller)?
         .with_credential_source(CredentialSource::Stored)?
         .with_session(Arc::clone(&session))?;
     let adapter = Adapter::for_kind(kind, client)?;
@@ -315,6 +316,7 @@ pub fn connect_transport(request: &ProviderConnectRequest) -> Result<Arc<dyn Htt
 pub async fn prepare_connection(
     request: ProviderConnectRequest,
     transport: Arc<dyn HttpTransport>,
+    caller: SpendCaller,
 ) -> Result<PreparedConnection> {
     let api = InstanceOrigin::parse(&request.api_origin)?;
     let web = InstanceOrigin::parse(&request.web_origin)?;
@@ -329,7 +331,7 @@ pub async fn prepare_connection(
     };
     let token = ApiToken::from_secret(request.token.into_bytes())?;
     let credential = BoundCredential::new(scope, api, scheme, token)?;
-    let (client, login) = ApiClient::new(credential, transport)?.authenticate().await?;
+    let (client, login) = ApiClient::new(credential, transport, caller)?.authenticate().await?;
     let adapter =
         Adapter::for_kind(request.kind, client.with_credential_source(CredentialSource::Stored)?)?;
     let VerifiedConnection { version, compatibility } = adapter.verify_compatibility().await?;

@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use providers::transport::SpendCaller;
 use shared_errors::Error;
 
 use crate::provider_service::ProviderService;
@@ -13,12 +14,13 @@ pub struct ProviderEnvironment {
 }
 
 impl ProviderEnvironment {
-    pub fn open(data_dir: &Path) -> Result<Self, Error> {
-        Self::from_store(Arc::new(store::open_app_sql_store(data_dir)?))
+    pub fn open(data_dir: &Path, caller: SpendCaller) -> Result<Self, Error> {
+        Self::from_store(Arc::new(store::open_app_sql_store(data_dir)?), caller)
     }
 
-    pub fn from_store(store: Arc<store::SqlStore>) -> Result<Self, Error> {
-        let provider = Arc::new(ProviderService::new(Arc::clone(&store), Arc::clone(&store))?);
+    pub fn from_store(store: Arc<store::SqlStore>, caller: SpendCaller) -> Result<Self, Error> {
+        let provider =
+            Arc::new(ProviderService::new(Arc::clone(&store), Arc::clone(&store), caller)?);
         Ok(Self::with_provider(store, provider))
     }
 

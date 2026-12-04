@@ -11,7 +11,7 @@ use providers::contract::identity::{
 };
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
 };
 use reqwest::{Request, StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
@@ -86,7 +86,7 @@ fn fixture(replies: Vec<TransportResult>) -> (Adapter, ProviderRepository, Arc<S
     .unwrap();
     let adapter = Adapter::for_kind(
         ProviderKind::GitLab,
-        ApiClient::new(credential, transport.clone()).unwrap(),
+        ApiClient::new(credential, transport.clone(), SpendCaller::ManualRefresh).unwrap(),
     )
     .unwrap();
     let repository = ProviderRepository {
@@ -358,9 +358,11 @@ mod reconcile_tests {
             ApiToken::new("fixture-token").unwrap(),
         )
         .unwrap();
-        let adapter =
-            Adapter::for_kind(kind, ApiClient::new(credential, transport.clone()).unwrap())
-                .unwrap();
+        let adapter = Adapter::for_kind(
+            kind,
+            ApiClient::new(credential, transport.clone(), SpendCaller::ManualRefresh).unwrap(),
+        )
+        .unwrap();
         let repository = ProviderRepository {
             connection_id: scope.id().to_string(),
             remote_id: TARGET_PROJECT_ID.to_string(),

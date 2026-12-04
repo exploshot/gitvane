@@ -35,7 +35,7 @@ use providers::transport::rate_limit::{
 };
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, MAX_RESPONSE_BYTES, ReqwestTransport, ResponseFuture,
-    TransportConfig, TransportFault, TransportResult,
+    SpendCaller, TransportConfig, TransportFault, TransportResult,
 };
 use providers::{
     github::{self, GithubAdapter, MAX_GITHUB_ISSUE_SCAN_PAGES},
@@ -224,7 +224,7 @@ fn client<T: HttpTransport + 'static>(scope: AccountScope, transport: Arc<T>) ->
         ApiToken::new(SECRET).unwrap(),
     )
     .unwrap();
-    ApiClient::new(credential, transport).unwrap()
+    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
 }
 fn identity(scope: &AccountScope) -> RepositoryIdentity {
     RepositoryIdentity::new(

@@ -1,3 +1,4 @@
+use providers::transport::SpendCaller;
 use std::sync::Arc;
 
 use gitvane_core::provider_service::{OAUTH_TOKEN_OVERRIDE_UNSUPPORTED, ProviderService};
@@ -30,7 +31,9 @@ async fn token_override_refuses_profile_changed_to_oauth_before_restoration() {
         oauth: None,
     };
     store::put_provider_profile(&sql, &profile).expect("personal token profile");
-    let service = ProviderService::new(Arc::clone(&sql), Arc::clone(&sql)).expect("service");
+    let service =
+        ProviderService::new(Arc::clone(&sql), Arc::clone(&sql), SpendCaller::ManualRefresh)
+            .expect("service");
     let initial = store::list_provider_profiles(&sql).expect("initial profiles");
     assert_eq!(initial.profiles.len(), 1);
     assert_eq!(initial.profiles[0].token_kind, ProviderTokenKind::PersonalAccess);

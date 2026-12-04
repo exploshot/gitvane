@@ -313,19 +313,22 @@ pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Outp
         require_confirmation(token, &request)?;
     }
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-    let service = Arc::new(
-        gitvane_core::provider_service::ProviderService::new(Arc::clone(&sql), Arc::clone(&sql))?
-            .with_caller(SpendCaller::Cli),
-    );
+    let service = Arc::new(gitvane_core::provider_service::ProviderService::new(
+        Arc::clone(&sql),
+        Arc::clone(&sql),
+        SpendCaller::Cli,
+    )?);
     service.restore().await?;
     run_with_service(command, target, service, &sql).await
 }
 
 pub async fn run_global(command: ProviderReviewCommand) -> Result<Output, Failure> {
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-    let service =
-        gitvane_core::provider_service::ProviderService::new(Arc::clone(&sql), Arc::clone(&sql))?
-            .with_caller(SpendCaller::Cli);
+    let service = gitvane_core::provider_service::ProviderService::new(
+        Arc::clone(&sql),
+        Arc::clone(&sql),
+        SpendCaller::Cli,
+    )?;
     service.restore().await?;
     run_read(command, &service).await
 }

@@ -28,7 +28,7 @@ use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore};
-use providers::transport::{HttpResponse, HttpTransport, ResponseFuture};
+use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, SpendCaller};
 use reqwest::Request;
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
@@ -246,6 +246,7 @@ fn mount<'a>(
             Arc::new(MemoryCredentials::default()),
             Arc::new(NoOAuthCredentials),
             Arc::new(DoubleFactory(Arc::clone(&double))),
+            SpendCaller::ManualRefresh,
         )
         .expect("provider"),
     );

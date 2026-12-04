@@ -1,3 +1,4 @@
+use providers::transport::SpendCaller;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -396,7 +397,9 @@ fn repository_parts_on(
     store: Arc<SqlStore>,
     data: &Path,
 ) -> RepositoryParts {
-    let environment = ProviderEnvironment::from_store(Arc::clone(&store)).expect("environment");
+    let environment =
+        ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::ManualRefresh)
+            .expect("environment");
     let backend = ManagedBackend::new(
         fixture._tokio.handle().clone(),
         Arc::clone(&store),
@@ -1546,7 +1549,9 @@ fn mount_panel(cx: &mut TestAppContext) -> PanelHarness {
     let tokio = Runtime::new().expect("tokio runtime");
     let data = tempfile::tempdir().expect("data dir");
     let store = Arc::new(store::open_app_sql_store(data.path()).expect("store"));
-    let environment = Arc::new(ProviderEnvironment::from_store(store).expect("environment"));
+    let environment = Arc::new(
+        ProviderEnvironment::from_store(store, SpendCaller::ManualRefresh).expect("environment"),
+    );
     let runtime = Arc::new(PullRequestRuntime::new(tokio.handle().clone(), environment));
     cx.executor().allow_parking();
     let messages = cx.new(|_| MessageCentre::new());

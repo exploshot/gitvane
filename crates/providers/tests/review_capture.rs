@@ -22,7 +22,8 @@ use providers::review_capture::{
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::DEFAULT_PAGE_SIZE;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, MAX_RESPONSE_BYTES, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, MAX_RESPONSE_BYTES, ResponseFuture, SpendCaller,
+    TransportResult,
 };
 use reqwest::{
     Request, StatusCode,
@@ -222,7 +223,7 @@ fn client(scope: AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
         ApiToken::new(TOKEN).unwrap(),
     )
     .unwrap();
-    ApiClient::new(credential, transport).unwrap()
+    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
 }
 
 fn github_pull(count: u64, head: &str) -> Value {

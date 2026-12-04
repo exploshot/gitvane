@@ -665,7 +665,7 @@ impl Attempted {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub enum SpendCaller {
     GuiPoll,
     ManualRefresh,
@@ -833,6 +833,10 @@ tokio::task_local! {
     static BACKGROUND_PASS: ();
 }
 
+fn in_background_pass() -> bool {
+    BACKGROUND_PASS.try_with(|_| ()).is_ok()
+}
+
 pub async fn run_background_pass<F: Future>(pass: F) -> F::Output {
     BACKGROUND_PASS.scope((), pass).await
 }
@@ -874,7 +878,11 @@ fn github_requests_for(scope: &AccountScope) -> Result<Arc<Semaphore>> {
 }
 
 impl ApiClient {
-    pub fn new(credential: BoundCredential, transport: Arc<dyn HttpTransport>) -> Result<Self> {
+    pub fn new(
+        credential: BoundCredential,
+        transport: Arc<dyn HttpTransport>,
+        caller: SpendCaller,
+    ) -> Result<Self> {
         let github_requests = github_requests_for(credential.scope())?;
         Ok(Self {
             credential,
@@ -886,7 +894,7 @@ impl ApiClient {
             jitter: Arc::new(SystemJitter),
             validators: Arc::new(ValidatorCache::new()?),
             credential_source: CredentialSource::Supplied,
-            caller: SpendCaller::ManualRefresh,
+            caller,
             github_requests,
             file_pages: Mutex::new(BoundedFifoMap::new(MAX_CACHED_GITHUB_FILE_PAGES)?),
         })
@@ -896,11 +904,6 @@ impl ApiClient {
         self.rate_limits = ledger_for(source)?;
         self.credential_source = source;
         Ok(self)
-    }
-
-    pub fn with_caller(mut self, caller: SpendCaller) -> Self {
-        self.caller = caller;
-        self
     }
 
     // see NGG-336: seed from store records; persist `validator_records`.
@@ -1781,7 +1784,7 @@ impl ApiClient {
             }
             let budget = MAX_CALL_DEADLINE.saturating_sub(Duration::from_secs(elapsed_watermark));
             self.check_rate_limit(&route, call, &now).map_err(|error| refused(error, delivery))?;
-            if BACKGROUND_PASS.try_with(|_| ()).is_ok() {
+            if in_background_pass() {
                 let reserved = self
                     .rate_limits
                     .reserve_reset_for(self.scope(), route.resource(), &now)
@@ -1922,10 +1925,9 @@ impl ApiClient {
     }
 
     fn call(&self, graphql_operation: Option<&'static str>) -> SpendCall {
-        let caller = if BACKGROUND_PASS.try_with(|_| ()).is_ok() {
-            SpendCaller::GuiPoll
-        } else {
-            self.caller
+        let caller = match self.caller {
+            SpendCaller::ManualRefresh if in_background_pass() => SpendCaller::GuiPoll,
+            caller => caller,
         };
         SpendCall { graphql_operation, source: self.credential_source, caller }
     }

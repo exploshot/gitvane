@@ -465,8 +465,11 @@ fn provider_store() -> Result<store::SqlStore, Failure> {
 
 fn provider_service() -> Result<gitvane_core::provider_service::ProviderService, Failure> {
     let store = Arc::new(provider_store()?);
-    Ok(gitvane_core::provider_service::ProviderService::new(Arc::clone(&store), store)?
-        .with_caller(SpendCaller::Cli))
+    Ok(gitvane_core::provider_service::ProviderService::new(
+        Arc::clone(&store),
+        store,
+        SpendCaller::Cli,
+    )?)
 }
 
 fn trusted_root(path: std::path::PathBuf) -> Result<String, Error> {

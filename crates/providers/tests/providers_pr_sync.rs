@@ -25,9 +25,9 @@ use providers::gitlab::{
     MAX_GITLAB_DIFF_PAGES, MAX_GITLAB_DIFF_READINESS_RETRIES,
 };
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, MAX_RESPONSE_BYTES, ResponseFuture, TransportFault,
-    TransportResult, jitter::Jitter, origin::InstanceOrigin, pagination::DEFAULT_PAGE_SIZE,
-    rate_limit::RateLimitLedger,
+    ApiClient, HttpResponse, HttpTransport, MAX_RESPONSE_BYTES, ResponseFuture, SpendCaller,
+    TransportFault, TransportResult, jitter::Jitter, origin::InstanceOrigin,
+    pagination::DEFAULT_PAGE_SIZE, rate_limit::RateLimitLedger,
 };
 use reqwest::{
     Method, Request, StatusCode, Url,
@@ -184,12 +184,14 @@ fn test_adapter(scope: AccountScope, transport: Arc<ScriptedTransport>) -> Githu
         token,
     )
     .unwrap();
-    let client = ApiClient::new(credential, transport).unwrap().with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        TestClock::new(),
-        TestSleeper::new(),
-        Arc::new(TestJitter),
-    );
+    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
+        .unwrap()
+        .with_retry_environment(
+            Arc::new(RateLimitLedger::new().unwrap()),
+            TestClock::new(),
+            TestSleeper::new(),
+            Arc::new(TestJitter),
+        );
     GithubAdapter::new(client).unwrap()
 }
 
@@ -276,12 +278,14 @@ fn test_gitlab_adapter<T: HttpTransport + 'static>(
         token,
     )
     .unwrap();
-    let client = ApiClient::new(credential, transport).unwrap().with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        clock,
-        sleeper,
-        Arc::new(TestJitter),
-    );
+    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
+        .unwrap()
+        .with_retry_environment(
+            Arc::new(RateLimitLedger::new().unwrap()),
+            clock,
+            sleeper,
+            Arc::new(TestJitter),
+        );
     GitlabAdapter::new(client).unwrap()
 }
 

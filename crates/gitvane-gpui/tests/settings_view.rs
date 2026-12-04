@@ -1,6 +1,7 @@
 mod click_support;
 mod support;
 
+use providers::transport::SpendCaller;
 use std::ffi::OsString;
 use std::mem::discriminant;
 use std::os::unix::ffi::OsStringExt;
@@ -610,7 +611,8 @@ fn open_at_a_managed_page_selects_it_once_a_backend_is_attached(cx: &mut TestApp
     let store = std::sync::Arc::new(store::open_app_sql_store(&data_dir).expect("store"));
     let tokio = tokio::runtime::Runtime::new().expect("tokio runtime");
     let environment =
-        ProviderEnvironment::from_store(std::sync::Arc::clone(&store)).expect("environment");
+        ProviderEnvironment::from_store(std::sync::Arc::clone(&store), SpendCaller::ManualRefresh)
+            .expect("environment");
     let backend = ManagedBackend::new(
         tokio.handle().clone(),
         std::sync::Arc::clone(&store),

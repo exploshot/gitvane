@@ -1,3 +1,4 @@
+use providers::transport::SpendCaller;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -125,6 +126,7 @@ async fn restore_once_rearms_when_cancelled_mid_restore() {
             Arc::clone(&database),
             database,
             credentials as Arc<dyn ApiCredentialStore>,
+            SpendCaller::ManualRefresh,
         )
         .expect("provider service"),
     );
@@ -164,6 +166,7 @@ async fn restore_once_restores_profiles_a_single_time_until_retry_is_allowed() {
         Arc::clone(&database),
         database,
         Arc::clone(&credentials) as Arc<dyn ApiCredentialStore>,
+        SpendCaller::ManualRefresh,
     )
     .expect("provider service");
     assert_eq!(credentials.0.load(Ordering::SeqCst), 0);
@@ -197,7 +200,9 @@ async fn dashboard_restore_and_sweep_run_without_tauri_on_an_empty_profile() {
     let store = Arc::new(
         store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("store"),
     );
-    let environment = ProviderEnvironment::from_store(Arc::clone(&store)).expect("environment");
+    let environment =
+        ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::ManualRefresh)
+            .expect("environment");
     assert!(Arc::ptr_eq(environment.store(), &store));
     let (emit, emitted) = counting_emitter();
 

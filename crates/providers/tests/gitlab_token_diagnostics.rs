@@ -13,7 +13,7 @@ use providers::transport::diagnostics::CredentialSource;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::resource::{repository_noun, resource_noun};
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
 };
 use reqwest::{
     Request, StatusCode, Url,
@@ -108,7 +108,7 @@ fn client(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient 
         ApiToken::new(TOKEN).unwrap(),
     )
     .unwrap();
-    ApiClient::new(credential, transport).unwrap()
+    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
 }
 
 fn adapter(transport: Arc<ScriptedTransport>) -> GitlabAdapter {

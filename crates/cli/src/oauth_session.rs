@@ -12,7 +12,7 @@ use gitvane_core::oauth::{
 };
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInSink};
 use providers::oauth::secret::OsOAuthCredentialStore;
-use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
+use providers::transport::{HttpTransport, ReqwestTransport, SpendCaller, TransportConfig};
 use rustix::fs::{FlockOperation, flock};
 use shared_errors::Error;
 use shared_types::provider::{ProviderAccountView, ProviderSignInRequest, ProviderSignInStatus};
@@ -49,7 +49,10 @@ impl SignInSink for AccountSink {
             let transport: Arc<dyn HttpTransport> =
                 Arc::new(ReqwestTransport::new(TransportConfig::default())?);
             let prepared = gitvane_core::provider_accounts::prepare_oauth_connection(
-                completion, transport, &sessions,
+                completion,
+                transport,
+                &sessions,
+                SpendCaller::Cli,
             )
             .await?;
             let guard = gitvane_core::provider_accounts::begin_oauth_publication(

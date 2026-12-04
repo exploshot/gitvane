@@ -1,3 +1,4 @@
+use providers::transport::SpendCaller;
 use std::sync::Arc;
 
 use gitvane_core::provider_service::ProviderService;
@@ -60,6 +61,7 @@ async fn unavailable_reasons(
         Arc::clone(&sql),
         Arc::clone(&sql),
         Arc::new(FailingCredentials { reason }) as Arc<dyn ApiCredentialStore>,
+        SpendCaller::ManualRefresh,
     )
     .expect("provider service");
     let listing = service.accounts().await.expect("account listing");

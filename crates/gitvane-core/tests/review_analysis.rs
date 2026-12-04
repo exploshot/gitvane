@@ -22,7 +22,7 @@ use providers::contract::{
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, origin::InstanceOrigin,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, origin::InstanceOrigin,
 };
 use reqwest::{Request, StatusCode};
 use review_analysis::{ReviewAnalysisCallbacks, ReviewOrderRuleInput};
@@ -307,8 +307,10 @@ fn gitlab_ci_fixture(
     )
     .expect("credential");
     let adapter = Adapter::GitLab(
-        GitlabAdapter::new(ApiClient::new(credential, transport).expect("client"))
-            .expect("adapter"),
+        GitlabAdapter::new(
+            ApiClient::new(credential, transport, SpendCaller::ManualRefresh).expect("client"),
+        )
+        .expect("adapter"),
     );
     let timestamp = Timestamp::from_epoch_seconds(1).expect("timestamp");
     let anchor = BranchAnchor {
@@ -413,7 +415,8 @@ async fn ci_insights_deleted_provider_repository_is_unavailable() {
             store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"),
         );
         let service =
-            ProviderService::new(Arc::clone(&sql), Arc::clone(&sql)).expect("provider service");
+            ProviderService::new(Arc::clone(&sql), Arc::clone(&sql), SpendCaller::ManualRefresh)
+                .expect("provider service");
         let kind = providers::contract::identity::ProviderKind::GitHub;
         let api = InstanceOrigin::parse(API_ORIGIN).expect("API origin");
         let web = InstanceOrigin::parse(WEB_ORIGIN).expect("web origin");
@@ -429,8 +432,11 @@ async fn ci_insights_deleted_provider_repository_is_unavailable() {
         .expect("bound credential");
         let transport = Arc::new(MissingRepositoryHttp { status, requests: AtomicUsize::new(0) });
         let adapter = Adapter::GitHub(
-            GithubAdapter::new(ApiClient::new(credential, transport.clone()).expect("client"))
-                .expect("adapter"),
+            GithubAdapter::new(
+                ApiClient::new(credential, transport.clone(), SpendCaller::ManualRefresh)
+                    .expect("client"),
+            )
+            .expect("adapter"),
         );
         let connection = Arc::new(Connection::new(
             shared_types::provider::ProviderAccount {
@@ -580,7 +586,9 @@ async fn collect_late_missing_ci(transport: Arc<LateMissingHttp>) -> Result<CiIn
     let sql = Arc::new(
         store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"),
     );
-    let service = ProviderService::new(Arc::clone(&sql), Arc::clone(&sql)).expect("service");
+    let service =
+        ProviderService::new(Arc::clone(&sql), Arc::clone(&sql), SpendCaller::ManualRefresh)
+            .expect("service");
     let kind = providers::contract::identity::ProviderKind::GitHub;
     let api = InstanceOrigin::parse(API_ORIGIN).expect("API origin");
     let web = InstanceOrigin::parse(WEB_ORIGIN).expect("web origin");
@@ -594,8 +602,10 @@ async fn collect_late_missing_ci(transport: Arc<LateMissingHttp>) -> Result<CiIn
     )
     .expect("credential");
     let adapter = Adapter::GitHub(
-        GithubAdapter::new(ApiClient::new(credential, transport).expect("client"))
-            .expect("adapter"),
+        GithubAdapter::new(
+            ApiClient::new(credential, transport, SpendCaller::ManualRefresh).expect("client"),
+        )
+        .expect("adapter"),
     );
     let connection = Arc::new(Connection::new(
         shared_types::provider::ProviderAccount {
@@ -727,7 +737,8 @@ async fn resolve_review_id_rejects_out_of_range_number_before_provider_access() 
         store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"),
     );
     let provider =
-        ProviderService::new(Arc::clone(&store), Arc::clone(&store)).expect("provider service");
+        ProviderService::new(Arc::clone(&store), Arc::clone(&store), SpendCaller::ManualRefresh)
+            .expect("provider service");
     let result = resolve_review_pull_request_id(&review(0), &store, &provider).await;
     assert!(matches!(result, Err(Error::Validation { .. })));
     let (cache, _) = store::open_cache_store(
@@ -758,7 +769,8 @@ async fn cached_analysis_reads_and_progress_reject_out_of_range_review() {
         store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"),
     );
     let provider =
-        ProviderService::new(Arc::clone(&store), Arc::clone(&store)).expect("provider service");
+        ProviderService::new(Arc::clone(&store), Arc::clone(&store), SpendCaller::ManualRefresh)
+            .expect("provider service");
     let review = review(0);
     let manifest = get_review_analysis_manifest(&review, &store, &provider).await;
     let page = get_review_analysis_page(&review, 0, &store, &provider).await;
@@ -782,7 +794,8 @@ async fn rank_inbox_with_no_connected_accounts_returns_empty_ranking() {
         store::open_app_sql_store(&directory.path().join(STORE_DIRECTORY)).expect("sql store"),
     );
     let provider =
-        ProviderService::new(Arc::clone(&store), Arc::clone(&store)).expect("provider service");
+        ProviderService::new(Arc::clone(&store), Arc::clone(&store), SpendCaller::ManualRefresh)
+            .expect("provider service");
     let ranking = rank_pull_request_inbox(&store, &provider).await.expect("inbox ranking");
     assert!(ranking.rows.is_empty());
     assert!(ranking.accounts.is_empty());
@@ -965,8 +978,11 @@ async fn unavailable_or_incomplete_linked_worktrees_use_managed_repository() {
     )
     .expect("bound credential");
     let adapter = Adapter::GitHub(
-        GithubAdapter::new(ApiClient::new(credential, Arc::new(NoHttp)).expect("client"))
-            .expect("adapter"),
+        GithubAdapter::new(
+            ApiClient::new(credential, Arc::new(NoHttp), SpendCaller::ManualRefresh)
+                .expect("client"),
+        )
+        .expect("adapter"),
     );
     let connection = Arc::new(Connection::new(
         shared_types::provider::ProviderAccount {
@@ -983,7 +999,8 @@ async fn unavailable_or_incomplete_linked_worktrees_use_managed_repository() {
         true,
     ));
     let provider =
-        ProviderService::new(Arc::clone(&store), Arc::clone(&store)).expect("provider service");
+        ProviderService::new(Arc::clone(&store), Arc::clone(&store), SpendCaller::ManualRefresh)
+            .expect("provider service");
     provider.install_test_connection(connection, account_id.clone()).await;
     let mut scope = ReviewAnalysisScope {
         provider_kind: ProviderKind::GitHub,

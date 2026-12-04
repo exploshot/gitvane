@@ -457,8 +457,11 @@ pub(crate) fn sql_store() -> Result<Arc<store::SqlStore>, Failure> {
 pub(crate) fn provider_service(
     sql: &Arc<store::SqlStore>,
 ) -> Result<gitvane_core::provider_service::ProviderService, Failure> {
-    Ok(gitvane_core::provider_service::ProviderService::new(Arc::clone(sql), Arc::clone(sql))?
-        .with_caller(SpendCaller::Cli))
+    Ok(gitvane_core::provider_service::ProviderService::new(
+        Arc::clone(sql),
+        Arc::clone(sql),
+        SpendCaller::Cli,
+    )?)
 }
 
 struct ScopedCredentialStore {
@@ -508,6 +511,7 @@ fn provider_service_with_token(
         }),
         Arc::new(OsOAuthCredentialStore),
         Arc::new(gitvane_core::provider_adapter::SystemProviderTransportFactory),
+        SpendCaller::Cli,
     )?)
 }
 

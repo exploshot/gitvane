@@ -1,3 +1,4 @@
+use providers::transport::SpendCaller;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -126,7 +127,9 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     let store = Arc::new(store::open_app_sql_store(&data_dir).expect("store"));
     let cache = Arc::new(store::open_gui_cache_store(&data_dir).expect("cache"));
     let tokio = Runtime::new().expect("tokio runtime");
-    let environment = ProviderEnvironment::from_store(Arc::clone(&store)).expect("environment");
+    let environment =
+        ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::ManualRefresh)
+            .expect("environment");
     let consent = Arc::new(DeploymentConsentService::new(
         Arc::clone(&store),
         Vec::new(),
@@ -1233,7 +1236,9 @@ fn a_failed_login_poll_settles_the_login_entry() {
     let data_dir = directory.path().join("state");
     let store = Arc::new(store::open_app_sql_store(&data_dir).expect("store"));
     let tokio = Runtime::new().expect("tokio runtime");
-    let environment = ProviderEnvironment::from_store(Arc::clone(&store)).expect("environment");
+    let environment =
+        ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::ManualRefresh)
+            .expect("environment");
     let backend = ManagedBackend::new(
         tokio.handle().clone(),
         store,

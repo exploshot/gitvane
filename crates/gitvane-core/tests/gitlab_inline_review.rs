@@ -22,7 +22,7 @@ use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
 };
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::{ApiClient, ReqwestTransport, TransportConfig};
+use providers::transport::{ApiClient, ReqwestTransport, SpendCaller, TransportConfig};
 use serde_json::{Value, json};
 use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
@@ -168,7 +168,7 @@ impl MockGitlab {
         .unwrap();
         let adapter = Adapter::for_kind(
             ProviderKind::GitLab,
-            ApiClient::new(credential, Arc::new(transport)).unwrap(),
+            ApiClient::new(credential, Arc::new(transport), SpendCaller::ManualRefresh).unwrap(),
         )
         .unwrap();
         let repository = ProviderRepository {

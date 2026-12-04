@@ -12,7 +12,7 @@ use providers::stack_markers::{
 };
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
 };
 use providers::{github::GithubAdapter, gitlab::GitlabAdapter};
 use reqwest::{Method, Request, StatusCode};
@@ -83,7 +83,7 @@ fn client(scope: AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
         ApiToken::new(SECRET).unwrap(),
     )
     .unwrap();
-    ApiClient::new(credential, transport).unwrap()
+    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
 }
 fn identity(scope: &AccountScope) -> RepositoryIdentity {
     RepositoryIdentity::new(

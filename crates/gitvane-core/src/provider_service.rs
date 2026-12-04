@@ -434,14 +434,19 @@ impl ProviderService {
         self.review_reconciliation.enqueue(Box::pin(work)).await;
     }
 
-    pub fn new(database: Arc<store::SqlStore>, sql: Arc<store::SqlStore>) -> Result<Self, Error> {
-        Self::deferred_with_credentials(database, sql, Arc::new(OsApiCredentialStore))
+    pub fn new(
+        database: Arc<store::SqlStore>,
+        sql: Arc<store::SqlStore>,
+        caller: SpendCaller,
+    ) -> Result<Self, Error> {
+        Self::deferred_with_credentials(database, sql, Arc::new(OsApiCredentialStore), caller)
     }
 
     pub fn deferred_with_credentials(
         database: Arc<store::SqlStore>,
         sql: Arc<store::SqlStore>,
         credentials: Arc<dyn ApiCredentialStore>,
+        caller: SpendCaller,
     ) -> Result<Self, Error> {
         Self::deferred_with_dependencies(
             database,
@@ -449,6 +454,7 @@ impl ProviderService {
             credentials,
             Arc::new(OsOAuthCredentialStore),
             Arc::new(SystemProviderTransportFactory),
+            caller,
         )
     }
 
@@ -458,6 +464,7 @@ impl ProviderService {
         credentials: Arc<dyn ApiCredentialStore>,
         oauth_credentials: Arc<dyn OAuthCredentialStore>,
         transport_factory: Arc<dyn ProviderTransportFactory>,
+        caller: SpendCaller,
     ) -> Result<Self, Error> {
         let fact_refresh = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
         let sessions = crate::provider_accounts::session_dependencies(
@@ -482,21 +489,17 @@ impl ProviderService {
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
             restore_gate: ProviderRestoreGate::default(),
-            caller: SpendCaller::ManualRefresh,
+            caller,
         })
-    }
-
-    pub fn with_caller(mut self, caller: SpendCaller) -> Self {
-        self.caller = caller;
-        self
     }
 
     pub fn with_credentials(
         database: Arc<store::SqlStore>,
         sql: Arc<store::SqlStore>,
         credentials: Arc<dyn ApiCredentialStore>,
+        caller: SpendCaller,
     ) -> Result<Self, Error> {
-        Self::with_stores(database, sql, credentials, Arc::new(OsOAuthCredentialStore))
+        Self::with_stores(database, sql, credentials, Arc::new(OsOAuthCredentialStore), caller)
     }
 
     pub fn with_stores(
@@ -504,6 +507,7 @@ impl ProviderService {
         sql: Arc<store::SqlStore>,
         credentials: Arc<dyn ApiCredentialStore>,
         oauth_credentials: Arc<dyn OAuthCredentialStore>,
+        caller: SpendCaller,
     ) -> Result<Self, Error> {
         Self::with_dependencies(
             database,
@@ -511,6 +515,7 @@ impl ProviderService {
             credentials,
             oauth_credentials,
             Arc::new(SystemProviderTransportFactory),
+            caller,
         )
     }
 
@@ -520,6 +525,7 @@ impl ProviderService {
         credentials: Arc<dyn ApiCredentialStore>,
         oauth_credentials: Arc<dyn OAuthCredentialStore>,
         transport_factory: Arc<dyn ProviderTransportFactory>,
+        caller: SpendCaller,
     ) -> Result<Self, Error> {
         let fact_refresh = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
         let sessions = crate::provider_accounts::session_dependencies(
@@ -532,7 +538,7 @@ impl ProviderService {
             credentials.as_ref(),
             &sessions,
             transport_factory.as_ref(),
-            SpendCaller::ManualRefresh,
+            caller,
             &HashMap::new(),
         )?;
         Ok(Self {
@@ -547,7 +553,7 @@ impl ProviderService {
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
             restore_gate: ProviderRestoreGate::default(),
-            caller: SpendCaller::ManualRefresh,
+            caller,
         })
     }
 
@@ -1176,7 +1182,8 @@ impl ProviderService {
         request: ProviderConnectRequest,
         transport: Arc<dyn HttpTransport>,
     ) -> Result<ProviderAccountView, Error> {
-        let prepared = crate::provider_accounts::prepare_connection(request, transport).await?;
+        let prepared =
+            crate::provider_accounts::prepare_connection(request, transport, self.caller).await?;
         let compatibility = prepared.compatibility;
         let account = prepared.account;
         let profile = prepared.profile;
@@ -1250,6 +1257,7 @@ impl ProviderService {
             completion,
             transport,
             &self.sessions,
+            self.caller,
         )
         .await?;
         let compatibility = prepared.compatibility;

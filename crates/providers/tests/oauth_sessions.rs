@@ -1,3 +1,4 @@
+use providers::transport::SpendCaller;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -213,7 +214,7 @@ async fn gitlab_oauth_read_only_session_resolves_through_token_scope_without_int
         prepared.token,
     )
     .unwrap();
-    let client = ApiClient::new(credential, fixture.transport.clone())
+    let client = ApiClient::new(credential, fixture.transport.clone(), SpendCaller::ManualRefresh)
         .unwrap()
         .with_session(Arc::new(prepared.session))
         .unwrap();
@@ -470,7 +471,7 @@ fn api_client_rejects_a_session_for_another_account_on_the_same_instance() {
     )
     .unwrap();
     assert!(
-        ApiClient::new(credential, fixture.transport.clone())
+        ApiClient::new(credential, fixture.transport.clone(), SpendCaller::ManualRefresh)
             .unwrap()
             .with_session(session)
             .is_err()

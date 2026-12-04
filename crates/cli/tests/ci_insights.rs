@@ -8,7 +8,7 @@ use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::identity::{AccountId, AccountScope, Deployment, ProviderInstance};
 use providers::github::GithubAdapter;
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::{ApiClient, HttpTransport, ResponseFuture};
+use providers::transport::{ApiClient, HttpTransport, ResponseFuture, SpendCaller};
 use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 use reqwest::Request;
 use shared_errors::{Error, Result};
@@ -520,10 +520,13 @@ async fn remote_session_remotes_resolve_connected_ci_repository() {
     )
     .expect("credential");
     let adapter = Adapter::GitHub(
-        GithubAdapter::new(ApiClient::new(credential, Arc::new(NoHttp)).expect("API client"))
-            .expect("adapter"),
+        GithubAdapter::new(
+            ApiClient::new(credential, Arc::new(NoHttp), SpendCaller::Cli).expect("API client"),
+        )
+        .expect("adapter"),
     );
-    let service = ProviderService::new(Arc::clone(&sql), Arc::clone(&sql)).expect("service");
+    let service = ProviderService::new(Arc::clone(&sql), Arc::clone(&sql), SpendCaller::Cli)
+        .expect("service");
     service
         .install_test_connection(
             Arc::new(Connection::new(profile.account.clone(), adapter, true)),

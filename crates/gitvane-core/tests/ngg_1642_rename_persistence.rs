@@ -22,7 +22,7 @@ use providers::token_scope::TokenWriteAccess;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{Page, PageCursor};
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
 };
 use reqwest::{Request, StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
@@ -452,9 +452,11 @@ fn adapter_with(transport: Arc<RoutedTransport>) -> (Adapter, ProviderAccount) {
         web_origin: "https://gitlab.com".to_owned(),
         server_version: None,
     };
-    let adapter =
-        Adapter::for_kind(ProviderKind::GitLab, ApiClient::new(credential, transport).unwrap())
-            .unwrap();
+    let adapter = Adapter::for_kind(
+        ProviderKind::GitLab,
+        ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap(),
+    )
+    .unwrap();
     (adapter, account)
 }
 

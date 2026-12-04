@@ -1,4 +1,5 @@
 use crate::common;
+use providers::transport::SpendCaller;
 
 use clap::{CommandFactory, Parser};
 use common::{assert_failure, assert_success, close_and_wait, spawn_take};
@@ -1924,7 +1925,8 @@ fn submission_adapter(
         ApiToken::new("fixture-token").unwrap(),
     )
     .unwrap();
-    let client = providers::transport::ApiClient::new(credential, transport).unwrap();
+    let client =
+        providers::transport::ApiClient::new(credential, transport, SpendCaller::Cli).unwrap();
     (
         gitvane_core::provider_adapter::Adapter::for_kind(ProviderKind::GitHub, client).unwrap(),
         identity,

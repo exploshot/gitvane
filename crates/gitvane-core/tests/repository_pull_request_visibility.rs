@@ -15,7 +15,9 @@ use providers::contract::identity::AccountScope;
 use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore};
 use providers::transport::backoff::RetryStop;
 use providers::transport::diagnostics::ConnectionFailure;
-use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, TransportFault};
+use providers::transport::{
+    HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportFault,
+};
 use reqwest::Request;
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
@@ -183,6 +185,7 @@ fn fixture(answer: RepositoryAnswer) -> Fixture {
             Arc::new(MemoryCredentials::default()),
             Arc::new(NoOAuthCredentials),
             Arc::new(Factory(Arc::clone(&transport))),
+            SpendCaller::ManualRefresh,
         )
         .expect("provider"),
     );

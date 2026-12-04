@@ -1,3 +1,4 @@
+use providers::transport::SpendCaller;
 use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
@@ -217,7 +218,11 @@ fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime, root: &tempfile::TempD
     let backend = ManagedBackend::new(
         tokio.handle().clone(),
         Arc::clone(&database),
-        Arc::clone(ProviderEnvironment::from_store(Arc::clone(&database)).expect("env").provider()),
+        Arc::clone(
+            ProviderEnvironment::from_store(Arc::clone(&database), SpendCaller::ManualRefresh)
+                .expect("env")
+                .provider(),
+        ),
         data,
     );
     let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);

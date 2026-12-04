@@ -9,7 +9,7 @@ use providers::contract::{
 use providers::github::{self, GithubAdapter};
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
 };
 use reqwest::{
     Request, StatusCode,
@@ -100,7 +100,7 @@ fn github_client(transport: Arc<ScriptedTransport>) -> ApiClient {
         ApiToken::new(SECRET).unwrap(),
     )
     .unwrap();
-    ApiClient::new(credential, transport).unwrap()
+    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
 }
 
 fn github_identity() -> RepositoryIdentity {

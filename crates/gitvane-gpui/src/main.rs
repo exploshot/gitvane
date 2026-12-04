@@ -23,6 +23,7 @@ use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
 use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
 use gpui::{App, AppContext, TitlebarOptions, WindowOptions, point, px};
 use gpui_platform::application;
+use providers::transport::SpendCaller;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::open_app_sql_store;
 use workspace_runtime::agent_bus::BusService;
@@ -110,10 +111,11 @@ fn main() {
         Ok(session) => Arc::new(session),
         Err(error) => fail(STAGE_SESSION, error),
     };
-    let environment = match ProviderEnvironment::from_store(Arc::clone(&store)) {
-        Ok(environment) => Arc::new(environment),
-        Err(error) => fail(STAGE_PROVIDERS, error),
-    };
+    let environment =
+        match ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::ManualRefresh) {
+            Ok(environment) => Arc::new(environment),
+            Err(error) => fail(STAGE_PROVIDERS, error),
+        };
     let bus = match store.bus().map(BusService::new) {
         Ok(bus) => bus,
         Err(error) => fail(STAGE_BUS, error),

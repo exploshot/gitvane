@@ -24,7 +24,7 @@ use providers::transport::ApiClient;
 use providers::transport::diagnostics::{ConnectionFailure, ErrorSignature, classify_transport};
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{PageCursor, next_page};
-use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
+use providers::transport::{HttpTransport, ReqwestTransport, SpendCaller, TransportConfig};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, LINK};
 use reqwest::{Method, Request, StatusCode, Url};
 use serde_json::{Value, json};
@@ -172,7 +172,10 @@ async fn github_enterprise_verifies_prefixed_origin_port_and_capabilities_over_t
         })
         .unwrap(),
     );
-    let adapter = GithubAdapter::new(ApiClient::new(credential, transport).unwrap()).unwrap();
+    let adapter = GithubAdapter::new(
+        ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap(),
+    )
+    .unwrap();
     let version = adapter.verify_connection().await.unwrap();
     let capabilities = adapter.capabilities_for_version(&version).unwrap();
     assert_eq!(version.release(), Some("3.21.0"));
@@ -227,7 +230,10 @@ async fn github_enterprise_lists_fork_prs_through_the_prefixed_local_api() {
         })
         .unwrap(),
     );
-    let adapter = GithubAdapter::new(ApiClient::new(credential, transport).unwrap()).unwrap();
+    let adapter = GithubAdapter::new(
+        ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap(),
+    )
+    .unwrap();
     let page = adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
     assert_eq!(page.items.len(), 1);
     assert!(page.items[0].from_fork);

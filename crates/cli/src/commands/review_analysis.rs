@@ -76,8 +76,11 @@ impl AnalysisCommand {
 fn service(
     sql: &Arc<store::SqlStore>,
 ) -> Result<gitvane_core::provider_service::ProviderService, Error> {
-    gitvane_core::provider_service::ProviderService::new(Arc::clone(sql), Arc::clone(sql))
-        .map(|service| service.with_caller(SpendCaller::Cli))
+    gitvane_core::provider_service::ProviderService::new(
+        Arc::clone(sql),
+        Arc::clone(sql),
+        SpendCaller::Cli,
+    )
 }
 
 async fn repository_scope(global: &GlobalArgs) -> Result<Arc<RepositoryScope>, Failure> {

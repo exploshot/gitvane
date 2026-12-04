@@ -16,7 +16,7 @@ use providers::contract::time::Clock;
 use providers::oauth::secret::{
     OAuthCredentialBinding, OAuthCredentialEnvelope, OAuthCredentialStore, OAuthSecret,
 };
-use providers::transport::{HttpResponse, HttpTransport, ResponseFuture};
+use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, SpendCaller};
 use reqwest::{Request, StatusCode, header::HeaderMap};
 use shared_errors::{Error, Result};
 use shared_types::RemoteEntry;
@@ -475,6 +475,7 @@ async fn disconnect_waits_for_refresh_lock(live: bool) {
             credentials.clone(),
             oauth.clone(),
             Arc::new(OAuthHttpFactory),
+            SpendCaller::ManualRefresh,
         )
         .unwrap()
     } else {
@@ -484,6 +485,7 @@ async fn disconnect_waits_for_refresh_lock(live: bool) {
             credentials.clone(),
             oauth.clone(),
             Arc::new(OAuthHttpFactory),
+            SpendCaller::ManualRefresh,
         )
         .unwrap()
     };

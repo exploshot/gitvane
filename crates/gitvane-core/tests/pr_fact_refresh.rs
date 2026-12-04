@@ -18,7 +18,7 @@ use providers::contract::identity::{
 use providers::contract::time::{Clock, SystemClock};
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
 };
 use reqwest::{Request, StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
@@ -396,7 +396,7 @@ fn connection_with_transport(transport: Arc<dyn HttpTransport>) -> RefreshConnec
         },
         adapter: Adapter::for_kind(
             ProviderKind::GitLab,
-            ApiClient::new(credential, transport).unwrap(),
+            ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap(),
         )
         .unwrap(),
     }
@@ -441,7 +441,7 @@ fn github_connection_with_transport(transport: Arc<dyn HttpTransport>) -> Refres
         },
         adapter: Adapter::for_kind(
             ProviderKind::GitHub,
-            ApiClient::new(credential, transport).unwrap(),
+            ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap(),
         )
         .unwrap(),
     }

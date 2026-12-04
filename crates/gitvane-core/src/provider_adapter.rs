@@ -946,13 +946,15 @@ pub fn restore_adapter_with_transport(
     };
     let (client, session) = match (credential, &profile.oauth) {
         (AdapterCredential::Token(token), _) => (
-            ApiClient::new(bind(token)?, transport)?
+            ApiClient::new(bind(token)?, transport, caller)?
                 .with_credential_source(CredentialSource::Stored)?,
             None,
         ),
-        (AdapterCredential::Supplied(token), _) => (ApiClient::new(bind(token)?, transport)?, None),
+        (AdapterCredential::Supplied(token), _) => {
+            (ApiClient::new(bind(token)?, transport, caller)?, None)
+        }
         (AdapterCredential::Stored { credentials, .. }, None) => (
-            ApiClient::new(bind(credentials.load(&scope)?)?, transport)?
+            ApiClient::new(bind(credentials.load(&scope)?)?, transport, caller)?
                 .with_credential_source(CredentialSource::Stored)?,
             None,
         ),
@@ -970,13 +972,12 @@ pub fn restore_adapter_with_transport(
                 refresh_lock: Some(Arc::clone(&sessions.refresh_lock)),
             })?;
             let session = Arc::new(session);
-            let client = ApiClient::new(bind(token)?, transport)?
+            let client = ApiClient::new(bind(token)?, transport, caller)?
                 .with_credential_source(CredentialSource::Stored)?
                 .with_session(Arc::clone(&session))?;
             (client, Some(session))
         }
     };
-    let client = client.with_caller(caller);
     Ok(RestoredAdapter { adapter: Adapter::for_kind(scope.instance().kind(), client)?, session })
 }
 

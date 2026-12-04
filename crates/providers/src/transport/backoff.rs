@@ -29,6 +29,7 @@ const UNTRUSTED_JITTER: &str = "provider retry jitter exceeded its full-jitter c
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryStop {
     NotRetryable,
+    MinimumPageUnavailable,
     UnsafeToRepeat,
     AttemptsExhausted,
     TotalWaitExhausted,
@@ -39,6 +40,9 @@ impl RetryStop {
     pub fn detail(self) -> &'static str {
         match self {
             Self::NotRetryable => "the provider failure is not retryable",
+            Self::MinimumPageUnavailable => {
+                "the provider failed at the minimum sync page size; no smaller page remains"
+            }
             Self::UnsafeToRepeat => {
                 "a provider write that may have been processed is never retried"
             }
@@ -112,6 +116,13 @@ impl FailFast {
             Self::OnServerError => failure == ConnectionFailure::ServerUnavailable,
         }
     }
+
+    fn stop(self) -> RetryStop {
+        match self {
+            Self::OnServerError => RetryStop::MinimumPageUnavailable,
+            Self::Never | Self::OnTransient => RetryStop::NotRetryable,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,11 +178,17 @@ impl BackoffPolicy {
         {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat });
         }
+        if context.failure == ConnectionFailure::Timeout
+            && context.delivery == WriteDelivery::Unconfirmed
+            && !read_only_method(context.method)
+        {
+            return Ok(RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat });
+        }
         if !context.failure.retryable() {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::NotRetryable });
         }
         if self.fail_fast.applies(context.failure) {
-            return Ok(RetryDecision::GiveUp { reason: RetryStop::NotRetryable });
+            return Ok(RetryDecision::GiveUp { reason: self.fail_fast.stop() });
         }
         if state.retries >= self.max_retries() {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::AttemptsExhausted });

@@ -11,7 +11,6 @@ use providers::contract::{
     time::Clock,
 };
 use providers::transport::conditional::{InboxSignalPoll, ValidatorCapture};
-use providers::transport::run_background_pass;
 use shared_errors::Error;
 use shared_types::pull_request_inbox::{
     MIN_PR_INBOX_LIST_LIMIT, PrInboxAccountPollInterval, PrInboxAccountState, PrInboxAccountStatus,
@@ -909,9 +908,7 @@ pub async fn poll_pull_request_inbox_refreshing_facts<K: PrInboxChangeSink>(
     clock: &dyn Clock,
     emit: FactRefreshEmitter,
 ) -> Result<PrInboxPollOutcome, Error> {
-    let outcome =
-        run_background_pass(poll_pull_request_inbox_service(provider, store, gate, sink, clock))
-            .await?;
+    let outcome = poll_pull_request_inbox_service(provider, store, gate, sink, clock).await?;
     if outcome.changed {
         enqueue_fact_refreshes_for_connected_accounts(provider, emit).await?;
     }

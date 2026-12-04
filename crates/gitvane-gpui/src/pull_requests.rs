@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gitvane_core::dashboard_pull_requests::{
@@ -19,6 +20,7 @@ use gitvane_core::saved_pr_views::{
     reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
 use providers::contract::time::{Clock, SystemClock};
+use providers::transport::run_background_pass;
 use shared_errors::{Error, Result};
 use shared_types::flow::FlowExecution;
 use shared_types::multiplan::{
@@ -67,6 +69,21 @@ fn forward_fact_refreshes(events: UnboundedSender<PrFactRefreshEvent>) -> FactRe
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ProviderRequestMode {
+    Interactive,
+    Background,
+}
+
+impl ProviderRequestMode {
+    pub async fn run<F: Future>(self, request: F) -> F::Output {
+        match self {
+            Self::Interactive => request.await,
+            Self::Background => run_background_pass(request).await,
+        }
+    }
+}
+
 pub struct PullRequestRuntime {
     handle: Handle,
     environment: Arc<ProviderEnvironment>,
@@ -75,6 +92,7 @@ pub struct PullRequestRuntime {
     refreshes: Arc<Mutex<UnboundedReceiver<PrFactRefreshEvent>>>,
     emitter: FactRefreshEmitter,
     poll_wake: Arc<Notify>,
+    interactive_wake: Arc<AtomicBool>,
     repositories: Option<RepositoryRuntime>,
 }
 
@@ -90,6 +108,7 @@ impl PullRequestRuntime {
             refreshes: Arc::new(Mutex::new(refreshes)),
             emitter: forward_fact_refreshes(events),
             poll_wake: Arc::new(Notify::new()),
+            interactive_wake: Arc::new(AtomicBool::new(false)),
             repositories: None,
         }
     }
@@ -365,6 +384,7 @@ impl PullRequestRuntime {
     }
 
     pub fn wake_poller(&self) {
+        self.interactive_wake.store(true, Ordering::Release);
         self.poll_wake.notify_one();
     }
 
@@ -377,12 +397,18 @@ impl PullRequestRuntime {
         let sink = Arc::clone(&self.sink);
         let emitter = Arc::clone(&self.emitter);
         let wake = Arc::clone(&self.poll_wake);
+        let interactive_wake = Arc::clone(&self.interactive_wake);
         self.handle.spawn(poll_with_backoff(PollBackoff::DEFAULT, health, wake, move || {
             let environment = Arc::clone(&environment);
             let sink = Arc::clone(&sink);
             let emitter = Arc::clone(&emitter);
+            let mode = if interactive_wake.swap(false, Ordering::AcqRel) {
+                ProviderRequestMode::Interactive
+            } else {
+                ProviderRequestMode::Background
+            };
             async move {
-                poll_dashboard_pull_requests(&environment, &sink, emitter)
+                mode.run(poll_dashboard_pull_requests(&environment, &sink, emitter))
                     .await
                     .map(|outcome| Duration::from_secs(u64::from(outcome.next_poll_after_seconds)))
             }

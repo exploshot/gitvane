@@ -160,6 +160,7 @@ use crate::model::{
     RepositoryData, ReviewMarksSnapshot, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
+use crate::pull_requests::ProviderRequestMode;
 use crate::remote::RemoteRuntime;
 
 mod local_review;
@@ -1461,10 +1462,12 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
         progress: Option<SyncProgressSender>,
+        mode: ProviderRequestMode,
     ) -> RuntimeFuture<PrSyncSummary> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            sync_repository_pull_requests(&providers?.environment, repository, progress).await
+            let sync = sync_repository_pull_requests(&providers?.environment, repository, progress);
+            mode.run(sync).await
         })
     }
 

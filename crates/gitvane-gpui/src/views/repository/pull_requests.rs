@@ -33,6 +33,7 @@ use crate::organisms::{
     pr_facet_bar, pr_view_bar, pull_request_detail, pull_request_detail_empty,
     pull_request_detail_pane, repository_pull_requests_panel,
 };
+use crate::pull_requests::ProviderRequestMode;
 use crate::pull_requests::now_seconds;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
 use gpui_base::v_flex;
@@ -48,7 +49,11 @@ impl RepositoryView {
             RepositoryPullRequestsAction::Refresh => self.load_repository_pull_requests(true, cx),
             RepositoryPullRequestsAction::Sync => {
                 if let Some(repository) = self.repository_pull_requests.begin_sync() {
-                    self.sync_repository_pull_requests(repository, cx);
+                    self.sync_repository_pull_requests(
+                        repository,
+                        ProviderRequestMode::Interactive,
+                        cx,
+                    );
                 }
             }
             RepositoryPullRequestsAction::Select(number) => {
@@ -265,7 +270,11 @@ impl RepositoryView {
                         && view.subview == RepositorySubview::PullRequests
                         && let Some(repository) = view.repository_pull_requests.begin_auto_sync()
                     {
-                        view.sync_repository_pull_requests(repository, cx);
+                        view.sync_repository_pull_requests(
+                            repository,
+                            ProviderRequestMode::Background,
+                            cx,
+                        );
                     }
                     view.walk_repository_pull_request_search(cx);
                 }
@@ -436,10 +445,11 @@ impl RepositoryView {
     fn sync_repository_pull_requests(
         &mut self,
         repository: ProviderRepository,
+        mode: ProviderRequestMode,
         cx: &mut Context<Self>,
     ) {
         let (sender, progress) = tokio::sync::mpsc::unbounded_channel();
-        let syncing = self.runtime.sync_repository_pull_requests(repository, Some(sender));
+        let syncing = self.runtime.sync_repository_pull_requests(repository, Some(sender), mode);
         self.follow_sync_progress(progress, cx);
         self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
             let resync = view.repository_pull_requests.finish_sync();
@@ -468,7 +478,7 @@ impl RepositoryView {
                 }
             }
             if let Some(repository) = resync {
-                view.sync_repository_pull_requests(repository, cx);
+                view.sync_repository_pull_requests(repository, ProviderRequestMode::Background, cx);
             }
             cx.notify();
         });

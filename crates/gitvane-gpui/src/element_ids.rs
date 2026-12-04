@@ -2051,6 +2051,7 @@ pub fn review_directory_id(path: &str) -> SharedString {
 }
 
 pub const REVIEW_DESCRIPTION_ID: &str = "review-description";
+pub const REVIEW_DESCRIPTION_OVERFLOW_ID: &str = "review-description-overflow";
 pub const REVIEW_DESCRIPTION_TOGGLE_ID: &str = "review-description-toggle";
 pub const REVIEW_DESCRIPTION_EMPTY_SELECTOR: &str = "review-description-empty";
 const REVIEW_TIMELINE_ROW_PREFIX: &str = "review-timeline-row-";

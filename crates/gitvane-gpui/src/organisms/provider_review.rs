@@ -10,25 +10,25 @@ use super::commit_graph::CardHover;
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, SurfaceVariant, TooltipExt,
     action_click, back_action, badge, control_button, heading, icon, icon_button, markdown_text,
-    meta_text, muted_text, press, press_if, scrolled_rows, side_card, skeleton_line, surface,
-    text_action, virtual_list,
+    meta_text, mono_text, muted_text, press, press_if, scrolled_rows, side_card, skeleton_line,
+    surface, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     NODE_CANVAS_MORE_STACKS_ID, REVIEW_BACK_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID,
     REVIEW_COPY_OID_MENU_ID, REVIEW_DESCRIPTION_EMPTY_SELECTOR, REVIEW_DESCRIPTION_ID,
-    REVIEW_DESCRIPTION_TOGGLE_ID, REVIEW_DETAILS_FETCHED_ID, REVIEW_DETAILS_MERGEABILITY_ID,
-    REVIEW_DETAILS_SELECTOR, REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR,
-    REVIEW_LOADING_SELECTOR, REVIEW_MARK_BAR_SELECTOR, REVIEW_MARK_TOGGLE_ID,
-    REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID,
-    REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY,
+    REVIEW_DESCRIPTION_OVERFLOW_ID, REVIEW_DESCRIPTION_TOGGLE_ID, REVIEW_DETAILS_FETCHED_ID,
+    REVIEW_DETAILS_MERGEABILITY_ID, REVIEW_DETAILS_SELECTOR, REVIEW_FILES_EMPTY_SELECTOR,
+    REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_MARK_BAR_SELECTOR,
+    REVIEW_MARK_TOGGLE_ID, REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID,
+    REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY,
     REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR,
     REVIEW_SELECT_FILE_SELECTOR, REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR,
     REVIEW_UNAVAILABLE_SELECTOR, review_directory_id, review_file_id,
 };
 use crate::model::{
     BranchSide, DraftRecoveryAction, FileStats, LineCounts, PillView, ReviewAvailability,
-    ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewVerdict,
+    ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewVerdict, TooltipCard,
 };
 use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, clamped_content,
@@ -600,6 +600,7 @@ fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div 
                 .py(px(theme::REVIEW_CARD_PADDING_Y_PX))
                 .child(clamped_content(
                     div().text_sm().child(markdown_text(REVIEW_DESCRIPTION_ID, text.clone())),
+                    REVIEW_DESCRIPTION_OVERFLOW_ID,
                     header.description_overflows,
                     header.description_expanded,
                     {
@@ -617,9 +618,23 @@ fn files_row(count: u64, totals: Option<LineCounts>) -> Div {
         totals.map(|counts| file_stat_cells(FileStats::Ready(counts))).into_iter().flatten();
     labelled_row(
         copy::REVIEW_DETAIL_FILES,
-        div().flex().gap_2().child(count.to_string()).children(
-            stats.map(|(text, color)| div().text_color(rgb(color)).child(SharedString::from(text))),
-        ),
+        div()
+            .flex()
+            .gap(px(theme::REVIEW_DETAIL_VALUE_GAP_PX))
+            .child(mono_text(count.to_string(), theme::palette().text))
+            .children(stats.map(|(text, color)| mono_text(text, color))),
+    )
+}
+
+fn base_row(branch: &str, short: &str) -> Div {
+    let palette = theme::palette();
+    labelled_row(
+        copy::REVIEW_DETAIL_BASE,
+        div()
+            .flex()
+            .gap(px(theme::REVIEW_DETAIL_VALUE_GAP_PX))
+            .child(mono_text(branch.to_owned(), palette.text))
+            .child(mono_text(copy::review_base_commit(short), palette.text_faint)),
     )
 }
 
@@ -630,8 +645,11 @@ fn fetched_row(header: &ReviewHeader) -> Div {
             .id(REVIEW_DETAILS_FETCHED_ID)
             .min_w_0()
             .truncate()
-            .hint(header.fetched_absolute.clone())
-            .child(header.fetched.clone()),
+            .card_hint(
+                TooltipCard::titled(header.fetched_absolute.clone())
+                    .row(copy::REVIEW_SIDE_FETCHED, header.fetched.clone()),
+            )
+            .child(mono_text(header.fetched.clone(), theme::palette().text)),
     )
 }
 
@@ -644,16 +662,8 @@ fn details(header: &ReviewHeader, totals: LineCounts) -> Div {
             )
         });
     let rows = [
-        Some(inspector_mono_field_row(
-            copy::REVIEW_DETAIL_BRANCHES,
-            copy::review_branches(&header.source_branch, &header.target_branch),
-        )),
-        header.base_short.as_deref().map(|short| {
-            inspector_mono_field_row(
-                copy::REVIEW_DETAIL_BASE,
-                copy::review_base(&header.target_branch, short),
-            )
-        }),
+        Some(inspector_mono_field_row(copy::REVIEW_DETAIL_BRANCHES, header.source_branch.clone())),
+        header.base_short.as_deref().map(|short| base_row(&header.target_branch, short)),
         header.changed_files.map(|count| files_row(count, header.files_complete.then_some(totals))),
         header
             .commit_count

@@ -39,7 +39,7 @@ impl RepositoryView {
         &mut self,
         generation: u64,
         path: PathBuf,
-        outcome: Result<OwnershipGaps>,
+        outcome: Result<Option<OwnershipGaps>>,
         cx: &mut Context<Self>,
     ) {
         if path != self.path {

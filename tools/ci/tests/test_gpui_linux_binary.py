@@ -31,7 +31,7 @@ class GpuiLinuxBinaryTests(unittest.TestCase):
         self.assertRegex(self.module, r'@func\(\)\s+async gpuiLinuxReleaseBinary\(')
         shared = method(self.module, 'gpuiReleaseOutput')
         self.assertIn('this.gpuiReleaseOutput(', method(self.module, 'gpuiLinuxReleaseBinary'))
-        for output in ('GPUI_PACKAGE', 'GPUI_CHECKSUM_FILE', 'GPUI_METADATA_FILE', 'TAURI_MACOS_SOURCE_REVISION_FILE'):
+        for output in ('GPUI_PACKAGE', 'GPUI_CHECKSUM_FILE', 'GPUI_METADATA_FILE', 'MACOS_SOURCE_REVISION_FILE'):
             self.assertIn(output, shared)
         self.assertIn(f"GPUI_LINUX_TARGET = '{TARGET}'", self.module)
 

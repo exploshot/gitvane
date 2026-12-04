@@ -12,8 +12,8 @@ DAGGER = ROOT / 'ci/src/sidecar_bundle.ts'
 ENTRYPOINT = ROOT / 'ci/src/index.ts'
 LINUX_CONFIG = ROOT / 'src-tauri/tauri.linux.conf.json'
 LINUX_BUNDLE_CONFIG = ROOT / 'src-tauri/tauri.linux.bundle.conf.json'
-PROFILE = ROOT / 'src-tauri/linux/apparmor/gitvane'
-POSTINST = ROOT / 'src-tauri/linux/apparmor/postinst'
+PROFILE = ROOT / 'packaging/linux/apparmor/gitvane'
+POSTINST = ROOT / 'packaging/linux/apparmor/postinst'
 UNCONFINED_SHUTDOWN_RULE = 'signal (receive) set=(term, int) peer=unconfined,'
 
 
@@ -94,9 +94,9 @@ class SidecarBundleTests(unittest.TestCase):
                 path = f'daemon-bundles/{target}/{name}'
                 self.assertEqual(resources[f'resources/{path}'], path)
         self.assertEqual(base['bundle']['linux']['deb']['files']['/etc/apparmor.d/gitvane'],
-                         'linux/apparmor/gitvane')
+                         '../packaging/linux/apparmor/gitvane')
         self.assertEqual(base['bundle']['linux']['deb']['postInstallScript'],
-                         'linux/apparmor/postinst')
+                         '../packaging/linux/apparmor/postinst')
         builder = ENTRYPOINT.read_text()
         self.assertIn("...(sidecars === undefined ? [] : ['--config', 'src-tauri/tauri.linux.bundle.conf.json'])", builder)
         self.assertIn('sidecars.file(\'cloud-hypervisor\')', builder)

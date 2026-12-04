@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
-PROFILE = ROOT / 'src-tauri/linux/apparmor/gitvane'
+PROFILE = ROOT / 'packaging/linux/apparmor/gitvane'
 GUI_LAUNCH = ROOT / 'crates/gitvane-core/src/agent_run_setup.rs'
 CLI_LAUNCH = ROOT / 'crates/cli/src/commands/preview.rs'
 SIDECAR_LAUNCH = ROOT / 'crates/workspace-runtime/src/agent_run_microvm.rs'

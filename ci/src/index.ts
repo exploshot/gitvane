@@ -41,9 +41,9 @@ const CLI_ZIGBUILD_VERSION = '0.23.3'
 const CARGO_DENY_VERSION = '0.19.9'
 const CLI_ZIG_VERSION = '0.16.0'
 const MACOS_DEPLOYMENT_TARGET = '11.0'
-const TAURI_MACOS_EXPERIMENTAL_TARGET = CLI_MACOS_TARGET
+const MACOS_EXPERIMENTAL_TARGET = CLI_MACOS_TARGET
 const TAURI_MACOS_EXPERIMENTAL_OUTPUT = '/tauri-macos-experimental-output/ngg'
-const TAURI_MACOS_SOURCE_REVISION_FILE = 'source-revision.txt'
+const MACOS_SOURCE_REVISION_FILE = 'source-revision.txt'
 const GPUI_PACKAGE = 'gitvane-gpui'
 const GPUI_FEATURES = ['runtime-shaders']
 const GPUI_MACOS_OUTPUT = '/gpui-macos-output'
@@ -59,8 +59,8 @@ const MUSL_DAEMON_TEST_DEBUG = '0'
 const MUSL_DAEMON_TEST_STRIP = 'symbols'
 const DAEMON_MACOS_OUTPUT = '/daemon-macos-output'
 const DAEMON_LINUX_TARGETS = ['x86_64-unknown-linux-musl', 'aarch64-unknown-linux-musl']
-const TAURI_MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple-darwin': '(arm64|aarch64)' }
-const TAURI_MACOS_TARGET_UNSUPPORTED = 'macOS Tauri builds support only aarch64-apple-darwin'
+const MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple-darwin': '(arm64|aarch64)' }
+const MACOS_TARGET_UNSUPPORTED = 'macOS Tauri builds support only aarch64-apple-darwin'
 const TAURI_LINUX_TARGETS = ['aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu']
 const TAURI_LINUX_SIDECAR_ARCH: Record<string, string | undefined> = {
   'aarch64-unknown-linux-gnu': 'aarch64-linux',
@@ -209,7 +209,7 @@ const TEST_BINARY_ARCHITECTURES = ['x86_64', 'aarch64']
 const TEST_BINARY_PLATFORMS: Record<string, Platform | undefined> = { x86_64: ENGINE_PLATFORM_AMD64, aarch64: ENGINE_PLATFORM_ARM64 }
 const TEST_BINARY_ARCH_UNSUPPORTED = 'test binaries support x86_64, aarch64, or native architecture'
 const MUSL_LINT_TARGET = 'x86_64-unknown-linux-musl'
-const CARGO_FETCH_TARGETS = [MUSL_TARGET_AARCH64, MUSL_TARGET_X86_64, ...Object.keys(TAURI_MACOS_ARCHITECTURES)]
+const CARGO_FETCH_TARGETS = [MUSL_TARGET_AARCH64, MUSL_TARGET_X86_64, ...Object.keys(MACOS_ARCHITECTURES)]
 const MUSL_GATED_TEST_SOURCE = 'crates/daemon/tests/ssh_owned_process.rs'
 const MUSL_DAEMON_TESTS = ['probe', 'process', 'dependency_boundary', 'prepare_bootstrap', 'owned_process', 'ssh_owned_process']
 const MUSL_POPULATION_SOURCES = ['crates/daemon/tests/prepare_bootstrap.rs', MUSL_GATED_TEST_SOURCE]
@@ -1489,7 +1489,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'apparmor'])
         .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: CI_TEST_SOURCE }))
         .withWorkdir('/src')
-        .withExec(['apparmor_parser', '-Q', '-K', 'src-tauri/linux/apparmor/gitvane']),
+        .withExec(['apparmor_parser', '-Q', '-K', 'packaging/linux/apparmor/gitvane']),
       runId,
     )
     await apparmor.sync()
@@ -2117,7 +2117,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['python3', '/src/tools/ci/check_sidecar_bundle.py', '/tmp/squashfs-root', sidecarArch])
       .withExec(['sh', '-ec', 'find /tmp/squashfs-root -type f | python3 /src/tools/ci/check_daemon_bundle_contents.py --root /tmp/squashfs-root'])
     await runtime.sync()
-    return runtime.directory('/bundle').withNewFile(TAURI_MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+    return runtime.directory('/bundle').withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
   }
 
   private async nativeLinuxTauriTarget(source: Directory): Promise<string> {
@@ -2215,7 +2215,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     macosSdk: Directory,
     sourceRevision: string,
     qaMcp: boolean = false,
-    target: string = TAURI_MACOS_EXPERIMENTAL_TARGET,
+    target: string = MACOS_EXPERIMENTAL_TARGET,
   ): Promise<Directory> {
     await this.fetchCargoRegistry(source)
     return this.tauriMacosExperimentalBuildBody(source, macosSdk, sourceRevision, qaMcp, target)
@@ -2226,11 +2226,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     macosSdk: Directory,
     sourceRevision: string,
     qaMcp: boolean = false,
-    target: string = TAURI_MACOS_EXPERIMENTAL_TARGET,
+    target: string = MACOS_EXPERIMENTAL_TARGET,
   ): Promise<Directory> {
     this.requireSourceRevision(sourceRevision)
-    const architecture = TAURI_MACOS_ARCHITECTURES[target]
-    if (architecture === undefined) throw new Error(TAURI_MACOS_TARGET_UNSUPPORTED)
+    const architecture = MACOS_ARCHITECTURES[target]
+    if (architecture === undefined) throw new Error(MACOS_TARGET_UNSUPPORTED)
     const cargoJobs = await (qaMcp ? this.probedCargoJobs(source) : this.probedReleaseCargoJobs(source))
     const frontend = this.frontendContainer(source, cargoJobs)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
@@ -2266,7 +2266,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return dag.directory()
       .withFile('ngg', builder.file(TAURI_MACOS_EXPERIMENTAL_OUTPUT))
       .withFile(TAURI_STRUCTURAL_HELPER, builder.file(`/tauri-macos-experimental-output/${TAURI_STRUCTURAL_HELPER}`))
-      .withNewFile(TAURI_MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+      .withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
   }
 
   @func()
@@ -2311,7 +2311,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         '--output', TAURI_BUNDLE_OUTPUT,
       ])
     return assembler.directory(TAURI_BUNDLE_OUTPUT)
-      .withFile(TAURI_MACOS_SOURCE_REVISION_FILE, executable.file(TAURI_MACOS_SOURCE_REVISION_FILE))
+      .withFile(MACOS_SOURCE_REVISION_FILE, executable.file(MACOS_SOURCE_REVISION_FILE))
   }
 
   @func()
@@ -2379,9 +2379,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   ): Promise<Directory> {
     this.requireSourceRevision(sourceRevision)
     const cargoJobs = await this.probedReleaseCargoJobs(source)
-    const target = TAURI_MACOS_EXPERIMENTAL_TARGET
-    const architecture = TAURI_MACOS_ARCHITECTURES[target]
-    if (architecture === undefined) throw new Error(TAURI_MACOS_TARGET_UNSUPPORTED)
+    const target = MACOS_EXPERIMENTAL_TARGET
+    const architecture = MACOS_ARCHITECTURES[target]
+    if (architecture === undefined) throw new Error(MACOS_TARGET_UNSUPPORTED)
     const features = GPUI_FEATURES.join(',')
     const container = this.macosCrossToolchain(source, macosSdk, cargoJobs, target)
       .withWorkdir('/src')
@@ -2422,7 +2422,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withFile(GPUI_PACKAGE, installed.file(`${output}/${GPUI_PACKAGE}`))
       .withFile(GPUI_CHECKSUM_FILE, installed.file(`${output}/${GPUI_CHECKSUM_FILE}`))
       .withNewFile(GPUI_METADATA_FILE, `${JSON.stringify(metadata, null, 2)}\n`)
-      .withNewFile(TAURI_MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+      .withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
   }
 
   @func()

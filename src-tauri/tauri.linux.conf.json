@@ -9,9 +9,9 @@
     "linux": {
       "deb": {
         "files": {
-          "/etc/apparmor.d/gitvane": "linux/apparmor/gitvane"
+          "/etc/apparmor.d/gitvane": "../packaging/linux/apparmor/gitvane"
         },
-        "postInstallScript": "linux/apparmor/postinst"
+        "postInstallScript": "../packaging/linux/apparmor/postinst"
       }
     }
   }

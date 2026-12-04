@@ -291,7 +291,7 @@ class CargoRegistryCache(unittest.TestCase):
         self.assertIn(".withExec(['cargo', 'fetch', '--locked'])", methods['fetchCargoRegistry'])
         self.assertIn(".withExec(['cargo', 'fetch', '--locked', '--target', target])", methods['fetchCargoRegistry'])
         self.assertIn('for (const target of CARGO_FETCH_TARGETS)', methods['fetchCargoRegistry'])
-        self.assertIn('MUSL_TARGET_AARCH64, MUSL_TARGET_X86_64, ...Object.keys(TAURI_MACOS_ARCHITECTURES)', source)
+        self.assertIn('MUSL_TARGET_AARCH64, MUSL_TARGET_X86_64, ...Object.keys(MACOS_ARCHITECTURES)', source)
         for name, command, prefix, segment in commands:
             if REGISTRY_MOUNT in prefix and command != 'fetch':
                 self.assertIn(OFFLINE_ENV, prefix, name)

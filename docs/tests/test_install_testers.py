@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 README = (ROOT / "README.md").read_text()
 GUIDE = (ROOT / "docs/install-testers.md").read_text()
 WORKFLOW = (ROOT / ".github/workflows/desktop-bundles.yml").read_text()
-POSTINST = (ROOT / "src-tauri/linux/apparmor/postinst").read_text()
+POSTINST = (ROOT / "packaging/linux/apparmor/postinst").read_text()
 
 
 class InstallTestersDocsTest(unittest.TestCase):

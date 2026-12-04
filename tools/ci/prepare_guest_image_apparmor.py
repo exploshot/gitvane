@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 
-PROFILE = Path(__file__).resolve().parents[2] / 'src-tauri/linux/apparmor/gitvane'
+PROFILE = Path(__file__).resolve().parents[2] / 'packaging/linux/apparmor/gitvane'
 PARENT_ATTACHMENT = '/usr/bin/{ngg,gv}'
 SIDECAR_ATTACHMENT = '/usr/lib/GitVane/sidecars/'
 SAFE_PATH = re.compile(r'/[A-Za-z0-9_./-]+')

@@ -880,11 +880,8 @@ async fn enqueue_fact_refreshes_for_connected_accounts(
     provider: &ProviderService,
     emit: FactRefreshEmitter,
 ) -> Result<(), Error> {
-    let accounts = connected_accounts(provider, None).await?;
-    for account in accounts.iter().filter(|account| account.source.is_ok()) {
-        let provider_account_id = account.id.provider_account_id.as_str().to_owned();
-        provider.enqueue_fact_refresh_for_account(provider_account_id, Arc::clone(&emit)).await;
-    }
+    let listing = provider.accounts().await?;
+    provider.enqueue_fact_refreshes_for_listing(&listing, emit).await;
     Ok(())
 }
 

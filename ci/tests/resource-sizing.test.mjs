@@ -55,10 +55,10 @@ test('engine sizing maximises concurrent cargo jobs within fixed shared headroom
   assert.equal(checked, cases.length)
 })
 
-test('production seventeen lanes count the shared Rust target once', () => {
-  assert.equal(VERIFY_LANE_NAMES.length, 17)
+test('production thirteen lanes count the shared Rust target once', () => {
+  assert.equal(VERIFY_LANE_NAMES.length, 13)
   assert.deepEqual(sizeGate({ cpu_count: 32, memory_bytes: 128 * GIB }, -1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
-    { cargoJobs: 5, laneConcurrency: 15 })
+    { cargoJobs: 5, laneConcurrency: 13 })
 })
 
 test('warm gate capacity fits eight Rust jobs in two lanes', () => {
@@ -82,13 +82,13 @@ test('two-lane override fits the measured eight-GiB machine and clamps for verif
 
 test('positive overrides are bounded by available CPU memory and lane count', () => {
   const capacity = { cpu_count: 16, memory_bytes: 32 * GIB }
-  assert.deepEqual(sizeGate(capacity, 1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: VERIFY_LANE_NAMES.length - 2 })
+  assert.deepEqual(sizeGate(capacity, 1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: VERIFY_LANE_NAMES.length })
   assert.deepEqual(sizeGate(capacity, -1, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 7, laneConcurrency: 2 })
   assert.deepEqual(sizeGate(capacity, 1, 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: 1 })
   assert.throws(() => sizeGate(capacity, 8, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
-  assert.throws(() => sizeGate(capacity, -1, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
+  assert.throws(() => sizeGate({ cpu_count: 16, memory_bytes: 24 * GIB }, -1, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
   assert.deepEqual(sizeGate({ cpu_count: 16, memory_bytes: 40 * GIB }, -1, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
-    { cargoJobs: 1, laneConcurrency: VERIFY_LANE_NAMES.length })
+    { cargoJobs: 2, laneConcurrency: VERIFY_LANE_NAMES.length })
 })
 
 test('invalid probes and explicit zero overrides fail closed', () => {

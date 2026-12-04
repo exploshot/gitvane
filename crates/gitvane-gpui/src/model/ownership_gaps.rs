@@ -5,6 +5,8 @@ use shared_types::repository_insights::OwnershipGaps;
 
 use super::repository::LoadGate;
 use super::times::{SECONDS_PER_DAY, epoch_seconds};
+use workspace_runtime::ownership_gaps::OWNERSHIP_SYNTAX_UNKNOWN;
+
 use crate::copy;
 
 const OWNERSHIP_WINDOW_DAYS: i64 = 90;
@@ -47,7 +49,6 @@ pub enum OwnershipRows {
     #[default]
     Hidden,
     Absent,
-    Unavailable,
     Covered,
     Gaps(Vec<OwnershipLine>),
 }
@@ -57,6 +58,7 @@ pub enum OwnershipEffect {
     Stale,
     Settled,
     Building,
+    Unavailable(String),
     Failed(Error),
 }
 
@@ -129,10 +131,10 @@ impl OwnershipGapsModel {
             Ok(OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced) => {
                 OwnershipEffect::Building
             }
-            Ok(OwnershipGaps::Unavailable { .. }) => {
-                self.rows = OwnershipRows::Unavailable;
+            Ok(OwnershipGaps::Unavailable { reason }) if reason == OWNERSHIP_SYNTAX_UNKNOWN => {
                 OwnershipEffect::Settled
             }
+            Ok(OwnershipGaps::Unavailable { reason }) => OwnershipEffect::Unavailable(reason),
             Ok(OwnershipGaps::RepositoryUnavailable { .. }) => OwnershipEffect::Settled,
             Ok(OwnershipGaps::Available { codeowners_path: None, .. }) => {
                 self.rows = OwnershipRows::Absent;

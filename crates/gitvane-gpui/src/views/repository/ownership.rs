@@ -49,6 +49,12 @@ impl RepositoryView {
             OwnershipEffect::Stale => return,
             OwnershipEffect::Settled => {}
             OwnershipEffect::Building => return self.retry_ownership_gaps(generation, path, cx),
+            OwnershipEffect::Unavailable(reason) => {
+                let group = self.path.display().to_string();
+                self.messages.update(cx, |messages, cx| {
+                    messages.report_ownership_unavailable(&group, reason, cx);
+                });
+            }
             OwnershipEffect::Failed(error) => {
                 self.report_operation_error(copy::OWNERSHIP_UNAVAILABLE, &error, cx)
             }

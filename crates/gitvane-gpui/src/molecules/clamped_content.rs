@@ -1,11 +1,11 @@
 use gpui::prelude::*;
-use gpui::{App, Div, Hsla, canvas, div, linear_color_stop, linear_gradient, px, rgb};
+use gpui::{App, Div, ElementId, Hsla, canvas, div, linear_color_stop, linear_gradient, px, rgb};
 
 use crate::theme;
 
 pub fn clamped_content(
     content: impl IntoElement,
-    measured_key: &'static str,
+    measured_key: ElementId,
     overflows: bool,
     expanded: bool,
     on_overflow: impl Fn(bool, &mut App) + 'static,
@@ -13,7 +13,7 @@ pub fn clamped_content(
     let measure = canvas(
         |bounds, _, _| bounds.size.height > px(theme::REVIEW_DESCRIPTION_CLAMP_PX),
         move |_, overflows_now, window, cx| {
-            let dispatched = window.use_keyed_state(measured_key, cx, |_, _| overflows);
+            let dispatched = window.use_keyed_state(measured_key.clone(), cx, |_, _| overflows);
             if overflows_now != *dispatched.read(cx) {
                 dispatched.update(cx, |last, _| *last = overflows_now);
                 window.on_next_frame(move |_, cx| on_overflow(overflows_now, cx));

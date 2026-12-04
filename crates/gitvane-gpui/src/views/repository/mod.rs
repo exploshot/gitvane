@@ -2567,11 +2567,7 @@ impl RepositoryView {
                 }
                 Err(failure) => failure,
             };
-            let retryable = !matches!(
-                failure,
-                WorktreeFailure::EndpointUnsupported
-                    | WorktreeFailure::Unavailable(RepositoryUnavailableReason::Missing)
-            );
+            let retryable = failure != WorktreeFailure::EndpointUnsupported;
             let reason = failure.unavailable_reason();
             if let Some(reason) = reason.filter(|_| self.inspects(Path::new(&path))) {
                 self.inspected_working.mark_unavailable(reason);

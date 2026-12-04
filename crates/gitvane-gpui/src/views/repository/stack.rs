@@ -129,16 +129,7 @@ impl RepositoryView {
                 Ok(name) => cx.write_to_clipboard(ClipboardItem::new_string(name)),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
-            StackAction::OpenCreate => {
-                let branches = self.local_branch_names();
-                self.stack.open_create(branches);
-            }
-            StackAction::SetSelectOpen(field, open) => self.stack.set_select_open(field, open),
-            StackAction::ChooseBranch(field, index) => {
-                if let Err(refusal) = self.stack.choose_branch(field, index) {
-                    self.refuse_management(refusal.line(), cx);
-                }
-            }
+            StackAction::OpenPlan => self.open_stack_plan(cx),
             StackAction::OpenRename => {
                 if let Err(refusal) = self.stack.open_rename() {
                     self.refuse_management(refusal.line(), cx);
@@ -146,7 +137,6 @@ impl RepositoryView {
             }
             StackAction::CloseForm => self.stack.close_form(),
             StackAction::Rename => self.run_stack(self.stack.rename_plan(), cx),
-            StackAction::Create => self.run_stack(self.stack.create_plan(), cx),
             StackAction::Abort(index) => {
                 if let Err(refusal) = self.stack.request_abort(index) {
                     self.refuse_management(refusal.line(), cx);
@@ -370,6 +360,7 @@ impl RepositoryView {
                         if available && !view.stack.imports_detected() {
                             view.load_stack_imports(generation, cx);
                         }
+                        view.load_plan(cx);
                         view.sync_stack_jobs(cx);
                     }
                     Err(error) => {
@@ -544,17 +535,6 @@ impl RepositoryView {
         });
     }
 
-    fn local_branch_names(&self) -> Vec<String> {
-        let RepositoryState::Ready(data) = &self.state else {
-            return Vec::new();
-        };
-        data.branches
-            .iter()
-            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
-            .map(|branch| branch.name.clone())
-            .collect()
-    }
-
     fn warn_unavailable_trunk(&mut self, cx: &mut Context<Self>) {
         let RepositoryState::Ready(data) = &self.state else {
             return;
@@ -577,15 +557,18 @@ impl RepositoryView {
     }
 
     pub(super) fn stack_panel(&self, cx: &mut Context<Self>) -> Div {
-        let form = self.stack.form().map(|kind| StackFormView {
-            kind,
-            subject: self.stack.form_subject(),
-            inputs: kind.fields().iter().map(|_| self.search_field(STACK_INPUT_ID)).collect(),
-            selects: self.stack.create_selects(),
-        });
+        let form = self
+            .stack
+            .renaming()
+            .then(|| StackFormView {
+                subject: self.stack.form_subject(),
+                input: self.search_field(STACK_INPUT_ID),
+            });
         stack_panel(
             &self.stack.body(epoch_seconds(SystemTime::now())),
             form,
+            self.plan_surface(cx),
+            self.stack_plan.has_draft(),
             self.stack.confirmation(),
             self.stack_side(cx),
             &self.stack_handler(cx),

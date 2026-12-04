@@ -74,12 +74,9 @@ pub enum StackAction {
     DismissImport(usize),
     DismissHandoff,
     OpenRename,
-    OpenCreate,
-    SetSelectOpen(StackField, bool),
-    ChooseBranch(StackField, usize),
+    OpenPlan,
     CloseForm,
     Rename,
-    Create,
     Checkout(usize),
     AdoptTip(usize),
     OpenDiff(usize),
@@ -119,67 +116,6 @@ impl StackMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StackField {
-    Name,
-    Trunk,
-    Initial,
-}
-
-const FIELD_COUNT: usize = 3;
-const RENAME_FIELDS: &[StackField] = &[StackField::Name];
-const CREATE_FIELDS: &[StackField] = &[StackField::Name];
-const CREATE_SELECTS: &[StackField] = &[StackField::Trunk, StackField::Initial];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StackFormKind {
-    Create,
-    Rename,
-}
-
-impl StackFormKind {
-    pub fn fields(self) -> &'static [StackField] {
-        match self {
-            Self::Create => CREATE_FIELDS,
-            Self::Rename => RENAME_FIELDS,
-        }
-    }
-
-    pub fn selects(self) -> &'static [StackField] {
-        match self {
-            Self::Create => CREATE_SELECTS,
-            Self::Rename => &[],
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Create => copy::STACK_ACTION_CREATE,
-            Self::Rename => copy::STACK_ACTION_RENAME,
-        }
-    }
-
-    pub fn submit_label(self) -> &'static str {
-        match self {
-            Self::Create => copy::STACK_ACTION_CREATE,
-            Self::Rename => copy::STACK_FORM_SAVE_NAME,
-        }
-    }
-
-    pub fn submit(self) -> StackAction {
-        match self {
-            Self::Create => StackAction::Create,
-            Self::Rename => StackAction::Rename,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum OpenForm {
-    Create,
-    Rename(StackId),
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackPlan {
     Preview(Stack, Option<String>),
@@ -200,7 +136,6 @@ pub enum StackPlan {
     Adopt(String, Option<String>),
     Import(ForeignStackTool, Box<StackImportPreview>),
     Rename(Stack, String),
-    Create { name: String, trunk_branch: String, initial_branch: String },
     Checkout(String),
     AdoptTip(Stack),
     OpenPullRequest(StackProviderBinding),
@@ -208,7 +143,7 @@ pub enum StackPlan {
 
 impl StackPlan {
     pub fn closes_form(&self) -> bool {
-        matches!(self, Self::Rename(..) | Self::Create { .. })
+        matches!(self, Self::Rename(..))
     }
 
     pub fn done_line(&self) -> Option<String> {
@@ -241,7 +176,6 @@ impl StackPlan {
             Self::Adopt(..) => copy::JOB_ADOPTING_STACK,
             Self::Import(..) => copy::JOB_IMPORTING_STACKS,
             Self::Rename(..) => copy::JOB_RENAMING_STACK,
-            Self::Create { .. } => copy::JOB_CREATING_STACK,
             Self::Checkout(_) => copy::JOB_CHECKING_OUT_STACK_BRANCH,
             Self::AdoptTip(_) => copy::JOB_ADOPTING_TIP,
             Self::OpenPullRequest(_) => copy::JOB_OPENING_STACK_PR,
@@ -268,7 +202,6 @@ impl StackPlan {
             Self::Adopt(..) => copy::STACK_ADOPT_FAILED,
             Self::Import(..) => copy::STACK_IMPORT_FAILED,
             Self::Rename(..) => copy::STACK_RENAME_FAILED,
-            Self::Create { .. } => copy::STACK_CREATE_FAILED,
             Self::Checkout(_) => copy::STACK_CHECKOUT_FAILED,
             Self::AdoptTip(_) => copy::STACK_ADOPT_TIP_FAILED,
             Self::OpenPullRequest(_) => copy::STACK_OPEN_PR_FAILED,
@@ -295,7 +228,6 @@ pub enum StackRefusal {
     NoSelection,
     NoPreview,
     Rename,
-    Create,
     NoPause,
     NoWorktree,
     UnknownRow,
@@ -316,7 +248,6 @@ impl StackRefusal {
             Self::NoSelection => copy::STACK_REFUSAL_NO_SELECTION,
             Self::NoPreview => copy::STACK_REFUSAL_NO_PREVIEW,
             Self::Rename => copy::STACK_REFUSAL_RENAME,
-            Self::Create => copy::STACK_REFUSAL_CREATE,
             Self::NoPause => copy::STACK_REFUSAL_NO_PAUSE,
             Self::NoWorktree => copy::STACK_REFUSAL_NO_WORKTREE,
             Self::UnknownRow => copy::STACK_REFUSAL_UNKNOWN_ROW,
@@ -562,14 +493,6 @@ enum Pending {
     Import(ForeignStackTool, Box<StackImportPreview>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StackSelect {
-    pub field: StackField,
-    pub value: String,
-    pub open: bool,
-    pub choices: Vec<String>,
-}
-
 #[derive(Debug, Default)]
 pub struct StackModel {
     data: Option<StackPanelData>,
@@ -584,10 +507,8 @@ pub struct StackModel {
     upstream_review: bool,
     upstream_scan_rounds: usize,
     pending_scan_rounds: usize,
-    drafts: [String; FIELD_COUNT],
-    form: Option<OpenForm>,
-    local_branches: Vec<String>,
-    open_select: Option<StackField>,
+    name_draft: String,
+    renaming: Option<StackId>,
     pending: Option<Pending>,
     expanded: Vec<String>,
     expanded_restores: Vec<String>,
@@ -2017,8 +1938,8 @@ impl StackModel {
         }
         self.data = Some(data);
         let stale = matches!(
-            &self.form,
-            Some(OpenForm::Rename(id)) if selected_id.as_deref() != Some(id.as_str())
+            &self.renaming,
+            Some(id) if selected_id.as_deref() != Some(id.as_str())
         );
         if stale {
             self.close_form();
@@ -2448,124 +2369,44 @@ impl StackModel {
         Some(selected.id.as_str().to_owned())
     }
 
-    pub fn draft(&self, field: StackField) -> &str {
-        &self.drafts[field as usize]
+    pub fn name_draft(&self) -> &str {
+        &self.name_draft
     }
 
-    pub fn set_draft(&mut self, field: StackField, draft: String) {
-        self.drafts[field as usize] = draft;
+    pub fn set_name_draft(&mut self, draft: String) {
+        self.name_draft = draft;
     }
 
-    pub fn form(&self) -> Option<StackFormKind> {
-        self.form.as_ref().map(|open| match open {
-            OpenForm::Create => StackFormKind::Create,
-            OpenForm::Rename(_) => StackFormKind::Rename,
-        })
+    pub fn renaming(&self) -> bool {
+        self.renaming.is_some()
     }
 
     pub fn form_subject(&self) -> Option<String> {
-        let OpenForm::Rename(id) = self.form.as_ref()? else {
-            return None;
-        };
+        let id = self.renaming.as_ref()?;
         let stack = self.data.as_ref()?.listing.stacks.iter().find(|stack| stack.id == *id)?;
         Some(stack_label(stack))
     }
 
-    pub fn open_create(&mut self, local_branches: Vec<String>) {
-        self.drafts = Default::default();
-        self.local_branches = local_branches;
-        self.open_select = None;
-        let trunk = self
-            .data
-            .as_ref()
-            .and_then(|data| data.selected.as_ref())
-            .map(|selected| selected.trunk_branch.clone())
-            .or_else(|| self.local_branches.first().cloned());
-        if let Some(trunk) = trunk {
-            self.drafts[StackField::Trunk as usize] = trunk;
-        }
-        self.reset_initial();
-        self.form = Some(OpenForm::Create);
-    }
-
-    pub fn create_selects(&self) -> Vec<StackSelect> {
-        StackFormKind::Create
-            .selects()
+    pub fn owned_branches(&self) -> BTreeSet<&str> {
+        self.data
             .iter()
-            .map(|field| StackSelect {
-                field: *field,
-                value: self.draft(*field).to_owned(),
-                open: self.open_select == Some(*field),
-                choices: self.create_choices(*field),
-            })
+            .flat_map(|data| data.listing.stacks.iter())
+            .flat_map(|stack| stack.nodes.iter())
+            .map(|node| node.branch_name.as_str())
             .collect()
-    }
-
-    fn create_choices(&self, field: StackField) -> Vec<String> {
-        match field {
-            StackField::Name => Vec::new(),
-            StackField::Trunk => self.local_branches.clone(),
-            StackField::Initial => {
-                let trunk = self.draft(StackField::Trunk);
-                let stacked: BTreeSet<&str> = self
-                    .data
-                    .iter()
-                    .flat_map(|data| data.listing.stacks.iter())
-                    .flat_map(|stack| stack.nodes.iter())
-                    .map(|node| node.branch_name.as_str())
-                    .collect();
-                self.local_branches
-                    .iter()
-                    .filter(|branch| branch.as_str() != trunk && !stacked.contains(branch.as_str()))
-                    .cloned()
-                    .collect()
-            }
-        }
-    }
-
-    fn reset_initial(&mut self) {
-        let first = self.create_choices(StackField::Initial).into_iter().next();
-        let draft = &mut self.drafts[StackField::Initial as usize];
-        draft.clear();
-        if let Some(first) = first {
-            *draft = first;
-        }
-    }
-
-    pub fn set_select_open(&mut self, field: StackField, open: bool) {
-        self.open_select = open.then_some(field);
-    }
-
-    pub fn choose_branch(&mut self, field: StackField, index: usize) -> Result<(), StackRefusal> {
-        let choice =
-            self.create_choices(field).into_iter().nth(index).ok_or(StackRefusal::UnknownRow)?;
-        self.drafts[field as usize] = choice;
-        self.open_select = None;
-        let initial = self.draft(StackField::Initial);
-        let still_valid = self
-            .create_choices(StackField::Initial)
-            .iter()
-            .any(|branch| branch.as_str() == initial);
-        if !still_valid {
-            self.reset_initial();
-        }
-        Ok(())
     }
 
     pub fn open_rename(&mut self) -> Result<(), StackRefusal> {
         let stack = self.selected()?;
         let id = stack.id.clone();
-        let draft: String = stack.display_name.iter().cloned().collect();
-        self.drafts = Default::default();
-        self.drafts[StackField::Name as usize] = draft;
-        self.form = Some(OpenForm::Rename(id));
+        self.name_draft = stack.display_name.iter().cloned().collect();
+        self.renaming = Some(id);
         Ok(())
     }
 
     pub fn close_form(&mut self) {
-        self.drafts = Default::default();
-        self.open_select = None;
-        self.form = None;
+        self.name_draft.clear();
+        self.renaming = None;
     }
 
     pub fn set_preview(&mut self, preview: StackPreview) {
@@ -3390,32 +3231,18 @@ impl StackModel {
         Ok(StackPlan::Checkout(self.node(index)?.branch_name.clone()))
     }
 
-    fn required(&self, field: StackField, refusal: StackRefusal) -> Result<String, StackRefusal> {
-        let value = self.draft(field).trim();
-        if value.is_empty() {
-            return Err(refusal);
-        }
-        Ok(value.to_owned())
-    }
-
     pub fn rename_plan(&self) -> Result<StackPlan, StackRefusal> {
-        let Some(OpenForm::Rename(id)) = &self.form else {
-            return Err(StackRefusal::NoSelection);
-        };
+        let id = self.renaming.as_ref().ok_or(StackRefusal::NoSelection)?;
         let stack = self
             .data
             .as_ref()
             .and_then(|data| data.listing.stacks.iter().find(|stack| stack.id == *id))
             .ok_or(StackRefusal::UnknownRow)?
             .clone();
-        Ok(StackPlan::Rename(stack, self.required(StackField::Name, StackRefusal::Rename)?))
-    }
-
-    pub fn create_plan(&self) -> Result<StackPlan, StackRefusal> {
-        Ok(StackPlan::Create {
-            name: self.required(StackField::Name, StackRefusal::Create)?,
-            trunk_branch: self.required(StackField::Trunk, StackRefusal::Create)?,
-            initial_branch: self.required(StackField::Initial, StackRefusal::Create)?,
-        })
+        let name = self.name_draft.trim();
+        if name.is_empty() {
+            return Err(StackRefusal::Rename);
+        }
+        Ok(StackPlan::Rename(stack, name.to_owned()))
     }
 }

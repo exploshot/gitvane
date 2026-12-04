@@ -14,7 +14,7 @@ use crate::element_ids::{
     REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_RESULTS_SELECTOR,
     REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID, REPO_PR_VIEW_NAME_ID,
     REPO_PR_VIEW_NAMING_CANCEL_ID, REPO_PR_VIEW_NAMING_SELECTOR, REPO_PR_VIEW_NAMING_SUBMIT_ID,
-    REPO_PR_VIEW_SAVE_ID, local_pull_request_row_id, repo_pr_facet_id, repo_pr_facet_option_id,
+    REPO_PR_VIEW_SAVE_ID, REPO_PR_PLAN_STACK_ID, local_pull_request_row_id, repo_pr_facet_id, repo_pr_facet_option_id,
     repo_pr_state_id, repo_pr_view_id, repo_pr_view_remove_id, repo_pr_view_teams_unknown_id,
 };
 use crate::model::{
@@ -236,15 +236,25 @@ fn filter_toolbar(
     search: Div,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    v_flex().gap_2().child(search).child(h_flex().flex_wrap().gap_2().children(filter_tabs(
-        PullRequestStateFilter::ORDERED,
-        |option| option == filter.state,
-        repo_pr_state_id,
-        PullRequestStateFilter::label,
-        on_action,
-        RepositoryPullRequestsAction::SetStateFilter,
-        counts,
-    )))
+    v_flex().gap_2().child(search).child(
+        h_flex()
+            .flex_wrap()
+            .gap_2()
+            .children(filter_tabs(
+                PullRequestStateFilter::ORDERED,
+                |option| option == filter.state,
+                repo_pr_state_id,
+                PullRequestStateFilter::label,
+                on_action,
+                RepositoryPullRequestsAction::SetStateFilter,
+                counts,
+            ))
+            .child(secondary_button(
+                REPO_PR_PLAN_STACK_ID,
+                copy::STACK_ACTION_PLAN,
+                action_click(on_action, RepositoryPullRequestsAction::PlanStack),
+            )),
+    )
 }
 
 fn results_bar(results: ResultsLine) -> Div {

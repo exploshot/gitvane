@@ -7,7 +7,9 @@ use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
 use gitvane_core::provider_environment::ProviderEnvironment;
-use gitvane_core::stack_panel::{adopt_candidate, create_named_stack, read_stack_panel};
+use gitvane_core::stack_panel::{
+    adopt_candidate, create_stack_from_plan, read_stack_panel, save_stack_plan,
+};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     REPOSITORY_SUBVIEW_ID, REPOSITORY_UNAVAILABLE_SELECTOR, STACK_APPLY_ID, STACK_CENTRE_SELECTOR,
@@ -261,14 +263,25 @@ fn seed_stacks(tokio: &Runtime, session: &DashboardSession, canonical: &Path) {
         .await
         .expect("adopt");
         assert_eq!(adopted.nodes.len(), CHAIN_BRANCHES);
-        create_named_stack(
+        save_stack_plan(
             session,
             canonical.to_path_buf(),
-            SIDE_STACK_NAME.to_owned(),
-            TRUNK.to_owned(),
-            SIDE_BRANCH.to_owned(),
+            store::StackPlanDraft {
+                display_name: SIDE_STACK_NAME.to_owned(),
+                layers: vec![store::StackPlanLayer {
+                    id: 1,
+                    branch_name: SIDE_BRANCH.to_owned(),
+                    title: SIDE_BRANCH.to_owned(),
+                    source: store::StackPlanLayerSource::Existing {
+                        branch: SIDE_BRANCH.to_owned(),
+                    },
+                }],
+            },
         )
         .await
+        .expect("save plan");
+        create_stack_from_plan(session, canonical.to_path_buf())
+            .await
         .expect("create");
     });
     commit(canonical, "trunk-moved.txt");

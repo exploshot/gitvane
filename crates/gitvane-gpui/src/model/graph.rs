@@ -835,6 +835,10 @@ impl GraphModel {
         Some(self.rows.nodes().range(start..=end).map(|node| node.sha.clone()).collect())
     }
 
+    pub fn recent_commits(&self, limit: usize) -> Vec<CommitRowView> {
+        self.visible(0..limit).into_iter().map(|(row, _)| row).collect()
+    }
+
     pub fn visible(&self, window: Range<usize>) -> Vec<(CommitRowView, RowRail)> {
         let nodes = self.rows.nodes();
         let end = window.end.min(nodes.len());

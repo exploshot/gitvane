@@ -333,6 +333,7 @@ pub enum RepositoryPullRequestsAction {
     Refresh,
     Sync,
     Select(u64),
+    PlanStack,
     RefreshCi,
     EditLocal(LocalPullRequestField, String),
     SetStateFilter(PullRequestStateFilter),

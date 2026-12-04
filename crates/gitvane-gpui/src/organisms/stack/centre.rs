@@ -14,7 +14,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID,
-    STACK_CREATE_ID, STACK_DISCARD_ID, STACK_EMPTY_SELECTOR, STACK_IMPORT_ID,
+    STACK_DISCARD_ID, STACK_EMPTY_SELECTOR, STACK_IMPORT_ID, STACK_PLAN_ENTRY_ID,
     STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR, STACK_NO_SELECTION_SELECTOR,
     STACK_PREVIEW_ID, STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_RENAME_ID,
     STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
@@ -124,9 +124,9 @@ fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
                 .gap_2()
                 .child(kind_button(
                     ButtonKind::Primary,
-                    STACK_CREATE_ID,
-                    copy::STACK_ACTION_CREATE,
-                    press(action_click(on_action, StackAction::OpenCreate)),
+                    STACK_PLAN_ENTRY_ID,
+                    copy::STACK_ACTION_PLAN,
+                    press(action_click(on_action, StackAction::OpenPlan)),
                 ))
                 .children(empty.can_import.then(|| {
                     stack_button(

@@ -4,13 +4,14 @@ use gpui::{AnyElement, App, Div, Entity, MouseDownEvent, ScrollHandle, Window, d
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, button, count_badge, input_field, muted_text, press_if,
+    ButtonKind, ClickHandler, button, count_badge, input_field, muted_text, press, press_if,
     secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
     PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_SCROLL_ID,
-    PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, pull_request_filter_chip_id,
+    PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, PR_PLAN_STACK_ID,
+    pull_request_filter_chip_id,
 };
 use crate::model::{
     FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestRowView,
@@ -27,6 +28,7 @@ pub type DismissHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 pub struct PullRequestCentreHandlers<'a> {
     pub on_filter: &'a dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
     pub on_sync: ClickHandler,
+    pub on_plan_stack: ClickHandler,
     pub on_filters: ClickHandler,
     pub on_dismiss_filters: DismissHandler,
     pub on_chip: &'a dyn Fn(FilterChipTarget) -> ClickHandler,
@@ -144,16 +146,23 @@ struct Toolbar<'a> {
     search: &'a Entity<InputState>,
     syncing: bool,
     on_sync: ClickHandler,
+    on_plan_stack: ClickHandler,
     filters: Div,
 }
 
 fn toolbar(inputs: Toolbar<'_>) -> Div {
-    let Toolbar { search, syncing, on_sync, filters } = inputs;
+    let Toolbar { search, syncing, on_sync, on_plan_stack, filters } = inputs;
     h_flex()
         .justify_end()
         .gap_2()
         .child(div().id(PR_SEARCH_ID).w(px(theme::PR_SEARCH_WIDTH_PX)).child(input_field(search)))
         .child(filters)
+        .child(button(
+            ButtonKind::Secondary,
+            PR_PLAN_STACK_ID,
+            copy::STACK_ACTION_PLAN,
+            press(move |event, window, cx| on_plan_stack(event, window, cx)),
+        ))
         .child(button(
             ButtonKind::Secondary,
             PR_SYNC_ACTION_ID,
@@ -170,6 +179,7 @@ pub fn pull_request_centre(
     let PullRequestCentreHandlers {
         on_filter,
         on_sync,
+        on_plan_stack,
         on_filters,
         on_dismiss_filters,
         on_chip,
@@ -212,6 +222,7 @@ pub fn pull_request_centre(
                 search,
                 syncing,
                 on_sync,
+                on_plan_stack,
                 filters: filters_control(active, on_filters, filters_panel, on_dismiss_filters),
             }))
             .child(body),

@@ -59,6 +59,7 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentsView, DashboardEvent, DashboardView,
+    PlanStackRequested,
     FeedbackView, ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested,
     RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView,
     SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
@@ -354,6 +355,7 @@ impl AppShell {
                 this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
             })
             .detach();
+            cx.subscribe(&panel, |this, _, _: &PlanStackRequested, cx| this.plan_stack(cx)).detach();
             cx.subscribe(&panel, |this, _, event: &RepositoryActionRequested, cx| {
                 match &event.0 {
                     RepositoryAction::Open(Some(path)) => {
@@ -523,6 +525,16 @@ impl AppShell {
             }
         })
         .detach();
+    }
+
+    fn plan_stack(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.repository_view().cloned() else {
+            let reason = copy::STACK_PLAN_NO_REPOSITORY.to_owned();
+            self.report(copy::STACK_PLAN_NO_REPOSITORY, Error::Validation { reason }, cx);
+            return;
+        };
+        view.update(cx, |view, cx| view.open_stack_plan(cx));
+        self.select_page(ShellPage::Workspace, cx);
     }
 
     fn report(&self, summary: &'static str, error: Error, cx: &mut Context<Self>) {

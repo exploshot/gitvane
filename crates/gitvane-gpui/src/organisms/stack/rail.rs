@@ -9,7 +9,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_CREATE_ID, STACK_IMPORT_ID, STACK_RAIL_COLUMN_ID, STACK_RAIL_SELECTOR, STACK_REFRESH_ID,
+    STACK_IMPORT_ID, STACK_PLAN_DRAFT_ROW_ID, STACK_PLAN_ENTRY_ID, STACK_RAIL_COLUMN_ID,
+    STACK_RAIL_SELECTOR, STACK_REFRESH_ID,
     stack_recovery_action_id, stack_recovery_id, stack_row_id,
 };
 use crate::model::{StackAction, StackCard, StackSections};
@@ -23,9 +24,9 @@ fn rail_buttons(sections: &StackSections, on_action: &StackHandler) -> Div {
         .gap(px(theme::STACK_RAIL_BUTTON_GAP_PX))
         .child(
             stack_button(
-                STACK_CREATE_ID,
-                copy::STACK_ACTION_CREATE,
-                press(action_click(on_action, StackAction::OpenCreate)),
+                STACK_PLAN_ENTRY_ID,
+                copy::STACK_ACTION_PLAN,
+                press(action_click(on_action, StackAction::OpenPlan)),
             )
             .flex_1(),
         )
@@ -39,7 +40,25 @@ fn rail_buttons(sections: &StackSections, on_action: &StackHandler) -> Div {
         }))
 }
 
-fn rail_list(sections: &StackSections, on_action: &StackHandler) -> Stateful<Div> {
+fn draft_row(on_action: &StackHandler) -> Stateful<Div> {
+    flow_rail_row(
+        RailRowView {
+            selector: STACK_PLAN_DRAFT_ROW_ID.into(),
+            label: copy::STACK_PLAN_DRAFT_ROW.into(),
+            meta: Some(copy::STACK_PLAN_SAVED_BADGE.into()),
+            detail: None,
+            selected: false,
+        },
+        icon_sized(IconName::Layers, IconSize::Row, BadgeTone::Accent.color()),
+        action_click(on_action, StackAction::OpenPlan),
+    )
+}
+
+fn rail_list(
+    sections: &StackSections,
+    draft: bool,
+    on_action: &StackHandler,
+) -> Stateful<Div> {
     div()
         .id(STACK_RAIL_COLUMN_ID)
         .flex()
@@ -47,6 +66,7 @@ fn rail_list(sections: &StackSections, on_action: &StackHandler) -> Stateful<Div
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .children(draft.then(|| draft_row(on_action)))
         .children(
             sections
                 .stacks
@@ -74,7 +94,7 @@ fn stack_row(index: usize, card: &StackCard, on_action: &StackHandler) -> Statef
     )
 }
 
-pub fn stack_rail(sections: &StackSections, on_action: &StackHandler) -> Div {
+pub fn stack_rail(sections: &StackSections, draft: bool, on_action: &StackHandler) -> Div {
     div()
         .debug_selector(|| STACK_RAIL_SELECTOR.to_owned())
         .flex()
@@ -109,6 +129,6 @@ pub fn stack_rail(sections: &StackSections, on_action: &StackHandler) -> Div {
             stack_recovery_action_id,
             on_action,
         ))
-        .child(rail_list(sections, on_action))
+        .child(rail_list(sections, draft, on_action))
         .children((!sections.stacks.is_empty()).then(|| rail_buttons(sections, on_action)))
 }

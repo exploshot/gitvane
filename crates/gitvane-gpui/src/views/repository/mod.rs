@@ -77,7 +77,7 @@ use crate::model::{
     RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
     SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
     SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention,
-    StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu,
+    StackModel, StackPlanModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu,
     ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
     WorktreeRowView, commit_prefix, message_notices, next_hit, reorder_block, row_scroll_offset_px,
@@ -159,6 +159,7 @@ mod searches;
 mod settings;
 mod sidebar;
 mod stack;
+mod stack_plan;
 mod tracked;
 use tracked::LoadKind;
 mod workers;
@@ -349,6 +350,7 @@ pub struct RepositoryView {
     history_purge: HistoryPurgeModel,
     release: ReleaseModel,
     stack: StackModel,
+    stack_plan: StackPlanModel,
     stack_jobs: Vec<(u64, StackAttention)>,
     issues: IssuesModel,
     issues_list_focus: FocusHandle,
@@ -535,6 +537,7 @@ impl RepositoryView {
             history_purge: HistoryPurgeModel::default(),
             release: ReleaseModel::default(),
             stack: StackModel::default(),
+            stack_plan: StackPlanModel::default(),
             stack_jobs: Vec::new(),
             issues: IssuesModel::default(),
             issues_list_focus: cx.focus_handle(),

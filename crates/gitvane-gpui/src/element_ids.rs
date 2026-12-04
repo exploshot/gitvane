@@ -1838,8 +1838,6 @@ pub fn stack_inspector_field_id(slug: &str) -> String {
     format!("{STACK_INSPECTOR_FIELD_PREFIX}{slug}")
 }
 pub const STACK_INPUT_ID: &str = "stack-input";
-pub const STACK_TRUNK_SELECT_ID: &str = "stack-trunk-select";
-pub const STACK_INITIAL_SELECT_ID: &str = "stack-initial-select";
 pub const STACK_REFRESH_ID: &str = "stack-refresh";
 pub const STACK_PREVIEW_ID: &str = "stack-preview";
 pub const STACK_INSPECTOR_CHECKOUT_ID: &str = "stack-inspector-checkout";
@@ -1861,7 +1859,28 @@ pub const STACK_IMPORT_ID: &str = "stack-import";
 pub const STACK_TRUNK_ROW_SELECTOR: &str = "stack-trunk-row";
 pub const STACK_DISCARD_ID: &str = "stack-discard";
 pub const STACK_RENAME_ID: &str = "stack-rename";
-pub const STACK_CREATE_ID: &str = "stack-create";
+pub const STACK_PLAN_ENTRY_ID: &str = "stack-plan-entry";
+pub const PR_PLAN_STACK_ID: &str = "pull-request-plan-stack";
+pub const REPO_PR_PLAN_STACK_ID: &str = "repo-pull-request-plan-stack";
+pub const STACK_PLAN_SELECTOR: &str = "stack-plan";
+pub const STACK_PLAN_DRAFT_ROW_ID: &str = "stack-plan-draft-row";
+pub const STACK_PLAN_BACK_ID: &str = "stack-plan-back";
+pub const STACK_PLAN_DISCARD_ID: &str = "stack-plan-discard";
+pub const STACK_PLAN_CREATE_ID: &str = "stack-plan-create";
+pub const STACK_PLAN_NAME_ID: &str = "stack-plan-name";
+pub const STACK_PLAN_ADD_ID: &str = "stack-plan-add";
+pub const STACK_PLAN_CONFIRM_ID: &str = "stack-plan-confirm";
+pub const STACK_PLAN_CANCEL_ID: &str = "stack-plan-cancel";
+pub const STACK_PLAN_CONFIRM_SELECTOR: &str = "stack-plan-confirmation";
+pub const STACK_PLAN_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: STACK_PLAN_CONFIRM_ID,
+    cancel_id: STACK_PLAN_CANCEL_ID,
+    selector: STACK_PLAN_CONFIRM_SELECTOR,
+};
+const STACK_PLAN_LAYER_PREFIX: &str = "stack-plan-layer-";
+pub fn stack_plan_layer_id(layer: u64, part: &str) -> String {
+    format!("{STACK_PLAN_LAYER_PREFIX}{layer}-{part}")
+}
 pub const STACK_FORM_SUBMIT_ID: &str = "stack-form-submit";
 pub const STACK_FORM_CANCEL_ID: &str = "stack-form-cancel";
 pub const STACK_FORM_SELECTOR: &str = "stack-form";

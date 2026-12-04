@@ -202,6 +202,7 @@ const ISSUE_PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
 const ISSUE_PREFIX_AMBIGUOUS: &str = "ticket prefix is linked to several trackers";
 const EXPORT_OPERATION: &str = "export_text";
 const READ_PATCH_OPERATION: &str = "read_patch_file";
+const STACK_PLAN_TRUNK_OPERATION: &str = "read_stack_plan_trunk";
 const PATCH_FILE_NOT_REGULAR: &str = "the patch source is not a regular file";
 const PATCH_FILE_TOO_LARGE: &str = "the patch file exceeds the size limit";
 const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
@@ -2011,6 +2012,51 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { stack_panel::read_stack_listing(&session, path).await })
     }
 
+    pub fn read_stack_plan(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<(Option<store::StackPlanDraft>, String)> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let repo_path = repository_text(&path)?.to_owned();
+            let draft = stack_panel::load_stack_plan(&session, path).await?;
+            let trunk = run_blocking(STACK_PLAN_TRUNK_OPERATION, move || {
+                let repository = git_engine::StackRepository::open(
+                    &repo_path,
+                    git_engine::STACK_ANCESTRY_MAX_COMMITS,
+                )?;
+                repository.default_trunk_branch()
+            })
+            .await?;
+            Ok((draft, trunk))
+        })
+    }
+
+    pub fn save_stack_plan(
+        &self,
+        path: PathBuf,
+        draft: store::StackPlanDraft,
+    ) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        run_on(
+            &self.handle,
+            async move { stack_panel::save_stack_plan(&session, path, draft).await },
+        )
+    }
+
+    pub fn discard_stack_plan(&self, path: PathBuf) -> RuntimeFuture<bool> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { stack_panel::discard_stack_plan(&session, path).await })
+    }
+
+    pub fn create_stack_from_plan(&self, path: PathBuf) -> RuntimeFuture<shared_types::Stack> {
+        let session = Arc::clone(&self.session);
+        run_on(
+            &self.handle,
+            async move { stack_panel::create_stack_from_plan(&session, path).await },
+        )
+    }
+
     pub fn read_stack_imports(&self, path: PathBuf) -> RuntimeFuture<StackImportReadout> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move { stack_panel::read_import_offers(&session, path).await })
@@ -2185,16 +2231,6 @@ impl RepositoryRuntime {
                 }
                 StackPlan::Rename(stack, name) => {
                     stack_panel::rename_stack(&session, path, stack, name).await?;
-                }
-                StackPlan::Create { name, trunk_branch, initial_branch } => {
-                    stack_panel::create_named_stack(
-                        &session,
-                        path,
-                        name,
-                        trunk_branch,
-                        initial_branch,
-                    )
-                    .await?;
                 }
                 StackPlan::Import(tool, preview) => {
                     let outcome =

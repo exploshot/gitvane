@@ -102,6 +102,7 @@ impl RepositoryView {
             }
             RepositoryPullRequestsAction::SubmitViewName => self.submit_pull_request_view(cx),
             RepositoryPullRequestsAction::RemoveView(id) => self.remove_pull_request_view(id, cx),
+            RepositoryPullRequestsAction::PlanStack => self.open_stack_plan(cx),
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
             RepositoryPullRequestsAction::CancelLocal => {
                 self.repository_pull_requests.local_form_mut().clear();

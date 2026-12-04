@@ -1,5 +1,6 @@
 mod centre;
 mod common;
+mod plan;
 mod rail;
 mod sections;
 mod side;
@@ -10,6 +11,8 @@ use gpui::{Div, Stateful, div, px, rgb};
 
 use self::centre::centre_column;
 use self::common::loading_body;
+use self::plan::stack_plan_surface;
+pub use self::plan::PlanHandler;
 use self::rail::stack_rail;
 use self::side::side_body;
 use crate::atoms::{
@@ -18,24 +21,25 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     STACK_CONFIRMATION, STACK_FORM_CANCEL_ID, STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID,
-    STACK_INITIAL_SELECT_ID, STACK_PANEL_SELECTOR, STACK_TRUNK_SELECT_ID,
-    STACK_UNAVAILABLE_SELECTOR,
+    STACK_PANEL_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{
-    ManagementConfirmation, SplitLayout, StackAction, StackBody, StackField, StackFormKind,
-    StackSelect,
+    ManagementConfirmation, SplitLayout, StackAction, StackBody, StackPlanView,
 };
-use crate::molecules::{SelectState, empty_state, select_row};
+use crate::molecules::empty_state;
 use crate::organisms::{IntentAction, discard_confirmation, inspector_panel};
 use crate::theme;
 
 pub type StackHandler = ActionHandler<StackAction>;
 
 pub struct StackFormView {
-    pub kind: StackFormKind,
     pub subject: Option<String>,
-    pub inputs: Vec<Div>,
-    pub selects: Vec<StackSelect>,
+    pub input: Div,
+}
+
+pub struct StackPlanSurface {
+    pub view: StackPlanView,
+    pub on_action: PlanHandler,
 }
 
 pub struct StackSide<'a> {
@@ -44,32 +48,7 @@ pub struct StackSide<'a> {
     pub handle: Option<Stateful<Div>>,
 }
 
-fn stack_select(select: StackSelect, on_action: &StackHandler) -> Div {
-    let field = select.field;
-    let (selector, label) = match field {
-        StackField::Trunk => (STACK_TRUNK_SELECT_ID, copy::STACK_TRUNK_LABEL),
-        StackField::Initial | StackField::Name => {
-            (STACK_INITIAL_SELECT_ID, copy::STACK_INITIAL_LABEL)
-        }
-    };
-    let enabled = !select.choices.is_empty();
-    select_row(
-        selector,
-        label,
-        select.value,
-        SelectState { open: select.open, enabled },
-        move |open| StackAction::SetSelectOpen(field, open),
-        select
-            .choices
-            .into_iter()
-            .enumerate()
-            .map(|(index, branch)| (branch, StackAction::ChooseBranch(field, index)))
-            .collect(),
-        on_action,
-    )
-}
-
-fn body_content(body: &StackBody, side: StackSide<'_>, on_action: &StackHandler) -> Div {
+fn body_content(body: &StackBody, draft: bool, side: StackSide<'_>, on_action: &StackHandler) -> Div {
     match body {
         StackBody::Idle => loading_body(),
         StackBody::Unavailable(_) => div().child(empty_state(
@@ -88,7 +67,7 @@ fn body_content(body: &StackBody, side: StackSide<'_>, on_action: &StackHandler)
                     .min_w_0()
                     .min_h_0()
                     .gap(px(theme::STACK_CENTRE_GAP_PX))
-                    .child(stack_rail(sections, on_action))
+                    .child(stack_rail(sections, draft, on_action))
                     .child(centre_column(sections, on_action)),
             )
             .child(split_gutter(side.handle))
@@ -105,26 +84,24 @@ fn body_content(body: &StackBody, side: StackSide<'_>, on_action: &StackHandler)
 }
 
 fn stack_form(view: StackFormView, on_action: &StackHandler) -> Div {
-    let StackFormView { kind: form, subject, inputs, selects } = view;
-    let submit = form.submit();
+    let StackFormView { subject, input } = view;
     div()
         .debug_selector(|| STACK_FORM_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .gap_2()
-        .child(section_title(form.title()))
+        .child(section_title(copy::STACK_ACTION_RENAME))
         .children(subject.map(muted_text))
-        .children(selects.into_iter().map(|select| stack_select(select, on_action)))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .children(inputs.into_iter().map(|input| div().flex_1().child(input)))
+                .child(div().flex_1().child(input))
                 .child(secondary_button(
                     STACK_FORM_SUBMIT_ID,
-                    form.submit_label(),
-                    action_click(on_action, submit),
+                    copy::STACK_FORM_SAVE_NAME,
+                    action_click(on_action, StackAction::Rename),
                 ))
                 .child(secondary_button(
                     STACK_FORM_CANCEL_ID,
@@ -137,6 +114,8 @@ fn stack_form(view: StackFormView, on_action: &StackHandler) -> Div {
 pub fn stack_panel(
     body: &StackBody,
     form: Option<StackFormView>,
+    plan: Option<StackPlanSurface>,
+    draft: bool,
     confirmation: Option<ManagementConfirmation>,
     side: StackSide<'_>,
     on_action: &StackHandler,
@@ -164,5 +143,8 @@ pub fn stack_panel(
                 Box::new(action_click(on_action, StackAction::Cancel)),
             )
         }))
-        .child(body_content(body, side, on_action))
+        .child(match plan {
+            Some(plan) => stack_plan_surface(plan.view, &plan.on_action).into_any_element(),
+            None => body_content(body, draft, side, on_action).into_any_element(),
+        })
 }

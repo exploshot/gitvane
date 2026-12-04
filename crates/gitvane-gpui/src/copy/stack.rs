@@ -111,6 +111,7 @@ pub const STACK_ORDER_SELECTED: &str = "Selected";
 pub const STACK_PR_UNAVAILABLE: &str = "PR unavailable";
 pub const STACK_ACTION_RENAME: &str = "Rename stack";
 pub const STACK_ACTION_CREATE: &str = "Create stack";
+pub const STACK_ACTION_PLAN: &str = "Plan a PR stack";
 pub const STACK_FORM_SAVE_NAME: &str = "Save name";
 pub const STACK_FORM_CANCEL: &str = "Cancel";
 pub const STACK_ACTION_HISTORY: &str = "Show in graph";
@@ -136,8 +137,6 @@ pub const STACK_REJECTED: &str = "Rejected candidates";
 pub const STACK_MORE_COMMITS: &str = "Older commits are not listed";
 pub const STACK_BRANCH_SEPARATOR: &str = ", ";
 pub const STACK_NAME_PLACEHOLDER: &str = "Stack name";
-pub const STACK_TRUNK_LABEL: &str = "Trunk branch";
-pub const STACK_INITIAL_LABEL: &str = "Initial branch";
 
 pub const STACK_OUTCOME_IN_SYNC: &str = "In sync";
 pub const STACK_OUTCOME_PARENT_MOVED: &str = "Needs restack";
@@ -222,7 +221,6 @@ pub const STACK_CONFIRM_RESTORE_WARNING: &str =
 pub const STACK_REFUSAL_NO_SELECTION: &str = "Select a stack first";
 pub const STACK_REFUSAL_NO_PREVIEW: &str = "Preview the restack before applying it";
 pub const STACK_REFUSAL_RENAME: &str = "Enter the new stack name";
-pub const STACK_REFUSAL_CREATE: &str = "Enter the stack name, trunk branch and first branch";
 pub const STACK_REFUSAL_NO_PAUSE: &str = "The operation has no paused branch";
 pub const STACK_REFUSAL_NO_SUBMISSION: &str = "Preview the submission before submitting it";
 pub const STACK_REFUSAL_NO_UPSTREAM: &str = "No upstream merge is waiting to be applied";
@@ -767,4 +765,52 @@ pub fn stack_pause_diverged_detail(paths: &str) -> String {
 
 pub fn stack_trunk_key(stack_id: &str, trunk: &str) -> String {
     format!("{stack_id}\u{1f}{trunk}")
+}
+
+pub const STACK_PLAN_DRAFT_ROW: &str = "Draft plan";
+pub const STACK_PLAN_SAVED_BADGE: &str = "Saved draft";
+pub const STACK_PLAN_BACK: &str = "Back to stacks";
+pub const STACK_PLAN_DISCARD: &str = "Discard";
+pub const STACK_PLAN_NAME_LABEL: &str = "Stack name";
+pub const STACK_PLAN_BRANCH_LABEL: &str = "Branch name";
+pub const STACK_PLAN_BRANCH_PLACEHOLDER: &str = "feature/branch-name";
+pub const STACK_PLAN_TITLE_LABEL: &str = "Pull request title";
+pub const STACK_PLAN_TITLE_PLACEHOLDER: &str = "Defaults to the branch name";
+pub const STACK_PLAN_ADD_LAYER: &str = "Add layer";
+pub const STACK_PLAN_MOVE_UP: &str = "Move layer up";
+pub const STACK_PLAN_MOVE_DOWN: &str = "Move layer down";
+pub const STACK_PLAN_REMOVE_LAYER: &str = "Remove layer";
+pub const STACK_PLAN_SOURCE_EXISTING: &str = "Existing branch";
+pub const STACK_PLAN_SOURCE_COMMITS: &str = "Commits";
+pub const STACK_PLAN_SOURCE_EMPTY: &str = "New empty branch";
+pub const STACK_PLAN_PICK_BRANCH: &str = "Choose a branch";
+pub const STACK_PLAN_PICK_COMMITS: &str = "Newest commits";
+pub const STACK_PLAN_READY: &str = "Ready";
+pub const STACK_PLAN_NEEDS_ATTENTION: &str = "Needs attention";
+pub const STACK_PLAN_NOT_READY: &str = "Resolve the layers that need attention";
+pub const STACK_PLAN_DISCARD_TITLE: &str = "Discard the draft plan?";
+pub const STACK_PLAN_DISCARD_WARNING: &str =
+    "The planned layers are deleted. No branch in the repository changes.";
+pub const STACK_PLAN_DISCARD_SUBJECT: &str = "Draft plan";
+pub const STACK_PLAN_LAST_LAYER: &str = "A plan needs at least one layer";
+pub const STACK_PLAN_NO_REPOSITORY: &str = "Open a repository to plan a stack";
+pub const STACK_PLAN_LOAD_FAILED: &str = "Could not read the draft plan";
+pub const STACK_PLAN_SAVE_FAILED: &str = "Could not save the draft plan";
+pub const STACK_PLAN_DISCARD_FAILED: &str = "Could not discard the draft plan";
+pub const STACK_PLAN_NAME_MISSING: &str = "Enter a stack name";
+pub const STACK_PLAN_NAME_TOO_LONG: &str = "Use at most 128 characters";
+pub const STACK_PLAN_BRANCH_MISSING: &str = "Choose or enter a branch name";
+pub const STACK_PLAN_BRANCH_INVALID: &str = "This name is not a valid Git branch name";
+pub const STACK_PLAN_BRANCH_DUPLICATE: &str = "Another layer in this plan uses this branch";
+pub const STACK_PLAN_BRANCH_EXISTS: &str = "A branch with this name already exists";
+pub const STACK_PLAN_BRANCH_GONE: &str = "This branch no longer exists";
+pub const STACK_PLAN_BRANCH_IN_STACK: &str = "This branch already belongs to another stack";
+pub const STACK_PLAN_COMMITS_MISSING: &str = "Pick at least one commit";
+
+pub fn stack_plan_layer_label(number: usize) -> String {
+    format!("Layer {number}")
+}
+
+pub fn stack_plan_base_label(base: &str) -> String {
+    format!("Based on {base}")
 }

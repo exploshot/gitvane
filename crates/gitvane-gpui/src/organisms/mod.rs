@@ -225,7 +225,9 @@ pub use settings_tree::{
 pub use shortcuts_modal::shortcuts_modal;
 pub use source_dialog::source_dialog;
 pub use source_editor::{SourceAction, SourceActions, SourceEditor, source_editor};
-pub use stack::{StackFormView, StackHandler, StackSide, stack_panel};
+pub use stack::{
+    PlanHandler, StackFormView, StackHandler, StackPlanSurface, StackSide, stack_panel,
+};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
 pub use submodule_inspector::submodule_inspector;
 pub use tab_strip::{RepositoryTab, TabPressHandler, TabScroll, TabStrip, tab_strip};

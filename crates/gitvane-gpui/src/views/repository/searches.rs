@@ -11,7 +11,7 @@ use crate::element_ids::{
     JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
     SIDEBAR_FILTER_ID, STACK_INPUT_ID, SWITCHER_SEARCH_ID, WORKING_FILTER_ID,
 };
-use crate::model::{CompareField, StackField};
+use crate::model::CompareField;
 
 type Read = for<'a> fn(&'a RepositoryView) -> &'a str;
 type Write = fn(&mut RepositoryView, String, &mut Window, &mut Context<RepositoryView>);
@@ -156,9 +156,9 @@ pub(super) const SEARCHES: [SearchSpec; 20] = [
     SearchSpec {
         id: STACK_INPUT_ID,
         placeholder: Some(copy::STACK_NAME_PLACEHOLDER),
-        read: |view| view.stack.draft(StackField::Name),
+        read: |view| view.stack.name_draft(),
         write: |view, text, _, cx| {
-            view.stack.set_draft(StackField::Name, text);
+            view.stack.set_name_draft(text);
             cx.notify();
         },
     },

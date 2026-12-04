@@ -116,6 +116,7 @@ mod source_edit;
 mod stack;
 mod stack_lanes;
 mod stack_operation;
+mod stack_plan;
 mod stash_preview;
 mod tab_drag;
 mod tab_model;
@@ -480,14 +481,17 @@ pub use source_dialog::{
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use stack::{
     AttentionKind, StackAction, StackAttention, StackBody, StackBranchRow, StackCandidateRow,
-    StackCard, StackChip, StackCommitLine, StackEmpty, StackEntry, StackField, StackFold,
-    StackFormKind, StackGraphRow, StackGrid, StackInspector, StackMode, StackModeTab, StackModel,
-    StackOutcome, StackOverviewGroup, StackPlan, StackPreviewGraph, StackRefusal, StackRestoreRow,
-    StackSections, StackSelect, StackTableRow, StackTitle, StackTrunkRow, import_issues,
-    stack_label, submission_notice,
+    StackCard, StackChip, StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow,
+    StackGrid, StackInspector, StackMode, StackModeTab, StackModel, StackOutcome,
+    StackOverviewGroup, StackPlan, StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections,
+    StackTableRow, StackTitle, StackTrunkRow, import_issues, stack_label, submission_notice,
 };
 pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};
+pub use stack_plan::{
+    PLAN_COMMIT_CANDIDATES, PlanCommit, PlanContext, PlanEffect, PlanIssue, PlanLayerView,
+    PlanSourceKind, SaveNext, StackPlanAction, StackPlanModel, StackPlanView,
+};
 pub use stash_preview::{StashPart, StashPreview};
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};

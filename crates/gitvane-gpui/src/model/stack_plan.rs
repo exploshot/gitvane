@@ -7,7 +7,7 @@ use store::{StackPlanDraft, StackPlanLayer, StackPlanLayerSource};
 
 use crate::copy;
 
-pub const PLAN_COMMIT_CANDIDATES: usize = 8;
+pub const PLAN_COMMIT_CANDIDATES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlacedCommit {
@@ -533,7 +533,7 @@ impl StackPlanModel {
                     }
                     None => oids.push(oid),
                 }
-                oids.sort_by_key(|picked| Reverse(context.history_index(picked)));
+                oids.sort_by_key(|picked| context.history_index(picked).map(Reverse));
                 if layer.title.trim().is_empty()
                     && let Some(first) = oids.first()
                     && let Some(placed) = context.placed(first)

@@ -1466,7 +1466,8 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<PrSyncSummary> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            let sync = sync_repository_pull_requests(&providers?.environment, repository, progress);
+            let providers = providers?;
+            let sync = sync_repository_pull_requests(&providers.environment, repository, progress);
             mode.run(sync).await
         })
     }

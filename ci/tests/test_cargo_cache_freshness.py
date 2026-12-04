@@ -14,12 +14,11 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'tools/ci/cargo_cache_freshness.py'
 SNAPSHOT_SCRIPT = ROOT / 'tools/ci/cargo_snapshot.py'
 CI_SOURCE = ROOT / 'ci/src/index.ts'
-MIN_CACHE_BUILDERS = 4
+MIN_CACHE_BUILDERS = 3
 CACHE_BUILDER_METHODS = (
     'muslContainer',
     'rustToolchainContainer',
     'macosClippy',
-    'tauriMacosExperimentalBuildBody',
     'gpuiMacosReleaseBinaryBody',
 )
 CRATES = ('alpha', 'beta')

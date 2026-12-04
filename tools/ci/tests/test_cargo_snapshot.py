@@ -50,7 +50,7 @@ if args[0] == 'metadata':
         sys.exit(2)
     workspace_members = ['ngg', 'shared-types']
     packages = [
-        {'id': 'ngg', 'name': 'ngg', 'version': '1.0.0', 'source': None, 'manifest_path': str(root / 'src-tauri' / 'Cargo.toml')},
+        {'id': 'ngg', 'name': 'ngg', 'version': '1.0.0', 'source': None, 'manifest_path': str(root / 'crates' / 'app' / 'Cargo.toml')},
         {'id': 'shared-types', 'name': 'shared-types', 'version': '1.0.0', 'source': None, 'manifest_path': str(root / 'crates' / 'shared-types' / 'Cargo.toml')} ,
         {'id': 'vendor', 'name': 'vendor', 'version': '1.0.0', 'source': None, 'manifest_path': str(root / 'vendor' / 'fixture' / 'Cargo.toml')},
         {'name': 'registry-dependency', 'version': '1.0.0', 'source': 'registry+fixture'},
@@ -113,8 +113,8 @@ class CargoSnapshotTests(unittest.TestCase):
         source = self.root / 'crates' / 'shared-types'
         source.mkdir(parents=True)
         (source / 'Cargo.toml').write_text('[package]')
-        (self.root / 'src-tauri').mkdir()
-        (self.root / 'src-tauri' / 'Cargo.toml').write_text('[package]')
+        (self.root / 'crates' / 'app').mkdir()
+        (self.root / 'crates' / 'app' / 'Cargo.toml').write_text('[package]')
         vendor = self.root / 'vendor' / 'fixture'
         vendor.mkdir(parents=True)
         (vendor / 'Cargo.toml').write_text('[package]')
@@ -265,10 +265,10 @@ class CargoSnapshotTests(unittest.TestCase):
         return events[names.index('mtimes_stabilized')]
 
     def source_entries(self):
-        directories = [self.root / 'crates', self.source.parent, self.root / 'src-tauri',
+        directories = [self.root / 'crates', self.source.parent, self.root / 'crates' / 'app',
                        self.root / 'vendor', self.vendor.parent]
         files = [self.root / 'Cargo.toml', self.source, self.source.parent / 'Cargo.toml',
-                 self.root / 'src-tauri' / 'Cargo.toml', self.vendor, self.vendor.parent / 'Cargo.toml']
+                 self.root / 'crates' / 'app' / 'Cargo.toml', self.vendor, self.vendor.parent / 'Cargo.toml']
         return directories + files
 
     def test_mtimes_follow_content_across_fresh_copies(self):
@@ -351,28 +351,14 @@ class CargoSnapshotTests(unittest.TestCase):
     def test_symlinked_source_root_is_refused_before_cargo(self):
         self.run_cargo()
         calls = self.calls()
-        source_root = self.root / 'src-tauri'
-        relocated = self.root / 'relocated-src-tauri'
+        source_root = self.root / 'crates' / 'app'
+        relocated = self.root / 'relocated-app'
         source_root.rename(relocated)
         source_root.symlink_to(relocated, target_is_directory=True)
         result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'],
                                 cwd=self.root, env=self.env, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Cargo source directory must not be a symlink: src-tauri', result.stderr)
-        self.assertEqual(self.calls(), calls)
-
-    def test_symlinked_source_root_ancestor_is_refused_before_cargo(self):
-        self.run_cargo()
-        calls = self.calls()
-        linked_source = self.root / 'linked-tools'
-        contracts = linked_source / 'ci' / 'contracts'
-        contracts.mkdir(parents=True)
-        (contracts / 'lib.rs').write_text('version A')
-        (self.root / 'tools').symlink_to(linked_source, target_is_directory=True)
-        result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'],
-                                cwd=self.root, env=self.env, capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Cargo source directory must not be a symlink: tools', result.stderr)
+        self.assertIn('Cargo source directory must not be a symlink: crates/app', result.stderr)
         self.assertEqual(self.calls(), calls)
 
     def test_finder_metadata_does_not_clean_but_vendor_source_and_build_script_do(self):

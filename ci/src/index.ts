@@ -42,7 +42,6 @@ const CARGO_DENY_VERSION = '0.19.9'
 const CLI_ZIG_VERSION = '0.16.0'
 const MACOS_DEPLOYMENT_TARGET = '11.0'
 const MACOS_EXPERIMENTAL_TARGET = CLI_MACOS_TARGET
-const TAURI_MACOS_EXPERIMENTAL_OUTPUT = '/tauri-macos-experimental-output/ngg'
 const MACOS_SOURCE_REVISION_FILE = 'source-revision.txt'
 const GPUI_PACKAGE = 'gitvane-gpui'
 const GPUI_FEATURES = ['runtime-shaders']
@@ -58,37 +57,9 @@ const DAEMON_PROBE_TIMEOUT_SECONDS = '15'
 const MUSL_DAEMON_TEST_DEBUG = '0'
 const MUSL_DAEMON_TEST_STRIP = 'symbols'
 const DAEMON_MACOS_OUTPUT = '/daemon-macos-output'
-const DAEMON_LINUX_TARGETS = ['x86_64-unknown-linux-musl', 'aarch64-unknown-linux-musl']
 const MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple-darwin': '(arm64|aarch64)' }
-const MACOS_TARGET_UNSUPPORTED = 'macOS Tauri builds support only aarch64-apple-darwin'
-const TAURI_LINUX_TARGETS = ['aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu']
-const TAURI_LINUX_SIDECAR_ARCH: Record<string, string | undefined> = {
-  'aarch64-unknown-linux-gnu': 'aarch64-linux',
-  'x86_64-unknown-linux-gnu': 'x86_64-linux',
-}
-const TAURI_LINUX_TARGET_UNSUPPORTED = 'Native Linux Tauri builds support only aarch64/x86_64 GNU targets; cross-compilation is unavailable'
-const TAURI_LINUX_BUNDLES = 'deb,appimage'
-const TAURI_CLI = '/src/node_modules/@tauri-apps/cli/tauri.js'
-const TAURI_STRUCTURAL_HELPER = 'gitvane-structural-helper'
-const TAURI_STRUCTURAL_HELPER_BUNDLE = `/src/src-tauri/binaries/${TAURI_STRUCTURAL_HELPER}`
-const TAURI_CLI_BUNDLE = `/src/src-tauri/binaries/${CLI_BINARY}`
-const TAURI_CONFIG = 'src-tauri/tauri.conf.json'
-const TAURI_ICONS = 'src-tauri/icons'
-const TAURI_BUNDLE_OUTPUT = '/tauri-bundle'
-const TAURI_APPIMAGE_APPDIR = 'GitVane.AppDir'
-const TAURI_APPIMAGE_APPDIR_VARIABLE = 'GITVANE_APPIMAGE_APPDIR'
-const TAURI_APPIMAGE_PATCHELF = '/src/tools/ci/appimage_patchelf.py'
-const MACOS_CODESIGN_VERSION = '0.29.0'
-const MACOS_CODESIGN_SHA256 = '4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f'
-const MACOS_DMG_COMMIT = '3d3581c3dfa304a59b0a91915229285805b43ff6'
-const TAURI_SMOKE_IMAGE = 'debian:bookworm'
-const TAURI_SMOKE_PACKAGES = ['xvfb', 'xauth', 'dbus', 'python3']
-const TAURI_E2E_PROFILE_ENV = 'GITVANE_E2E_PROFILE'
-const TAURI_E2E_PROFILE_ENABLED = '1'
-const DESKTOP_SMOKE = 'tools/ci/desktop_smoke.py'
-const MACOS_APP_BUNDLE = 'tools/ci/macos_app_bundle.py'
-const BUNDLE_NOTICES_CHECK = 'tools/ci/check_bundle_notices.py'
-const SIDECAR_BUNDLE_CHECK = 'tools/ci/check_sidecar_bundle.py'
+const MACOS_TARGET_UNSUPPORTED = 'macOS builds support only aarch64-apple-darwin'
+const STRUCTURAL_HELPER = 'gitvane-structural-helper'
 const SOURCE_REVISION_PATTERN = /^[0-9a-f]{40}$/
 const BUILD_COMMIT_VARIABLE = 'GITVANE_BUILD_COMMIT'
 const BUILD_COMMIT_LENGTH = 10
@@ -116,14 +87,8 @@ const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'
 const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
 const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests-snapshot-v1`
-const CARGO_TAURI_MCP_VOLUME = `${CARGO_CACHE_PREFIX}-tauri-mcp`
-const CARGO_NATIVE_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-native-build`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
-const CARGO_DEBUG_MCP_PROFILE = 'debug-mcp'
-const RUST_HOST_PREFIX = 'host: '
-const RUST_HOST_UNKNOWN = 'The engine Rust toolchain did not report a native host target'
-const TAURI_WDIO_PACKAGES = ['xvfb', 'xauth', 'dbus', 'git', 'xdotool', 'python3']
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
 const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
@@ -150,7 +115,7 @@ const ROOT_ONLY_TESTS = [
   { package: 'git-engine', target: 'git_engine_integration', name: `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}` },
 ]
 const ROOT_ONLY_SKIP_ARGS = ROOT_ONLY_TESTS.flatMap(test => ['--skip', test.name])
-const RUST_SOURCE = ['CLAUDE.md', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/gitvane-gpui.nix', 'flake.nix', 'nix/verify-guest-kernel.py', 'src-tauri/**', 'packaging/linux/apparmor/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
+const RUST_SOURCE = ['CLAUDE.md', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/gitvane-gpui.nix', 'flake.nix', 'nix/verify-guest-kernel.py', 'packaging/linux/apparmor/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
 const AGENTQ_SOURCE = ['tools/agent-queue/**']
 const AGENTQ_SOURCE_IGNORE = ['tools/agent-queue/web/**']
 const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh']
@@ -163,7 +128,7 @@ const PARALLEL_UNITTEST = 'tools/ci/parallel_unittest.py'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['rust-toolchain.toml', '.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', 'ci/src/**', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/indexed_history_scale.js', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/gitvane-core/tests', 'crates/agents/tests/**', 'tools/tauri-mcp/vendor/**/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'package.json', 'pnpm-lock.yaml', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'src-tauri/**', 'packaging/linux/apparmor/**', 'src-tauri/Cargo.toml', 'src-tauri/src/dev/generate_types.rs', 'src-tauri/src/lib.rs', 'src-tauri/tests/*.rs', 'src-tauri/tests/ngg/main.rs', 'Cargo.toml', 'Cargo.lock', 'tools/tauri-wdio/README.md', 'tools/tauri-wdio/run.mjs', 'crates/shared-types/src/remote_protocol.rs', 'CLAUDE.md', 'README.md', '.github/workflows/desktop-bundles.yml', 'docs/architecture-plan.md', 'docs/install-testers.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile', 'tools/tauri-wdio/**']
+const CI_TEST_SOURCE = ['rust-toolchain.toml', '.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', 'ci/src/**', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/gitvane-core/tests', 'crates/agents/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'packaging/linux/apparmor/**', 'Cargo.toml', 'Cargo.lock', 'crates/shared-types/src/remote_protocol.rs', 'CLAUDE.md', 'README.md', 'docs/architecture-plan.md', 'docs/install-testers.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*', 'crates/providers/graphql/octokit/**', '!crates/providers/graphql/octokit/schema.graphql']
@@ -172,7 +137,6 @@ const AGENTQ_WEB_WORKDIR = '/app'
 const AGENTQ_WEB_LOCKFILE = '/app/pnpm-lock.yaml'
 const AGENTQ_WEB_LOCKFILE_EMPTY = 'tools/agent-queue/web/pnpm-lock.yaml: generation produced no nonempty lockfile'
 const AGENTQ_WEB_LOCKFILE_INVALID = 'tools/agent-queue/web/pnpm-lock.yaml: lockfile does not satisfy manifests or dependency resolution failed'
-const PNPM_LOCKFILE = '/src/pnpm-lock.yaml'
 const CARGO_LOCKFILE = '/src/Cargo.lock'
 const MUSL_IMAGE = 'rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235'
 const MUSL_RUNTIME_IMAGE = 'alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40'
@@ -200,9 +164,7 @@ const DAEMON_ARTIFACT_TEST = 'daemon_artifact'
 const DAEMON_ARTIFACT_SHARED_TYPES = 'shared-types'
 const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
-const APP_PACKAGE = 'ngg'
-const APP_GENERATE_TYPES_FEATURE = `${APP_PACKAGE}/generate-types`
-const PRODUCTION_CHECKS = [['-p', APP_PACKAGE, '--features', APP_GENERATE_TYPES_FEATURE], ['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
+const PRODUCTION_CHECKS = [['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
 const DAEMON_DEV_PROFILE = 'dev'
@@ -215,9 +177,9 @@ const DAEMON_DEV_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_OP
 const GUEST_PINS_RELEASE_LTO_VARIABLE = 'CARGO_PROFILE_RELEASE_LTO'
 const GUEST_PINS_RELEASE_LTO = 'off'
 const DAEMON_RELEASE_CACHE = `rust-1.98-${DAEMON_RELEASE_PROFILE}`
-const TAURI_MACOS_RELEASE_LTO = 'thin'
-const TAURI_MACOS_RELEASE_CODEGEN_UNITS = '16'
-const TAURI_MACOS_RELEASE_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_RELEASE_LTO', TAURI_MACOS_RELEASE_LTO], ['CARGO_PROFILE_RELEASE_CODEGEN_UNITS', TAURI_MACOS_RELEASE_CODEGEN_UNITS]]
+const MACOS_RELEASE_LTO = 'thin'
+const MACOS_RELEASE_CODEGEN_UNITS = '16'
+const MACOS_RELEASE_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_RELEASE_LTO', MACOS_RELEASE_LTO], ['CARGO_PROFILE_RELEASE_CODEGEN_UNITS', MACOS_RELEASE_CODEGEN_UNITS]]
 const DAEMON_MUSL_CROSS_FEATURE = 'musl-cross'
 const DAEMON_STAGED_BUNDLE = '/staged-bundle'
 const DAEMON_VERIFY_TOOL = '/opt/daemon/verify_daemon_bundle'
@@ -263,7 +225,7 @@ const MILLISECONDS_PER_SECOND = 1000
 const LANE_TIMING_DECIMAL_PLACES = 3
 
 function withMacosReleaseProfile(container: Container): Container {
-  return TAURI_MACOS_RELEASE_PROFILE_OVERRIDES.reduce((overridden, [name, value]) => overridden.withEnvVariable(name, value), container)
+  return MACOS_RELEASE_PROFILE_OVERRIDES.reduce((overridden, [name, value]) => overridden.withEnvVariable(name, value), container)
 }
 
 function withBuildCommit(commit: string): (container: Container) => Container {
@@ -703,55 +665,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  tauriMcpLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
-    return this.nodeContainer(source.directory('tools/tauri-mcp'))
-      .withEnvVariable('CI', 'true')
-      .withExec(['pnpm', 'install', '--lockfile-only', '--ignore-scripts', '--no-frozen-lockfile'])
-      .withExec(['pnpm', 'install', '--frozen-lockfile', '--ignore-scripts'])
-      .file('/src/pnpm-lock.yaml')
-  }
-
-  @func()
-  async tauriMcpCargoLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<File> {
-    await this.fetchCargoRegistry(source)
-    return this.tauriMcpCargoLockBody(source)
-  }
-
-  private async tauriMcpCargoLockBody(source: Directory): Promise<File> {
-    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
-      .withExec(['cargo', 'update', '--workspace'])
-      .withExec(['sh', '-ec', 'cargo metadata --locked --format-version 1 > /dev/null'])
-      .file(CARGO_LOCKFILE)
-  }
-
-  @func()
-  async tauriMcpTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
-    return this.withLaneRunId(
-      this.nodeContainer(source.directory('tools/tauri-mcp'))
-        .withEnvVariable('CI', 'true')
-        .withExec(['pnpm', 'install', '--frozen-lockfile', '--ignore-scripts']),
-      runId,
-    )
-      .withExec(['node', '--test', 'tests/*.test.mjs'])
-      .stdout()
-  }
-
-  @func()
-  async tauriMcpRust(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    await this.fetchCargoRegistry(source)
-    return this.tauriMcpRustBody(source)
-  }
-
-  private async tauriMcpRustBody(source: Directory): Promise<string> {
-    const overlay = await source.file('src-tauri/tauri.mcp.conf.json').contents()
-    return this.rustToolchainContainer(source, await this.probedCargoJobs(source), CARGO_TAURI_MCP_VOLUME)
-      .withExec([...CARGO_SNAPSHOT, 'check', '--locked', '-p', 'ngg', '--bin', 'ngg'])
-      .withEnvVariable('TAURI_CONFIG', overlay)
-      .withExec([...CARGO_SNAPSHOT, 'check', '--locked', '-p', 'ngg', '--bin', 'ngg', '--features', 'mcp-bridge'])
-      .stdout()
-  }
-
-  @func()
   async agentqWeb(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
     const web = source.directory(AGENTQ_WEB_SOURCE)
     return this.withLaneRunId(
@@ -774,17 +687,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .stdout()
   }
 
-  private nodeContainer(source: Directory): Container {
-    return dag
-      .container()
-      .from(NODE_IMAGE)
-      .withExec(['corepack', 'enable'])
-      .withMountedCache(PNPM_CACHE_PATH, dag.cacheVolume(PNPM_CACHE_VOLUME))
-      .withEnvVariable(PNPM_STORE_SETTING, PNPM_CACHE_PATH)
-      .withWorkdir('/src')
-      .withMountedDirectory('/src', source)
-  }
-
   private withInstalledToolchain(container: Container, source: Directory): Container {
     return container
       .withFile(`${TOOLCHAIN_PATH}/${TOOLCHAIN_FILE}`, source.file(TOOLCHAIN_FILE))
@@ -802,12 +704,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         'apt-get',
         'install',
         '-y',
-        'libwebkit2gtk-4.1-dev',
-        'libjavascriptcoregtk-4.1-dev',
-        'libgtk-3-dev',
-        'libayatana-appindicator3-dev',
-        'librsvg2-dev',
-        'libsoup-3.0-dev',
         'libssl-dev',
         ...GPUI_LINUX_PACKAGES,
         'clang',
@@ -886,24 +782,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  lock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
-    return this.nodeContainer(source)
-      .withEnvVariable('CI', 'true')
-      .withExec(['pnpm', 'install', '--lockfile-only', '--no-frozen-lockfile', '--ignore-scripts'])
-      .withExec([
-        'sh',
-        '-ec',
-        `test -s ${PNPM_LOCKFILE} || { echo 'pnpm-lock.yaml: generation produced no nonempty lockfile' >&2; exit 1; }`,
-      ])
-      .withExec([
-        'sh',
-        '-ec',
-        "pnpm install --frozen-lockfile --ignore-scripts || { echo 'pnpm-lock.yaml: lockfile does not satisfy manifests or dependency resolution failed' >&2; exit 1; }",
-      ])
-      .file(PNPM_LOCKFILE)
-  }
-
-  @func()
   webLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
     return dag.container()
       .from(AGENTQ_WEB_IMAGE)
@@ -977,7 +855,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async clippyBody(source: Directory): Promise<string> {
     return this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
-      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--exclude', APP_PACKAGE, '--all-targets', '--keep-going', '--', '-D', 'warnings'])
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
       .stdout()
   }
 
@@ -996,7 +874,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec([...LANE_POPULATION, 'consolidated'])
     const shards = await this.runPreparedTestShards(unprivileged, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, jobs)
     const docs = await unprivileged
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--exclude', APP_PACKAGE, '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
       .stdout()
     return `${shards}\n${docs}`
   }
@@ -1047,8 +925,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private withStructuralHelper(container: Container): Container {
     return container
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER])
-      .withExec(['test', '-x', `target/debug/${TAURI_STRUCTURAL_HELPER}`])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', STRUCTURAL_HELPER])
+      .withExec(['test', '-x', `target/debug/${STRUCTURAL_HELPER}`])
   }
 
   @func()
@@ -1136,7 +1014,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async leaseContractsBody(source: Directory): Promise<string> {
     return this.rustTestContainer(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', APP_PACKAGE])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--test', 'lease_control', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agent-mcp', '--test', 'agent_mcp_integration', '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'shared_types_integration', '--', 'agent_lease_advisory::'])
@@ -1213,7 +1091,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async reviewContractsBody(source: Directory): Promise<string> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', APP_PACKAGE])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-types', '--test', 'shared_types_integration', '--no-fail-fast', '--', 'local_review::', 'repository_provider_link::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'shared_errors_integration', '--no-fail-fast', '--', 'lease_settlement::'])
       .stdout()
@@ -1258,7 +1136,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async daemonBootstrapContractBody(source: Directory): Promise<string> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', APP_PACKAGE])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'shared_types_integration', '--no-fail-fast', '--', 'daemon_bootstrap::', 'remote_connect::'])
       .stdout()
   }
@@ -1271,7 +1149,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async ownedWorkerTestsBody(source: Directory): Promise<string> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', APP_PACKAGE])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', 'agents', '--all-targets', '--', '-D', 'warnings'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--lib', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--test', 'worker', '--test', 'leases', '--test', 'process', '--no-fail-fast'])
@@ -1288,7 +1166,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async runtimeOwnershipTestsBody(source: Directory, runId: string = ''): Promise<string> {
     return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', APP_PACKAGE])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'shared_errors_integration', '--', 'worker::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers-remote', '--test', 'ssh_launcher', '--test', 'ssh_staging', '--test', 'ssh_connect', '--test', 'transport', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', REMOTE_LIVE_PACKAGE, '--test', REMOTE_BOOTSTRAP_TEST, '--no-fail-fast', '--', '--test-threads=1'])
@@ -1458,11 +1336,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     )
       .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/sidecar-bundle.test.mjs'])
       .withExec(['node', '--test', 'tools/ci/tests/cache_slots.test.mjs'])
-      .withExec(['node', '--test', 'tools/e2e/tests/test_indexed_history_scale.mjs'])
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or any(test.id().startswith('test_source_filters.MountedSourceFilters.') for test, _ in result.skipped))"])
       .withExec(['python3', '-c', discoveryProbe(DOC_TESTS, 'architecture docs')])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', DOC_TESTS])
-      .withExec(['python3', '-c', "import unittest; loader = unittest.defaultTestLoader; patterns = ('test_drivers.py', 'test_run_gv.py', 'test_auto_fast.py', 'test_auto_scale_ui.py', 'test_auto_scale_incus.py'); suite = unittest.TestSuite(loader.discover('tools/e2e/tests', pattern=pattern) for pattern in patterns); assert suite.countTestCases() >= 19, 'missing E2E driver tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
+      .withExec(['python3', '-c', "import unittest; loader = unittest.defaultTestLoader; patterns = ('test_drivers.py', 'test_run_gv.py', 'test_auto_scale_incus.py'); suite = unittest.TestSuite(loader.discover('tools/e2e/tests', pattern=pattern) for pattern in patterns); assert suite.countTestCases() >= 60, 'missing E2E driver tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
       .stdout()
   }
 
@@ -1495,7 +1372,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
     return this.withLaneRunId(this.withCargoTargetCache(container, CARGO_MACOS_BUILD_VOLUME_PREFIX), runId)
-      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--exclude', APP_PACKAGE, '--all-targets', '--target', CLI_MACOS_TARGET, '--', '-D', 'warnings'])
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--target', CLI_MACOS_TARGET, '--', '-D', 'warnings'])
       .stdout()
   }
 
@@ -1567,7 +1444,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
     rust = rust
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
-      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--exclude', APP_PACKAGE, '--all-targets', '--keep-going', '--', '-D', 'warnings'])
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
     let acceptanceBase: Container | undefined
     let repositoryLeaseRust: Container | undefined
     let rustTestShards: Container | undefined
@@ -1583,7 +1460,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       rustTestShards = rust
     }
     const workspaceRust = (): Container => tests
-      ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--exclude', APP_PACKAGE, '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
+      ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
         .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY])
         .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${CLI_BINARY}`, `/e2e-output/${CLI_BINARY}`])
@@ -1633,8 +1510,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       youtrackTests: () => this.youtrackTests(source, runId),
       hookTests: () => this.hookTests(source, runId),
       agentqWeb: () => this.agentqWeb(source, runId),
-      tauriMcp: () => this.tauriMcpTests(source, runId),
-      tauriWdio: () => this.tauriWdioBody(source, runId, sizing.cargoJobs),
       ciTests: () => this.ciTests(source, runId),
       licenseAudit: () => this.licenseAuditBody(source, runId, sizing.cargoJobs),
       repositoryLeaseTests: () => this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, repositoryLeaseRust),
@@ -1698,19 +1573,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec([`${CARGO_DENY_HOME_PATH}/bin/cargo-deny`, '--locked', '--all-features', 'check', 'licenses', 'bans'])
       .withExec(['sh', '-ec', `if ${CARGO_DENY_HOME_PATH}/bin/cargo-deny --manifest-path /src/ci/tests/fixtures/gpl3/Cargo.toml check --config /src/deny.toml licenses > /tmp/gpl3-deny.log 2>&1; then echo 'GPL-3.0-only fixture was accepted' >&2; exit 1; fi; grep -q GPL-3.0-only /tmp/gpl3-deny.log || { cat /tmp/gpl3-deny.log >&2; exit 1; }`])
       .withExec(['sh', '-ec', 'cargo metadata --locked --format-version=1 --all-features > /tmp/cargo-license-metadata.json'])
-    const npm = this.withLaneRunId(dag.container().from(YOUTRACK_IMAGE)
-      .withWorkdir('/src')
-      .withFile('/src/pnpm-lock.yaml', source.file('pnpm-lock.yaml'))
-      .withFile('/src/tools/ci/npm_license_gate.py', source.file('tools/ci/npm_license_gate.py')), runId)
-      .withExec(['python3', 'tools/ci/npm_license_gate.py', 'pnpm-lock.yaml', '/tmp/npm-license-audit.json'])
     return this.withLaneRunId(dag.container().from(YOUTRACK_IMAGE), runId)
       .withWorkdir('/src')
       .withFile('/src/Cargo.lock', source.file('Cargo.lock'))
       .withFile('/src/THIRD_PARTY_NOTICES.txt', source.file('THIRD_PARTY_NOTICES.txt'))
       .withFile('/src/tools/ci/license_inventory.py', source.file('tools/ci/license_inventory.py'))
       .withFile('/tmp/cargo-license-metadata.json', rust.file('/tmp/cargo-license-metadata.json'))
-      .withFile('/tmp/npm-license-audit.json', npm.file('/tmp/npm-license-audit.json'))
-      .withExec(['python3', 'tools/ci/license_inventory.py', 'Cargo.lock', '/tmp/cargo-license-metadata.json', '/tmp/npm-license-audit.json', 'THIRD_PARTY_NOTICES.txt', ...inventoryFlags])
+      .withExec(['python3', 'tools/ci/license_inventory.py', 'Cargo.lock', '/tmp/cargo-license-metadata.json', 'THIRD_PARTY_NOTICES.txt', ...inventoryFlags])
   }
 
   @func()
@@ -1747,11 +1616,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .with(withBuildCommit(buildCommit))
       .withExec(['cargo', 'zigbuild', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--features', 'macos-cross', '--target', CLI_MACOS_TARGET])
-      .withExec(['cargo', 'zigbuild', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER, '--target', CLI_MACOS_TARGET])
+      .withExec(['cargo', 'zigbuild', '--locked', '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--target', CLI_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
-      .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${TAURI_STRUCTURAL_HELPER} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
+      .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${STRUCTURAL_HELPER} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
       .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
-      .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/${TAURI_STRUCTURAL_HELPER}`, `/cli-output/${TAURI_STRUCTURAL_HELPER}`])
+      .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/${STRUCTURAL_HELPER}`, `/cli-output/${STRUCTURAL_HELPER}`])
     return builder.directory('/cli-output')
   }
 
@@ -1820,9 +1689,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .with(withBuildCommit(buildCommit))
         .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '-p', CLI_PACKAGE, '-p', 'git-engine', '--bins', '--target', target, ...(cross ? ['--features', CLI_MUSL_CROSS_FEATURE] : [])])
         .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
-        .withExec(['sh', '-ec', `file target/${target}/debug/${TAURI_STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
+        .withExec(['sh', '-ec', `file target/${target}/debug/${STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
         .withExec(['install', '-D', `target/${target}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
-        .withExec(['install', '-D', `target/${target}/debug/${TAURI_STRUCTURAL_HELPER}`, `/cli-output/${TAURI_STRUCTURAL_HELPER}`])
+        .withExec(['install', '-D', `target/${target}/debug/${STRUCTURAL_HELPER}`, `/cli-output/${STRUCTURAL_HELPER}`])
       const runtime = dag.container({ platform: this.muslPlatform(target) })
         .from(MUSL_RUNTIME_IMAGE)
         .withFile(`/bundle/${CLI_BINARY}`, builder.file(`/cli-output/${CLI_BINARY}`))
@@ -1835,187 +1704,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested gv target must match the engine native Rust host' >&2; exit 1; }`])
       .with(withBuildCommit(buildCommit))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--target', target])
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER, '--target', target])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--target', target])
       .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])
-      .withExec(['sh', '-ec', `file target/${target}/debug/${TAURI_STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])
+      .withExec(['sh', '-ec', `file target/${target}/debug/${STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])
       .withExec(['install', '-D', `target/${target}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
-      .withExec(['install', '-D', `target/${target}/debug/${TAURI_STRUCTURAL_HELPER}`, `/cli-output/${TAURI_STRUCTURAL_HELPER}`])
+      .withExec(['install', '-D', `target/${target}/debug/${STRUCTURAL_HELPER}`, `/cli-output/${STRUCTURAL_HELPER}`])
     return builder.directory('/cli-output')
-  }
-
-  @func()
-  async tauriWdio(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
-    await this.fetchCargoRegistry(source)
-    return this.tauriWdioBody(source, runId, cargoJobs)
-  }
-
-  private async tauriWdioBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
-    const target = await this.nativeLinuxTauriTarget(source)
-    const builder = this.linuxTauriBuilder(source, target, await this.probedCargoJobs(source, cargoJobs),
-      'debug', ['deb'], ['--debug', '--features', 'wdio-webdriver'])
-      .withExec(['sh', '-ec', [
-        `mkdir -p ${TAURI_BUNDLE_OUTPUT}`,
-        `set -- ${CARGO_TARGET_PATH}/${target}/debug/bundle/deb/*.deb; test "$#" -eq 1 && test -f "$1"; install -m 0644 "$1" ${TAURI_BUNDLE_OUTPUT}/`,
-      ].join('\n')])
-    return this.withLaneRunId(dag.container().from(NODE_IMAGE), runId)
-      .withDirectory('/bundle', builder.directory(TAURI_BUNDLE_OUTPUT))
-      .withDirectory('/src/tools/tauri-wdio', source.directory('tools/tauri-wdio'))
-      .withFile('/src/tools/ci/check_desktop_binaries.py', source.file('tools/ci/check_desktop_binaries.py'))
-      .withWorkdir('/src/tools/tauri-wdio')
-      .withExec(['apt-get', 'update'])
-      .withExec(['sh', '-ec', `apt-get install -y --no-install-recommends ${TAURI_WDIO_PACKAGES.join(' ')} /bundle/*.deb`])
-      .withExec(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund'])
-      .withEnvVariable('WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS', '1')
-      .withEnvVariable('WEBKIT_DISABLE_COMPOSITING_MODE', '1')
-      .withEnvVariable(TAURI_E2E_PROFILE_ENV, TAURI_E2E_PROFILE_ENABLED)
-      .withExec(['node', '--test', 'guest-session.test.mjs'])
-      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); dpkg -L "$package" | python3 /src/tools/ci/check_desktop_binaries.py /usr/bin/ngg /usr/bin/${TAURI_STRUCTURAL_HELPER}; export GITVANE_E2E_APP_BINARY=/usr/bin/ngg; dbus-run-session -- xvfb-run -a node run.mjs 2>&1`])
-      .stdout()
-  }
-
-  @func()
-  async tauriBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, qaMcp: boolean = false): Promise<Directory> {
-    await this.fetchCargoRegistry(source)
-    return this.tauriBuildBody(source, target, qaMcp)
-  }
-
-  private async tauriBuildBody(source: Directory, target: string, qaMcp: boolean = false): Promise<Directory> {
-    this.requireLinuxTauriTarget(target)
-    const cargoJobs = await (qaMcp ? this.probedCargoJobs(source) : this.probedReleaseCargoJobs(source))
-    const flags = qaMcp ? ['--debug', '--features', 'mcp-bridge', '--config', 'src-tauri/tauri.mcp.conf.json'] : []
-    const profile = qaMcp ? 'debug' : 'release'
-    const builder = this.linuxTauriBuilder(source, target, cargoJobs, profile, [], flags)
-      .withExec(['install', '-D', `/src/target/${target}/${profile}/ngg`, '/tauri-output/ngg'])
-      .withExec(['install', '-D', '-m', '0755', `${TAURI_STRUCTURAL_HELPER_BUNDLE}-${target}`, `/tauri-output/${TAURI_STRUCTURAL_HELPER}`])
-    return dag.directory()
-      .withFile('ngg', builder.file('/tauri-output/ngg'))
-      .withFile(TAURI_STRUCTURAL_HELPER, builder.file(`/tauri-output/${TAURI_STRUCTURAL_HELPER}`))
-  }
-
-  @func()
-  async tauriLinuxBundle(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, sourceRevision: string): Promise<Directory> {
-    await this.fetchCargoRegistry(source)
-    return this.tauriLinuxBundleBody(source, target, sourceRevision)
-  }
-
-  private async tauriLinuxBundleBody(source: Directory, target: string, sourceRevision: string): Promise<Directory> {
-    this.requireLinuxTauriTarget(target)
-    this.requireSourceRevision(sourceRevision)
-    const sidecarArch = TAURI_LINUX_SIDECAR_ARCH[target]
-    if (sidecarArch === undefined) throw new Error(TAURI_LINUX_TARGET_UNSUPPORTED)
-    const sidecars = await sidecarBundle(source, sidecarArch)
-    const daemonArtifacts = new Map<string, Directory>()
-    for (const daemonTarget of DAEMON_LINUX_TARGETS) {
-      daemonArtifacts.set(daemonTarget, await this.daemonBuildBody(source, daemonTarget))
-    }
-    const cargoJobs = await this.probedReleaseCargoJobs(source)
-    const bundles = `${CARGO_TARGET_PATH}/${target}/release/bundle`
-    const builder = this.linuxTauriBuilder(source, target, cargoJobs, 'release', [TAURI_LINUX_BUNDLES], [], sidecars, daemonArtifacts)
-      .withExec(['sh', '-ec', [
-        `mkdir -p ${TAURI_BUNDLE_OUTPUT}`,
-        `set -- ${bundles}/deb/*.deb; test "$#" -eq 1 && test -f "$1"; install -m 0644 "$1" ${TAURI_BUNDLE_OUTPUT}/`,
-        `set -- ${bundles}/appimage/*.AppImage; test "$#" -eq 1 && test -f "$1"; install -m 0755 "$1" ${TAURI_BUNDLE_OUTPUT}/`,
-        `cd ${TAURI_BUNDLE_OUTPUT} && sha256sum -- *.deb *.AppImage > SHA256SUMS`,
-      ].join('\n')])
-    const smoke = [
-      'dbus-run-session', '--', 'xvfb-run', '-a',
-      'python3', '/smoke/desktop_smoke.py', '--config', '/smoke/tauri.conf.json',
-      '--expect-daemon-artifacts', String(DAEMON_LINUX_TARGETS.length), '--',
-    ].join(' ')
-    const policy = dag.container()
-      .from('ubuntu:24.04')
-      .withDirectory('/bundle', builder.directory(TAURI_BUNDLE_OUTPUT))
-      .withExec(['apt-get', 'update'])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'apparmor'])
-      .withExec(['sh', '-ec', 'mkdir -p /tmp/gitvane-policy && dpkg-deb --extract /bundle/*.deb /tmp/gitvane-policy && apparmor_parser -Q -K /tmp/gitvane-policy/etc/apparmor.d/gitvane'])
-    await policy.sync()
-    const runtime = dag.container()
-      .from(TAURI_SMOKE_IMAGE)
-      .withDirectory('/bundle', builder.directory(TAURI_BUNDLE_OUTPUT))
-      .withFile('/smoke/desktop_smoke.py', source.file(DESKTOP_SMOKE))
-      .withFile('/smoke/tauri.conf.json', source.file(TAURI_CONFIG))
-      .withFile('/src/tools/ci/check_desktop_binaries.py', source.file('tools/ci/check_desktop_binaries.py'))
-      .withFile('/src/tools/ci/check_bundle_notices.py', source.file(BUNDLE_NOTICES_CHECK))
-      .withFile('/src/tools/ci/check_sidecar_bundle.py', source.file(SIDECAR_BUNDLE_CHECK))
-      .withFile('/src/tools/ci/check_daemon_bundle_contents.py', source.file('tools/ci/check_daemon_bundle_contents.py'))
-      .withFile('/expected/LICENSE', source.file('LICENSE'))
-      .withFile('/expected/NOTICE', source.file('NOTICE'))
-      .withFile('/expected/THIRD_PARTY_NOTICES.txt', source.file('THIRD_PARTY_NOTICES.txt'))
-      .withFile('/expected/LIBGIT2_COPYING', source.file('vendor/libgit2-sys/libgit2/COPYING'))
-      .withExec(['apt-get', 'update'])
-      .withExec(['sh', '-ec', `apt-get install -y --no-install-recommends ${TAURI_SMOKE_PACKAGES.join(' ')} /bundle/*.deb`])
-      .withEnvVariable('WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS', '1')
-      .withEnvVariable('WEBKIT_DISABLE_COMPOSITING_MODE', '1')
-      .withEnvVariable('APPIMAGE_EXTRACT_AND_RUN', '1')
-      .withExec(['sh', '-ec', `cd /bundle && sha256sum -c SHA256SUMS`])
-      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); dpkg -L "$package" | python3 /src/tools/ci/check_desktop_binaries.py /usr/bin/ngg /usr/bin/${TAURI_STRUCTURAL_HELPER} /usr/bin/${CLI_BINARY} /usr/bin/cloud-hypervisor /usr/bin/virtiofsd; ${smoke} /usr/bin/ngg`])
-      .withExec(['sh', '-ec', `mkdir -p /tmp/gitvane-deb && dpkg-deb --extract /bundle/*.deb /tmp/gitvane-deb && python3 /src/tools/ci/check_sidecar_bundle.py /tmp/gitvane-deb ${sidecarArch}`])
-      .withExec(['sh', '-ec', 'package=$(dpkg-deb -f /bundle/*.deb Package); dpkg -L "$package" | python3 /src/tools/ci/check_daemon_bundle_contents.py'])
-      .withExec(['sh', '-ec', 'package=$(dpkg-deb -f /bundle/*.deb Package); python3 /src/tools/ci/check_bundle_notices.py /expected --package "$package"'])
-      .withExec(['sh', '-ec', `${smoke} /bundle/*.AppImage`])
-      .withExec(['sh', '-ec', 'cd /tmp && /bundle/*.AppImage --appimage-extract > /dev/null && python3 /src/tools/ci/check_bundle_notices.py /expected --directory /tmp/squashfs-root'])
-      .withExec(['python3', '/src/tools/ci/check_sidecar_bundle.py', '/tmp/squashfs-root', sidecarArch])
-      .withExec(['sh', '-ec', 'find /tmp/squashfs-root -type f | python3 /src/tools/ci/check_daemon_bundle_contents.py --root /tmp/squashfs-root'])
-    await runtime.sync()
-    return runtime.directory('/bundle').withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
-  }
-
-  private async nativeLinuxTauriTarget(source: Directory): Promise<string> {
-    const version = await this.withInstalledToolchain(dag.container().from(RUST_IMAGE), source)
-      .withExec(['rustc', '-vV']).stdout()
-    const host = version.split('\n').find(line => line.startsWith(RUST_HOST_PREFIX))
-    if (host === undefined) throw new Error(RUST_HOST_UNKNOWN)
-    const target = host.slice(RUST_HOST_PREFIX.length).trim()
-    this.requireLinuxTauriTarget(target)
-    return target
-  }
-
-  private requireLinuxTauriTarget(target: string): void {
-    if (!TAURI_LINUX_TARGETS.includes(target)) throw new Error(TAURI_LINUX_TARGET_UNSUPPORTED)
   }
 
   private requireSourceRevision(sourceRevision: string): void {
     if (!SOURCE_REVISION_PATTERN.test(sourceRevision)) throw new Error(SOURCE_REVISION_INVALID)
-  }
-
-  private linuxTauriBuilder(source: Directory, target: string, cargoJobs: number, profile: string, bundles: string[], flags: string[], sidecars?: Directory, daemonArtifacts?: Map<string, Directory>): Container {
-    const overlay = JSON.stringify({ build: {
-      beforeBuildCommand: '',
-      runner: { cmd: '/src/tools/ci/tauri-cargo.sh', cwd: '/src' },
-    } })
-    const bundling = bundles.length === 0 ? ['--no-bundle'] : ['--bundles', ...bundles]
-    const args = ['node', TAURI_CLI, 'build', ...bundling, '--target', target, ...flags,
-      ...(sidecars === undefined ? [] : ['--config', 'src-tauri/tauri.linux.bundle.conf.json']),
-      '--config', overlay, '--', '--locked', '--manifest-path', '/src/src-tauri/Cargo.toml']
-    const cacheProfile = profile === 'debug' ? CARGO_DEBUG_MCP_PROFILE : CARGO_RELEASE_DEFAULT_PROFILE
-    const cacheVolume = `${CARGO_NATIVE_BUILD_VOLUME_PREFIX}-${target}-${cacheProfile}`
-    const builder = this.rustToolchainContainer(source, cargoJobs, cacheVolume)
-      .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested Tauri target must match the engine native Rust host' >&2; exit 1; }`])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file', 'xdg-utils', 'patchelf'])
-      .withEnvVariable('APPIMAGE_EXTRACT_AND_RUN', '1')
-      .withEnvVariable('NO_STRIP', 'true')
-      .withEnvVariable('PATCHELF', TAURI_APPIMAGE_PATCHELF)
-      .withEnvVariable(TAURI_APPIMAGE_APPDIR_VARIABLE, `${CARGO_TARGET_PATH}/${target}/${profile}/bundle/appimage/${TAURI_APPIMAGE_APPDIR}`)
-      .withExec(['chmod', '+x', TAURI_APPIMAGE_PATCHELF])
-      .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
-      .withExec(['chmod', '+x', '/src/tools/ci/tauri-cargo.sh'])
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER, '--target', target, ...(profile === 'release' ? ['--release'] : [])])
-      .withExec(['install', '-D', '-m', '0755', `${CARGO_TARGET_PATH}/${target}/${profile}/${TAURI_STRUCTURAL_HELPER}`, `${TAURI_STRUCTURAL_HELPER_BUNDLE}-${target}`])
-      .withExec(['rm', '-rf', `${CARGO_TARGET_PATH}/${target}/${profile}/bundle`])
-    const packaged = sidecars === undefined ? builder : builder
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--target', target, ...(profile === 'release' ? ['--release'] : [])])
-      .withExec(['install', '-D', '-m', '0755', `${CARGO_TARGET_PATH}/${target}/${profile}/${CLI_BINARY}`, `${TAURI_CLI_BUNDLE}-${target}`])
-      .withFile(`/src/src-tauri/binaries/cloud-hypervisor-${target}`, sidecars.file('cloud-hypervisor'))
-      .withFile(`/src/src-tauri/binaries/virtiofsd-${target}`, sidecars.file('virtiofsd'))
-      .withFile('/src/src-tauri/resources/sidecar-manifest.json', sidecars.file('manifest.json'))
-      .withDirectory('/src/src-tauri/resources/sidecars', sidecars)
-    let resources = packaged
-    if (daemonArtifacts !== undefined) {
-      for (const [daemonTarget, bundle] of daemonArtifacts) {
-        resources = resources.withDirectory(`/src/src-tauri/resources/daemon-bundles/${daemonTarget}`, bundle)
-      }
-    }
-    return resources.withExec(args)
   }
 
   private macosCrossToolchain(source: Directory, macosSdk: Directory, cargoJobs: number, target: string): Container {
@@ -2041,153 +1739,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(CARGO_CACHE_LOCK_LINKS)
       .withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
-  }
-
-  @func()
-  async tauriMacosExperimentalBuild(
-    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
-    macosSdk: Directory,
-    sourceRevision: string,
-    qaMcp: boolean = false,
-    target: string = MACOS_EXPERIMENTAL_TARGET,
-  ): Promise<Directory> {
-    await this.fetchCargoRegistry(source)
-    return this.tauriMacosExperimentalBuildBody(source, macosSdk, sourceRevision, qaMcp, target)
-  }
-
-  private async tauriMacosExperimentalBuildBody(
-    source: Directory,
-    macosSdk: Directory,
-    sourceRevision: string,
-    qaMcp: boolean = false,
-    target: string = MACOS_EXPERIMENTAL_TARGET,
-  ): Promise<Directory> {
-    this.requireSourceRevision(sourceRevision)
-    const architecture = MACOS_ARCHITECTURES[target]
-    if (architecture === undefined) throw new Error(MACOS_TARGET_UNSUPPORTED)
-    const cargoJobs = await (qaMcp ? this.probedCargoJobs(source) : this.probedReleaseCargoJobs(source))
-    const overlay = JSON.stringify({ build: {
-      beforeBuildCommand: '',
-      runner: { cmd: '/src/tools/ci/tauri-zigbuild.sh', cwd: '/src' },
-    } })
-    const args = [
-      'node', TAURI_CLI, 'build', '--no-bundle',
-      '--target', target,
-    ]
-    if (qaMcp) args.push('--debug', '--features', 'mcp-bridge', '--config', 'src-tauri/tauri.mcp.conf.json')
-    args.push('--config', overlay, '--', '--locked', '--manifest-path', '/src/src-tauri/Cargo.toml')
-    const profile = qaMcp ? 'debug' : 'release'
-    const container = this.macosCrossToolchain(source, macosSdk, cargoJobs, target)
-      .withWorkdir('/src')
-      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .with(current => qaMcp ? current : withMacosReleaseProfile(current))
-    const builder = this.withCargoTargetCache(container, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-${qaMcp ? CARGO_DEBUG_MCP_PROFILE : CARGO_RELEASE_DEFAULT_PROFILE}`)
-      .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
-      .withExec(['chmod', '+x', '/src/tools/ci/tauri-zigbuild.sh'])
-      .withExec(['cargo', 'zigbuild', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER, '--target', target, ...(qaMcp ? [] : ['--release'])])
-      .withExec(['sh', '-ec', `file target/${target}/${profile}/${TAURI_STRUCTURAL_HELPER} | grep -E 'Mach-O 64-bit ${architecture} executable'`])
-      .withExec(['install', '-D', '-m', '0755', `${CARGO_TARGET_PATH}/${target}/${profile}/${TAURI_STRUCTURAL_HELPER}`, `${TAURI_STRUCTURAL_HELPER_BUNDLE}-${target}`])
-      .withExec(args)
-      .withExec(['sh', '-ec', `file target/${target}/${profile}/ngg | grep -E 'Mach-O 64-bit ${architecture} executable'`])
-      .withExec(['install', '-D', `target/${target}/${profile}/ngg`, TAURI_MACOS_EXPERIMENTAL_OUTPUT])
-      .withExec(['install', '-D', '-m', '0755', `${TAURI_STRUCTURAL_HELPER_BUNDLE}-${target}`, `/tauri-macos-experimental-output/${TAURI_STRUCTURAL_HELPER}`])
-    return dag.directory()
-      .withFile('ngg', builder.file(TAURI_MACOS_EXPERIMENTAL_OUTPUT))
-      .withFile(TAURI_STRUCTURAL_HELPER, builder.file(`/tauri-macos-experimental-output/${TAURI_STRUCTURAL_HELPER}`))
-      .withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
-  }
-
-  @func()
-  async tauriMacosBundle(
-    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
-    macosSdk: Directory,
-    target: string,
-    sourceRevision: string,
-  ): Promise<Directory> {
-    await this.fetchCargoRegistry(source)
-    return this.tauriMacosBundleBody(source, macosSdk, target, sourceRevision)
-  }
-
-  private async tauriMacosBundleBody(
-    source: Directory,
-    macosSdk: Directory,
-    target: string,
-    sourceRevision: string,
-  ): Promise<Directory> {
-    const executable = await this.tauriMacosExperimentalBuildBody(source, macosSdk, sourceRevision, false, target)
-    const daemonArtifact = await this.daemonMacosBuildBody(source, macosSdk)
-    const assembler = dag.container()
-      .from(YOUTRACK_IMAGE)
-      .withFile('/app/ngg', executable.file('ngg'))
-      .withFile(`/app/${TAURI_STRUCTURAL_HELPER}`, executable.file(TAURI_STRUCTURAL_HELPER))
-      .withFile('/app/tauri.conf.json', source.file(TAURI_CONFIG))
-      .withDirectory('/app/icons', source.directory(TAURI_ICONS))
-      .withFile('/app/resources/LICENSE', source.file('LICENSE'))
-      .withFile('/app/resources/NOTICE', source.file('NOTICE'))
-      .withFile('/app/resources/THIRD_PARTY_NOTICES.txt', source.file('THIRD_PARTY_NOTICES.txt'))
-      .withFile('/app/resources/LIBGIT2_COPYING', source.file('vendor/libgit2-sys/libgit2/COPYING'))
-      .withDirectory(`/app/resources/daemon-bundles/${DAEMON_MACOS_TARGET}`, daemonArtifact)
-      .withFile('/app/macos_app_bundle.py', source.file(MACOS_APP_BUNDLE))
-      .withExec([
-        'python3', '/app/macos_app_bundle.py',
-        '--config', '/app/tauri.conf.json',
-        '--executable', '/app/ngg',
-        '--sidecar', `/app/${TAURI_STRUCTURAL_HELPER}`,
-        '--icons', '/app/icons',
-        '--resources', '/app/resources',
-        '--minimum-system-version', MACOS_DEPLOYMENT_TARGET,
-        '--output', TAURI_BUNDLE_OUTPUT,
-      ])
-    return assembler.directory(TAURI_BUNDLE_OUTPUT)
-      .withFile(MACOS_SOURCE_REVISION_FILE, executable.file(MACOS_SOURCE_REVISION_FILE))
-  }
-
-  @func()
-  async tauriMacosReleaseBundle(
-    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
-    macosSdk: Directory,
-    target: string,
-    sourceRevision: string,
-    certificate?: Secret,
-    certificatePassword?: Secret,
-    appStoreConnectApiKey?: Secret,
-  ): Promise<Directory> {
-    if (certificate !== undefined && certificatePassword === undefined) throw new Error('Apple certificate password is required')
-    if (appStoreConnectApiKey !== undefined && certificate === undefined) throw new Error('Apple notarization requires a signing certificate')
-    await this.fetchCargoRegistry(source)
-    const bundle = await this.tauriMacosBundleBody(source, macosSdk, target, sourceRevision)
-    const release = `apple-codesign-${MACOS_CODESIGN_VERSION}-aarch64-unknown-linux-musl`
-    const url = `https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${MACOS_CODESIGN_VERSION}/${release}.tar.gz`
-    const signer = dag.container().from(YOUTRACK_IMAGE)
-      .withDirectory('/bundle', bundle)
-      .withFile('/src/Cargo.toml', source.file('Cargo.toml'))
-      .withFile('/src/src-tauri/entitlements.plist', source.file('src-tauri/entitlements.plist'))
-      .withFile('/src/tools/ci/daemon_bundle.py', source.file('tools/ci/daemon_bundle.py'))
-      .withFile('/src/tools/ci/macos_sign_package.sh', source.file('tools/ci/macos_sign_package.sh'))
-      .withFile('/src/tools/ci/macos_validate_package.py', source.file('tools/ci/macos_validate_package.py'))
-      .withFile('/src/tools/ci/macos_codesign.py', source.file('tools/ci/macos_codesign.py'))
-      .withExec(['apt-get', 'update'])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'ca-certificates', 'curl', 'openssl', 'zip'])
-      .withExec(['sh', '-ec', `curl -fsSL '${url}' -o /tmp/rcodesign.tar.gz && echo '${MACOS_CODESIGN_SHA256}  /tmp/rcodesign.tar.gz' | sha256sum -c - && tar -xzf /tmp/rcodesign.tar.gz -C /tmp '${release}/rcodesign' && install -m 0755 '/tmp/${release}/rcodesign' /usr/local/bin/rcodesign`])
-    let secrets = signer
-    if (certificate !== undefined && certificatePassword !== undefined) {
-      secrets = secrets
-        .withMountedSecret('/run/secrets/apple-certificate-base64', certificate)
-        .withMountedSecret('/run/secrets/apple-certificate-password', certificatePassword)
-        .withEnvVariable('APPLE_CERTIFICATE_FILE', '/run/secrets/apple-certificate-base64')
-        .withEnvVariable('APPLE_CERTIFICATE_PASSWORD_FILE', '/run/secrets/apple-certificate-password')
-    }
-    if (appStoreConnectApiKey !== undefined) {
-      secrets = secrets
-        .withMountedSecret('/run/secrets/app-store-connect-api-key', appStoreConnectApiKey)
-        .withEnvVariable('APPLE_APP_STORE_CONNECT_API_KEY_FILE', '/run/secrets/app-store-connect-api-key')
-    }
-    const dmg = dag.container().from('golang:1.25-bookworm')
-      .withExec(['sh', '-ec', `go install github.com/leaanthony/dmg/cmd/mkdmg@${MACOS_DMG_COMMIT}`])
-    const packager = secrets
-      .withFile('/usr/local/bin/mkdmg', dmg.file('/go/bin/mkdmg'))
-      .withExec(['bash', '/src/tools/ci/macos_sign_package.sh', '/bundle', '/package', target])
-    return packager.directory('/package')
   }
 
   @func()

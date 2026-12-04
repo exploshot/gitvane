@@ -782,7 +782,7 @@ pub fn refresh_stack_restore_checkouts(
 }
 
 // see NGG-417: enumerates operation ids that currently hold a restore point,
-// for retention pruning and stack-deletion cleanup decisions in src-tauri.
+// for retention pruning and stack-deletion cleanup decisions.
 pub fn list_restore_point_operations(repo_path: &str) -> Result<BTreeSet<String>, Error> {
     let repository = open_repository(repo_path)?;
     restore_point_operation_ids(&repository)

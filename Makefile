@@ -96,7 +96,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-override GATED_TARGETS := install-cli build-cli fmt lint test generate-lockfile generate-web-lockfile generate-cargo-lockfile generate-license-notices test-store-sql lint-musl generate-tauri-mcp-lockfile generate-tauri-mcp-cargo-lockfile test-tauri-mcp check-tauri-mcp test-history-index test-package soak test-review-integration test-review-scale test-tauri-wdio test-watch-recovery test-lease-contracts test-repository-leases test-review-contracts test-daemon-lifecycle test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-e2e-auto-fast-fixtures test-e2e-auto-fast test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks test-agentq test-agentq-web _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures build tauri-build _tauri-build tauri-macos-experimental-build _tauri-macos-experimental-build tauri-bundle gpui-macos-binary gpui-linux-binary
+override GATED_TARGETS := install-cli build-cli fmt lint test generate-web-lockfile generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-repository-leases test-review-contracts test-daemon-lifecycle test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks test-agentq test-agentq-web _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary
 override GATE_WRAP :=
 ifneq ($(filter $(GATED_TARGETS),$(MAKECMDGOALS)),)
 ifneq ($(shell $(GATE_PRECOMMAND) python3 $(GATE_SCRIPT) lock-held --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" && echo held),held)
@@ -110,7 +110,7 @@ $(MAKECMDGOALS): gate-wrapped
 gate-wrapped:
 	@python3 $(GATE_SCRIPT) locked-shell --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --wait "$${TE_GATE_LOCK_WAIT}" --goal "$(MAKECMDGOALS)" --log "$(if $(filter verify-fast,$(MAKECMDGOALS)),$(GATE_FAST_LOG),$(GATE_LOG))" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- -eu -o pipefail -c '$(MAKE) --no-print-directory $(MAKECMDGOALS)'
 else
-.PHONY: fmt lint test verify-fast verify generate-lockfile generate-web-lockfile generate-cargo-lockfile generate-license-notices lint-musl test-repository-leases build _tauri-build _tauri-macos-experimental-build
+.PHONY: fmt lint test verify-fast verify generate-web-lockfile generate-cargo-lockfile generate-license-notices lint-musl test-repository-leases
 
 .PHONY: submodules
 $(GATED_TARGETS): | submodules
@@ -187,9 +187,6 @@ override define export-lockfile
 	$(GATE_PRECOMMAND) mv "$$temporary" "$(1)"
 endef
 
-generate-lockfile:
-	$(call export-lockfile,pnpm-lock.yaml,lock)
-
 generate-web-lockfile:
 	$(call export-lockfile,tools/agent-queue/web/pnpm-lock.yaml,web-lock)
 
@@ -206,18 +203,6 @@ test-store-sql:
 
 lint-musl:
 	$(DAGGER_RUN) musl-clippy --source=.
-
-generate-tauri-mcp-lockfile:
-	$(call export-lockfile,tools/tauri-mcp/pnpm-lock.yaml,tauri-mcp-lock)
-
-generate-tauri-mcp-cargo-lockfile:
-	$(call export-lockfile,Cargo.lock,tauri-mcp-cargo-lock)
-
-test-tauri-mcp:
-	$(DAGGER_RUN) tauri-mcp-tests --source=.
-
-check-tauri-mcp:
-	$(DAGGER_RUN) tauri-mcp-rust --source=.
 
 .PHONY: test-history-index
 test-history-index:
@@ -243,11 +228,6 @@ test-review-integration:
 test-review-scale:
 	@set -eu; \
 	$(DAGGER_RUN) review-scale-tests --source=. --run-id="$(LANE_RUN_ID)"
-
-.PHONY: test-tauri-wdio
-test-tauri-wdio:
-	@set -eu; \
-	$(DAGGER_RUN) tauri-wdio --source=. --run-id="$(LANE_RUN_ID)"
 
 .PHONY: test-watch-recovery
 test-watch-recovery:
@@ -362,30 +342,6 @@ test-e2e-auto-fast-fixtures:
 	@set -eu; \
 	test -x dist/e2e/e2e_fixtures || { echo 'Run make build-e2e-fixtures first' >&2; exit 1; }; \
 	$(DAGGER_RUN) e-2-e-auto-fast-fixtures --source=. --fixture-bin=dist/e2e/e2e_fixtures
-
-.PHONY: test-e2e-auto-fast
-test-e2e-auto-fast: export E2E_APP_BINARY
-test-e2e-auto-fast:
-	@runner=; forward_signal=; \
-	cleanup() { status=$$?; trap '' INT TERM HUP; trap - EXIT; \
-		if [ -n "$$runner" ]; then \
-			if [ -n "$$forward_signal" ]; then kill -s "$$forward_signal" "$$runner" 2>/dev/null || :; fi; \
-			wait "$$runner" || :; \
-		fi; \
-		exit "$$status"; }; \
-	trap cleanup EXIT; trap 'forward_signal=TERM; signal_status=130; [ -z "$$runner" ] || exit "$$signal_status"' INT; \
-	trap 'forward_signal=TERM; signal_status=143; [ -z "$$runner" ] || exit "$$signal_status"' TERM; \
-	trap 'forward_signal=HUP; signal_status=129; [ -z "$$runner" ] || exit "$$signal_status"' HUP; \
-	test -x dist/e2e/e2e_fixtures || { echo 'Run make build-e2e-fixtures first' >&2; exit 1; }; \
-	test -n "$${E2E_APP_BINARY:-}" && test -x "$$E2E_APP_BINARY" || { echo 'Set E2E_APP_BINARY to a Dagger-built debug QA MCP executable' >&2; exit 1; }; \
-	$(GATE_PRECOMMAND) env -u DOCKER_HOST DOCKER_CONTEXT=default python3 -m unittest discover -s tools/e2e -p auto_fast_acceptance.py & runner=$$!; \
-	if [ -n "$$forward_signal" ]; then exit "$$signal_status"; fi; \
-	status=0; wait "$$runner" || status=$$?; runner=; exit "$$status"
-
-.PHONY: test-e2e-auto-scale-ui
-test-e2e-auto-scale-ui:
-	@test -n "$(E2E_APP_BINARY)" && test -x "$(E2E_APP_BINARY)" || { echo 'Set E2E_APP_BINARY to a Dagger-built debug QA MCP executable' >&2; exit 1; }
-	$(GATE_PRECOMMAND) python3 tools/e2e/auto_scale_ui.py
 
 .PHONY: test-e2e-auto-scale-fixture
 test-e2e-auto-scale-fixture:
@@ -589,145 +545,9 @@ remote-vm-down:
 remote-vm-status:
 	$(GATE_PRECOMMAND) tools/remote-vm/vm status
 
-TAURI_LINUX_AARCH64_TARGET := aarch64-unknown-linux-gnu
-TAURI_LINUX_X86_64_TARGET := x86_64-unknown-linux-gnu
-TAURI_LINUX_TARGETS := $(TAURI_LINUX_AARCH64_TARGET) $(TAURI_LINUX_X86_64_TARGET)
-TAURI_MACOS_EXPERIMENTAL_TARGET := aarch64-apple-darwin
-
-TAURI_TARGET_ORIGIN := $(origin TAURI_TARGET)
-TAURI_HOST_TARGET = $(if $(filter Darwin,$(CLI_HOST_OS)),$(if $(filter arm64 aarch64,$(CLI_HOST_ARCH)),$(TAURI_MACOS_EXPERIMENTAL_TARGET),),$(if $(filter Linux,$(CLI_HOST_OS)),$(if $(filter x86_64 amd64,$(CLI_HOST_ARCH)),$(TAURI_LINUX_X86_64_TARGET),$(if $(filter aarch64 arm64,$(CLI_HOST_ARCH)),$(TAURI_LINUX_AARCH64_TARGET),)),))
-BUILD_TAURI_TARGET = $(if $(filter undefined,$(TAURI_TARGET_ORIGIN)),$(TAURI_HOST_TARGET),$(TAURI_TARGET))
-TAURI_TARGET ?= $(TAURI_LINUX_AARCH64_TARGET)
-TAURI_QA_MCP ?= false
-export TAURI_TARGET TAURI_QA_MCP
-BUILD_DAEMON_TARGET = $(if $(filter command line environment,$(firstword $(origin DAEMON_TARGET))),$(DAEMON_TARGET),$(if $(filter $(TAURI_MACOS_EXPERIMENTAL_TARGET),$(BUILD_TAURI_TARGET)),$(DAEMON_TARGET_MACOS),$(if $(filter $(TAURI_LINUX_X86_64_TARGET),$(BUILD_TAURI_TARGET)),$(DAEMON_TARGET_X86_64),$(if $(filter $(TAURI_LINUX_AARCH64_TARGET),$(BUILD_TAURI_TARGET)),$(DAEMON_TARGET_AARCH64),))))
-BUILD_TAURI_GOAL = $(if $(filter 1,$(words $(BUILD_TAURI_TARGET))),$(if $(filter $(TAURI_MACOS_EXPERIMENTAL_TARGET),$(BUILD_TAURI_TARGET)),_tauri-macos-experimental-build,$(if $(filter $(TAURI_LINUX_TARGETS),$(BUILD_TAURI_TARGET)),_tauri-build,)),)
-.PHONY: build
-build:
-	@set -eu; \
-		test -n "$(BUILD_TAURI_GOAL)" || { echo "build: unsupported host $(CLI_HOST_OS)/$(CLI_HOST_ARCH) or TAURI_TARGET '$(BUILD_TAURI_TARGET)'" >&2; exit 2; }; \
-		TAURI_TARGET="$(BUILD_TAURI_TARGET)"; export TAURI_TARGET; \
-		if [ "$(BUILD_TAURI_GOAL)" = _tauri-build ]; then \
-			case "$$TAURI_QA_MCP" in true|false) ;; *) echo "TAURI_QA_MCP must be true or false" >&2; exit 2;; esac; \
-			variant=release; if [ "$$TAURI_QA_MCP" = true ]; then variant=qa-mcp; fi; \
-			$(DAGGER_RUN) tauri-build --source=. --target="$(BUILD_TAURI_TARGET)" --qa-mcp="$(TAURI_QA_MCP)" export --path="dist/tauri/$(BUILD_TAURI_TARGET)/$$variant"; \
-		else \
-			$(TAURI_MACOS_SCRIPT); \
-		fi
-	@$(MAKE) --no-print-directory build-daemon DAEMON_TARGET="$(BUILD_DAEMON_TARGET)" DAEMON_HOST_ARCH="$(CLI_HOST_ARCH)"
-
-.PHONY: tauri-build
-tauri-build:
-	@set -eu; \
-		case " $(TAURI_LINUX_TARGETS) " in *" $$TAURI_TARGET "*) ;; *) echo "Unsupported native Tauri target" >&2; exit 2;; esac; \
-		case "$$TAURI_QA_MCP" in true|false) ;; *) echo "TAURI_QA_MCP must be true or false" >&2; exit 2;; esac; \
-		variant=release; if [ "$$TAURI_QA_MCP" = true ]; then variant=qa-mcp; fi; \
-		$(DAGGER_RUN) tauri-build --source=. --target="$(TAURI_TARGET)" --qa-mcp="$(TAURI_QA_MCP)" export --path="dist/tauri/$$TAURI_TARGET/$$variant"
-
-_tauri-build:
-	@set -eu; \
-	case " $(TAURI_LINUX_TARGETS) " in *" $$TAURI_TARGET "*) ;; *) echo "Unsupported native Tauri target" >&2; exit 2;; esac; \
-	case "$$TAURI_QA_MCP" in true|false) ;; *) echo "TAURI_QA_MCP must be true or false" >&2; exit 2;; esac; \
-	variant=release; if [ "$$TAURI_QA_MCP" = true ]; then variant=qa-mcp; fi; \
-	$(DAGGER_RUN) tauri-build --source=. --target="$(TAURI_TARGET)" --qa-mcp="$(TAURI_QA_MCP)" export --path="dist/tauri/$$TAURI_TARGET/$$variant"
-
-override define TAURI_MACOS_SCRIPT
-set -eu; temporary=; destination=; \
-cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
-	preserve=0; \
-	if [ -n "$$temporary" ] && { [ -e "$$temporary/previous" ] || [ -L "$$temporary/previous" ]; }; then \
-		if [ ! -e "$$destination" ] && [ ! -L "$$destination" ]; then \
-			if ! $(GATE_PRECOMMAND) mv "$$temporary/previous" "$$destination"; then preserve=1; status=1; fi; \
-		elif [ "$$status" -ne 0 ]; then preserve=1; fi; \
-	fi; \
-	if [ -n "$$temporary" ]; then \
-		if [ "$$preserve" -eq 1 ]; then echo "tauri-macos-experimental-build: recovery artifact preserved at $$temporary/previous; restore it before retrying" >&2; \
-		else $(GATE_PRECOMMAND) rm -rf "$$temporary" || status=1; fi; \
-	fi; \
-	exit "$$status"; }; \
-trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
-case "$$TAURI_QA_MCP" in true|false) ;; *) echo "TAURI_QA_MCP must be true or false" >&2; exit 2;; esac; \
-sdk="$${MACOS_SDK:-}"; \
-if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
-test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'tauri-macos-experimental-build: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
-status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'tauri-macos-experimental-build: source tree must be clean for commit provenance' >&2; exit 1; }; \
-revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
-case "$$revision" in *[!0-9a-f]*|'') echo 'tauri-macos-experimental-build: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
-test "$${#revision}" -eq 40 || { echo 'tauri-macos-experimental-build: HEAD must be a full commit ID' >&2; exit 1; }; \
-variant=release; if [ "$$TAURI_QA_MCP" = true ]; then variant=qa-mcp; fi; \
-destination="dist/tauri-experimental/$(TAURI_MACOS_EXPERIMENTAL_TARGET)/$$variant"; \
-$(GATE_PRECOMMAND) mkdir -p "$$($(GATE_PRECOMMAND) dirname "$$destination")"; \
-temporary=$$($(GATE_PRECOMMAND) mktemp -d "$$($(GATE_PRECOMMAND) dirname "$$destination")/.export.XXXXXX"); \
-$(DAGGER_RUN) tauri-macos-experimental-build --source=. --macos-sdk="$$sdk" --qa-mcp="$(TAURI_QA_MCP)" --source-revision="$$revision" export --path="$$temporary/bundle"; \
-test -s "$$temporary/bundle/ngg"; \
-test -x "$$temporary/bundle/ngg"; \
-test "$$($(GATE_PRECOMMAND) cat "$$temporary/bundle/source-revision.txt")" = "$$revision"; \
-if [ -e "$$destination" ] || [ -L "$$destination" ]; then $(GATE_PRECOMMAND) mv "$$destination" "$$temporary/previous"; fi; \
-$(GATE_PRECOMMAND) mv "$$temporary/bundle" "$$destination"; \
-echo "Experimental macOS Tauri executable exported to $$destination/ngg"
-endef
-
-.PHONY: tauri-macos-experimental-build
-tauri-macos-experimental-build:
-	@$(TAURI_MACOS_SCRIPT)
-
-_tauri-macos-experimental-build:
-	@$(TAURI_MACOS_SCRIPT)
-
-TAURI_BUNDLE_LINUX_TARGETS := aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu
-TAURI_BUNDLE_MACOS_TARGETS := aarch64-apple-darwin
 .PHONY: macos-sdk-publish
 macos-sdk-publish:
 	@$(GATE_PRECOMMAND) python3 tools/ci/macos_sdk_artifact.py publish --sdk
-export TAURI_BUNDLE_TARGET
-.PHONY: tauri-bundle
-tauri-bundle:
-	@set -eu; temporary=; destination=; \
-	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
-		preserve=0; \
-		if [ -n "$$temporary" ] && { [ -e "$$temporary/previous" ] || [ -L "$$temporary/previous" ]; }; then \
-			if [ ! -e "$$destination" ] && [ ! -L "$$destination" ]; then \
-				if ! $(GATE_PRECOMMAND) mv "$$temporary/previous" "$$destination"; then preserve=1; status=1; fi; \
-			elif [ "$$status" -ne 0 ]; then preserve=1; fi; \
-		fi; \
-		if [ -n "$$temporary" ]; then \
-			if [ "$$preserve" -eq 1 ]; then echo "tauri-bundle: recovery artifact preserved at $$temporary/previous; restore it before retrying" >&2; \
-			else $(GATE_PRECOMMAND) rm -rf "$$temporary" || status=1; fi; \
-		fi; \
-		exit "$$status"; }; \
-	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
-	target="$${TAURI_BUNDLE_TARGET:-}"; kind=; \
-	for candidate in $(TAURI_BUNDLE_LINUX_TARGETS); do if [ "$$target" = "$$candidate" ]; then kind=linux; fi; done; \
-	for candidate in $(TAURI_BUNDLE_MACOS_TARGETS); do if [ "$$target" = "$$candidate" ]; then kind=macos; fi; done; \
-	test -n "$$kind" || { echo "tauri-bundle: set TAURI_BUNDLE_TARGET to one of: $(TAURI_BUNDLE_LINUX_TARGETS) $(TAURI_BUNDLE_MACOS_TARGETS)" >&2; exit 2; }; \
-	sdk=; \
-	if [ "$$kind" = macos ]; then \
-		sdk="$${MACOS_SDK:-}"; \
-		if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
-		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'tauri-bundle: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
-	fi; \
-	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'tauri-bundle: source tree must be clean for commit provenance' >&2; exit 1; }; \
-	revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
-	case "$$revision" in *[!0-9a-f]*|'') echo 'tauri-bundle: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
-	test "$${#revision}" -eq 40 || { echo 'tauri-bundle: HEAD must be a full commit ID' >&2; exit 1; }; \
-	destination="dist/tauri-bundles/$$target"; \
-	$(GATE_PRECOMMAND) mkdir -p dist/tauri-bundles; \
-	temporary=$$($(GATE_PRECOMMAND) mktemp -d dist/tauri-bundles/.export.XXXXXX); \
-	if [ "$$kind" = linux ]; then \
-		$(DAGGER_RUN) tauri-linux-bundle --source=. --target="$$target" --source-revision="$$revision" export --path="$$temporary/bundle"; \
-		set -- "$$temporary"/bundle/*.deb; test "$$#" -eq 1 && test -s "$$1"; \
-		set -- "$$temporary"/bundle/*.AppImage; test "$$#" -eq 1 && test -s "$$1"; \
-	else \
-		$(DAGGER_RUN) tauri-macos-bundle --source=. --macos-sdk="$$sdk" --target="$$target" --source-revision="$$revision" export --path="$$temporary/bundle"; \
-		set -- "$$temporary"/bundle/*.app/Contents/MacOS/*; test "$$#" -eq 2; \
-		test -x "$$temporary"/bundle/*.app/Contents/MacOS/ngg; \
-		test -x "$$temporary"/bundle/*.app/Contents/MacOS/gitvane-structural-helper; \
-	fi; \
-	test "$$($(GATE_PRECOMMAND) cat "$$temporary/bundle/source-revision.txt")" = "$$revision"; \
-	if [ -e "$$destination" ] || [ -L "$$destination" ]; then $(GATE_PRECOMMAND) mv "$$destination" "$$temporary/previous"; fi; \
-	$(GATE_PRECOMMAND) mv "$$temporary/bundle" "$$destination"; \
-	echo "Tauri $$kind bundle exported to $$destination"
-
 override define GPUI_BINARY_BEGIN
 set -eu; \
 	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'gpui-$(1)-binary: source tree must be clean for commit provenance' >&2; exit 1; }; \

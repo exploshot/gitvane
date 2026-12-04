@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TEST_SUPPORT_FEATURES = ('test-support', 'lease-test-support')
 SHIPPED_DEPENDENCY_TABLES = ('dependencies', 'build-dependencies')
 DEV_DEPENDENCY_TABLE = 'dev-dependencies'
-MANIFEST_ROOTS = ('crates', 'src-tauri')
+MANIFEST_ROOTS = ('crates',)
 
 
 def manifests():

@@ -38,9 +38,6 @@ REQUIRED_ADDITIONAL_TARGETS = (
     ('gitvane-gpui', 'no_inline_banners'),
     ('gitvane-gpui', 'splitter_paint'),
 )
-DOC_COUNT_PATTERNS = {
-    'typed IPC commands': r'(?m)^\| `src-tauri/` \|[^|\n]*?\b(\d+) registered typed IPC commands\b',
-}
 
 
 def tokens(source):
@@ -526,14 +523,6 @@ def aarch64_agent_pins(source, main_path=None):
     return replace_assignment(source, AARCH64_AGENT_DIGEST_PIN, digest(names, 'agents'))
 
 
-def docs_count(source, expression, label, count):
-    pattern = re.compile(expression)
-    matches = list(pattern.finditer(source))
-    if len(matches) != 1:
-        raise ValueError(f'{label}: expected one documented count')
-    return source[:matches[0].start(1)] + str(count) + source[matches[0].end(1):]
-
-
 def updated_files(lane):
     source = normalize_pin_assignments(LANE_PATH.read_text())
     source = add_missing_additional_targets(source)
@@ -541,24 +530,10 @@ def updated_files(lane):
     values = populate(lane)
     for name, value in zip(PIN_NAMES, values):
         source = replace_assignment(source, name, value)
-    docs = (ROOT / 'CLAUDE.md').read_text()
-    app = (ROOT / 'src-tauri/src/lib.rs').read_text()
-    marker = 'tauri_specta::collect_commands!['
-    if app.count(marker) != 1:
-        raise ValueError('typed IPC command registry missing or ambiguous')
-    commands = app.split(marker, 1)[1].split('])', 1)[0]
-    registered = re.findall(r'^\s*[A-Za-z_][\w:]*,\s*$', commands, re.M)
-    for label, count in (
-        ('typed IPC commands', len(registered)),
-    ):
-        if count == 0:
-            raise ValueError(f'{label}: empty population')
-        docs = docs_count(docs, DOC_COUNT_PATTERNS[label], label, count)
     return {
         LANE_PATH: source,
         CI_TARGETS_PATH: ci_target_pins(CI_TARGETS_PATH.read_text()),
         LANE_TEST_PATH: aarch64_agent_pins(LANE_TEST_PATH.read_text()),
-        ROOT / 'CLAUDE.md': docs,
     }
 
 

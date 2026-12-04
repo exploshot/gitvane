@@ -12,15 +12,11 @@ MAKE_ASSIGNMENT = re.compile(
     r'^(?:(?:override|export) )?([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|\?=|\+=|=)\s*(.*)$')
 KNOWN_SITES = (
     (156, 'build-cli', 'xcrun'),
-    (321, 'make-variable', 'python3'),
-    (341, 'guest-image-dev-publish', 'python3'),
-    (344, 'guest-image-dev-install', 'python3'),
-    (494, 'build-daemon', 'xcrun'),
-    (555, 'microvm-measurement-macos-testbin', 'xcrun'),
-    (651, 'TAURI_MACOS_SCRIPT', 'xcrun'),
-    (653, 'TAURI_MACOS_SCRIPT', 'git'),
-    (706, 'tauri-bundle', 'xcrun'),
-    (752, 'GPUI_MACOS_PREPARE', 'xcrun'),
+    (321, 'guest-image-dev-publish', 'python3'),
+    (324, 'guest-image-dev-install', 'python3'),
+    (450, 'build-daemon', 'xcrun'),
+    (511, 'microvm-measurement-macos-testbin', 'xcrun'),
+    (572, 'GPUI_MACOS_PREPARE', 'xcrun'),
 )
 BUILTINS = {
     ':', '.', '[', 'break', 'cd', 'command', 'continue', 'echo', 'eval',
@@ -33,7 +29,7 @@ KEYWORDS = {
     'for', 'in', 'case', 'esac', '!', 'function'
 }
 SUPERVISED = {'DAGGER_RUN', 'WATCH_DAGGER_CALL', 'GATE_DAGGER_RUN'}
-RECIPE_MACROS = {'export-lockfile', 'TAURI_MACOS_SCRIPT', 'GPUI_MACOS_PREPARE', 'GPUI_BINARY_BEGIN', 'GPUI_BINARY_END'}
+RECIPE_MACROS = {'export-lockfile', 'GPUI_MACOS_PREPARE', 'GPUI_BINARY_BEGIN', 'GPUI_BINARY_END'}
 PUNCTUATION = set(';&|(){}<>')
 OPERATORS = (';;&', '&>>', '<<<', ';;', ';&', '&&', '||', '>>', '>|',
              '<<', '<>', '>&', '<&', '&>')
@@ -430,17 +426,13 @@ class MakefilePrecommandTests(unittest.TestCase):
                       wrapper.group(1))
         sub_makes = [line for line in source.splitlines()
                      if '$(MAKE) --no-print-directory' in line]
-        daemon_builds = [line for line in sub_makes if 'build-daemon DAEMON_TARGET=' in line]
-        self.assertEqual(len(daemon_builds), 1)
-        self.assertIn('DAEMON_TARGET="$(BUILD_DAEMON_TARGET)"', daemon_builds[0])
-        dispatches = [line for line in sub_makes if line not in daemon_builds]
+        dispatches = sub_makes
         self.assertEqual(len(dispatches), 1)
         self.assertIn('locked-shell --lock "$(GATE_LOCK)"', dispatches[0])
         self.assertIn('--evidence-lock "$(GATE_EVIDENCE_LOCK)"', dispatches[0])
         self.assertIn('$(MAKECMDGOALS)', dispatches[0])
         for macro in RECIPE_MACROS:
             self.assertIn(f'override define {macro}\n', source)
-        self.assertIn('$(TAURI_MACOS_SCRIPT)', source)
         invocations = invocations_in(source)
         self.assertGreaterEqual(len(invocations), len(KNOWN_SITES))
         self.assertTrue(invocations)
@@ -449,9 +441,6 @@ class MakefilePrecommandTests(unittest.TestCase):
                        if call.target == target and call.command == command
                        and abs(call.line - original_line) < len(KNOWN_SITES) * 3]
             self.assertTrue(matches, f'{target}:{original_line} {command}')
-        sub_make_calls = [call for call in invocations if call.command == 'MAKE']
-        self.assertGreater(len(sub_make_calls), 0)
-        self.assertEqual({call.target for call in sub_make_calls}, {'build'})
         unwrapped = [call for call in invocations
                      if not call.wrapped and call.command != 'MAKE']
         self.assertEqual(unwrapped, [])
@@ -505,7 +494,7 @@ class MakefilePrecommandTests(unittest.TestCase):
 
     def test_export_lockfile_call_argument_exposes_unwrapped_git(self):
         source = MAKEFILE.read_text()
-        marker = '$(call export-lockfile,pnpm-lock.yaml,lock)'
+        marker = '$(call export-lockfile,tools/agent-queue/web/pnpm-lock.yaml,web-lock)'
         self.assertEqual(source.count(marker), 1)
         line = source[:source.index(marker)].count('\n') + 1
         baseline = invocations_in(source)
@@ -518,9 +507,9 @@ class MakefilePrecommandTests(unittest.TestCase):
         for argument in arguments:
             with self.subTest(argument=argument):
                 changed = invocations_in(source.replace(
-                    marker, f'$(call export-lockfile,pnpm-lock.yaml,{argument})'))
+                    marker, f'$(call export-lockfile,tools/agent-queue/web/pnpm-lock.yaml,{argument})'))
                 self.assertEqual(len(changed) - len(baseline), 1)
-                injected = [call for call in changed if call.target == 'generate-lockfile'
+                injected = [call for call in changed if call.target == 'generate-web-lockfile'
                             and call.line == line and call.command == 'git'
                             and not call.wrapped]
                 self.assertEqual(len(injected), 1)

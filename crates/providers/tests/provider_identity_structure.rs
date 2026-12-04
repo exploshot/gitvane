@@ -109,9 +109,6 @@ fn provider_identity_has_one_shared_definition_and_no_mirror_converters() {
     let mut syntax = IdentitySyntax::default();
     let population = inspect_directory(&providers.join("src"), &mut syntax);
     assert!(population >= MIN_PROVIDER_SOURCE_FILES, "provider source population: {population}");
-    let commands = fs::read_to_string(workspace.join("src-tauri/src/provider_commands.rs"))
-        .expect("provider commands are readable");
-    inspect_source(&commands, &mut syntax);
     assert!(
         syntax.enum_definitions.is_empty(),
         "mirrored provider enums: {:?}",

@@ -48,35 +48,6 @@ generators over a pinned SSH connection inside the Docker fixture. Build the
 binary first with `make build-e2e-fixtures`. The probe enforces a 60-second
 runtime and waits for SSH session processes to exit before auditing the guest.
 
-`make test-e2e-auto-fast E2E_APP_BINARY=/path/to/debug-qa-app` runs the complete
-fast tier. Prepare `dist/e2e/e2e_fixtures` with `make build-e2e-fixtures` and
-build the Ubuntu SSH image once with `docker build -t gitvane-e2e-ssh:ubuntu24.04 tools/e2e`.
-The app must be a Dagger-built debug QA MCP executable for the host platform.
-The target selects Docker's `default` context and verifies that it uses a local
-Unix socket so the app can reach its published SSH port on `127.0.0.1`.
-The target starts one ephemeral Docker container with a pinned SSH host key,
-generates and verifies both repositories over SSH, then checks remote directory
-IPC and browser UI selection for small and medium against that live container.
-It measures container startup through cleanup against a 60-second budget,
-stops the QA app process group, removes the container, and audits all host
-processes tagged by this run, including descendants that started new sessions.
-Any process still present after shutdown and the host audit fails acceptance.
-The target runs the live acceptance test with a required executable app binary.
-A missing prerequisite fails before starting the container.
-
-`make test-e2e-auto-scale-ui E2E_SCALE_REPOSITORY=/path/to/scale E2E_SCALE_PROFILE=debug E2E_APP_BINARY=/path/to/ngg`
-starts a Dagger-built debug QA MCP app and opens a repository containing at
-least one million commits. It checks that a deep seek renders in
-less than 500 ms with a bounded row window and a focused, visible viewport.
-Indexing may take up to 300 seconds; the MCP bridge is polled with short calls.
-The runner passes the repository path to the debug app's picker, clicks the
-bundled Open control, and reads index status through typed Tauri IPC. The
-injected probe uses DOM selectors and does not load Vite source modules.
-The probe rejects any profile other than `debug` because the bridge is
-restricted to debug builds.
-The runner stops the app and audits its descendants after the probe. Both app
-runners hold the same bridge port lock until shutdown. On Linux, it supplies
-D-Bus and Xvfb.
 `make test-e2e-auto-scale-fixture` creates an ephemeral Incus VM, mounts the
 host's nixpkgs repository and Linux fixture binary read only, snapshots at least
 1,186,094 commits into a bare repository, checks its manifest, audits guest
@@ -89,7 +60,7 @@ headless Ubuntu 24.04 QEMU VM with a cloud-init SSH key, copies the local bare
 scale repository into QEMU, and verifies its manifest, HEAD, references, and
 commit count against the Incus fixture before checking
 release daemon push event timing. It then runs the focused `live_remote`
-provider test and the debug UI scale seek. The provider test confirms a real
+provider test. The provider test confirms a real
 stage path exists before launch and checks its removal after launch. It verifies
 the daemon process exits before guest teardown. The runner then audits guest processes,
 staging directories, and QEMU run state during teardown.
@@ -101,7 +72,6 @@ server. Set `E2E_PUBLIC_KEY`, `E2E_INCUS_SOURCE`, and
 `E2E_INCUS_FIXTURE_BINARY` for either connection. Set `E2E_SCALE_REPOSITORY`
 to a local bare repository with a matching
 `gitvane-e2e-fixture.json` manifest and Git references,
-`E2E_APP_BINARY` to a Dagger-built debug QA MCP executable,
 `E2E_DAEMON_BUNDLE` to a release Linux daemon bundle, and
 `E2E_LIVE_TEST_BINARY` to the exported Linux `live_remote` test executable
 (default `dist/live-remote/live_remote`). Export it with `make remote-live-testbin`
@@ -115,9 +85,7 @@ authenticates to its socket, and waits for an initial watch event. It then pushe
 seven commits to the guest's disposable repository copy and measures each
 matching head invalidation after the completed push. The probe stops the daemon
 and checks that its socket is removed. The runner rejects non-finite or over
-150 ms measurements. The Incus fixture, local UI
-repository, and QEMU push repository are independently provisioned; their
-checks do not imply that the debug UI opened the guest's repository.
+150 ms measurements. The Incus fixture and QEMU push repository are independently provisioned.
 
 ## Guarded forge runs
 

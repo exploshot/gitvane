@@ -86,9 +86,7 @@ fn all_literal_protocol_version_pins_match_the_current_wire_version() {
     assert_eq!(REMOTE_PROTOCOL_VERSION, EXPECTED_VERSION);
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
     let mut pins = Vec::new();
-    for directory in [workspace.join("crates"), workspace.join("src-tauri")] {
-        collect_rust_pins(&directory, &mut pins);
-    }
+    collect_rust_pins(&workspace.join("crates"), &mut pins);
     assert_eq!(pins.len(), EXPECTED_PIN_COUNT);
     let offenders: Vec<_> =
         pins.into_iter().filter(|(_, version)| *version != REMOTE_PROTOCOL_VERSION).collect();

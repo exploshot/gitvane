@@ -13,7 +13,6 @@ def production_sources(root: Path) -> list[Path]:
         if directory.is_dir()
         for source in directory.rglob('*.rs')
     }
-    sources.update((root / 'src-tauri/src').rglob('*.rs'))
     return sorted(sources)
 
 
@@ -371,19 +370,6 @@ class ClippySuppressions(unittest.TestCase):
         )
         self.assertGreater(len(rust_tokens(source)), 0)
         self.assertEqual(redundant_field_lines(source), [3, 5])
-
-    def test_redundant_field_population_deduplicates_tauri_sources(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            crate = root / 'crates/sample/src/lib.rs'
-            tauri = root / 'src-tauri/src/lib.rs'
-            crate.parent.mkdir(parents=True)
-            tauri.parent.mkdir(parents=True)
-            crate.write_text('struct Record { value: usize }\n')
-            tauri.write_text('let record = Record { value: value };\n')
-            population, offenders = redundant_fields(root)
-        self.assertEqual(population, 2)
-        self.assertEqual(offenders, ['src-tauri/src/lib.rs:1'])
 
 
 if __name__ == '__main__':

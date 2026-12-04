@@ -1,8 +1,7 @@
 [workspace]
 resolver = "2"
-exclude = ["tools/tauri-mcp/vendor/tauri-plugin-mcp-bridge", "vendor"]
+exclude = ["vendor"]
 members = [
-    "src-tauri",
     "crates/shared-errors",
     "crates/shared-types",
     "crates/git-engine",
@@ -37,7 +36,6 @@ image = { version = "=0.25.10", default-features = false, features = ["png", "jp
 futures-util = "=0.3.34"
 base64 = "=0.22.1"
 subtle = "=2.6.1"
-gtk = "=0.18.2"
 url = "=2.5.8"
 openssl = "=0.10.81"
 notify = "=7.0.0"
@@ -62,14 +60,7 @@ gpui-base = { version = "=0.9.0", path = "vendor/gpui-base" }
 gpui-component = { version = "=0.9.0", path = "vendor/gpui-component", features = ["tree-sitter-rust", "tree-sitter-typescript", "tree-sitter-tsx", "tree-sitter-javascript", "tree-sitter-python", "tree-sitter-toml", "tree-sitter-yaml", "tree-sitter-markdown", "tree-sitter-bash", "tree-sitter-css", "tree-sitter-html", "tree-sitter-go", "tree-sitter-c", "tree-sitter-cpp"] }
 gpui-kit-assets = "=0.9.0"
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
-tauri = { version = "2", features = [] }
-tauri-plugin-dialog = "=2.2.2"
-tauri-plugin-mcp-bridge = "=0.13.0"
-tauri-plugin-wdio-webdriver = "=1.3.0"
-tauri-build = { version = "2", features = [] }
 specta = { version = "2.0.0-rc.20", features = ["derive", "serde", "serde_json"] }
-specta-typescript = "0.0.7"
-tauri-specta = { version = "2.0.0-rc.20", features = ["derive", "typescript"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 tokio-tungstenite = "=0.28.0"
 serde = { version = "1", features = ["derive", "rc"] }
@@ -95,10 +86,6 @@ sha1 = "0.10"
 getrandom = "0.3"
 regex = "1"
 tracing = "0.1"
-tauri-plugin-clipboard-manager = "=2.3.3"
-tauri-plugin-deep-link = "=2.4.10"
-tauri-plugin-opener = "=2.5.5"
-tauri-plugin-single-instance = { version = "=2.4.4", features = ["deep-link"] }
 tempfile = "3"
 tar = { version = "0.4", default-features = false }
 serde_yaml = "=0.9.34"
@@ -142,7 +129,6 @@ lto = "thin"
 codegen-units = 16
 
 [patch.crates-io]
-tauri-plugin-mcp-bridge = { path = "tools/tauri-mcp/vendor/tauri-plugin-mcp-bridge" }
 
 git2 = { path = "vendor/git2" }
 libgit2-sys = { path = "vendor/libgit2-sys" }

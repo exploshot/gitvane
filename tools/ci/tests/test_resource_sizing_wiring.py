@@ -104,9 +104,8 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn(".withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))", body)
         self.assertIn(".withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))",
                       self.method(source, 'macosCrossToolchain'))
-        for name in ['tauriMacosExperimentalBuild', 'gpuiMacosReleaseBinary']:
-            self.assertIn('this.macosCrossToolchain(source, macosSdk, cargoJobs, target)',
-                          self.method(source, name))
+        self.assertIn('this.macosCrossToolchain(source, macosSdk, cargoJobs, target)',
+                      self.method(source, 'gpuiMacosReleaseBinary'))
         for name in ['cliBuildLinux', 'clippy', 'test']:
             self.assertIn('await this.probedCargoJobs(source)', self.method(source, name))
 
@@ -114,23 +113,18 @@ class ResourceSizingWiringTests(unittest.TestCase):
         source = SOURCE.read_text()
         release_helper = self.method(source, 'probedReleaseCargoJobs')
         self.assertIn('sizeReleaseBuild(await this.engineCapacity(source))', release_helper)
-        release_only = ['daemonBuild', 'daemonMacosBuild', 'gpuiMacosReleaseBinary', 'gpuiLinuxReleaseBinary', 'tauriLinuxBundle',
+        release_only = ['daemonBuild', 'daemonMacosBuild', 'gpuiMacosReleaseBinary', 'gpuiLinuxReleaseBinary',
                         'restackRenameMeasurement', 'restackRepresentativeMeasurement',
                         'historyIndexRangeBenchmark']
-        profile_split = 'await (qaMcp ? this.probedCargoJobs(source) : this.probedReleaseCargoJobs(source))'
-        profile_split_names = ['tauriBuild', 'tauriMacosExperimentalBuild']
         mixed_profile_names = ['verify']
         derived = self.release_profile_functions(source)
         self.assertGreater(len(derived), 0)
-        self.assertEqual(set(derived), set(release_only) | set(profile_split_names) | set(mixed_profile_names))
+        self.assertEqual(set(derived), set(release_only) | set(mixed_profile_names))
         for name, body in derived.items():
             self.assertIn('this.probedReleaseCargoJobs(source)', body, name)
             self.assertNotIn('DAEMON_TEST_PROFILE', body, name)
             self.assertNotIn('release-test', body, name)
-            remainder = body.replace(profile_split, '') if name in profile_split_names else body
-            self.assertNotIn('probedCargoJobs', remainder, name)
-        for name in profile_split_names:
-            self.assertIn(profile_split, derived[name], name)
+            self.assertNotIn('probedCargoJobs', body, name)
         verify = derived['verify']
         release_jobs = ".withEnvVariable('CARGO_BUILD_JOBS', String(releaseJobs))"
         self.assertIn('const releaseJobs = await this.probedReleaseCargoJobs(source)', verify)
@@ -141,7 +135,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         debug_cargo = {name: body for name, body in self.func_bodies(source).items()
                        if name not in derived and 'probedCargoJobs' in body}
         self.assertGreater(len(debug_cargo), 0)
-        for name in ['cliBuild', 'cliBuildLinux', 'tauriWdio']:
+        for name in ['cliBuild', 'cliBuildLinux']:
             self.assertIn(name, debug_cargo)
         for name, body in debug_cargo.items():
             self.assertNotIn('probedReleaseCargoJobs', body, name)
@@ -216,12 +210,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
             installed = body.index('this.withInstalledToolchain(packaged, source)')
             self.assertLess(installed, body.index("'/src'"), constructor)
             self.assertLess(installed, body.index('CARGO_REGISTRY_PATH'), constructor)
-        probe = self.method(source, 'nativeLinuxTauriTarget')
-        installed = probe.index('this.withInstalledToolchain(dag.container().from(RUST_IMAGE), source)')
-        self.assertLess(installed, probe.index(".withExec(['rustc', '-vV'])"))
-        self.assertIn('this.requireLinuxTauriTarget(target)', probe)
-        self.assertIn('await this.nativeLinuxTauriTarget(source)', self.method(source, 'tauriWdio'))
-        self.assertEqual(source.count('this.withInstalledToolchain('), 3)
+        self.assertEqual(source.count('this.withInstalledToolchain('), 2)
 
     def test_each_capacity_probe_has_a_unique_cache_key(self):
         source = SOURCE.read_text()
@@ -273,10 +262,9 @@ class ResourceSizingWiringTests(unittest.TestCase):
     def test_cargo_feature_lanes_share_only_compatible_target_volumes(self):
         source = SOURCE.read_text()
         volumes = re.findall(r'const (CARGO_\w*VOLUME) = `\$\{CARGO_CACHE_PREFIX\}-([^`]+)`', source)
-        self.assertEqual(len(volumes), 3)
-        self.assertEqual(len({key for _, key in volumes}), 3)
+        self.assertEqual(len(volumes), 2)
+        self.assertEqual(len({key for _, key in volumes}), 2)
         self.assertIn("CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`", source)
-        self.assertEqual(source.count("'debug-mcp'"), 1)
         self.assertEqual(source.count("'release-default'"), 1)
         self.assertIn('const jobs = await this.probedCargoJobs(source, cargoJobs)', self.method(source, 'repositoryLeaseTests'))
         self.assertIn('this.rustToolchainContainer(source, jobs, CARGO_SHARDED_TEST_VOLUME)', self.method(source, 'repositoryLeaseTests'))
@@ -287,9 +275,6 @@ class ResourceSizingWiringTests(unittest.TestCase):
         )
         self.assertIn('const workspaceRust = (): Container => tests', verify)
         self.assertIn('CARGO_CLI_BUILD_VOLUME_PREFIX', self.method(source, 'cliBuildLinux'))
-        self.assertIn('this.linuxTauriBuilder(', self.method(source, 'tauriBuild'))
-        self.assertIn('CARGO_NATIVE_BUILD_VOLUME_PREFIX', self.method(source, 'linuxTauriBuilder'))
-        self.assertIn('CARGO_MACOS_BUILD_VOLUME_PREFIX', self.method(source, 'tauriMacosExperimentalBuild'))
         self.assertNotIn('await this.generatedTypes(source, sizing.cargoJobs).sync()', verify)
         self.assertIn('laneTiming(name, started)', verify)
         self.assertEqual(source.count('ci_lane_time lane=${name} elapsed_s='), 1)
@@ -339,24 +324,16 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn("if (binary['package'], binary['target']) in SERIAL_TEST_BINARIES:", runner)
         self.assertEqual(runner.count("command.append('--test-threads=1')"), 1)
 
-    def test_tauri_mcp_rust_uses_its_isolated_volume(self):
-        source = SOURCE.read_text()
-        body = self.method(source, 'tauriMcpRust')
-        self.assertIn(
-            'this.rustToolchainContainer(source, await this.probedCargoJobs(source), CARGO_TAURI_MCP_VOLUME)',
-            body,
-        )
-
     def test_sizing_counts_distinct_cargo_artifact_lanes_in_schedule_order(self):
         source = SOURCE.read_text()
         lane_source = (ROOT / 'ci/src/verify-lane-names.ts').read_text()
         names = re.search(r'export const CARGO_LANE_NAMES = new Set<.*?>\(\[(.*?)\]\)', lane_source, re.DOTALL)
         self.assertIsNotNone(names)
         cargo_lanes = re.findall(r"'(\w+)'", names.group(1))
-        self.assertEqual(len(cargo_lanes), 8)
+        self.assertEqual(len(cargo_lanes), 7)
         self.assertEqual(
             set(cargo_lanes),
-            {'rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'tauriWdio', 'licenseAudit'},
+            {'rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'licenseAudit'},
         )
         self.assertIn('  PRODUCTION_CHECK_LANE,\n', names.group(1))
         self.assertIn('laneNames, CARGO_LANE_NAMES', self.method(source, 'verify'))

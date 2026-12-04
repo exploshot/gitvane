@@ -34,17 +34,17 @@ test('Rust test worker sizing refuses invalid and over-budget shard allocations'
 test('engine sizing maximises concurrent cargo jobs within fixed shared headroom', () => {
   const cases = [
     { capacity: { cpu_count: 16, memory_bytes: 32 * GIB },
-      lanes: 12, expected: { cargoJobs: 7, laneConcurrency: 2 } },
+      lanes: 11, expected: { cargoJobs: 7, laneConcurrency: 2 } },
     { capacity: { cpu_count: 16, memory_bytes: 32 * GIB },
       lanes: 1, expected: { cargoJobs: 14, laneConcurrency: 1 } },
     { capacity: { cpu_count: 64, memory_bytes: 128 * GIB },
-      lanes: 12, expected: { cargoJobs: 31, laneConcurrency: 2 } },
+      lanes: 11, expected: { cargoJobs: 31, laneConcurrency: 2 } },
     { capacity: { cpu_count: 8, memory_bytes: 16 * GIB },
-      lanes: 12, expected: { cargoJobs: 2, laneConcurrency: 3 } },
+      lanes: 11, expected: { cargoJobs: 2, laneConcurrency: 3 } },
     { capacity: { cpu_count: 64, memory_bytes: 8 * GIB },
-      lanes: 12, expected: { cargoJobs: 6, laneConcurrency: 1 } },
+      lanes: 11, expected: { cargoJobs: 6, laneConcurrency: 1 } },
     { capacity: { cpu_count: 10, memory_bytes: 12528381952 },
-      lanes: 12, expected: { cargoJobs: 4, laneConcurrency: 2 } },
+      lanes: 11, expected: { cargoJobs: 4, laneConcurrency: 2 } },
   ]
   let checked = 0
   for (const { capacity, lanes, expected } of cases) {
@@ -55,10 +55,10 @@ test('engine sizing maximises concurrent cargo jobs within fixed shared headroom
   assert.equal(checked, cases.length)
 })
 
-test('production thirteen lanes count the shared Rust target once', () => {
-  assert.equal(VERIFY_LANE_NAMES.length, 13)
+test('production eleven lanes count the shared Rust target once', () => {
+  assert.equal(VERIFY_LANE_NAMES.length, 11)
   assert.deepEqual(sizeGate({ cpu_count: 32, memory_bytes: 128 * GIB }, -1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
-    { cargoJobs: 5, laneConcurrency: 13 })
+    { cargoJobs: 6, laneConcurrency: 11 })
 })
 
 test('warm gate capacity fits eight Rust jobs in two lanes', () => {

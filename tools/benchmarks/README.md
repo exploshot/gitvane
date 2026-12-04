@@ -24,35 +24,6 @@ python3 tools/benchmarks/create_phase2_fixtures.py /absolute/path/to/new-fixture
 100,001 commits each: one linear history, one with 5,000 merge commits, and three
 linked worktrees plus their main worktree. Generation uses Git fast-import.
 
-Start the authorized development application with `pnpm dev:mcp`. Connect the
-pinned development MCP client as described in `tools/tauri-mcp/README.md`, focus
-the native window, and execute this in its webview:
-
-```js
-await eval(await (await fetch('/tools/benchmarks/native_phase2.js')).text())
-```
-
-Call `window.gitvaneBenchmark.open(path)`, then `loadAll()`, then `scroll()`.
-Long calls should run as a background promise whose result is polled separately;
-the MCP transport timeout can expire before the operation finishes. Read
-`window.gitvaneBenchmark.results` to export the observations. `loadAll()` accepts
-an explicitly truncated snapshot and records that fact. It never claims that a
-bounded snapshot represents every commit in a larger repository.
-
-Keep the window focused: background requestAnimationFrame throttling invalidates
-frame measurements. Source changes may restart the development app or reload its
-webview. Record the commit, dirty state, viewport, pixel ratio and concurrent load.
-
-The default scrolling sample advances across the entire loaded graph over 300 animation
-frames, reporting 299 frame intervals and the number of mounted rows. For a matched
-continuous-scroll sample over a many-ref repository's initial window, run
-`scroll(90, 14, 5000)` three times: 89 intervals per run, starting at 1,000px and
-advancing 14px per frame. The explicit minimum checks the actual loaded population.
-Each result records per-frame focus and visibility; discard runs that lose either. These are
-observed frame intervals, not isolated renderer CPU timings. `open()` includes two
-settling frames. Reopening an existing tab measures a warm tab switch, not a fresh
-Git traversal. Use a fresh process to measure cold application/cache behavior.
-
 ## Development observations, 2026-09-06
 
 Worktree: `codex/dashboard-workspace`, based on `4209f0a`, with uncommitted Phase 2
@@ -91,26 +62,6 @@ A later nixpkgs snapshot load exceeded the 45-second harness timeout. No full
 snapshot-load timing or million-commit rendering result is claimed. A sampled
 native process RSS during that run was approximately 1,038 MiB; this is neither a
 peak nor an isolated graph-memory measurement and includes the rest of the app.
-
-## Indexed history scale probe (NGG-284)
-
-Open the authorized native development app with a repository containing at least 1,000,000 indexed
-commits. Load the probe in its focused webview:
-
-```js
-await eval(await (await fetch('/tools/benchmarks/indexed_history_scale.js')).text())
-await window.gitvaneScaleBenchmark.open('/absolute/path/to/repository', 'debug')
-await window.gitvaneScaleBenchmark.seek('/absolute/path/to/repository')
-window.gitvaneScaleBenchmark.results
-```
-
-Pass the actual build profile to `open`. It waits for the durable index to finish,
-checks the runtime commit population, then measures a 90%-depth seek from scroll
-dispatch to a hydrated commit row. The seek fails above 500 ms or if the mounted
-row count exceeds the fixed-row viewport bound. Keep the native window focused
-and record the build SHA and fixture with the returned result. This Vite-loaded
-probe does not establish a release-build result, indexing time, or remote push
-delivery.
 
 ## MicroVM lifecycle measurement (NGG-76)
 

@@ -3,14 +3,12 @@ import tomllib
 import unittest
 from pathlib import Path
 
-import yaml
 
 
 ROOT = Path(__file__).resolve().parents[2]
 FEATURE = 'runtime-shaders'
 FORWARDED = 'gpui_platform/runtime_shaders'
-TAG = '"$GITHUB_SHA-gpui-aarch64-apple-darwin"'
-MACOS_TOOLCHAIN_CALLERS = ('tauriMacosExperimentalBuildBody', 'gpuiMacosReleaseBinaryBody')
+MACOS_TOOLCHAIN_CALLERS = ('gpuiMacosReleaseBinaryBody',)
 
 
 def method(source, name):
@@ -24,7 +22,6 @@ class GpuiMacosBinaryTests(unittest.TestCase):
     def setUp(self):
         self.module = (ROOT / 'ci/src/index.ts').read_text()
         self.makefile = (ROOT / 'Makefile').read_text()
-        self.workflow = yaml.safe_load((ROOT / '.github/workflows/desktop-bundles.yml').read_text())
 
     def test_crate_feature_forwards_runtime_shaders(self):
         manifest = tomllib.loads((ROOT / 'crates/gitvane-gpui/Cargo.toml').read_text())
@@ -53,19 +50,6 @@ class GpuiMacosBinaryTests(unittest.TestCase):
         self.assertIn('$(DAGGER_RUN) gpui-macos-release-binary --source=. --macos-sdk="$$sdk" --source-revision="$$revision"', recipe)
         gated = re.search(r'^override GATED_TARGETS :=(.*)$', self.makefile, re.M).group(1).split()
         self.assertIn('gpui-macos-binary', gated)
-
-    def test_macos_job_builds_and_publishes_after_the_bundle(self):
-        steps = self.workflow['jobs']['macos']['steps']
-        names = [step.get('name') for step in steps]
-        self.assertGreater(len(names), 0)
-        build = names.index('Cross-build the GPUI binary')
-        store = names.index('Store GPUI binary in tailnet registry')
-        self.assertLess(names.index('Store bundle in tailnet registry'), build)
-        self.assertLess(build, store)
-        self.assertLess(store, names.index('Leave tailnet'))
-        self.assertIn('gpui-macos-release-binary --source=. --macos-sdk=dist/macos-sdk', steps[build]['run'])
-        self.assertIn(f'--tag {TAG}', steps[store]['run'])
-        self.assertEqual(len(self.workflow['jobs']), 3)
 
 
 if __name__ == '__main__':

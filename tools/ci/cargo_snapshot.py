@@ -15,10 +15,9 @@ from cargo_progress import run_build
 
 SOURCE_ROOTS = (
     'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rustfmt.toml',
-    'crates', 'src-tauri', 'vendor', 'tools/tauri-mcp/vendor',
+    'crates', 'vendor',
 )
 EXCLUDED = {'target', 'node_modules', '.git', '__pycache__', '.DS_Store'}
-GENERATED_SOURCE = 'src-tauri/gen'
 # NGG-204
 MARKER = '.gitvane-source-v2'
 LEGACY_MARKER = '.gitvane-source-v1'
@@ -202,8 +201,8 @@ def scope_covers(covering_scope_key, covered_scope_key):
     return not c_targets
 
 
-def is_source_child(root, directory, name):
-    return name not in EXCLUDED and (directory / name).relative_to(root).as_posix() != GENERATED_SOURCE
+def is_source_child(name):
+    return name not in EXCLUDED
 
 
 def reject_source_directory_symlink(root, path):
@@ -227,7 +226,7 @@ def source_tree(root, names=SOURCE_ROOTS):
             for directory, children, entries in os.walk(path):
                 directories.append(Path(directory))
                 children[:] = sorted(child for child in children
-                                     if is_source_child(root, Path(directory), child))
+                                     if is_source_child(child))
                 for child in children:
                     child_path = Path(directory) / child
                     if child_path.is_symlink():
@@ -239,7 +238,7 @@ def source_tree(root, names=SOURCE_ROOTS):
 
 def entry_fingerprint(root, path):
     if path.is_dir() and not path.is_symlink():
-        listing = sorted(name for name in os.listdir(path) if is_source_child(root, path, name))
+        listing = sorted(name for name in os.listdir(path) if is_source_child(name))
         content = '\0'.join(listing).encode()
     else:
         content = path.read_bytes()

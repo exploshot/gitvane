@@ -3,13 +3,10 @@ import subprocess
 import unittest
 from pathlib import Path
 
-import yaml
 
 
 ROOT = Path(__file__).resolve().parents[3]
 TARGET = 'x86_64-unknown-linux-gnu'
-TAG = '"$GITHUB_SHA-gpui-$BUNDLE_TARGET"'
-RUNNER = ['arc-next-git-gui']
 
 
 def method(source, name):
@@ -25,7 +22,6 @@ class GpuiLinuxBinaryTests(unittest.TestCase):
         self.makefile = (ROOT / 'Makefile').read_text()
         self.flake = (ROOT / 'flake.nix').read_text()
         self.package = (ROOT / 'nix/gitvane-gpui.nix').read_text()
-        self.workflow = yaml.safe_load((ROOT / '.github/workflows/desktop-bundles.yml').read_text())
 
     def test_dagger_function_is_public_and_returns_the_three_outputs(self):
         self.assertRegex(self.module, r'@func\(\)\s+async gpuiLinuxReleaseBinary\(')
@@ -49,21 +45,6 @@ class GpuiLinuxBinaryTests(unittest.TestCase):
     def test_make_target_resolves_for_linux(self):
         result = subprocess.run(['make', '-pn', 'gpui-linux-binary'], cwd=ROOT, capture_output=True, text=True)
         self.assertIn('gpui-linux-binary:', result.stdout)
-
-    def test_workflow_publishes_the_artefact_on_a_self_hosted_runner(self):
-        job = self.workflow['jobs']['linux']
-        self.assertEqual(job['runs-on'], RUNNER)
-        steps = {step.get('name'): step for step in job['steps']}
-        build = steps['Build the GPUI binary']
-        store = steps['Store GPUI binary in tailnet registry']
-        self.assertIn(TARGET, build['if'])
-        self.assertIn('make gpui-linux-binary', build['run'])
-        self.assertNotIn('dagger --mod ci call --progress plain gpui-linux', build['run'])
-        self.assertIn(f'--tag {TAG}', store['run'])
-        self.assertIn('--directory dist/gpui-linux', store['run'])
-        names = [step.get('name') for step in job['steps']]
-        self.assertLess(names.index('Store GPUI binary in tailnet registry'), names.index('Leave tailnet'))
-        self.assertEqual(self.workflow['jobs']['linux']['strategy']['matrix']['include'][0]['target'], TARGET)
 
     def test_flake_exposes_the_package_and_app_on_linux(self):
         self.assertRegex(self.flake, r'gitvane-gpui = import \./nix/gitvane-gpui\.nix')

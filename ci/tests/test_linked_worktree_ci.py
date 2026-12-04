@@ -1,14 +1,11 @@
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from make_fixture import initialize_fixture_repository
-import test_tauri_bundle
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -60,43 +57,6 @@ class LinkedWorktreeCiTests(unittest.TestCase):
                 cwd=fixture, capture_output=True, text=True)
             self.assertEqual(settings.returncode, 0, settings.stderr)
             self.assertEqual(settings.stdout.strip(), '2')
-            shutil.copyfile(ROOT / 'Makefile', mounted / 'Makefile')
-            (mounted / 'tools/ci').mkdir(parents=True)
-            shutil.copyfile(ROOT / 'tools/ci/gate.py', mounted / 'tools/ci/gate.py')
-            shutil.copyfile(ROOT / 'tools/ci/read_dagger_var.py',
-                            mounted / 'tools/ci/read_dagger_var.py')
-            environment = os.environ.copy()
-            real_git = environment.get('NGG_GIT_REAL_BIN')
-            if real_git is not None:
-                environment['PATH'] = str(Path(real_git).parent) + os.pathsep + environment['PATH']
-            bundle_root = mounted / 'bundle-fixture'
-            bundle_root.mkdir()
-            target = 'x86_64-unknown-linux-gnu'
-            with (
-                patch.dict(os.environ, environment),
-                patch.object(test_tauri_bundle, 'ROOT', mounted),
-            ):
-                binary, capture, _, lock, destination, _ = (
-                    test_tauri_bundle.TauriBundleMakeTests().prepare_fixture(
-                        bundle_root, target, True))
-            command = ['make', 'tauri-bundle', f'DAGGER_ENGINE={ENGINE}',
-                       f'TAURI_BUNDLE_TARGET={target}']
-            environment['PATH'] = str(bundle_root / 'bin') + os.pathsep + environment['PATH']
-            environment['LOCK'] = str(lock)
-            environment['CAPTURE'] = str(capture)
-            environment['RESULT'] = '0'
-            passed = subprocess.run(command, cwd=bundle_root, env=environment,
-                                    capture_output=True, text=True)
-            self.assertEqual(passed.returncode, 0, passed.stderr)
-            self.assertTrue(lock.is_file())
-            self.assertIn('tauri-linux-bundle', capture.read_text())
-            self.assertNotEqual((destination / 'source-revision.txt').read_text(),
-                                'previous revision\n')
-            shutil.rmtree(bundle_root / '.git')
-            failed = subprocess.run(command, cwd=bundle_root, env=environment,
-                                    capture_output=True, text=True)
-            self.assertNotEqual(failed.returncode, 0)
-            self.assertIn('GitRepositoryUnavailable', failed.stderr)
 
 
 if __name__ == '__main__':

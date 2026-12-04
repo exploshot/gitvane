@@ -28,7 +28,7 @@ CONDITIONAL = re.compile(r'^(?:ifeq|ifneq|ifdef|ifndef)\b')
 INCLUDE = re.compile(r'^(?:include|-include|sinclude)\s+(.+)$')
 SIMPLE_INCLUDE = re.compile(r'^[A-Za-z0-9_./-]+$')
 GATED_INDIRECT_TARGETS = frozenset({
-    'install-cli', 'test-e2e-auto-fast',
+    'install-cli',
 })
 
 
@@ -208,14 +208,6 @@ class GateMakeVariableTests(unittest.TestCase):
         self.assertTrue(direct.isdisjoint(GATED_INDIRECT_TARGETS))
         self.assertEqual(guarded, direct | GATED_INDIRECT_TARGETS)
         self.assertIn('install-cli: build-cli', source)
-        for target in ('build', 'tauri-build'):
-            recipe = source.split(f'\n{target}:\n', 1)[1].split('\n\n', 1)[0]
-            self.assertIn('$(DAGGER_RUN)', recipe)
-        macos = source.split('\ntauri-macos-experimental-build:\n', 1)[1].split('\n\n', 1)[0]
-        self.assertIn('$(TAURI_MACOS_SCRIPT)', macos)
-        self.assertIn('$(DAGGER_RUN)', source.split('define TAURI_MACOS_SCRIPT\n', 1)[1].split('\nendef', 1)[0])
-        recipe = source.split('\ntest-e2e-auto-fast:\n', 1)[1].split('\n\n', 1)[0]
-        self.assertIn('python3 -m unittest discover -s tools/e2e', recipe)
 
     def test_removing_each_guarded_target_is_caught(self):
         source = (ROOT / 'Makefile').read_text()

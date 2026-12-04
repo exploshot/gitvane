@@ -103,10 +103,8 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         declaration = re.findall(r'^const CI_TEST_SOURCE = (\[[^\]]+\])$', source, re.MULTILINE)
         self.assertEqual(len(declaration), 1)
         includes = ast.literal_eval(declaration[0])
-        self.assertIn('tools/benchmarks/indexed_history_scale.js', includes)
         self.assertIn('Cargo.toml', includes)
         self.assertIn('Cargo.lock', includes)
-        self.assertIn('tools/tauri-wdio/**', includes)
         self.assertIn('crates/daemon-binding/tests/worker_binding.rs', includes)
         self.assertIn('crates/**/src/**', includes)
         self.assertGreaterEqual(len(EXPECTED_MODULES), MIN_CONSOLIDATED_CRATES)
@@ -190,9 +188,8 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
                 'cache_roles_are_process_scoped_and_cleanup_retains_live_owner',
             'crates/workspace-runtime/tests/repository_watch.rs':
                 'failed_delivery_retires_subscription_and_owner_can_subscribe_again',
-            'src-tauri/tests/local_clone.rs': 'local_clone_repository_helper',
         }
-        self.assertEqual(len(cases), 5)
+        self.assertEqual(len(cases), 4)
         for source, worker in cases.items():
             with self.subTest(source=source):
                 text = (ROOT / source).read_text()

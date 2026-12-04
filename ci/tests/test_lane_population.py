@@ -344,7 +344,7 @@ class LaneWiring(unittest.TestCase):
 
     def test_explicit_lane_test_targets_exist_in_package_manifests(self):
         targets = {}
-        manifests = [ROOT / 'src-tauri/Cargo.toml', *ROOT.glob('crates/**/Cargo.toml')]
+        manifests = list(ROOT.glob('crates/**/Cargo.toml'))
         for manifest in manifests:
             data = tomllib.loads(manifest.read_text())
             package = data['package']
@@ -387,14 +387,12 @@ class LaneWiring(unittest.TestCase):
         missing = [(package, name) for package, name in pairs if name not in targets[package]]
         self.assertEqual(missing, [])
 
-    def test_ci_lane_runs_fast_and_scale_e2e_tests(self):
+    def test_ci_lane_runs_scale_e2e_tests(self):
         mounted = re.search(r'const CI_TEST_SOURCE = (\[[^\]]*\])', self.text)
         lane = re.search(r'async ciTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
         self.assertIsNotNone(mounted)
         self.assertIsNotNone(lane)
         self.assertIn("'tools/e2e/**'", mounted.group(1))
-        self.assertIn("'test_auto_fast.py'", lane.group(1))
-        self.assertIn("'test_auto_scale_ui.py'", lane.group(1))
         self.assertIn("'test_auto_scale_incus.py'", lane.group(1))
         self.assertIn('ciTests: () => this.ciTests(source, runId)', self.text)
         suite = unittest.TestLoader().discover(str(ROOT / 'tools/e2e/tests'))
@@ -407,19 +405,13 @@ class LaneWiring(unittest.TestCase):
             else:
                 discovered.add(item.id().split('.', 1)[0])
         self.assertGreater(suite.countTestCases(), 0)
-        self.assertTrue({'test_auto_fast', 'test_auto_scale_ui', 'test_auto_scale_incus'}.issubset(discovered))
+        self.assertTrue({'test_auto_scale_incus'}.issubset(discovered))
 
     def test_incus_fixture_has_a_remote_gate_target(self):
         makefile = (ROOT / 'Makefile').read_text()
         self.assertIn('test-e2e-auto-scale-fixture:', makefile)
         self.assertIn('e-2-e-auto-scale-fixture --source=.', makefile)
         self.assertIn('async e2eAutoScaleFixture(', self.text)
-
-    def test_auto_scale_ui_target_requires_owned_app_startup(self):
-        makefile = (ROOT / 'Makefile').read_text()
-        target = re.search(r'^test-e2e-auto-scale-ui:\n((?:\t[^\n]*\n)+)', makefile, re.MULTILINE)
-        self.assertIsNotNone(target)
-        self.assertIn('E2E_APP_BINARY', target.group(1))
 
     def test_cache_bust_lanes_take_an_optional_run_id(self):
         lanes = sorted(set(re.findall(
@@ -454,7 +446,7 @@ class LaneWiring(unittest.TestCase):
     def test_verify_fast_checks_the_shipping_feature_set_without_dev_dependencies(self):
         manifests = {
             constant: tomllib.loads((ROOT / path / 'Cargo.toml').read_text())
-            for constant, path in (('APP_PACKAGE', 'src-tauri'), ('CLI_PACKAGE', 'crates/cli'), ('DAEMON_PACKAGE', 'crates/daemon'))
+            for constant, path in (('CLI_PACKAGE', 'crates/cli'), ('DAEMON_PACKAGE', 'crates/daemon'))
         }
         checks = re.search(r"^const PRODUCTION_CHECKS = (\[.*\])$", self.text, re.MULTILINE)
         self.assertIsNotNone(checks)
@@ -469,13 +461,6 @@ class LaneWiring(unittest.TestCase):
                             if isinstance(dependency, dict) for feature in dependency.get('features', [])]
                 unified += sum(1 for feature in features if feature.startswith('test-'))
         self.assertGreater(unified, 0)
-        self.assertIn("['-p', APP_PACKAGE, '--features', APP_GENERATE_TYPES_FEATURE]", checks.group(1))
-        app = manifests['APP_PACKAGE']
-        generator = [binary for binary in app['bin'] if binary.get('required-features')]
-        self.assertEqual(len(generator), 1)
-        self.assertEqual(generator[0]['required-features'], ['generate-types'])
-        self.assertIn('generate-types', app['features'])
-        self.assertIn("const APP_GENERATE_TYPES_FEATURE = `${APP_PACKAGE}/generate-types`", self.text)
         body = self.lane('productionCheck')
         self.assertIn('PRODUCTION_CHECKS.reduce(', body)
         self.assertIn("container.withExec([...CARGO_SNAPSHOT, 'check', '--locked', ...selection])", body)

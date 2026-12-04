@@ -491,8 +491,8 @@ class CliInstallTests(unittest.TestCase):
                     for name in ('cliBuild', 'cliBuildLinux')]
         self.assertEqual(len(builders), 2)
         for builder in builders:
-            self.assertIn("'--bin', TAURI_STRUCTURAL_HELPER", builder)
-            self.assertIn('`/cli-output/${TAURI_STRUCTURAL_HELPER}`', builder)
+            self.assertIn("'--bin', STRUCTURAL_HELPER", builder)
+            self.assertIn('`/cli-output/${STRUCTURAL_HELPER}`', builder)
             self.assertIn("return builder.directory('/cli-output')", builder)
 
     def test_make_installs_exported_pair_into_development_tools(self):

@@ -38,11 +38,11 @@ class PackageTestsLane(unittest.TestCase):
         body = bodies[0]
         helper_build = (
             ".withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', "
-            "'git-engine', '--bin', TAURI_STRUCTURAL_HELPER])"
+            "'git-engine', '--bin', STRUCTURAL_HELPER])"
         )
         helper_present = (
             ".withExec(['test', '-x', "
-            "`target/debug/${TAURI_STRUCTURAL_HELPER}`])"
+            "`target/debug/${STRUCTURAL_HELPER}`])"
         )
         package_test_call = ".withExec(packageTestCommand)"
         self.assertIn(helper_build, body)

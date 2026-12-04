@@ -5,7 +5,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const SOURCE = readFileSync(new URL('../../../ci/src/index.ts', import.meta.url), 'utf8')
-const MIN_CARGO_TARGET_NAMES = 12
+const MIN_CARGO_TARGET_NAMES = 10
 const METHOD_START = '  private cargoTargetVolume(name: string): string {'
 const METHOD_END = '\n  }\n'
 const CARGO_TARGET_MOUNT = '.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(this.cargoTargetVolume(cacheVolume)), options)'
@@ -14,6 +14,7 @@ const SHARED_VOLUMES = ['CARGO_REGISTRY_VOLUME', 'CARGO_GIT_VOLUME', 'PNPM_CACHE
 const SLOTS = ['a', 'b']
 const CARGO_CACHE_PREFIX = 'ngg-cargo-target-rust-1.98.0'
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
+const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const DAEMON_RELEASE_CACHE = 'rust-1.98-daemon-release'
 const DAEMON_TEST_CACHE = 'rust-1.98-test'
 const MUSL_LINT_TARGET = 'x86_64-unknown-linux-musl'
@@ -23,10 +24,8 @@ const arch = 'fixture-arch'
 const EXPECTED_DEFAULT_NAMES = [
   'ngg-cargo-target-rust-1.98.0-default',
   'ngg-cargo-target-rust-1.98.0-sharded-tests-snapshot-v1',
-  'ngg-cargo-target-rust-1.98.0-generated-types',
-  'ngg-cargo-target-rust-1.98.0-tauri-mcp',
-  'ngg-cargo-target-rust-1.98.0-native-build',
   'ngg-cargo-target-rust-1.98.0-cli-build',
+  'ngg-cargo-target-rust-1.98.0-gpui-release-default',
   'ngg-cargo-target-rust-1.98.0-macos-build',
   'ngg-cargo-target-rust-1.98.0-microvm-measurement-fixture-target',
   'ngg-cargo-target-rust-1.98.0-test-binaries-fixture-arch',
@@ -58,7 +57,7 @@ test('all cargo target names retain their default and isolate each slot', () => 
   assert.equal(mountedTargets, EXPECTED_TARGET_MOUNTS)
   assert.ok(SOURCE.includes(CARGO_TARGET_MOUNT))
 
-  const templateValues = { CARGO_CACHE_PREFIX, DAEMON_CACHE_PREFIX, DAEMON_RELEASE_CACHE, DAEMON_TEST_CACHE, MUSL_LINT_TARGET, nativeTarget, target, arch }
+  const templateValues = { CARGO_CACHE_PREFIX, CARGO_RELEASE_DEFAULT_PROFILE, DAEMON_CACHE_PREFIX, DAEMON_RELEASE_CACHE, DAEMON_TEST_CACHE, MUSL_LINT_TARGET, nativeTarget, target, arch }
   const names = templates.map(template =>
     new Function(...Object.keys(templateValues), `return ${template}`)(...Object.values(templateValues)))
   assert.deepEqual([...names].sort(), [...EXPECTED_DEFAULT_NAMES].sort())

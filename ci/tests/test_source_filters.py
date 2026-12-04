@@ -14,7 +14,7 @@ HOOKS_DIRECTORY = ROOT / '.claude/hooks'
 HOOK_MODULE_IMPORT = re.compile(r'^\s*from (\w+) import', re.M)
 REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py',
                   '.claude/hooks/session-start.sh'}
-PUBLIC_SOURCE_FUNCTIONS = 63
+PUBLIC_SOURCE_FUNCTIONS = 52
 
 
 class SourceFilters(unittest.TestCase):
@@ -184,13 +184,10 @@ class SourceFilters(unittest.TestCase):
         required = {
             'CLAUDE.md',
             'README.md',
-            '.github/workflows/desktop-bundles.yml',
             'docs/architecture-plan.md',
             'docs/install-testers.md',
             'docs/tests/**',
-            'src-tauri/**',
             'packaging/linux/apparmor/**',
-            'src-tauri/src/lib.rs',
             'crates/store/src/schema.rs',
             'crates/agents/src/lib.rs',
             'crates/cli/src/commands/mod.rs',

@@ -5,10 +5,10 @@ import yaml
 
 
 WORKFLOWS = Path(__file__).resolve().parents[3] / '.github' / 'workflows'
-EXPECTED_WORKFLOWS = 3
-EXPECTED_JOBS = 6
-EXPECTED_DAGGER_INSTALLS = 4
-EXPECTED_REGISTRY_PROXY_STEPS = 8
+EXPECTED_WORKFLOWS = 2
+EXPECTED_JOBS = 3
+EXPECTED_DAGGER_INSTALLS = 2
+EXPECTED_REGISTRY_PROXY_STEPS = 2
 TAILNET_SCRIPT = 'python3 tools/ci/tailnet_ci.py'
 TAILNET_ACTION = 'tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c'
 FALLBACK_CONDITION = "steps.tailnet_join.outcome == 'failure'"
@@ -82,29 +82,15 @@ class CiTailnetRoutingTests(unittest.TestCase):
         self.assertEqual(verify['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
                          'tcp://internal-host.example:1234')
         guest = self.workflows['guest-image.yml']['jobs']['guest-image']
-        linux = self.workflows['desktop-bundles.yml']['jobs']['linux']
-        macos = self.workflows['desktop-bundles.yml']['jobs']['macos']
-        for job in (guest, linux, macos):
-            self.assertIn('--engine "$TAILNET_ENGINE"', job['steps'][2]['run'])
+        self.assertIn('--engine "$TAILNET_ENGINE"', guest['steps'][2]['run'])
         self.assertEqual(guest['env']['TAILNET_ENGINE'], '${{ matrix.engine }}')
         self.assertEqual(guest['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
                          '${{ matrix.engine }}')
-        self.assertEqual(linux['env']['TAILNET_ENGINE'], '${{ matrix.engine }}')
-        self.assertEqual(linux['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
-                         '${{ matrix.engine }}')
-        self.assertEqual(macos['env']['TAILNET_ENGINE'],
-                         'tcp://internal-host.example:1234')
-        self.assertEqual(macos['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
-                         macos['env']['TAILNET_ENGINE'])
 
     def test_registry_steps_use_proxy_when_action_fails(self):
         names = {
             'guest-image.yml': ('Push guest image to tailnet registry',
                                 'Pull and verify guest images by digest'),
-            'desktop-bundles.yml': ('Store bundle in tailnet registry',
-                                    'Store GPUI binary in tailnet registry',
-                                    'Fetch pinned macOS SDK',
-                                    'Fetch bundles from tailnet registry'),
         }
         steps = [(path, name, step) for path, workflow in self.workflows.items()
                  for job in workflow['jobs'].values() for step in job['steps']

@@ -19,7 +19,6 @@ LOCK = '.gitvane-cargo-content.lock'
 EXCLUDED_DIRECTORIES = frozenset({
     '.git', '.direnv', '__pycache__', 'dist', 'node_modules', 'target',
 })
-GENERATED_DIRECTORY = Path('src-tauri/gen')
 COMPILE_COMMANDS = frozenset({'bench', 'build', 'check', 'clippy', 'run', 'test', 'zigbuild'})
 SHA256_LENGTH = hashlib.sha256().digest_size * 2
 SHA256_DIGITS = frozenset('0123456789abcdef')
@@ -29,9 +28,7 @@ MAX_TIMESTAMP_NS = (1 << 63) - 1
 def source_hashes(root):
     hashes = {}
     for directory, children, names in os.walk(root):
-        children[:] = sorted(name for name in children
-                             if name not in EXCLUDED_DIRECTORIES
-                             and (Path(directory) / name).relative_to(root) != GENERATED_DIRECTORY)
+        children[:] = sorted(name for name in children if name not in EXCLUDED_DIRECTORIES)
         for name in children:
             if (Path(directory) / name).is_symlink():
                 raise ValueError(f'Cargo source directory is a symlink: {Path(directory) / name}')

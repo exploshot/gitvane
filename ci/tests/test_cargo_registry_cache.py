@@ -253,10 +253,6 @@ class CargoRegistryCache(unittest.TestCase):
                 elif name == 'soak':
                     self.assertEqual(len(calls), 0, name)
                     self.assertIn('return container', methods[name])
-                elif name == 'tauriMacosReleaseBundle':
-                    self.assertEqual(len(calls), 0, name)
-                    self.assertIn('this.tauriMacosBundleBody(source, macosSdk, target, sourceRevision)', methods[name])
-                    self.assertIn("return packager.directory('/package')", methods[name])
                 else:
                     self.assertEqual(len(calls), 1, name)
                     self.assertEqual([value.strip() for value in calls[0].split(',')], parameters, name)

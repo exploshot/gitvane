@@ -16,7 +16,6 @@ import time
 from pathlib import Path
 
 import auto_scale_incus
-import auto_scale_ui
 from drivers import DEFAULT_INCUS_SOCKET, IncusClient, validate_ssh_key
 
 
@@ -432,11 +431,6 @@ class ScaleRunner:
             environment=self.environment, track_process_group=True)
         return json.loads(output)
 
-    def run_ui(self):
-        if self.repository_identity() != self.fixture_identity:
-            raise RuntimeError('local scale fixture identity changed before UI probe')
-        auto_scale_ui.run_started(self.args.repository, self.args.app_binary)
-
     def consented_stage_lifecycle(self):
         metadata = self.metadata()
         environment = dict(self.environment,
@@ -526,7 +520,6 @@ def run(runner):
         runner.provision_scale_fixture()
         maximum = assert_release_push(runner.measure_push())
         runner.consented_stage_lifecycle()
-        runner.run_ui()
     except Exception as error:
         failures.append(error)
     finally:
@@ -572,7 +565,6 @@ def main():
     parser.add_argument('--source', default=os.environ.get('E2E_INCUS_SOURCE'))
     parser.add_argument('--fixture-binary', default=os.environ.get('E2E_INCUS_FIXTURE_BINARY'))
     parser.add_argument('--repository', type=Path, default=os.environ.get('E2E_SCALE_REPOSITORY'))
-    parser.add_argument('--app-binary', type=Path, default=os.environ.get('E2E_APP_BINARY'))
     parser.add_argument('--daemon-bundle', type=Path, default=os.environ.get('E2E_DAEMON_BUNDLE'))
     parser.add_argument('--ssh-host', default=os.environ.get(
         'GITVANE_E2E_SSH_HOST', DEFAULT_VM_SSH_HOST))
@@ -580,8 +572,7 @@ def main():
     parser.add_argument('--live-test-binary', type=Path,
                         default=os.environ.get('E2E_LIVE_TEST_BINARY', DEFAULT_LIVE_TEST_BINARY))
     args = parser.parse_args()
-    for name in ('public_key', 'source', 'fixture_binary', 'repository',
-                 'app_binary', 'daemon_bundle'):
+    for name in ('public_key', 'source', 'fixture_binary', 'repository', 'daemon_bundle'):
         if getattr(args, name) is None:
             parser.error(f'{name.replace("_", "-")} is required')
     if args.incus_endpoint is None:
@@ -591,15 +582,14 @@ def main():
         for name in ('incus_ca', 'incus_cert', 'incus_key'):
             if getattr(args, name) is None:
                 parser.error(f'{name.replace("_", "-")} is required')
-    required_files = [args.public_key, args.app_binary, args.live_test_binary]
+    required_files = [args.public_key, args.live_test_binary]
     if args.incus_endpoint is not None:
         required_files.extend((args.incus_ca, args.incus_cert, args.incus_key))
     for path in required_files:
         if not path.is_file():
             parser.error(f'missing required file: {path}')
-    for path in (args.app_binary, args.live_test_binary):
-        if not os.access(path, os.X_OK):
-            parser.error(f'file is not executable: {path}')
+    if not os.access(args.live_test_binary, os.X_OK):
+        parser.error(f'file is not executable: {args.live_test_binary}')
     if not args.repository.is_dir():
         parser.error(f'missing scale repository: {args.repository}')
     if not args.source or not Path(args.source).is_absolute():

@@ -467,7 +467,6 @@ pub(crate) fn conditional() {}
         crates = [
             manifest.parent
             for manifest in sorted((root / 'crates').glob('*/Cargo.toml'))
-            + [root / 'src-tauri/Cargo.toml']
             if 'autotests = false' in manifest.read_text()
         ]
         self.assertGreater(len(crates), 0)

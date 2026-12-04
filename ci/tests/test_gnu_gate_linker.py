@@ -36,13 +36,10 @@ class GnuGateLinkerTests(unittest.TestCase):
     def test_native_release_container_keeps_default_linker(self):
         source = SOURCE.read_text()
         toolchain = source.split('  private rustToolchainContainer(', 1)[1].split('\n  }', 1)[0]
-        release = source.split('  private linuxTauriBuilder(', 1)[1].split('\n  }', 1)[0]
         cli = ts_source.method_body(source, 'cliBuildLinux')
 
         self.assertNotIn('CARGO_TARGET_${target}_LINKER', toolchain)
         self.assertNotIn('fuse-ld=mold', toolchain)
-        self.assertIn('const builder = this.rustToolchainContainer(source, cargoJobs, cacheVolume)', release)
-        self.assertNotIn('withGnuGateLinker', release)
         self.assertIn('this.rustToolchainContainer(source, await this.probedCargoJobs(source)', cli)
         self.assertNotIn('withGnuGateLinker', cli)
 

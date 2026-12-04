@@ -85,7 +85,7 @@ class AutoScaleIncusTests(unittest.TestCase):
                     '--public-key', str(root / 'key'), '--incus-ca', str(root / 'ca'),
                     '--incus-cert', str(root / 'cert'), '--incus-key', str(root / 'incus-key'),
                     '--source', '/srv/nixpkgs', '--fixture-binary', '/srv/e2e_fixtures',
-                    '--repository', str(root / 'repository'), '--app-binary', str(root / 'app'),
+                    '--repository', str(root / 'repository'),
                     '--daemon-bundle', str(root / 'bundle'), '--live-test-binary', str(missing)]
             with patch.object(auto_scale, 'require_linux_subreaper_host'):
                 with patch.object(auto_scale, 'ScaleRunner') as runner:
@@ -108,7 +108,7 @@ class AutoScaleIncusTests(unittest.TestCase):
             args = ['auto_scale.py', '--incus-socket', str(incus_socket),
                     '--public-key', str(root / 'key'), '--source', '/srv/nixpkgs',
                     '--fixture-binary', '/srv/e2e_fixtures', '--repository',
-                    str(root / 'repository'), '--app-binary', str(root / 'app'),
+                    str(root / 'repository'),
                     '--daemon-bundle', str(root / 'bundle'), '--live-test-binary',
                     str(root / 'live_remote')]
             with socket.socket(socket.AF_UNIX) as listener:
@@ -135,7 +135,7 @@ class AutoScaleIncusTests(unittest.TestCase):
             args = ['auto_scale.py', '--incus-socket', str(missing),
                     '--public-key', str(root / 'key'), '--source', '/srv/nixpkgs',
                     '--fixture-binary', '/srv/e2e_fixtures', '--repository',
-                    str(root / 'repository'), '--app-binary', str(root / 'app'),
+                    str(root / 'repository'),
                     '--daemon-bundle', str(root / 'bundle'), '--live-test-binary',
                     str(root / 'live_remote')]
             with patch.dict(auto_scale.os.environ, {}, clear=True):
@@ -259,7 +259,7 @@ class AutoScaleIncusTests(unittest.TestCase):
     def test_auto_scale_measures_release_push_and_leaves_no_resources(self):
         calls = []
         runner = Mock(digest='a' * 64)
-        for name in ('fixture', 'boot', 'provision_scale_fixture', 'consented_stage_lifecycle', 'run_ui',
+        for name in ('fixture', 'boot', 'provision_scale_fixture', 'consented_stage_lifecycle',
                      'audit_guest', 'shutdown', 'audit_host'):
             getattr(runner, name).side_effect = lambda step=name: calls.append(step)
         runner.release_port.side_effect = lambda: calls.append('release_port')
@@ -269,7 +269,7 @@ class AutoScaleIncusTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as output:
             auto_scale.run(runner)
         self.assertEqual(calls, ['fixture', 'boot', 'provision_scale_fixture',
-                                 'measure_push', 'consented_stage_lifecycle', 'run_ui',
+                                 'measure_push', 'consented_stage_lifecycle',
                                  'audit_guest', 'shutdown', 'audit_host', 'release_port'])
         self.assertIn('maximum release push event', output.getvalue())
 
@@ -320,7 +320,6 @@ class AutoScaleIncusTests(unittest.TestCase):
                 with self.assertRaises(ExceptionGroup) as caught:
                     auto_scale.run(owned)
                 self.assertTrue(any(failure in str(error) for error in caught.exception.exceptions))
-                owned.run_ui.assert_not_called()
                 self.assertEqual(calls, ['audit_guest', 'shutdown', 'audit_host', 'release_port'])
 
     def test_auto_scale_rejects_slow_push_and_still_audits_resources(self):
@@ -335,7 +334,6 @@ class AutoScaleIncusTests(unittest.TestCase):
             getattr(runner, name).side_effect = lambda step=name: calls.append(step)
         with self.assertRaisesRegex(ExceptionGroup, 'scale E2E failed'):
             auto_scale.run(runner)
-        runner.run_ui.assert_not_called()
         self.assertEqual(calls, ['audit_guest', 'shutdown', 'audit_host', 'release_port'])
 
     def test_sigterm_during_probe_runs_teardown_and_restores_handler(self):
@@ -559,17 +557,6 @@ class AutoScaleIncusTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'identity'):
                 runner.provision_scale_fixture()
             self.assertFalse(hasattr(runner, 'guest_repository'))
-
-    def test_ui_probe_rejects_repository_changed_after_qemu_probe(self):
-        runner = object.__new__(auto_scale.ScaleRunner)
-        runner.fixture_identity = {'manifest': {'head': 'a' * 40}, 'refsSha256': 'b' * 64}
-        runner.repository_identity = Mock(return_value={
-            'manifest': {'head': 'c' * 40}, 'refsSha256': 'd' * 64,
-        })
-        with patch.object(auto_scale.auto_scale_ui, 'run_started') as ui:
-            with self.assertRaisesRegex(RuntimeError, 'identity'):
-                runner.run_ui()
-        ui.assert_not_called()
 
     def test_scale_fixture_refuses_symlink_before_transfer(self):
         with tempfile.TemporaryDirectory() as directory:

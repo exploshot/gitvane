@@ -7,25 +7,17 @@ node_modules
 .env.dagger
 .env.dagger.local
 .env.guest-registry
-src/types/generated
 .gate.log
 .vf.log
 .gate.sha
 .gate.fast.log
 .gate.fast.sha
 .gate.yt-poll/
-.gate.ipc-bindings-v1.*
 .yt-poll/
 dist
 .direnv
 ci/node_modules
 ci/dist
-src-tauri/target
-src-tauri/gen
-src-tauri/tauri.macos.conf.json
-
-
-/qa/output/
 
 .pnpm-store/
 .DS_Store
@@ -34,5 +26,4 @@ src-tauri/tauri.macos.conf.json
 
 .scratch/
 .scratch-yt-poll/
-src-tauri/binaries/gitvane-structural-helper-*
 .git-run.log

@@ -205,16 +205,6 @@ fn unix_only() {}
         self.assertEqual(repin.assignment_value(normalized, 'CONSOLIDATED_TESTS')['store'][1], 5)
         self.assertEqual(repin.assignment_value(normalized, 'FEATURE_TESTS')[-1], 4)
 
-    def test_documented_counts_refuse_unrelated_examples_when_targets_change(self):
-        cases = (
-            ('typed IPC commands', '| `src-tauri/` | shell with changed wording | future |'),
-        )
-        for label, target in cases:
-            with self.subTest(label=label):
-                example = f'Example: 2 {label}\n'
-                with self.assertRaisesRegex(ValueError, 'expected one documented count'):
-                    repin.docs_count(f'{target}\n{example}', repin.DOC_COUNT_PATTERNS[label], label, 4)
-
     def test_aarch64_agent_pins_follow_the_agents_source(self):
         with tempfile.TemporaryDirectory() as directory:
             main = Path(directory) / 'main.rs'
@@ -240,7 +230,7 @@ fn unix_only() {}
         spec.loader.exec_module(lane)
         self.assertIn(repin.LANE_TEST_PATH, repin.updated_files(lane))
 
-    def test_current_tree_pins_and_documented_counts_match_source(self):
+    def test_current_tree_pins_match_source(self):
         spec = importlib.util.spec_from_file_location('lane_population', repin.LANE_PATH)
         lane = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(lane)

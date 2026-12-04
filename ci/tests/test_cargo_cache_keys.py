@@ -21,8 +21,6 @@ class CargoCacheKeyTests(unittest.TestCase):
         expected = {
             'CARGO_TARGET_VOLUME': 'default',
             'CARGO_SHARDED_TEST_VOLUME': 'sharded-tests-snapshot-v1',
-            'CARGO_GENERATED_TYPES_VOLUME': 'generated-types',
-            'CARGO_TAURI_MCP_VOLUME': 'tauri-mcp',
         }
         actual = dict(re.findall(
             r'^const (CARGO_\w+_VOLUME) = `\$\{CARGO_CACHE_PREFIX\}-([^`]+)`$',

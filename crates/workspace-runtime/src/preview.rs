@@ -202,15 +202,6 @@ pub struct PreviewService {
     peer: bool,
     repository_scope: Option<Arc<RepositoryScope>>,
     scheduler: Option<GitScheduler>,
-    #[cfg(feature = "wdio-preview-fixture")]
-    wdio_fixture: Option<PreviewWdioFixture>,
-}
-
-#[cfg(feature = "wdio-preview-fixture")]
-#[derive(Clone)]
-struct PreviewWdioFixture {
-    session: PreviewSession,
-    bootstrap_url: String,
 }
 
 pub struct PreviewAdapterSource {
@@ -772,8 +763,6 @@ impl PreviewService {
             peer: true,
             repository_scope: None,
             scheduler: None,
-            #[cfg(feature = "wdio-preview-fixture")]
-            wdio_fixture: None,
         }
     }
 
@@ -798,47 +787,7 @@ impl PreviewService {
             peer: false,
             repository_scope: None,
             scheduler: None,
-            #[cfg(feature = "wdio-preview-fixture")]
-            wdio_fixture: None,
         }
-    }
-
-    #[cfg(feature = "wdio-preview-fixture")]
-    pub fn configure_wdio_fixture(
-        &mut self,
-        identity: PreviewIdentity,
-        generation: u64,
-        endpoint: String,
-    ) -> Result<()> {
-        identity.validate().map_err(|_| invalid())?;
-        let url = url::Url::parse(&endpoint).map_err(|_| invalid())?;
-        if generation == 0
-            || url.scheme() != "http"
-            || url.host_str() != Some("127.0.0.1")
-            || url.port().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-        {
-            return Err(invalid());
-        }
-        self.wdio_fixture = Some(PreviewWdioFixture {
-            session: PreviewSession {
-                identity,
-                generation,
-                phase: PreviewPhase::Running,
-                connection: shared_types::preview::PreviewConnection::Connected,
-                failure: None,
-                stop_reason: None,
-                cleanup_error: false,
-                endpoint: Some(endpoint.clone()),
-                logs: Vec::new(),
-                dropped_log_bytes: 0,
-                guest_running: Some(true),
-                snapshot_residue: Some(false),
-            },
-            bootstrap_url: endpoint,
-        });
-        Ok(())
     }
 
     pub fn save_proposals(
@@ -1142,12 +1091,6 @@ impl PreviewService {
                 Err(_) => PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage),
             });
         }
-        #[cfg(feature = "wdio-preview-fixture")]
-        if let Some(fixture) = &self.wdio_fixture
-            && fixture.session.identity == identity
-        {
-            return Ok(PreviewSessionOutcome::Session(fixture.session.clone()));
-        }
         self.poll_session(identity, true)
     }
 
@@ -1186,13 +1129,6 @@ impl PreviewService {
         identity: &PreviewIdentity,
         generation: u64,
     ) -> Result<Option<String>> {
-        #[cfg(feature = "wdio-preview-fixture")]
-        if let Some(fixture) = &self.wdio_fixture
-            && &fixture.session.identity == identity
-            && fixture.session.generation == generation
-        {
-            return Ok(Some(fixture.bootstrap_url.clone()));
-        }
         let PreviewSessionOutcome::Session(session) = self.session(identity.clone())? else {
             return Ok(None);
         };

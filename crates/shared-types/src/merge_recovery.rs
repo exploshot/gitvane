@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MergeRecoveryToken {
     pub worktree_path: String,
@@ -12,7 +11,7 @@ pub struct MergeRecoveryToken {
     pub merge_head_fingerprint: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",

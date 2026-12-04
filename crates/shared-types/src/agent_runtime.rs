@@ -7,7 +7,6 @@ use shared_errors::{
     AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, Error, InvalidRequestSite,
     MicroVmStage, Result,
 };
-use specta::Type;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -102,11 +101,10 @@ fn encode_id(bytes: &[u8; ID_BYTES]) -> String {
 macro_rules! run_id {
     ($name:ident) => {
         #[derive(
-            Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+            Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
         )]
         #[serde(try_from = "String", into = "String")]
-        #[specta(transparent)]
-        pub struct $name(#[specta(type = String)] [u8; ID_BYTES]);
+        pub struct $name([u8; ID_BYTES]);
 
         impl $name {
             pub fn generate() -> Result<Self> {
@@ -154,11 +152,8 @@ macro_rules! run_id {
 run_id!(AgentRunId);
 run_id!(WorktreeId);
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-#[specta(transparent)]
 pub struct RunAttempt(u64);
 
 impl RunAttempt {
@@ -171,9 +166,8 @@ impl RunAttempt {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-#[specta(transparent)]
 pub struct RunGroupId(String);
 
 impl RunGroupId {
@@ -208,7 +202,7 @@ impl From<RunGroupId> for String {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IsolationClass {
     DirectProcess,
@@ -216,7 +210,7 @@ pub enum IsolationClass {
     OsSandbox,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RunKind {
     LocalTask,
@@ -226,7 +220,7 @@ pub enum RunKind {
     UserLayerBuild,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RunState {
     Queued,
@@ -243,7 +237,7 @@ pub enum RunState {
     RecoveryBlocked,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RunStepKind {
     Admission,
@@ -259,7 +253,7 @@ pub enum RunStepKind {
     WorktreeCleanup,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RunStepState {
     Started,
@@ -267,7 +261,7 @@ pub enum RunStepState {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorktreeDisposition {
     None,
@@ -281,9 +275,8 @@ pub enum WorktreeDisposition {
 pub const MAX_CLI_EXIT_DIAGNOSTIC_BYTES: usize = 512;
 pub const MAX_CLI_STDERR_TAIL_BYTES: usize = 4096;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-#[specta(transparent)]
 pub struct CliExitDiagnostic(String);
 
 impl CliExitDiagnostic {
@@ -309,9 +302,8 @@ impl From<CliExitDiagnostic> for String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-#[specta(transparent)]
 pub struct CliStderrTail(String);
 
 impl CliStderrTail {
@@ -337,7 +329,7 @@ impl From<CliStderrTail> for String {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RelayEndReason {
     Eof,
@@ -398,7 +390,7 @@ impl RelayExitSignal {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RunFailure {
     Admission,
@@ -486,9 +478,8 @@ pub enum RunFailure {
     Persistence,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-#[specta(transparent)]
 pub struct BoundedText(String);
 
 impl BoundedText {
@@ -518,9 +509,8 @@ impl From<BoundedText> for String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-#[specta(transparent)]
 pub struct AgentContextRef(String);
 
 impl AgentContextRef {
@@ -608,7 +598,7 @@ fn de_proposals<'de, D: serde::Deserializer<'de>>(
     de_bounded_refs::<D, AgentProposalDraftRef, MAX_AGENT_PROPOSAL_DRAFT_REFS>(deserializer)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireAgentRunInput")]
 pub struct AgentRunInput {
     instructions: BoundedText,
@@ -618,10 +608,8 @@ pub struct AgentRunInput {
     #[serde(default)]
     provider_model: Option<crate::agent_tooling::ModelField>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(skip)]
     selected_cli: Option<crate::AgentCli>,
     #[serde(default)]
-    #[specta(type = Option<String>)]
     account_pin: Option<AccountId>,
 }
 
@@ -756,7 +744,7 @@ impl TryFrom<WireAgentRunInput> for AgentRunInput {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RunTerminal {
     Completed,
@@ -764,14 +752,14 @@ pub enum RunTerminal {
     Cancelled,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunOutputTruncation {
     pub dropped_bytes: u64,
     pub replaced_control_characters: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireAgentRunOutput")]
 pub struct AgentRunOutput {
     text: BoundedText,
@@ -836,7 +824,7 @@ impl TryFrom<WireAgentRunOutput> for AgentRunOutput {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireAgentRunRequest")]
 pub struct AgentRunRequest {
     pub run_id: AgentRunId,
@@ -932,7 +920,7 @@ impl TryFrom<WireAgentRunRequest> for AgentRunRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireAgentRun")]
 pub struct AgentRun {
     pub run_id: AgentRunId,
@@ -1049,7 +1037,7 @@ impl AgentRun {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentRunStep {
     pub run_id: AgentRunId,
@@ -1065,7 +1053,7 @@ pub struct AgentRunStep {
     pub failure: Option<RunFailure>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireAgentRunPage")]
 pub struct AgentRunPage {
     rows: Vec<AgentRun>,
@@ -1117,7 +1105,7 @@ impl TryFrom<WireAgentRunPage> for AgentRunPage {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentRunEvent {
     pub run_id: AgentRunId,
@@ -1127,7 +1115,7 @@ pub struct AgentRunEvent {
     pub failure: Option<RunFailure>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunReplay {
     pub events: Vec<AgentRunEvent>,
@@ -1135,7 +1123,7 @@ pub struct AgentRunReplay {
     pub gap_after_sequence: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireAgentWorktreeOwner")]
 pub struct AgentWorktreeOwner {
     pub repository_id: String,
@@ -1174,14 +1162,14 @@ impl TryFrom<WireAgentWorktreeOwner> for AgentWorktreeOwner {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentWorktreeAvailability {
     Available,
     Unavailable,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentWorktreeOwnership {
     pub worktree: Worktree,
@@ -1189,7 +1177,7 @@ pub struct AgentWorktreeOwnership {
     pub availability: AgentWorktreeAvailability,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "state", content = "value")]
 pub enum AgentWorktreeOwnershipSnapshot {
     Available {

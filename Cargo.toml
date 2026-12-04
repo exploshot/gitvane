@@ -60,7 +60,6 @@ gpui-base = { version = "=0.9.0", path = "vendor/gpui-base" }
 gpui-component = { version = "=0.9.0", path = "vendor/gpui-component", features = ["tree-sitter-rust", "tree-sitter-typescript", "tree-sitter-tsx", "tree-sitter-javascript", "tree-sitter-python", "tree-sitter-toml", "tree-sitter-yaml", "tree-sitter-markdown", "tree-sitter-bash", "tree-sitter-css", "tree-sitter-html", "tree-sitter-go", "tree-sitter-c", "tree-sitter-cpp"] }
 gpui-kit-assets = "=0.9.0"
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
-specta = { version = "2.0.0-rc.20", features = ["derive", "serde", "serde_json"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 tokio-tungstenite = "=0.28.0"
 serde = { version = "1", features = ["derive", "rc"] }

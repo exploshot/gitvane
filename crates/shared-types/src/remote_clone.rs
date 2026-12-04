@@ -5,7 +5,6 @@ use crate::remote_protocol::{
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteCloneRefusal, Result};
-use specta::Type;
 use std::collections::{BTreeMap, VecDeque};
 
 pub const REMOTE_CLONE_SCHEMA_VERSION: u16 = 1;
@@ -73,7 +72,7 @@ pub fn consent_declined() -> Error {
     refusal(RemoteCloneRefusal::ConsentDeclined)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteCloneFailureCode {
     InvalidSchemaVersion,
@@ -107,7 +106,7 @@ impl From<RemoteCloneRefusal> for RemoteCloneFailureCode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteCloneFailure {
     schema_version: u16,
@@ -126,7 +125,7 @@ impl RemoteCloneFailure {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CloneTransport {
     Ssh,
@@ -354,25 +353,23 @@ impl From<CloneDestination> for String {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CloneCredentialMode {
     HostCredentials,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CloneDepthMode {
     Full,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireCloneRequest")]
 pub struct RemoteCloneRequest {
     schema_version: u16,
-    #[specta(type = String)]
     url: CloneUrl,
-    #[specta(type = String)]
     destination: CloneDestination,
     credential_mode: CloneCredentialMode,
     depth_mode: CloneDepthMode,
@@ -440,7 +437,7 @@ impl RemoteCloneRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireCloneIntent")]
 pub struct RemoteCloneIntent {
     schema_version: u16,
@@ -526,33 +523,29 @@ impl RemoteCloneIntent {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CloneStartOutcome {
-    #[specta(type = String)]
     pub job_id: RemoteCloneJobId,
-    #[specta(type = String)]
     pub destination: CloneDestination,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CloneCancelOutcome {
-    #[specta(type = String)]
     pub job_id: RemoteCloneJobId,
     pub accepted: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalCloneProgressEvent {
-    #[specta(type = String)]
     pub job_id: RemoteCloneJobId,
     pub update: CloneJobUpdate,
 }
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CloneStage {
     Starting,
@@ -569,7 +562,7 @@ impl CloneStage {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CloneProgressUpdate {
     pub stage: CloneStage,
@@ -586,7 +579,7 @@ impl CloneProgressUpdate {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CloneFailure {
     DestinationRefused,
@@ -597,20 +590,18 @@ pub enum CloneFailure {
     DaemonRefused,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum CloneCompletion {
     #[serde(rename_all = "camelCase")]
     Succeeded {
         head_oid: Option<String>,
-        #[specta(type = String)]
         destination: CloneDestination,
     },
     Cancelled,
     #[serde(rename_all = "camelCase")]
     Failed {
         failure: CloneFailure,
-        #[specta(type = Option<String>)]
         detail: Option<ProtocolText>,
     },
 }
@@ -627,7 +618,7 @@ impl CloneCompletion {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum CloneJobUpdate {
     Progress(CloneProgressUpdate),
@@ -652,26 +643,21 @@ impl CloneJobUpdate {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CloneProgressMethod {
     #[serde(rename = "clone.progress")]
     CloneProgress,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CloneProgressFrame {
-    #[specta(type = String)]
     pub jsonrpc: JsonRpcVersion,
     pub protocol_version: u16,
     pub method: CloneProgressMethod,
-    #[specta(type = String)]
     pub session_id: RemoteSessionId,
-    #[specta(type = String)]
     pub incarnation: RemoteIncarnationId,
-    #[specta(type = String)]
     pub job_id: RemoteCloneJobId,
-    #[specta(type = String)]
     pub sequence: RequestId,
     pub update: CloneJobUpdate,
 }

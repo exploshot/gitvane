@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubtreeListing {
     pub entries: Vec<SubtreeEntry>,
@@ -12,7 +12,7 @@ pub struct ConfiguredSubtreeRemote {
     pub url: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubtreeEntry {
     pub prefix: String,
@@ -22,7 +22,7 @@ pub struct SubtreeEntry {
     pub last_sync_commit: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubtreeAddRequest {
     pub prefix: String,
@@ -30,22 +30,20 @@ pub struct SubtreeAddRequest {
     pub git_ref: String,
     pub squash: bool,
     #[serde(skip)]
-    #[specta(skip)]
     pub configured_remote: Option<ConfiguredSubtreeRemote>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubtreePushRequest {
     pub prefix: String,
     pub remote_url: String,
     pub git_ref: String,
     #[serde(skip)]
-    #[specta(skip)]
     pub configured_remote: Option<ConfiguredSubtreeRemote>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubtreePullRequest {
     pub prefix: String,
@@ -53,13 +51,10 @@ pub struct SubtreePullRequest {
     pub git_ref: String,
     pub squash: bool,
     #[serde(skip)]
-    #[specta(skip)]
     pub configured_remote: Option<ConfiguredSubtreeRemote>,
 }
 
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubtreeProvenanceSkips {
     pub malformed_trailers: usize,
@@ -89,7 +84,7 @@ impl SubtreeProvenanceSkips {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubtreePushOutcome {
     pub split_commit: String,

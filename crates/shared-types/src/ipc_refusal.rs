@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum IpcRefusal {
     ConflictAgent {
@@ -124,7 +123,7 @@ impl IpcRefusal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcConflictAgentRefusal {
     InvalidBundle,
@@ -170,7 +169,7 @@ impl From<&shared_errors::ConflictAgentRefusal> for IpcConflictAgentRefusal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcAgentBusRefusal {
     UnknownPrincipal,
@@ -249,7 +248,7 @@ impl From<&shared_errors::AgentBusRejection> for IpcAgentBusRefusal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcAgentRunRefusal {
     EnvironmentConfigurationInvalid,
@@ -436,7 +435,7 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcAgentToolingRefusal {
     Denied,
@@ -499,7 +498,7 @@ impl From<&shared_errors::AgentToolingRejection> for IpcAgentToolingRefusal {
 }
 
 // see NGG-178: mirrors DependencyInsightsRejection variant-for-variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcDependencyInsightsRefusal {
     BundleOverBudget,
@@ -630,7 +629,7 @@ impl From<&shared_errors::DependencyInsightsRejection> for IpcDependencyInsights
 }
 
 // see NGG-323: names which table a rule rejection came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcReviewOrderRuleSource {
     Global,
@@ -649,7 +648,7 @@ impl From<&shared_errors::ReviewOrderRuleSource> for IpcReviewOrderRuleSource {
 }
 
 // see NGG-323: mirrors ReviewOrderRulesRejection variant-for-variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcReviewOrderRulesRefusal {
     UnsupportedVersion,
@@ -718,7 +717,7 @@ impl From<&shared_errors::ReviewOrderRulesRejection> for IpcReviewOrderRulesRefu
 }
 
 // see NGG-323: mirrors ReviewCaptureRejection variant-for-variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcReviewCaptureRefusal {
     ConnectionAccountChanged,
@@ -800,7 +799,7 @@ impl From<&shared_errors::ReviewCaptureRejection> for IpcReviewCaptureRefusal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcBranchUpstreamRefusal {
     InvalidLocalBranch,
@@ -831,7 +830,7 @@ impl From<&shared_errors::BranchUpstreamRejection> for IpcBranchUpstreamRefusal 
 }
 
 // see NGG-2266: the IPC code stays busy; this names which busy refusal it was
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcBusyRefusal {
     RepositoryLease,
@@ -848,7 +847,7 @@ impl IpcBusyRefusal {
 }
 
 // see NGG-398: one variant per shared_errors::BranchHygieneRejection variant
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcBranchHygieneRefusal {
     BaseRefMalformed,
@@ -885,7 +884,7 @@ impl From<&shared_errors::BranchHygieneRejection> for IpcBranchHygieneRefusal {
 }
 
 // see NGG-374: mirrors StackRejection variant-for-variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcStackRefusal {
     SchemaVersionUnsupported,
@@ -1253,7 +1252,7 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcSavedPrViewRefusal {
     NotOwnedByAccount,
@@ -1279,7 +1278,7 @@ impl From<&shared_errors::SavedPrViewRejection> for IpcSavedPrViewRefusal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcStashRefusal {
     NoLocalChanges,
@@ -1307,7 +1306,7 @@ impl From<&shared_errors::StashMutationRefusal> for IpcStashRefusal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcSubmoduleUrlRefusal {
     Missing,
@@ -1325,7 +1324,7 @@ impl From<&shared_errors::SubmoduleUrlRefusal> for IpcSubmoduleUrlRefusal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcSubmoduleRemovalRefusal {
     GitmodulesSectionMissing,
@@ -1341,7 +1340,7 @@ impl From<&shared_errors::SubmoduleRemovalRefusal> for IpcSubmoduleRemovalRefusa
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcSubtreeMutationRefusal {
     PrefixAbsolute,
@@ -1403,7 +1402,7 @@ impl From<&shared_errors::SubtreeMutationRefusal> for IpcSubtreeMutationRefusal 
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcSubtreeTrailerRefusal {
     PrefixEmpty,
@@ -1431,7 +1430,7 @@ impl From<&shared_errors::SubtreeTrailerRejection> for IpcSubtreeTrailerRefusal 
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcWorktreeRefusal {
     LockRefused,
@@ -1439,7 +1438,7 @@ pub enum IpcWorktreeRefusal {
     OccupiedByAgent,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcPullRequestStartRefusal {
     DisconnectedAccount,
@@ -1467,7 +1466,7 @@ impl From<&shared_errors::PullRequestStartRejection> for IpcPullRequestStartRefu
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcBranchIntegrationRefusal {
     InvalidPair,
@@ -1608,7 +1607,7 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcReviewRepositoryBudget {
     TransferBytes,
@@ -1640,7 +1639,7 @@ impl From<&shared_errors::ReviewRepositoryBudget> for IpcReviewRepositoryBudget 
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum IpcReviewRepositoryRefusal {
     InvalidHost,

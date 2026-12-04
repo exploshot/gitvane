@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
-use specta::Type;
 use url::Url;
 
 pub const MAX_REPOSITORY_ISSUE_PREFIXES: usize = 16;
@@ -14,7 +13,7 @@ const TRACKER_ID_SEPARATOR: char = '-';
 const TRACKER_SCHEME_PREFIX: &str = "https://";
 const TRACKER_PLACEHOLDER: &str = "x";
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TrackerSource {
     #[default]
@@ -22,14 +21,14 @@ pub enum TrackerSource {
     Jira,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct JiraTransition {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerConnection {
     pub connection_id: String,
@@ -143,7 +142,7 @@ fn invalid_tracker_connection() -> Error {
     Error::Validation { reason: INVALID_TRACKER_CONNECTION.to_owned() }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepositoryTrackerBinding {
     pub repository_path: String,
@@ -151,14 +150,14 @@ pub struct RepositoryTrackerBinding {
     pub prefixes: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepositoryTrackerBindingsOutcome {
     pub bindings: Vec<RepositoryTrackerBinding>,
     pub lookup_failures: Vec<TrackerProjectLookupFailure>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerColor {
     pub red: u8,
@@ -166,13 +165,13 @@ pub struct TrackerColor {
     pub blue: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerAsset {
     pub asset_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerProject {
     pub key: String,
@@ -180,14 +179,14 @@ pub struct TrackerProject {
     pub icon: Option<TrackerAsset>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerField {
     pub name: String,
     pub color: Option<TrackerColor>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerAssignee {
     pub login: String,
@@ -195,7 +194,7 @@ pub struct TrackerAssignee {
     pub avatar: Option<TrackerAsset>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerLinkedIssue {
     pub issue_id: String,
@@ -205,21 +204,21 @@ pub struct TrackerLinkedIssue {
     pub resolved_at_millis: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerSubtaskProgress {
     pub resolved: u32,
     pub total: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerLatestComment {
     pub author: Option<TrackerAssignee>,
     pub created_at_millis: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerIssuePreview {
     pub connection_id: String,
@@ -245,11 +244,10 @@ pub struct TrackerIssuePreview {
     pub comment_count: Option<u64>,
     pub latest_comment: Option<TrackerLatestComment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub details: Option<crate::IssueDetails>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TrackerStateCategory {
     Open,
@@ -257,7 +255,7 @@ pub enum TrackerStateCategory {
     Closed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TrackerUnavailableReason {
     ConnectionUnavailable,
@@ -274,7 +272,7 @@ pub enum TrackerUnavailableReason {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TrackerIssueOutcome {
     Found {
@@ -301,7 +299,7 @@ pub enum TrackerIssueOutcome {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TrackerIssueListFailure {
     SignInRequired,
@@ -319,7 +317,7 @@ pub enum TrackerIssueListFailure {
     ConnectionUnavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerProjectLookupFailure {
     pub connection_id: String,
@@ -327,7 +325,7 @@ pub struct TrackerProjectLookupFailure {
     pub reason: TrackerIssueListFailure,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TrackerIssueListOutcome {
     Fresh {

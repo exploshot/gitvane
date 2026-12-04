@@ -10,7 +10,6 @@ use crate::{JobId, RepositoryEndpoint, parse_repository_endpoint};
 use serde::{Deserialize, Serialize};
 use shared_errors::RemoteConnectError as Error;
 use shared_errors::SshDirectoryError;
-use specta::Type;
 
 pub const REMOTE_CONNECT_SCHEMA_VERSION: u16 = 1;
 pub const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION: u16 = 3;
@@ -32,10 +31,9 @@ pub fn resource_staging_query_key(session_id: &str, incarnation: &str) -> String
 
 type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug, Clone, Serialize, Type)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteRepositoryIntent {
-    #[specta(type = String)]
     label: ProtocolText,
     path: String,
 }
@@ -54,7 +52,7 @@ struct WireRepositoryIntent {
     path: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireConnectIntent")]
 pub struct RemoteConnectIntent {
     schema_version: u16,
@@ -152,13 +150,11 @@ pub fn decode_remote_connect_intent(bytes: &[u8]) -> Result<RemoteConnectIntent>
     RemoteConnectIntent::try_from(wire)
 }
 
-#[derive(Debug, Clone, Serialize, Type)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteRepositoryBinding {
     endpoint: String,
-    #[specta(type = String)]
     grant_id: RemoteGrantId,
-    #[specta(type = String)]
     label: ProtocolText,
     repository_path: String,
 }
@@ -176,15 +172,12 @@ impl RemoteRepositoryBinding {
         &self.repository_path
     }
 }
-#[derive(Debug, Clone, Serialize, Type)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteConnectionCatalog {
     schema_version: u16,
-    #[specta(type = String)]
     session_id: RemoteSessionId,
-    #[specta(type = String)]
     incarnation: RemoteIncarnationId,
-    #[specta(type = String)]
     daemon_version: ProtocolText,
     repositories: Vec<RemoteRepositoryBinding>,
     resource_bundle_status: ResourceBundleStatus,
@@ -340,13 +333,13 @@ impl RemoteConnectionCatalog {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteDisconnectReason {
     Requested,
     TransportLost,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteLossSide {
     TunnelSsh,
@@ -354,7 +347,7 @@ pub enum RemoteLossSide {
     Daemon,
     WebSocket,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteLossLimit {
     PongTimeout,
@@ -363,13 +356,13 @@ pub enum RemoteLossLimit {
     QueueOverflow,
     PeerClosed,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteLossTail {
     pub text: String,
     pub truncated: bool,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteLossCause {
     pub side: RemoteLossSide,
@@ -378,7 +371,7 @@ pub struct RemoteLossCause {
     pub tunnel_stderr: Option<RemoteLossTail>,
     pub launcher_stderr: Option<RemoteLossTail>,
 }
-#[derive(Debug, Clone, Serialize, Type)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum RemoteRepositoryEventKind {
     Reconnecting,
@@ -386,11 +379,8 @@ pub enum RemoteRepositoryEventKind {
         catalog: RemoteConnectionCatalog,
     },
     Invalidated {
-        #[specta(type = String)]
         epoch: RequestId,
-        #[specta(type = String)]
         sequence: RequestId,
-        #[specta(type = String)]
         generation: RequestId,
         kind: InvalidationKind,
     },
@@ -402,14 +392,12 @@ pub enum RemoteRepositoryEventKind {
         cause: Option<RemoteLossCause>,
     },
 }
-#[derive(Debug, Clone, Serialize, Type)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteRepositoryEvent {
     schema_version: u16,
     endpoint: String,
-    #[specta(type = String)]
     session_id: RemoteSessionId,
-    #[specta(type = String)]
     incarnation: RemoteIncarnationId,
     event: RemoteRepositoryEventKind,
 }
@@ -449,7 +437,7 @@ fn invalid(field: &'static str) -> Error {
     Error::InvalidIntent { field }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteConnectFailureCode {
     InvalidIntent,
@@ -486,7 +474,7 @@ pub enum RemoteConnectFailureCode {
     CleanupRetentionLimitReached,
     CleanupFailed,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteConnectFailurePhase {
     Capability,
@@ -520,7 +508,7 @@ pub fn duration_ms(value: std::time::Duration) -> u64 {
         .saturating_mul(MILLIS_PER_SECOND)
         .saturating_add(u64::from(value.subsec_millis()))
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteConnectFailure {
     schema_version: u16,
@@ -533,13 +521,10 @@ pub struct RemoteConnectFailure {
     elapsed_ms: Option<u64>,
     budget_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     server_version: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     client_version: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     artifact_target: Option<String>,
 }
 impl RemoteConnectFailure {
@@ -699,7 +684,7 @@ impl RemoteConnectFailure {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SshConfigHost {
     pub alias: String,
@@ -723,7 +708,7 @@ impl SshConfigHost {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SshConfigHosts {
     pub schema_version: u16,
@@ -788,7 +773,7 @@ pub fn is_absolute_remote_path(value: &str) -> bool {
     value.starts_with(ROOT_DIRECTORY) && is_browsable_remote_path(value)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteEntryKind {
     Directory,
@@ -796,7 +781,7 @@ pub enum RemoteEntryKind {
     Symlink,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDirectoryEntry {
     pub name: String,
@@ -814,7 +799,7 @@ impl RemoteDirectoryEntry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDirectoryListing {
     pub schema_version: u16,
@@ -846,7 +831,7 @@ impl RemoteDirectoryListing {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireDirectoryRequest")]
 pub struct RemoteDirectoryRequest {
     schema_version: u16,

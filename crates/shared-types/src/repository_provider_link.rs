@@ -1,10 +1,9 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 use crate::WorkspaceReview;
 use crate::provider::ProviderRepository;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LinkedProviderRepository {
     pub provider_account_id: String,
@@ -12,7 +11,7 @@ pub struct LinkedProviderRepository {
     pub full_path: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UnrecognizedRemote {
     pub sanitized_url: String,
@@ -21,7 +20,7 @@ pub struct UnrecognizedRemote {
 
 // see NGG-344: no Option/fallback outcomes; each variant is a distinct,
 // caller-visible resolution so a miss never silently picks an account.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ForwardRepositoryLinkResolution {
     Unavailable,
@@ -52,30 +51,28 @@ pub enum ForwardRepositoryLinkResolution {
         repository: LinkedProviderRepository,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[serde(rename = "linkedRemoteId")]
-        #[specta(optional)]
         linked_remote_id: Option<String>,
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StaleRemoteUrl {
     pub remote_full_path: String,
     pub current_full_path: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MappedProviderRepository {
     pub repository: ProviderRepository,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub stale_remote_url: Option<StaleRemoteUrl>,
 }
 
 // see NGG-344: the failures travel with every resolution, success included, so
 // an unreadable remote or an unconnected host is never dropped or recounted.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ForwardRepositoryLinkOutcome {
     pub resolution: ForwardRepositoryLinkResolution,
@@ -83,7 +80,7 @@ pub struct ForwardRepositoryLinkOutcome {
     pub unconnected_hosts: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -104,7 +101,7 @@ pub enum ReverseRepositoryLinkResolution {
     NotLocal,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewTabRepositoryResolution {
     pub local_repository_id: String,
@@ -112,7 +109,7 @@ pub struct ReviewTabRepositoryResolution {
     pub grant_recovery_count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolveRemoteBranchReviewRequest {
     pub repo_path: String,
@@ -120,7 +117,7 @@ pub struct ResolveRemoteBranchReviewRequest {
     pub expected_oid: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteBranchReviewUnavailableReason {
     InvalidRemoteReference,
@@ -139,7 +136,7 @@ pub enum RemoteBranchReviewUnavailableReason {
     InventoryTruncated,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",

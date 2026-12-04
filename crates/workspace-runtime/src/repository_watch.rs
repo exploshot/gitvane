@@ -9,7 +9,6 @@ use notify::event::{CreateKind, ModifyKind, RemoveKind};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use shared_errors::Error;
-use specta::Type;
 
 pub const MAX_SUBSCRIPTIONS: usize = shared_types::remote_catalog::MAX_WATCH_SUBSCRIPTIONS;
 const NATIVE_RECURSION: bool = !cfg!(target_os = "linux");
@@ -80,7 +79,7 @@ const MAX_OWNER_ID_LENGTH: usize = 128;
 const OWNER_ID_EXTRA_CHARACTERS: [u8; 2] = *b"-_";
 const ERR_WINDOW_MISMATCH: &str = "repository watcher owner belongs to another window";
 
-#[derive(Clone, Serialize, Type)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryWatchSubscription {
     pub subscription: u32,
@@ -89,7 +88,7 @@ pub struct RepositoryWatchSubscription {
     pub watched_directories: u32,
 }
 
-#[derive(Clone, Serialize, Type)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryWatchEvent {
     pub subscription: u32,
@@ -99,7 +98,6 @@ pub struct RepositoryWatchEvent {
     pub error: Option<String>,
     pub unavailable_reason: Option<shared_types::RepositoryUnavailableReason>,
     #[serde(skip)]
-    #[specta(skip)]
     pub ref_changes: Option<Vec<String>>,
 }
 

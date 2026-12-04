@@ -1,15 +1,7 @@
 use std::fmt;
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
-    thiserror::Error,
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum AgentToolingRejection {
@@ -42,15 +34,7 @@ pub enum AgentToolingRejection {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
-    thiserror::Error,
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error,
 )]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AgentStreamRejection {
@@ -78,7 +62,7 @@ pub enum AgentStreamRejection {
     UnknownEvent { sha256: CliEventDigest },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentStreamRecord {
     ThreadStarted,
@@ -156,7 +140,7 @@ impl fmt::Display for AgentStreamRecord {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentStreamField {
     Type,
@@ -219,15 +203,7 @@ impl fmt::Display for AgentStreamField {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
-    thiserror::Error,
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum AgentStreamTransition {
@@ -246,15 +222,7 @@ pub enum AgentStreamTransition {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
-    thiserror::Error,
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum AgentStreamEnding {
@@ -276,7 +244,7 @@ pub enum AgentStreamEnding {
 
 pub const CLI_EVENT_DIGEST_BYTES: usize = 32;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct CliEventDigest([u8; CLI_EVENT_DIGEST_BYTES]);
 

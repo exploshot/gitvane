@@ -3,7 +3,7 @@ use crate::stack::StackMergePatchPairing;
 
 // see NGG-434: editing a DTO here requires `pnpm generate:types` before
 // `pnpm typecheck` reflects it; the generated bindings are gitignored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BranchContentEquivalence {
     Reachable,
@@ -11,7 +11,7 @@ pub enum BranchContentEquivalence {
     TreeEquivalence,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchCommitSummary {
     pub commit_oid: String,
@@ -19,7 +19,7 @@ pub struct BranchCommitSummary {
     pub paths: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchLandedEvidence {
     pub equivalence: BranchContentEquivalence,
@@ -27,7 +27,7 @@ pub struct BranchLandedEvidence {
     pub matched: Vec<StackMergePatchPairing>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchSupersededEvidence {
     pub base_tip_oid: String,
@@ -38,7 +38,7 @@ pub struct BranchSupersededEvidence {
     pub superseding_base_commits: Vec<BranchCommitSummary>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchDivergedEvidence {
     pub fork_oid: Option<String>,
@@ -48,21 +48,21 @@ pub struct BranchDivergedEvidence {
     pub conflicting_paths: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchScanLimitEvidence {
     pub walked_from_oid: String,
     pub max_commits: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum BranchTipUnresolvedCause {
     Symbolic,
     Other { message: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum BranchUnclassifiedReason {
     ScanLimitExceeded { evidence: BranchScanLimitEvidence },
@@ -70,7 +70,7 @@ pub enum BranchUnclassifiedReason {
     TipUnresolved { cause: BranchTipUnresolvedCause },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum BranchContentVerdict {
     Landed { evidence: BranchLandedEvidence },
@@ -80,13 +80,13 @@ pub enum BranchContentVerdict {
 }
 
 // see NGG-445
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchGoneUniqueContentEvidence {
     pub unreachable_commit_oid: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum BranchHygieneVerdict {
     Fresh,
@@ -111,7 +111,7 @@ pub enum BranchHygieneVerdict {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BranchWorktreeCleanliness {
     Clean,
@@ -120,7 +120,7 @@ pub enum BranchWorktreeCleanliness {
     Unavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchWorktreeBinding {
     pub path: String,
@@ -132,7 +132,7 @@ pub struct BranchWorktreeBinding {
     pub is_main: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchHygieneEntry {
     pub branch_name: String,
@@ -149,7 +149,7 @@ pub struct BranchHygieneEntry {
     pub commits_since_fork: Option<usize>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchHygieneReport {
     pub base_ref: String,
@@ -159,14 +159,14 @@ pub struct BranchHygieneReport {
     pub health: Option<BranchHealthReport>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchHealthReport {
     pub stale_after_days: u32,
     pub rows: Vec<BranchHealthRow>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchHealthRow {
     pub branch_name: String,
@@ -181,7 +181,7 @@ pub struct BranchHealthRow {
     pub protected: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BranchHealthReason {
     Unknown,
@@ -194,7 +194,7 @@ pub enum BranchHealthReason {
 // see NGG-398: the caller echoes back the verdict and tip it observed, so a
 // stale classification (branch moved since the report was read) is refused
 // rather than acted on.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchRemovalRequest {
     pub branch_name: String,
@@ -202,18 +202,17 @@ pub struct BranchRemovalRequest {
     pub observed_verdict: BranchHygieneVerdict,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchRemovalOutcome {
     pub branch_name: String,
     pub removed_worktree_path: Option<String>,
     pub backup_ref: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[specta(optional)]
     pub cleanup_recovery: Vec<MergeCleanupRecoveryOutcome>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchRemovalUndo {
     pub branch_name: String,

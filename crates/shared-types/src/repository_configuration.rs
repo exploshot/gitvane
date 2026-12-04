@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::RepositoryConfigurationRejection as Rejection;
-use specta::Type;
 use std::io::{Read, Seek};
 use std::os::fd::OwnedFd;
 use std::path::Path;
@@ -150,7 +149,7 @@ fn literal_prefix_length(pattern: &str) -> usize {
     pattern.as_bytes().iter().take_while(|byte| **byte != WILDCARD_BYTE).count()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConfigurationScope {
     Repository,
@@ -206,7 +205,7 @@ impl ConfigurationScope {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConfigurationRule {
     pub id: String,
@@ -221,7 +220,7 @@ impl ConfigurationRule {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SkillReference {
     pub id: String,
@@ -242,14 +241,14 @@ impl SkillReference {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum McpDecision {
     Allow,
     Deny,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpPolicyEntry {
     pub server: String,
@@ -273,7 +272,7 @@ impl McpPolicyEntry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpPolicy {
     pub default_decision: McpDecision,
@@ -316,16 +315,15 @@ impl McpPolicy {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum McpServerTransport {
     GuestStdio,
     GuestStreamableHttp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(into = "String")]
-#[specta(transparent)]
 pub struct McpSecretReference(String);
 
 impl McpSecretReference {
@@ -362,7 +360,7 @@ impl<'de> Deserialize<'de> for McpSecretReference {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerDefinition {
     pub id: String,
@@ -788,7 +786,7 @@ fn validate_skills(skills: &[SkillReference]) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireRepositoryConfiguration")]
 pub struct RepositoryConfiguration {
     schema_version: u16,
@@ -925,7 +923,7 @@ impl RepositoryConfiguration {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolutionContext {
     pub branch_name: Option<String>,
@@ -957,7 +955,7 @@ impl ResolutionContext {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectiveConfiguration {
     pub schema_version: u16,

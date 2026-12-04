@@ -12,7 +12,6 @@ use shared_types::agent_runtime::{
 };
 use shared_types::review_target::ReviewTarget;
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
-use specta::Type;
 use store::{AgentRunRecord, SqlStore};
 
 use crate::agent_runs::RunServices;
@@ -41,7 +40,7 @@ pub enum AuthorTask {
     Revision { id: LocalPullRequestId, expected_revision_oid: String, base_oid: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data")]
 pub enum AuthorArtifact {
     New { id: String, title: String, base_oid: String, head_oid: String },
@@ -49,14 +48,14 @@ pub enum AuthorArtifact {
     Unavailable { reason: AuthorArtifactUnavailableReason },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuthorArtifactUnavailableReason {
     WorktreeMissing,
     WorktreeChanged,
     RepositoryUnavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data")]
 pub enum AuthorPublishOutcome {
     Published { record: LocalPullRequestRecord },
@@ -65,7 +64,7 @@ pub enum AuthorPublishOutcome {
     Refused { reason: AuthorPublishRefusal },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuthorPublishRefusal {
     AlreadyExists,
     Changed,

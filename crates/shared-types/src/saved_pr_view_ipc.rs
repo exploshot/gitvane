@@ -1,5 +1,3 @@
-use specta::Type;
-
 use crate::pr_query::PrQuery;
 use crate::pull_request_ipc::NormalizedPullRequest;
 use crate::pull_request_ipc::PULL_REQUEST_LIST_LIMIT;
@@ -7,14 +5,14 @@ use crate::pull_request_ipc::PULL_REQUEST_LIST_LIMIT;
 pub const SAVED_PR_VIEW_LIST_LIMIT: u32 = 256;
 pub const SAVED_PR_VIEW_MATCH_LIMIT: u32 = PULL_REQUEST_LIST_LIMIT;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum SavedPrViewOrigin {
     Preset,
     Custom,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedPrViewDto {
     pub id: String,
@@ -26,7 +24,7 @@ pub struct SavedPrViewDto {
     pub origin: SavedPrViewOrigin,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SavedPrViewRejectionReason {
     UnsupportedPredicate { predicate: String },
@@ -35,7 +33,7 @@ pub enum SavedPrViewRejectionReason {
 
 // see NGG-324: a rejected row is still owned and orderable, so it carries the
 // identity and position a reorder has to name.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedPrViewRejectionDto {
     pub id: String,
@@ -46,7 +44,7 @@ pub struct SavedPrViewRejectionDto {
     pub reason: SavedPrViewRejectionReason,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedPrViewPage {
     pub views: Vec<SavedPrViewDto>,
@@ -56,7 +54,7 @@ pub struct SavedPrViewPage {
     pub truncated: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedPrViewInput {
     pub id: Option<String>,
@@ -65,7 +63,7 @@ pub struct SavedPrViewInput {
     pub sort_order: i32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedPrViewMatchPreview {
     pub matched: u32,
@@ -74,7 +72,7 @@ pub struct SavedPrViewMatchPreview {
     pub limit: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedPrViewResultRow {
     pub pull_request: NormalizedPullRequest,
@@ -82,7 +80,7 @@ pub struct SavedPrViewResultRow {
     pub repository_full_path: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedPrViewResults {
     pub rows: Vec<SavedPrViewResultRow>,

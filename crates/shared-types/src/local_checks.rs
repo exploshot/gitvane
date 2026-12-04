@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 use crate::{LocalCommitOid, LocalPullRequestId};
 
@@ -15,7 +14,7 @@ pub const MAX_LOCAL_CHECK_TIMEOUT_SECS: u64 = 3600;
 pub const MAX_LOCAL_CHECK_OUTPUT_BYTES: usize = 64 * 1024;
 pub const MAX_LOCAL_CHECK_FAILURE_REASON_BYTES: usize = 1024;
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocalCheckDefinition {
     pub name: String,
@@ -24,7 +23,7 @@ pub struct LocalCheckDefinition {
     pub timeout_secs: u64,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalCheckStatus {
     Passed,
@@ -48,7 +47,7 @@ pub enum LocalCheckStatus {
     },
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocalCheckResult {
     pub name: String,
@@ -56,7 +55,7 @@ pub struct LocalCheckResult {
     pub output_excerpt: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalCheckVerdict {
     NotRun,
@@ -64,7 +63,7 @@ pub enum LocalCheckVerdict {
     Red { failed: Vec<String> },
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocalCheckRun {
     pub head_oid: LocalCommitOid,
@@ -74,27 +73,27 @@ pub struct LocalCheckRun {
     pub verdict: LocalCheckVerdict,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListLocalCheckDefinitionsRequest {
     pub repository_path: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PutLocalCheckDefinitionRequest {
     pub repository_path: String,
     pub definition: LocalCheckDefinition,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RemoveLocalCheckDefinitionRequest {
     pub repository_path: String,
     pub name: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunLocalChecksRequest {
     pub repository_path: String,
@@ -102,7 +101,7 @@ pub struct RunLocalChecksRequest {
     pub expected_head_oid: LocalCommitOid,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GetLatestLocalCheckRunRequest {
     pub repository_path: String,
@@ -110,14 +109,14 @@ pub struct GetLatestLocalCheckRunRequest {
     pub head_oid: LocalCommitOid,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum RunLocalChecksOutcome {
     Started { run: LocalCheckRun },
     Refused { reason: LocalCheckRunRefusal },
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalCheckRunRefusal {
     Missing,

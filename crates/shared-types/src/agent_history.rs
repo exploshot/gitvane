@@ -1,12 +1,11 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 use crate::agent_run_metrics::AgentRunMetrics;
 use crate::agent_runtime::{AgentRun, AgentRunId, AgentRunStep};
 use crate::microvm::EgressDenyReason;
 use crate::user_guest_layer::UserLayerAttachment;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentArtifact {
     pub id: String,
@@ -19,7 +18,7 @@ pub struct AgentArtifact {
     pub expires_at_ms: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentArtifactChunk {
     pub artifact_id: String,
@@ -28,7 +27,7 @@ pub struct AgentArtifactChunk {
     pub eof: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunDetail {
     pub run: AgentRun,
@@ -46,7 +45,7 @@ pub struct AgentRunDetail {
     pub egress_allowed_overflow: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentEgressAllowed {
     pub host: String,
@@ -55,7 +54,7 @@ pub struct AgentEgressAllowed {
     pub observed_at_ms: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentEgressDenial {
     pub host: String,
@@ -66,7 +65,7 @@ pub struct AgentEgressDenial {
     pub last_seen_at_ms: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentHistoryWorktreeAvailability {
     None,
@@ -82,7 +81,7 @@ pub struct AgentRetentionPolicy {
     pub max_terminal_runs: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PoolHistoryRetentionSettings {
     pub terminal_run_age_ms: i64,
@@ -101,14 +100,14 @@ impl PoolHistoryRetentionSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PoolHistoryRetentionOutcome {
     pub settings: PoolHistoryRetentionSettings,
     pub sweep: PoolHistoryRetentionSweepStatus,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "status")]
 pub enum PoolHistoryRetentionSweepStatus {
     Completed,

@@ -15,10 +15,7 @@ const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
 struct RecordedBusTools(Vec<(&'static str, &'static str, &'static str)>);
 
 impl BusMcpToolRegistrar for RecordedBusTools {
-    fn register<
-        Request: serde::de::DeserializeOwned + specta::Type,
-        Response: serde::Serialize + specta::Type,
-    >(
+    fn register<Request: serde::de::DeserializeOwned, Response: serde::Serialize>(
         &mut self,
         name: &'static str,
     ) {

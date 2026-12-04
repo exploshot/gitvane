@@ -4,17 +4,7 @@ const GITHUB_LABEL: &str = "github";
 const GITLAB_LABEL: &str = "gitlab";
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderKind {
@@ -38,17 +28,7 @@ impl fmt::Display for ProviderKind {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderDeployment {
@@ -56,7 +36,7 @@ pub enum ProviderDeployment {
     SelfHosted,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderTokenKind {
     PersonalAccess,
@@ -64,7 +44,7 @@ pub enum ProviderTokenKind {
     OAuth,
 }
 
-#[derive(serde::Deserialize, specta::Type)]
+#[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderConnectRequest {
     pub kind: ProviderKind,
@@ -77,7 +57,7 @@ pub struct ProviderConnectRequest {
     pub trusted_root_pem: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderAccount {
     pub connection_id: String,
@@ -91,17 +71,7 @@ pub struct ProviderAccount {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderCapability {
@@ -153,7 +123,7 @@ impl ProviderCapability {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderCompatibilityVerdict {
     Compatible,
@@ -161,7 +131,7 @@ pub enum ProviderCompatibilityVerdict {
     Unverified,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderCompatibility {
     pub verdict: ProviderCompatibilityVerdict,
@@ -170,7 +140,7 @@ pub struct ProviderCompatibility {
     pub unavailable_capabilities: Vec<ProviderCapability>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderAccountView {
     pub connection_id: String,
@@ -183,7 +153,6 @@ pub struct ProviderAccountView {
     pub server_version: Option<String>,
     pub provider_account_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub compatibility: Option<ProviderCompatibility>,
 }
 
@@ -218,7 +187,7 @@ impl ProviderAccountView {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderRepository {
     pub connection_id: String,
@@ -228,7 +197,7 @@ pub struct ProviderRepository {
     pub can_write: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderIssue {
     pub number: u64,
@@ -245,11 +214,10 @@ pub struct ProviderIssue {
     pub description: Option<String>,
     pub comment_count: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub details: Option<crate::IssueDetails>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderIssuePage {
     pub items: Vec<ProviderIssue>,
@@ -257,7 +225,7 @@ pub struct ProviderIssuePage {
     pub next_cursor: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -278,14 +246,14 @@ pub enum ProviderReferenceOutcome {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderIssueState {
     Open,
     Closed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderRequestState {
     Open,
@@ -294,7 +262,7 @@ pub enum ProviderRequestState {
     Locked,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderChangeRequest {
     pub id: String,
@@ -315,7 +283,7 @@ pub struct ProviderChangeRequest {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderPullRequestEventKind {
     Opened,
@@ -325,7 +293,7 @@ pub enum ProviderPullRequestEventKind {
     Labeled,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderPullRequestEvent {
     pub kind: ProviderPullRequestEventKind,
@@ -333,14 +301,14 @@ pub struct ProviderPullRequestEvent {
     pub at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderPullRequestTimeline {
     pub commit_count: Option<u32>,
     pub events: Vec<ProviderPullRequestEvent>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderChangedFile {
     pub path: String,
@@ -352,14 +320,14 @@ pub struct ProviderChangedFile {
     pub patch: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderFilePage {
     pub items: Vec<ProviderChangedFile>,
     pub next_cursor: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderCommentKind {
     ReviewThreadComment,
@@ -367,7 +335,7 @@ pub enum ProviderCommentKind {
     IssueComment,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderReviewState {
     Pending,
@@ -377,7 +345,7 @@ pub enum ProviderReviewState {
     Dismissed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderActorKind {
     User,
@@ -386,14 +354,14 @@ pub enum ProviderActorKind {
     Deleted,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderActor {
     pub login: String,
     pub kind: Option<ProviderActorKind>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderAuthorAssociation {
     Collaborator,
@@ -406,14 +374,14 @@ pub enum ProviderAuthorAssociation {
     Owner,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderThreadSubject {
     Line,
     File,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderMinimizeClassifier {
     Abuse,
@@ -425,7 +393,7 @@ pub enum ProviderMinimizeClassifier {
     Spam,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum ProviderMinimizedReason {
     Known { classifier: ProviderMinimizeClassifier },
@@ -433,7 +401,7 @@ pub enum ProviderMinimizedReason {
     Unspecified,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderReaction {
     ThumbsUp,
@@ -446,7 +414,7 @@ pub enum ProviderReaction {
     Eyes,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderReactionGroup {
     pub content: ProviderReaction,
@@ -454,9 +422,7 @@ pub struct ProviderReactionGroup {
     pub viewer_reacted: bool,
 }
 
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCommentPermissions {
     pub update: bool,
@@ -467,7 +433,7 @@ pub struct ProviderCommentPermissions {
     pub did_author: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderReviewComment {
     pub id: String,
@@ -500,14 +466,14 @@ pub struct ProviderReviewComment {
     pub viewer_can_reply: Option<bool>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderPendingReview {
     pub review_id: String,
     pub comments: Vec<ProviderReviewComment>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderReplyRequest {
     pub repository: ProviderRepository,
@@ -518,7 +484,7 @@ pub struct ProviderReplyRequest {
     pub expected_head: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -535,7 +501,7 @@ pub enum ProviderThreadAnchor {
     },
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderNewThreadRequest {
     pub repository: ProviderRepository,
@@ -546,7 +512,7 @@ pub struct ProviderNewThreadRequest {
     pub body: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderEditCommentRequest {
     pub repository: ProviderRepository,
@@ -556,7 +522,7 @@ pub struct ProviderEditCommentRequest {
     pub body: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderDeleteCommentRequest {
     pub repository: ProviderRepository,
@@ -565,7 +531,7 @@ pub struct ProviderDeleteCommentRequest {
     pub comment_id: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderResolveThreadRequest {
     pub repository: ProviderRepository,
@@ -574,7 +540,7 @@ pub struct ProviderResolveThreadRequest {
     pub resolved: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderReactRequest {
     pub repository: ProviderRepository,
@@ -585,7 +551,7 @@ pub struct ProviderReactRequest {
     pub add: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -597,7 +563,7 @@ pub enum ProviderMinimizeChange {
     Unminimize,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderMinimizeRequest {
     pub repository: ProviderRepository,
@@ -607,7 +573,7 @@ pub struct ProviderMinimizeRequest {
     pub change: ProviderMinimizeChange,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderIssueCommentRequest {
     pub repository: ProviderRepository,
@@ -615,7 +581,7 @@ pub struct ProviderIssueCommentRequest {
     pub body: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderDismissReviewRequest {
     pub repository: ProviderRepository,
@@ -624,7 +590,7 @@ pub struct ProviderDismissReviewRequest {
     pub message: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderSubmitPendingRequest {
     pub repository: ProviderRepository,
@@ -635,14 +601,14 @@ pub struct ProviderSubmitPendingRequest {
     pub body: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCommentPage {
     pub items: Vec<ProviderReviewComment>,
     pub next_cursor: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCheck {
     pub id: String,
@@ -669,7 +635,7 @@ pub struct ProviderCheck {
     pub failure_excerpt: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCheckPage {
     pub items: Vec<ProviderCheck>,
@@ -677,28 +643,28 @@ pub struct ProviderCheckPage {
     pub diagnostics: Vec<ProviderCheckDiagnostic>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCheckDiagnostic {
     pub run_id: String,
     pub message: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderJobLogLine {
     pub number: u64,
     pub text: String,
 }
 
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderJobLogSearchHit {
     pub line: u64,
     pub column: u64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderJobLog {
     pub check_id: String,
@@ -710,7 +676,7 @@ pub struct ProviderJobLog {
     pub search_hits_truncated: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderJobLogRequest {
     pub repository: ProviderRepository,
@@ -718,7 +684,7 @@ pub struct ProviderJobLogRequest {
     pub search_query: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderReviewAction {
     Comment,
@@ -726,7 +692,7 @@ pub enum ProviderReviewAction {
     RequestChanges,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderReviewDetail {
     pub request: ProviderChangeRequest,
@@ -738,14 +704,14 @@ pub struct ProviderReviewDetail {
     pub diagnostics: Vec<ProviderReviewDiagnostic>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderReviewDiagnostic {
     pub kind: ProviderReviewDiagnosticKind,
     pub message: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderReviewDiagnosticKind {
     Files,
@@ -756,7 +722,7 @@ pub enum ProviderReviewDiagnosticKind {
     TokenScope,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderReviewSection {
     Files,
@@ -765,7 +731,7 @@ pub enum ProviderReviewSection {
     Statuses,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "page")]
 pub enum ProviderReviewPage {
     Files(ProviderFilePage),
@@ -774,7 +740,7 @@ pub enum ProviderReviewPage {
     Statuses(ProviderCheckPage),
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderReviewSubmit {
     pub repository: ProviderRepository,
@@ -784,7 +750,7 @@ pub struct ProviderReviewSubmit {
     pub body: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderReviewReceipt {
     pub confirmed: bool,
@@ -792,9 +758,7 @@ pub struct ProviderReviewReceipt {
     pub detail: String,
 }
 
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderMergeMethod {
     #[default]
@@ -803,7 +767,7 @@ pub enum ProviderMergeMethod {
     Rebase,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -821,7 +785,7 @@ pub enum ProviderPullRequestAction {
     SetLabels { labels: Vec<String> },
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderPullRequestActionRequest {
     pub repository: ProviderRepository,
@@ -830,16 +794,14 @@ pub struct ProviderPullRequestActionRequest {
     pub action: ProviderPullRequestAction,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderPullRequestActionReceipt {
     pub confirmed: bool,
     pub detail: String,
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderOAuthGrant {
     #[default]
@@ -848,7 +810,7 @@ pub enum ProviderOAuthGrant {
     AuthorizationCodePkce,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderOAuthGrantRecord {
     pub grant: ProviderOAuthGrant,
@@ -858,7 +820,7 @@ pub struct ProviderOAuthGrantRecord {
     pub refreshable: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderProfile {
     pub account: ProviderAccount,
@@ -869,7 +831,7 @@ pub struct ProviderProfile {
     pub oauth: Option<ProviderOAuthGrantRecord>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAccountUnavailable {
     pub connection_id: String,
@@ -877,25 +839,24 @@ pub struct ProviderAccountUnavailable {
     pub error_code: String,
     pub can_disconnect: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub credential_store_reason: Option<shared_errors::CredentialStoreUnavailableReason>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAccountListing {
     pub accounts: Vec<ProviderAccountView>,
     pub unavailable: Vec<ProviderAccountUnavailable>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderScopeProfile {
     Full,
     ReadOnly,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderSignInState {
     Idle,
@@ -909,7 +870,7 @@ pub enum ProviderSignInState {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderSignInErrorCode {
     NotConfigured,
@@ -925,21 +886,21 @@ pub enum ProviderSignInErrorCode {
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderSignInFailure {
     pub code: ProviderSignInErrorCode,
     pub message: String,
 }
 
-#[derive(Debug, Clone, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderSignInRequest {
     pub kind: ProviderKind,
     pub scope_profile: ProviderScopeProfile,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderSignInStatus {
     pub attempt_id: String,
@@ -953,7 +914,7 @@ pub struct ProviderSignInStatus {
     pub failure: Option<ProviderSignInFailure>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderOAuthProviderAvailability {
     pub kind: ProviderKind,
@@ -965,7 +926,7 @@ pub struct ProviderOAuthProviderAvailability {
     pub grant: ProviderOAuthGrant,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderOAuthAvailability {
     pub providers: Vec<ProviderOAuthProviderAvailability>,

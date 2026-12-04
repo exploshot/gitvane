@@ -1,15 +1,13 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 use crate::account_registry::AccountId;
 use crate::agent_runtime::AgentRunId;
 use crate::agent_tooling::{LimitSignal, ModelLane};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelPoolBinding {
     pub run_id: AgentRunId,
-    #[specta(type = String)]
     pub account_id: AccountId,
     pub generation: u64,
     pub lane: Option<ModelLane>,
@@ -22,17 +20,16 @@ pub struct ModelPoolBinding {
     pub limit_outcome: Option<ModelPoolLimitOutcome>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelPoolLimitOutcome {
     Requeued,
     WaitingForAccount,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelAccountWindow {
-    #[specta(type = String)]
     pub account_id: AccountId,
     pub window_start_ms: i64,
     pub lease_count: u32,
@@ -43,7 +40,7 @@ pub struct ModelAccountWindow {
     pub observed_reset_at_ms: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelPoolCapacitySample {
     pub observed_at_ms: i64,
@@ -51,7 +48,7 @@ pub struct ModelPoolCapacitySample {
     pub cooling_slots: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelPoolObservability {
     Available {

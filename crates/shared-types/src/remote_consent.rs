@@ -5,7 +5,6 @@ use crate::remote_connect::{USER_BYTES, ssh_label, valid_ssh_host};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::RemoteConnectError as Error;
-use specta::Type;
 
 pub const REMOTE_CONSENT_SCHEMA_VERSION: u16 = 1;
 pub const MAX_REMOTE_CONSENT_ARTIFACTS: usize = 3;
@@ -96,7 +95,7 @@ fn valid_destination(
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireDeploymentTarget")]
 pub struct RemoteDeploymentTarget {
     schema_version: u16,
@@ -202,10 +201,9 @@ impl RemoteDeploymentTarget {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteConsentArtifact {
-    #[specta(type = String)]
     pub target: DaemonArtifactTarget,
     pub binary_version: String,
     pub protocol_version: u16,
@@ -251,7 +249,7 @@ fn validate_artifacts(artifacts: &[RemoteConsentArtifact]) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteConsentResource {
     pub path: String,
@@ -284,7 +282,7 @@ fn validate_resources(resources: &[RemoteConsentResource]) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ResourceBundleStatus {
     #[default]
@@ -294,7 +292,7 @@ pub enum ResourceBundleStatus {
     Available,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteDeploymentConsentRequest {
     schema_version: u16,
@@ -417,7 +415,7 @@ impl RemoteDeploymentConsentRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteDeploymentConsentGrant {
     pub schema_version: u16,
@@ -505,7 +503,7 @@ impl RemoteDeploymentConsentGrant {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDeploymentConsentList {
     pub schema_version: u16,

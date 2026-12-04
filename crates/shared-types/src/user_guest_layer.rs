@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
-use specta::Type;
 use std::collections::HashSet;
 
 pub const MAX_NAME_BYTES: usize = 64;
@@ -11,7 +10,7 @@ const MAX_PACKAGES: usize = 64;
 const PINNED_FLAKE_PREFIX: &str = "nixpkgs#";
 const INVALID_USER_LAYER_REQUEST: &str = "invalid user guest layer request";
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UserLayerBuildRequest {
     pub name: String,
@@ -19,7 +18,7 @@ pub struct UserLayerBuildRequest {
     pub flake_ref: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserLayerStatus {
     pub name: String,
@@ -33,7 +32,7 @@ pub struct UserLayerStatus {
     pub unverified: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UserLayerAttachment {
     pub name: String,
@@ -55,7 +54,7 @@ impl UserLayerAttachment {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UserLayerBuildStage {
     Fetching,
@@ -65,7 +64,7 @@ pub enum UserLayerBuildStage {
     Activating,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserLayerBuildProgress {
     pub name: String,

@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 use crate::agent_runtime::{AgentRunStep, RunState, RunStepKind, RunStepState};
 use crate::repository_insights::AgentRunUsage;
@@ -12,7 +11,7 @@ pub const PROGRESS_STEP_KINDS: [RunStepKind; 5] = [
     RunStepKind::OutputArtifact,
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "status")]
 pub enum RunProgress {
     Unknown,
@@ -50,7 +49,7 @@ impl RunProgress {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "status")]
 pub enum RunTokenUsage {
     NotReported,
@@ -88,7 +87,7 @@ impl RunTokenUsage {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunMetrics {
     pub progress: RunProgress,

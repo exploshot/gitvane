@@ -14,7 +14,6 @@ use shared_types::{
     StackProvenance, StackProviderBinding, StackProviderProjection, StackSubmissionObservedTip,
     StackSubmissionRemoteTip,
 };
-use specta::{DataType, Generics, Type, TypeMap};
 
 const TRUNK_SEED: u8 = 0;
 const A_SEED: u8 = 1;
@@ -56,6 +55,7 @@ const BLANK_STACK_ID: &str = " ";
 
 const OID_HEX_LEN: usize = 40;
 const DRIFT_OUTCOMES_REACHED_BY_ENGINE: usize = 6;
+const STACK_NODE_OUTCOME_VARIANT_COUNT: usize = 8;
 const OBSERVED_ITEMS_FIXTURE: usize = 2_048;
 const OPERATION_ID_FIXTURE: &str = "operation-1";
 const WORKTREE_PATH_FIXTURE: &str = "/worktrees/stack-a";
@@ -305,14 +305,6 @@ fn order_of(validated: &ValidatedStack) -> Vec<&str> {
 
 fn position(order: &[&str], branch_name: &str) -> usize {
     order.iter().position(|name| *name == branch_name).expect("branch must be ordered")
-}
-
-fn declared_variant_count<T: Type>(label: &str) -> usize {
-    let mut type_map = TypeMap::default();
-    match <T as Type>::inline(&mut type_map, Generics::Definition) {
-        DataType::Enum(declared) => declared.variants().len(),
-        other => panic!("{label} must describe itself as an enum: {other:?}"),
-    }
 }
 
 fn observed(tips: &[(&str, u8)]) -> Vec<ObservedBranchTip> {
@@ -824,10 +816,7 @@ fn every_engine_drift_outcome_is_reached_by_a_fixture() {
         },
         StackNodeOutcome::Conflicted,
     ];
-    assert_eq!(
-        declared_variant_count::<StackNodeOutcome>("StackNodeOutcome"),
-        kinds.len() + later_unit_outcomes.len()
-    );
+    assert_eq!(STACK_NODE_OUTCOME_VARIANT_COUNT, kinds.len() + later_unit_outcomes.len());
 }
 
 #[test]

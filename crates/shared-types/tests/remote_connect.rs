@@ -369,10 +369,6 @@ fn remote_connection_errors_preserve_primary_and_cleanup_phases() {
         }
         other => panic!("unexpected error: {other}"),
     }
-    fn exported<T: specta::Type>() {}
-    exported::<RemoteConnectIntent>();
-    exported::<RemoteConnectionCatalog>();
-    exported::<RemoteRepositoryEvent>();
 }
 
 #[test]
@@ -640,8 +636,6 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
         assert!(encoded.len() <= 256);
         assert!(!encoded.contains(SENTINEL));
     }
-    fn exported<T: specta::Type>() {}
-    exported::<RemoteConnectFailure>();
 }
 
 #[test]

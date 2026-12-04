@@ -1,6 +1,6 @@
 use crate::{CommitNode, GraphLayoutRow, GraphPageRef};
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitIndexStatus {
     pub snapshot: String,
@@ -8,7 +8,7 @@ pub struct CommitIndexStatus {
     pub is_complete: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommitRange {
     pub snapshot: String,
@@ -20,7 +20,7 @@ pub struct CommitRange {
     pub layout_pending: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryIndexStatus {
     pub snapshot: String,

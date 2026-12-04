@@ -99,16 +99,7 @@ pub enum AgentRunError {
     RandomUnavailable,
 }
 
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
-    thiserror::Error,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AgentRunOutputInvalidCause {
     #[error("output exceeds the text budget")]

@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::AccountRegistryRejection as Rejection;
-use specta::Type;
 
 pub const ACCOUNT_REGISTRY_SCHEMA_VERSION: u16 = 2;
 pub const DEFAULT_ACCOUNT_CONCURRENCY_CAP: usize = 1;
@@ -112,16 +111,14 @@ impl std::fmt::Display for AccountId {
     }
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccountToolKind {
     ClaudeCode,
     Codex,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "lane", rename_all = "snake_case")]
 pub enum AccountCredentialReference {
     SubscriptionProfile,
@@ -196,10 +193,9 @@ fn validate_label(label: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccountProfile {
-    #[specta(type = String)]
     pub id: AccountId,
     pub tool: AccountToolKind,
     pub label: String,
@@ -230,12 +226,10 @@ impl AccountProfile {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccountSelection {
-    #[specta(type = String)]
     pub default_account: AccountId,
-    #[specta(type = Vec<String>)]
     pub fallbacks: Vec<AccountId>,
 }
 
@@ -266,14 +260,14 @@ impl AccountSelection {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ToolAccountSelection {
     pub tool: AccountToolKind,
     pub selection: AccountSelection,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireRemoteRepositoryKey")]
 pub struct RemoteRepositoryKey {
     host: String,
@@ -446,7 +440,7 @@ fn normalized_segment(segment: &str) -> String {
     segment.to_ascii_lowercase()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepositoryAccountOverride {
     pub repository: RemoteRepositoryKey,
@@ -454,7 +448,7 @@ pub struct RepositoryAccountOverride {
     pub selection: AccountSelection,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireAccountRegistry")]
 pub struct AccountRegistry {
     schema_version: u16,

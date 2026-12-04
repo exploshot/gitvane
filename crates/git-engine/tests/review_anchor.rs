@@ -8,7 +8,6 @@ use shared_types::{
     AnchorConfidence, AnchorOrphanReason, AnchorPathMapping, AnchorResolution, DiffSide,
     HeadTransition, ReviewAnchor,
 };
-use specta::{DataType, Generics, Type, TypeMap};
 
 const ALPHA_PATH: &str = "src/alpha.rs";
 const RENAMED_PATH: &str = "src/renamed.rs";
@@ -22,6 +21,9 @@ const ANCHOR_LINE: u32 = 4;
 const OID_HEX_LEN: usize = 40;
 const CONTEXT_WINDOW: usize = 3;
 const MINIMUM_VARIANT_COUNT: usize = 1;
+const ANCHOR_RESOLUTION_VARIANT_COUNT: usize = 3;
+const ANCHOR_ORPHAN_REASON_VARIANT_COUNT: usize = 3;
+const ANCHOR_CONFIDENCE_VARIANT_COUNT: usize = 2;
 const MINIMUM_FIXTURE_COUNT: usize = 7;
 const DELETION_START_INDEX: usize = 2;
 const DELETION_END_INDEX: usize = 5;
@@ -130,14 +132,6 @@ fn rejection(error: Error) -> ReviewAnchorRejection {
     match error {
         Error::ReviewAnchor { reason } => reason,
         other => panic!("expected a review anchor rejection: {other:?}"),
-    }
-}
-
-fn declared_variant_count<T: Type>(label: &str) -> usize {
-    let mut type_map = TypeMap::default();
-    match <T as Type>::inline(&mut type_map, Generics::Definition) {
-        DataType::Enum(declared) => declared.variants().len(),
-        other => panic!("{label} must describe itself as an enum: {other:?}"),
     }
 }
 
@@ -378,19 +372,6 @@ fn every_resolution_and_orphan_reason_is_reached_by_a_fixture() {
         "the drift fixtures must cover every reconciliation outcome"
     );
 
-    let declared_resolutions = declared_variant_count::<AnchorResolution>("AnchorResolution");
-    let declared_reasons = declared_variant_count::<AnchorOrphanReason>("AnchorOrphanReason");
-    let declared_confidences = declared_variant_count::<AnchorConfidence>("AnchorConfidence");
-    assert!(
-        declared_resolutions >= MINIMUM_VARIANT_COUNT,
-        "AnchorResolution must declare variants"
-    );
-    assert!(declared_reasons >= MINIMUM_VARIANT_COUNT, "AnchorOrphanReason must declare variants");
-    assert!(
-        declared_confidences >= MINIMUM_VARIANT_COUNT,
-        "AnchorConfidence must declare variants"
-    );
-
     let mut reached_resolutions = BTreeSet::new();
     let mut reached_reasons = BTreeSet::new();
     let mut reached_confidences = BTreeSet::new();
@@ -409,13 +390,17 @@ fn every_resolution_and_orphan_reason_is_reached_by_a_fixture() {
 
     assert_eq!(
         reached_resolutions.len(),
-        declared_resolutions,
+        ANCHOR_RESOLUTION_VARIANT_COUNT,
         "reached resolutions: {reached_resolutions:?}"
     );
-    assert_eq!(reached_reasons.len(), declared_reasons, "reached reasons: {reached_reasons:?}");
+    assert_eq!(
+        reached_reasons.len(),
+        ANCHOR_ORPHAN_REASON_VARIANT_COUNT,
+        "reached reasons: {reached_reasons:?}"
+    );
     assert_eq!(
         reached_confidences.len(),
-        declared_confidences,
+        ANCHOR_CONFIDENCE_VARIANT_COUNT,
         "reached confidences: {reached_confidences:?}"
     );
 }

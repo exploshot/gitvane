@@ -8,7 +8,6 @@ use shared_types::agent_bus::{
     BusPrincipalId, BusPrincipalKind, BusProvenance, BusReceipt, BusReviewBridge, BusSubscription,
     BusThreadId, DeliveryState, MailboxMode, SendBusMessageRequest,
 };
-use specta::Type;
 use std::collections::{BTreeSet, HashMap, HashSet};
 #[cfg(feature = "test-support")]
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -96,7 +95,7 @@ struct ObservedRecipient {
     receipts: Vec<StoredBusReceiptState>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OverlapGenerationChanged {
     pub repo_path: String,

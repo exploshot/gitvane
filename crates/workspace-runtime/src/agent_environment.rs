@@ -359,7 +359,7 @@ pub fn agent_host_set_digest(setup_hosts: &[String], agent_hosts: &[String]) -> 
     Ok(format!("{:x}", digest.finalize()))
 }
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentHostApprovalStatus {
     pub configured: bool,

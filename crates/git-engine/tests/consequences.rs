@@ -13,7 +13,6 @@ use git_engine::{
 use git2::{Oid, Repository};
 use serde_json::Value;
 use shared_types::{DestructiveOperation, OperationConsequence, WorktreeRemoveWithBranchRequest};
-use specta::{DataType, Generics, Type, TypeMap};
 
 const README_FILE: &str = "README.md";
 const FILE_A: &str = "alpha.txt";
@@ -28,7 +27,7 @@ const HEAD_REF: &str = "HEAD";
 const FEATURE_BRANCH: &str = "feature";
 const FEATURE_WORKTREE_NAME: &str = "feature-worktree";
 const FIRST_MAINLINE_INDEX: u32 = 1;
-const MINIMUM_VARIANT_COUNT: usize = 1;
+const DESTRUCTIVE_OPERATION_VARIANT_COUNT: usize = 4;
 
 struct Fixture {
     path: PathBuf,
@@ -121,14 +120,6 @@ fn variant_tag(operation: &DestructiveOperation) -> &'static str {
         DestructiveOperation::DropCommit { .. } => "DropCommit",
         DestructiveOperation::RevertCommit { .. } => "RevertCommit",
         DestructiveOperation::RemoveWorktreeWithBranch { .. } => "RemoveWorktreeWithBranch",
-    }
-}
-
-fn declared_variant_count() -> usize {
-    let mut type_map = TypeMap::default();
-    match <DestructiveOperation as Type>::inline(&mut type_map, Generics::Definition) {
-        DataType::Enum(declared) => declared.variants().len(),
-        other => panic!("DestructiveOperation must describe itself as an enum: {other:?}"),
     }
 }
 
@@ -227,9 +218,6 @@ fn every_destructive_operation_variant_reaches_a_preview() {
         remove_worktree_with_branch(&worktree_path),
     ];
 
-    let declared = declared_variant_count();
-    assert!(declared >= MINIMUM_VARIANT_COUNT, "DestructiveOperation must declare variants");
-
     let mut exercised = BTreeSet::new();
     for operation in &operations {
         preview_destructive_operation(fixture.repo_path(), operation)
@@ -237,7 +225,11 @@ fn every_destructive_operation_variant_reaches_a_preview() {
         exercised.insert(variant_tag(operation));
     }
 
-    assert_eq!(exercised.len(), declared, "exercised variants: {exercised:?}");
+    assert_eq!(
+        exercised.len(),
+        DESTRUCTIVE_OPERATION_VARIANT_COUNT,
+        "exercised variants: {exercised:?}"
+    );
 }
 
 const CONSEQUENCE_CAP: usize = 5_000;

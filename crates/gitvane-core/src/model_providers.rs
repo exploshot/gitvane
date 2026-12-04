@@ -11,7 +11,6 @@ use shared_types::account_registry::{
 use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::{AgentSettingsStatus, IsolationBackendPreference};
-use specta::Type;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::future::Future;
@@ -71,7 +70,7 @@ pub fn model_provider_profile_root(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(MODEL_PROVIDER_PROFILE_DIRECTORY)
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelProviderAvailability {
     Ready,
@@ -81,7 +80,7 @@ pub enum ModelProviderAvailability {
     Unavailable,
 }
 
-#[derive(Clone, Copy, Serialize, Type)]
+#[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelProviderLane {
     Subscription,
@@ -89,14 +88,14 @@ pub enum ModelProviderLane {
     Local,
 }
 
-#[derive(Serialize, Type)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelProviderCooling {
     pub until_ms: i64,
     pub estimated: bool,
 }
 
-#[derive(Serialize, Type)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelProviderAccount {
     pub id: String,
@@ -112,7 +111,7 @@ pub struct ModelProviderAccount {
     pub login_command: Option<String>,
 }
 
-#[derive(Serialize, Type)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelProviderSnapshot {
     pub revision: String,
@@ -455,7 +454,7 @@ fn account_view(
     })
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Type, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelProviderLoginPhase {
     Running,
@@ -465,7 +464,7 @@ pub enum ModelProviderLoginPhase {
     Unavailable,
 }
 
-#[derive(Clone, Serialize, Type)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelProviderLoginStatus {
     pub account_id: Option<String>,

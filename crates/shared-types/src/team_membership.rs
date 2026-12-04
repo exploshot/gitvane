@@ -2,7 +2,6 @@
 use std::collections::BTreeSet;
 
 use shared_errors::{Error, Result};
-use specta::Type;
 
 pub const MAX_VIEWER_TEAMS: usize = 1_000;
 pub const MAX_TEAM_IDENTIFIER_BYTES: usize = 256;
@@ -80,7 +79,7 @@ impl ViewerTeams {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PrTeamMembershipUnavailableReason {
     UnsupportedProvider,
@@ -96,7 +95,7 @@ pub enum ViewerTeamsOutcome {
     Unavailable(PrTeamMembershipUnavailableReason),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",

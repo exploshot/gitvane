@@ -112,7 +112,7 @@ pub async fn schedule_prune(
         .await
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GuestLayerStatus {
     pub name: String,

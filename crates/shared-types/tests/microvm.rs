@@ -173,13 +173,3 @@ fn event_bytes_and_egress_hosts_reject_unbounded_wire_input() {
     });
     assert!(serde_json::from_value::<SessionEvent>(denied).is_err());
 }
-
-#[test]
-fn microvm_wire_types_implement_specta_type() {
-    fn exported<T: specta::Type>() {}
-    exported::<SessionDescription>();
-    exported::<SessionEvent>();
-    exported::<TeardownReport>();
-    exported::<EventBytes>();
-    exported::<EgressHost>();
-}

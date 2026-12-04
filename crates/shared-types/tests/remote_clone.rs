@@ -701,8 +701,6 @@ fn public_clone_failure_projection_covers_every_refusal_variant() -> TestResult 
         public_values.push(value);
     }
     assert_eq!(public_values.len(), variants.len());
-    fn exported<T: specta::Type>() {}
-    exported::<RemoteCloneFailure>();
     Ok(())
 }
 

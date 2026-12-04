@@ -2,7 +2,6 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
-use specta::Type;
 
 use crate::repository_unavailable::RepositoryUnavailableReason;
 
@@ -11,7 +10,7 @@ const FULL_PATH_SEPARATOR: char = '/';
 const GIT_DIRECTORY_NAME: &str = ".git";
 const INVALID_REPOSITORY_NAME: &str = "multiplan repository has no owner and name";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Multiplan {
     pub id: String,
@@ -25,7 +24,7 @@ pub struct Multiplan {
     pub updated_at_ms: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanGroup {
     pub id: String,
@@ -34,7 +33,7 @@ pub struct MultiplanGroup {
     pub order: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderPrIdentity {
     pub provider_account_id: String,
@@ -42,7 +41,7 @@ pub struct ProviderPrIdentity {
     pub remote_pull_request_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
 pub enum MultiplanPrSource {
     Provider {
@@ -54,7 +53,7 @@ pub enum MultiplanPrSource {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
 pub enum MultiplanRepositoryState {
     Available,
@@ -62,7 +61,7 @@ pub enum MultiplanRepositoryState {
     Unavailable { reason: RepositoryUnavailableReason },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanRepository {
     pub owner: String,
@@ -125,7 +124,7 @@ impl MultiplanRepository {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MultiplanPrStatus {
     NotStarted,
@@ -136,7 +135,7 @@ pub enum MultiplanPrStatus {
     Merged,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MultiplanCiStatus {
     Green,
@@ -146,14 +145,14 @@ pub enum MultiplanCiStatus {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MultiplanSize {
     S,
     M,
     L,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanStep {
     pub id: String,
@@ -162,7 +161,7 @@ pub struct MultiplanStep {
     pub evidence: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MultiplanVerifyLocation {
     #[serde(rename = "unit")]
     Unit,
@@ -178,7 +177,7 @@ pub enum MultiplanVerifyLocation {
     UpstreamCi,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MultiplanVerifyOutcome {
     Planned,
@@ -187,7 +186,7 @@ pub enum MultiplanVerifyOutcome {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanVerifyCheck {
     pub id: String,
@@ -199,7 +198,7 @@ pub struct MultiplanVerifyCheck {
     pub observed_at_ms: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanPr {
     pub id: String,
@@ -223,7 +222,7 @@ pub struct MultiplanPr {
     pub updated_at_ms: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MultiplanDependencyKind {
     Stack,
@@ -231,7 +230,7 @@ pub enum MultiplanDependencyKind {
     Relates,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanDependency {
     pub id: String,
@@ -242,21 +241,21 @@ pub struct MultiplanDependency {
     pub evidence: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanQuestionOption {
     pub id: String,
     pub label: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MultiplanQuestionSource {
     Rule,
     Manual,
     Agent,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MultiplanQuestionState {
     Open,
@@ -264,7 +263,7 @@ pub enum MultiplanQuestionState {
     Answered,
     Withdrawn,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanQuestion {
     pub id: String,
@@ -281,7 +280,7 @@ pub struct MultiplanQuestion {
     pub state: MultiplanQuestionState,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanDecision {
     pub question_id: String,
@@ -292,7 +291,7 @@ pub struct MultiplanDecision {
     pub question_content_hash: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanApprovedDecision {
     pub question_id: String,
@@ -301,7 +300,7 @@ pub struct MultiplanApprovedDecision {
     pub question_content_hash: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanApproval {
     pub pr_id: String,
@@ -311,7 +310,7 @@ pub struct MultiplanApproval {
     pub decisions: Vec<MultiplanApprovedDecision>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanReadMark {
     pub pr_id: String,
@@ -320,7 +319,7 @@ pub struct MultiplanReadMark {
     pub read_at_ms: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanBuildWindow {
     pub multiplan_id: String,
@@ -331,7 +330,7 @@ pub struct MultiplanBuildWindow {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanSnapshot {
     pub multiplan: Multiplan,
@@ -345,7 +344,7 @@ pub struct MultiplanSnapshot {
     pub build_window: Option<MultiplanBuildWindow>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MultiplanBucket {
     NeedsAnswer,
@@ -355,14 +354,14 @@ pub enum MultiplanBucket {
     InProgress,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanBoardGroup {
     pub bucket: MultiplanBucket,
     pub pr_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanRankReason {
     pub unblocked_keys: Vec<String>,
@@ -373,7 +372,7 @@ pub struct MultiplanRankReason {
     pub context_switch_cost: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanRankedPr {
     pub pr_id: String,
@@ -382,7 +381,7 @@ pub struct MultiplanRankedPr {
     pub reason: MultiplanRankReason,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanCriticalPath {
     pub pr_ids: Vec<String>,
@@ -391,13 +390,13 @@ pub struct MultiplanCriticalPath {
     pub unknown_minute_pr_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanBlockingCycle {
     pub edge_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanGraphSnapshot {
     pub nodes: Vec<MultiplanPr>,
@@ -408,7 +407,7 @@ pub struct MultiplanGraphSnapshot {
     pub blocking_cycle: Option<MultiplanBlockingCycle>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MultiplanUnavailableReason {
     NotOpenedLocally,
@@ -427,14 +426,14 @@ impl From<RepositoryUnavailableReason> for MultiplanUnavailableReason {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanUnavailableRepository {
     pub repository_id: String,
     pub reason: MultiplanUnavailableReason,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanAnalysis {
     pub snapshot: MultiplanSnapshot,
@@ -444,7 +443,7 @@ pub struct MultiplanAnalysis {
     pub unavailable_repositories: Vec<MultiplanUnavailableRepository>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
 pub enum MultiplanBuildState {
     Queued {
@@ -456,7 +455,7 @@ pub enum MultiplanBuildState {
     Ready,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanApprovalReceipt {
     pub approval: MultiplanApproval,
@@ -464,7 +463,7 @@ pub struct MultiplanApprovalReceipt {
     pub build_state: MultiplanBuildState,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MultiplanApprovalState {
     Pending,
@@ -472,33 +471,33 @@ pub enum MultiplanApprovalState {
     Approved,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanPrApprovalState {
     pub pr_id: String,
     pub state: MultiplanApprovalState,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanQueuedBuild {
     pub pr_id: String,
     pub build_state: MultiplanBuildState,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanQuestionCount {
     pub pr_id: Option<String>,
     pub open_count: u32,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanQuestionList {
     pub questions: Vec<MultiplanQuestion>,
     pub counts: Vec<MultiplanQuestionCount>,
     pub revision: i64,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanQuestionMutation {
     pub question: MultiplanQuestion,
@@ -508,7 +507,7 @@ pub struct MultiplanQuestionMutation {
     pub repository_state: Option<MultiplanRepositoryState>,
     pub counts: Vec<MultiplanQuestionCount>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanAskRequest {
     pub multiplan_id: String,
@@ -520,7 +519,7 @@ pub struct MultiplanAskRequest {
     pub required: bool,
     pub expected_revision: i64,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanAnswerRequest {
     pub multiplan_id: String,
@@ -531,7 +530,7 @@ pub struct MultiplanAnswerRequest {
     pub expected_revision: i64,
     pub expected_question_hash: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanQuestionTransitionRequest {
     pub multiplan_id: String,
@@ -540,19 +539,19 @@ pub struct MultiplanQuestionTransitionRequest {
     pub expected_revision: i64,
     pub expected_question_hash: String,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MultiplanSuggestionResolution {
     Accept,
     Dismiss,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanSuggestionResolutionRequest {
     pub transition: MultiplanQuestionTransitionRequest,
     pub resolution: MultiplanSuggestionResolution,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanAgentQuestionsRequest {
     pub multiplan_id: String,

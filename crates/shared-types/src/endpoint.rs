@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 pub const FILE_SCHEME: &str = "file";
 pub const REMOTE_SCHEME: &str = "remote";
@@ -56,7 +55,7 @@ const SCHEME_EXTRA_CHARACTERS: [char; 3] = ['+', '-', '.'];
 const HOST_EXTRA_CHARACTERS: [char; 3] = ['.', '_', '-'];
 const PERCENT_ENCODED_CHARACTERS: [char; 4] = ['%', '#', '?', ' '];
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RepositoryEndpoint {
     Local { path: PathBuf },

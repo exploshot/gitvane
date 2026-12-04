@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::PullPolicy;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepositoryCommandOptions {
     pub fetch_remote: Option<String>,

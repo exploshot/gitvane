@@ -1,12 +1,10 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::fmt;
 
 const SESSION_ID_HEX_BYTES: usize = 32;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-#[specta(transparent)]
 pub struct MicroVmSessionId(String);
 
 impl MicroVmSessionId {
@@ -43,7 +41,7 @@ impl fmt::Display for MicroVmSessionId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MicroVmStage {
     Preflight,
@@ -58,7 +56,7 @@ pub enum MicroVmStage {
     Reconcile,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum VzOperation {
     Configure,
@@ -69,7 +67,7 @@ pub enum VzOperation {
     Save,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum VzErrorDomain {
     Virtualization,
@@ -78,7 +76,7 @@ pub enum VzErrorDomain {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GuestBootStage {
     Devtmpfs,
@@ -95,7 +93,7 @@ pub enum GuestBootStage {
     Services,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GuestBootEvent {
     Init(GuestBootStage),
@@ -107,7 +105,7 @@ pub enum GuestBootEvent {
     KernelPanic,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MicroVmFailureCause {
     HostSocket,
@@ -154,7 +152,7 @@ impl fmt::Display for MicroVmStage {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MicroVmRefusal {
     InvalidSessionId,
@@ -201,7 +199,7 @@ pub enum MicroVmRefusal {
     GuestImageUnreadable(GuestImageProbeFailure),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GuestTaskProtocolViolation {
     FrameLength { observed: u32, limit: usize },
@@ -218,7 +216,7 @@ pub enum GuestTaskProtocolViolation {
     Read { field: GuestTaskReadField, os_error: Option<i32> },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GuestTaskReadField {
     FrameLength,
@@ -226,7 +224,7 @@ pub enum GuestTaskReadField {
     AfterExit,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GuestImageProbeFailure {
     PermissionDenied,
@@ -345,7 +343,7 @@ impl fmt::Display for MicroVmRefusal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ResidueKind {
     VmProcess,
@@ -356,14 +354,14 @@ pub enum ResidueKind {
     Record,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TeardownResidue {
     pub kind: ResidueKind,
     pub identifier: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HostOperation {
     Scan,
@@ -376,7 +374,7 @@ pub enum HostOperation {
     Diagnostic,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HostPredicate {
     Open,
@@ -399,7 +397,7 @@ pub enum HostPredicate {
     DiagnosticWritten,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HostFileType {
     Directory,
@@ -408,7 +406,7 @@ pub enum HostFileType {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostMetadata {
     pub device: Option<u64>,
@@ -419,7 +417,7 @@ pub struct HostMetadata {
     pub mount: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HostFailureSource {
     Refused(MicroVmRefusal),
@@ -442,7 +440,7 @@ pub enum HostFailureSource {
 
 pub const HOST_DIAGNOSTIC_PATH_BYTES: usize = 4096;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostFailureCause {
     pub operation: HostOperation,

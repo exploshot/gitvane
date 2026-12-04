@@ -3,7 +3,6 @@ use crate::{AccountId, AccountToolKind, AgentRunId};
 use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize};
 use shared_errors::{Error, Result};
-use specta::Type;
 use std::io::{self, Write};
 
 pub const MAX_TOOL_IDENTIFIER_BYTES: usize = 128;
@@ -63,9 +62,8 @@ fn valid_identifier(value: &str, max_bytes: usize) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-#[specta(transparent)]
 pub struct AgentProposalDraftRef(String);
 
 impl AgentProposalDraftRef {
@@ -642,8 +640,7 @@ pub(crate) fn valid_tool_oid(value: &str) -> bool {
 
 macro_rules! tool_string {
     ($name:ident, $check:expr) => {
-        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-        #[specta(transparent)]
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
         pub struct $name(String);
 
         impl $name {
@@ -717,7 +714,7 @@ tool_string!(ToolPatch, |value| valid_tool_text(value, MAX_TOOL_PATCH_BYTES, fal
 tool_string!(ToolIdentifier, |value| valid_identifier(value, MAX_TOOL_IDENTIFIER_BYTES));
 tool_string!(ModelField, |value| valid_text(value, MAX_MODEL_FIELD_BYTES));
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentRole {
     Author,
@@ -725,7 +722,7 @@ pub enum AgentRole {
     Conflict,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GitVaneTool {
     RepositoryStatus,
@@ -758,7 +755,7 @@ impl GitVaneTool {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolApprovalScope {
     PerRun,
@@ -767,7 +764,7 @@ pub enum ToolApprovalScope {
     Global,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ToolApproval {
     scope: ToolApprovalScope,
@@ -855,7 +852,7 @@ impl ToolApproval {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RoleToolTemplate {
     role: AgentRole,
@@ -897,7 +894,7 @@ impl<'de> Deserialize<'de> for RoleToolTemplate {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunToolGrant {
     run_id: AgentRunId,
@@ -950,7 +947,7 @@ impl RunToolGrant {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ToolDecisionSource {
     Broker,
@@ -961,7 +958,7 @@ pub enum ToolDecisionSource {
     Validation,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum ToolDecision {
     Allowed,
@@ -970,7 +967,7 @@ pub enum ToolDecision {
     AuthorizationFailed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ToolCallRecord {
     run_id: AgentRunId,
@@ -1068,7 +1065,7 @@ impl ToolCallRecord {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelLane {
     SubscriptionCli,
@@ -1076,8 +1073,7 @@ pub enum ModelLane {
     LocalInference,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Type)]
-#[specta(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct CliSessionId(String);
 
 impl CliSessionId {
@@ -1118,7 +1114,7 @@ impl<'de> Deserialize<'de> for CliSessionId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LimitKind {
     Rate,
@@ -1127,9 +1123,8 @@ pub enum LimitKind {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "i64", into = "i64")]
-#[specta(transparent)]
 pub struct PositiveTimestamp(i64);
 
 impl PositiveTimestamp {
@@ -1159,7 +1154,7 @@ impl From<PositiveTimestamp> for i64 {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum ResetTime {
     Stated {
@@ -1173,7 +1168,7 @@ pub enum ResetTime {
     Absent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LimitSignal {
     kind: LimitKind,
@@ -1201,14 +1196,13 @@ impl LimitSignal {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelProvenance {
     run_id: AgentRunId,
     #[serde(deserialize_with = "de_fence")]
     fence: u64,
     lane: ModelLane,
-    #[specta(type = String)]
     account_id: AccountId,
     cli: AccountToolKind,
     #[serde(deserialize_with = "de_model_field")]
@@ -1246,17 +1240,17 @@ impl ModelProvenance {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepositoryStatusRequest {}
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommitDiffRequest {
     pub path: ToolPath,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewSuggestionDraftRequest {
     pub path: ToolPath,
@@ -1264,14 +1258,14 @@ pub struct ReviewSuggestionDraftRequest {
     pub body: ToolText,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommitProposalRequest {
     pub expected_base_oid: ToolOid,
     pub message: ToolText,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConflictProposalRequest {
     pub path: ToolPath,
@@ -1279,7 +1273,7 @@ pub struct ConflictProposalRequest {
     pub resolution: ToolText,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "name", content = "arguments", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ToolCallInput {
     RepositoryStatus(RepositoryStatusRequest),
@@ -1301,7 +1295,7 @@ impl ToolCallInput {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     content = "data",
@@ -1336,7 +1330,7 @@ pub enum ToolResult {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ToolCallOutput {
     content: ToolResult,
@@ -1392,7 +1386,7 @@ impl<'de> Deserialize<'de> for ToolCallOutput {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpServerActivation {
     #[serde(deserialize_with = "de_repository_identity")]
@@ -1406,7 +1400,7 @@ pub struct McpServerActivation {
     updated_at_ms: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpServerDisplayDefinition {
     pub id: String,
@@ -1426,7 +1420,7 @@ impl From<&McpServerDefinition> for McpServerDisplayDefinition {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpServerStatus {
     pub server_id: String,
@@ -1435,7 +1429,7 @@ pub struct McpServerStatus {
     pub activation: Option<McpServerActivation>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ToolingConfigurationStatus {
     pub servers: Vec<McpServerStatus>,
@@ -1483,7 +1477,7 @@ impl McpServerActivation {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ToolGrantPreviewDecision {
     pub tool: GitVaneTool,
@@ -1524,7 +1518,7 @@ fn de_policy_decisions<'de, D: Deserializer<'de>>(
     deserializer.deserialize_seq(PolicyDecisionVisitor)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunToolGrantPreview {
     run_id: AgentRunId,
@@ -1581,7 +1575,7 @@ impl RunToolGrantPreview {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum AgentStreamEvent {
     Started {

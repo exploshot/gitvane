@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{ConflictAgentRefusal, Error, Result};
-use specta::Type;
 
 use crate::agent_runtime::AgentRunId;
 use crate::{ConflictBlob, StackId, StackOperationId};
@@ -18,7 +17,7 @@ fn refused(reason: ConflictAgentRefusal) -> Error {
     Error::ConflictAgentRefused { reason }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConflictAgentNodeIdentity {
     pub stack_id: StackId,
@@ -26,7 +25,7 @@ pub struct ConflictAgentNodeIdentity {
     pub branch_name: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConflictAgentStages {
     pub ancestor: Option<ConflictBlob>,
@@ -34,14 +33,14 @@ pub struct ConflictAgentStages {
     pub theirs: Option<ConflictBlob>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConflictAgentPath {
     pub path: String,
     pub stages: ConflictAgentStages,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", try_from = "WireConflictAgentBundle")]
 pub struct ConflictAgentBundle {
     node: ConflictAgentNodeIdentity,
@@ -136,21 +135,21 @@ impl TryFrom<WireConflictAgentBundle> for ConflictAgentBundle {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConflictAgentProposal {
     pub node: ConflictAgentNodeIdentity,
     pub resolutions: Vec<crate::ConflictResolution>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConflictAgentDraft {
     pub run_id: AgentRunId,
     pub proposal: Option<ConflictAgentProposal>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConflictAgentLane {
     pub account_id: String,

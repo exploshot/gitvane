@@ -10,7 +10,6 @@ use shared_types::remote_protocol::RemoteGrantId;
 use shared_types::remote_workers::{
     WorkerOutcome, WorkerOutputFrame, WorkerOutputUpdate, WorkerProfile, WorkerStream,
 };
-use specta::Type;
 
 use crate::remote_connections::REMOTE_ENDPOINT_NOT_GRANTED;
 
@@ -28,7 +27,7 @@ static NEXT_SUBSCRIPTION: AtomicU64 = AtomicU64::new(1);
 pub type SendOutput =
     Arc<dyn Fn(RemoteWorkerOutputEvent) -> Result<(), ConnectError> + Send + Sync>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteWorkerSubscription {
     pub id: u64,
@@ -130,7 +129,7 @@ impl OutputOwner {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteWorkerOrigin {
     pub endpoint: String,
@@ -161,7 +160,7 @@ impl RemoteWorkerOrigin {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteWorkerProfile {
     pub profile_id: String,
@@ -176,7 +175,7 @@ impl From<&WorkerProfile> for RemoteWorkerProfile {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteWorkerLaunch {
     pub origin: RemoteWorkerOrigin,
@@ -185,7 +184,7 @@ pub struct RemoteWorkerLaunch {
     pub lease_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteWorkerOutputEvent {
     pub origin: RemoteWorkerOrigin,
@@ -194,7 +193,7 @@ pub struct RemoteWorkerOutputEvent {
     pub update: RemoteWorkerOutputUpdate,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RemoteWorkerOutputUpdate {
     Chunk {
@@ -227,7 +226,7 @@ impl From<&WorkerOutputUpdate> for RemoteWorkerOutputUpdate {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteWorkerStream {
     Stdout,
@@ -242,7 +241,7 @@ impl From<WorkerStream> for RemoteWorkerStream {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RemoteWorkerOutcome {
     Exited { code: u8 },

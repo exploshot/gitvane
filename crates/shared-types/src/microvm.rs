@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
-use specta::Type;
 use std::io::{self, Read};
 
 use crate::{AgentRunId, IsolationClass};
@@ -57,7 +56,7 @@ pub fn read_bounded_sha256(
     Ok(BoundedSha256 { bytes, digest: digest.finalize().into() })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GuestArchitecture {
     Aarch64,
@@ -79,7 +78,7 @@ pub fn host_guest_architecture() -> Option<GuestArchitecture> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MicroVmState {
     Preparing,
@@ -90,7 +89,7 @@ pub enum MicroVmState {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "SessionDescriptionWire")]
 pub struct SessionDescription {
     pub session_id: MicroVmSessionId,
@@ -189,7 +188,7 @@ fn validate_digest(digest: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GuestExit {
     Code { code: i32 },
@@ -201,7 +200,7 @@ pub enum GuestExit {
     Lost,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EgressDenyReason {
     HostNotAllowed,
@@ -219,9 +218,8 @@ pub enum EgressDenyReason {
 
 pub const EGRESS_HTTPS_PORT: u16 = 443;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<u8>", into = "Vec<u8>")]
-#[specta(transparent)]
 pub struct EventBytes(Vec<u8>);
 
 impl EventBytes {
@@ -250,9 +248,8 @@ impl From<EventBytes> for Vec<u8> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-#[specta(transparent)]
 pub struct EgressHost(String);
 
 impl EgressHost {
@@ -286,7 +283,7 @@ impl From<EgressHost> for String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SessionEvent {
     Stdout {
@@ -337,7 +334,7 @@ impl SessionEvent {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ScratchUsage {
     NotMeasured,
@@ -345,7 +342,7 @@ pub enum ScratchUsage {
     Unavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TeardownReport {
     pub session_id: MicroVmSessionId,

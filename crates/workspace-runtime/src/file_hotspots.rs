@@ -11,7 +11,7 @@ pub const MAX_HOTSPOT_PATH_BYTES: usize = 4_096;
 pub const HOTSPOT_COMMIT_FLOOR: u32 = 2;
 pub const HOTSPOT_LINE_FLOOR: u64 = 10;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FileHotspot {
     pub path: String,
@@ -22,7 +22,7 @@ pub struct FileHotspot {
     pub hotspot: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum FileHotspots {
     Available { since: i64, files: Vec<FileHotspot> },

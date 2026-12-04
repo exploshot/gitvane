@@ -1,10 +1,9 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 use crate::agent_runtime::AgentRunId;
 use crate::{DiffSide, LocalPullRequestId, LocalPullRequestRevisionOid};
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StartLocalAgentReviewRequest {
     pub repository_path: String,
@@ -12,14 +11,14 @@ pub struct StartLocalAgentReviewRequest {
     pub expected_revision_oid: LocalPullRequestRevisionOid,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListLocalAgentReviewsRequest {
     pub repository_path: String,
     pub local_pull_request_id: LocalPullRequestId,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SettleLocalAgentSuggestionRequest {
     pub repository_path: String,
@@ -29,7 +28,7 @@ pub struct SettleLocalAgentSuggestionRequest {
     pub accept: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LocalAgentReviewAvailability {
     RepositoryUnavailable,
@@ -43,7 +42,7 @@ pub enum LocalAgentReviewAvailability {
     StorageUnavailable,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LocalAgentSuggestionState {
     Pending,
@@ -52,7 +51,7 @@ pub enum LocalAgentSuggestionState {
     Stale,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalAgentSuggestion {
     pub id: String,
@@ -66,7 +65,7 @@ pub struct LocalAgentSuggestion {
     pub state: LocalAgentSuggestionState,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalAgentReviewReport {
     pub run_id: AgentRunId,
@@ -76,21 +75,21 @@ pub struct LocalAgentReviewReport {
     pub suggestions: Vec<LocalAgentSuggestion>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "data")]
 pub enum LocalAgentReviewOutcome {
     Available(LocalAgentReviewReport),
     Unavailable(LocalAgentReviewAvailability),
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "data")]
 pub enum LocalAgentReviewListOutcome {
     Available { reports: Vec<LocalAgentReviewReport> },
     Unavailable(LocalAgentReviewAvailability),
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "data")]
 pub enum LocalAgentSuggestionOutcome {
     Accepted,

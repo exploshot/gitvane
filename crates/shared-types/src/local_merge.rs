@@ -1,16 +1,15 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 use crate::{LocalCommitOid, LocalPullRequestId, LocalReviewUnreadableCause};
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LocalMergeStrategy {
     Merge,
     Squash,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MergeLocalPullRequestRequest {
     pub repository_path: String,
@@ -22,7 +21,7 @@ pub struct MergeLocalPullRequestRequest {
     pub squash_message: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalMergeRefusal {
     ChecksRed { failed: Vec<String> },
@@ -41,14 +40,14 @@ pub enum LocalMergeRefusal {
     Corrupt { cause: LocalReviewUnreadableCause },
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "PascalCase")]
 pub enum LocalMergeProjection {
     Current,
     RebuildPending,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum MergeLocalPullRequestOutcome {
     Merged {

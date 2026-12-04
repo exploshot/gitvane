@@ -355,34 +355,6 @@ fn diff_wire_variants_reject_unknown_tags_and_fields() {
 }
 
 #[test]
-fn local_review_ipc_graph_is_exported() {
-    fn exported<T: specta::Type>() {}
-    exported::<LocalRepositoryIdentity>();
-    exported::<LocalPullRequestId>();
-    exported::<LocalCommitOid>();
-    exported::<LocalPullRequestRevisionOid>();
-    exported::<LocalPullRequestRecord>();
-    exported::<LocalPullRequestState>();
-    exported::<LocalPullRequestSource>();
-    exported::<CreateLocalPullRequestRequest>();
-    exported::<AdvanceLocalPullRequestHeadRequest>();
-    exported::<OpenLocalPullRequestRequest>();
-    exported::<ListLocalPullRequestsRequest>();
-    exported::<ReadLocalPullRequestDiffRequest>();
-    exported::<LocalPullRequestProjection>();
-    exported::<LocalPullRequestCreateOutcome>();
-    exported::<LocalPullRequestOpenOutcome>();
-    exported::<LocalPullRequestListOutcome>();
-    exported::<LocalPullRequestAdvanceOutcome>();
-    exported::<LocalPullRequestCreateRefusal>();
-    exported::<LocalPullRequestAdvanceRefusal>();
-    exported::<LocalPullRequestReadRefusal>();
-    exported::<LocalPullRequestDiff>();
-    exported::<ReadLocalPullRequestDiffOutcome>();
-    exported::<LocalPullRequestDiffRefusal>();
-}
-
-#[test]
 fn unavailable_local_check_status_has_a_typed_wire_payload() {
     let status = LocalCheckStatus::Unavailable { reason: "manifest missing".to_owned() };
     let value = round_trip(status);

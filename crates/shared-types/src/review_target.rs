@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, InvalidRequestSite, Result};
-use specta::Type;
 
 pub const MAX_REVIEW_BRANCH_BYTES: usize = 255;
 const COMMIT_OID_BYTES: usize = 40;
@@ -10,7 +9,7 @@ const FORBIDDEN_BRANCH_SUFFIXES: [&str; 3] = [".lock", "/", "."];
 const FORBIDDEN_BRANCH_PREFIXES: [&str; 2] = ["-", "/"];
 const FORBIDDEN_BRANCH_NAME: &str = "@";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum ReviewTarget {
     #[serde(rename_all = "camelCase")]

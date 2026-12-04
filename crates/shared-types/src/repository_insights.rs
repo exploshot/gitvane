@@ -1,8 +1,7 @@
 use crate::agent_runtime::RunKind;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MessageAvailability {
     Available,
@@ -11,7 +10,7 @@ pub enum MessageAvailability {
     Unavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MessageUnavailableReason {
     Repository,
@@ -20,14 +19,14 @@ pub enum MessageUnavailableReason {
     ReadFailure,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TicketPosition {
     Prefix,
     Suffix,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MessageWarning {
     SubjectTooLong,
@@ -36,7 +35,7 @@ pub enum MessageWarning {
     ExpectedTicketSuffix,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageInsights {
     pub availability: MessageAvailability,
@@ -79,7 +78,7 @@ pub const SIZE_INSIGHT_LIMIT: usize = 20;
 pub const SIZE_INSIGHT_PATH_BYTES: usize = 4_096;
 pub const SIZE_INSIGHT_SCHEMA_VERSION: u32 = 2;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LargeHistoryBlob {
     pub path: String,
@@ -91,7 +90,7 @@ pub struct LargeHistoryBlob {
     pub retained_at_head: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistorySizeReport {
     pub schema_version: u32,
@@ -100,14 +99,14 @@ pub struct HistorySizeReport {
     pub estimated_reclaimable_bytes: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", content = "data", rename_all = "camelCase")]
 pub enum HistorySizeOutcome {
     Ready(HistorySizeReport),
     Unavailable { reason: HistorySizeUnavailable },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HistorySizeUnavailable {
     Repository,
@@ -143,7 +142,7 @@ impl AgentRunUsage {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTypeRunStats {
     pub kind: RunKind,
@@ -163,21 +162,21 @@ pub struct AgentTypeRunStats {
     pub measured_cost_count: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryAgentRunStats {
     pub repository_id: String,
     pub by_agent_type: Vec<AgentTypeRunStats>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", content = "value", rename_all = "camelCase")]
 pub enum RepositoryAgentRunStatsOutcome {
     Ready(RepositoryAgentRunStats),
     RepositoryUnavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OwnershipGapFile {
     pub path: String,
@@ -186,14 +185,14 @@ pub struct OwnershipGapFile {
     pub deletions: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OwnershipGapDirectory {
     pub path: String,
     pub uncovered_hotspot_files: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum OwnershipGaps {
     Available {
@@ -213,7 +212,7 @@ pub enum OwnershipGaps {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ActivityGrouping {
     Day,
@@ -221,7 +220,7 @@ pub enum ActivityGrouping {
     Month,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityQuery {
     pub from_day: i64,
@@ -230,7 +229,7 @@ pub struct ActivityQuery {
     pub selection: Option<ActivitySelection>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivitySelection {
     pub from_day: i64,
@@ -241,14 +240,14 @@ pub struct ActivitySelection {
     pub limit: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityMatches {
     pub commits: Vec<ActivityCommit>,
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityCommit {
     pub sha: String,
@@ -259,7 +258,7 @@ pub struct ActivityCommit {
     pub deletions: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityDay {
     pub day: i64,
@@ -268,7 +267,7 @@ pub struct ActivityDay {
     pub deletions: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityPunch {
     pub weekday: u8,
@@ -276,7 +275,7 @@ pub struct ActivityPunch {
     pub commits: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityVolume {
     pub start_day: i64,
@@ -285,7 +284,7 @@ pub struct ActivityVolume {
     pub deletions: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RepositoryActivity {
     Ready {
@@ -313,7 +312,7 @@ pub enum RepositoryActivity {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ActivityUnavailableReason {
     Repository,
@@ -324,7 +323,7 @@ pub enum ActivityUnavailableReason {
 
 pub const INSIGHT_REPOSITORY_REASON: &str = "repository";
 pub const INSIGHT_REMOTE_SESSION_REASON: &str = "remoteSession";
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PrInsightsUnavailableReason {
     Repository,
@@ -336,21 +335,21 @@ pub enum PrInsightsUnavailableReason {
     TooManyPullRequests,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
 pub enum RepositoryPrInsightsState {
     Available { insights: RepositoryPrInsights },
     Unavailable { reason: PrInsightsUnavailableReason },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DurationSample {
     pub count: u64,
     pub median_seconds: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PrSizeBand {
     Small,
@@ -358,7 +357,7 @@ pub enum PrSizeBand {
     Large,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SizeReviewRounds {
     pub size: PrSizeBand,
@@ -367,7 +366,7 @@ pub struct SizeReviewRounds {
     pub review_rounds: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepositoryPrInsights {
     pub provider_repository_id: String,
@@ -397,7 +396,7 @@ pub const CI_INSIGHT_TREND_LIMIT: usize = 30;
 pub const CI_INSIGHT_SLOWEST_LIMIT: usize = 10;
 pub const CI_STATUS_ATTEMPT_PREFIX: &str = "status:";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CiCheckAttempt {
     pub id: String,
@@ -427,7 +426,7 @@ impl CiCheckAttempt {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CiDurationPoint {
     pub head_oid: String,
@@ -437,7 +436,7 @@ pub struct CiDurationPoint {
     pub attempt: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CiHeadDuration {
     pub head_oid: String,
@@ -445,7 +444,7 @@ pub struct CiHeadDuration {
     pub duration_seconds: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CiCheckTrend {
     pub name: String,
@@ -458,7 +457,7 @@ pub struct CiCheckTrend {
     pub workflow: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CiSlowJob {
     pub name: String,
@@ -466,7 +465,7 @@ pub struct CiSlowJob {
     pub duration_seconds: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CiInsightsReport {
     pub repository_id: String,
@@ -477,14 +476,14 @@ pub struct CiInsightsReport {
     pub slowest_jobs: Vec<CiSlowJob>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CiInsightDiagnostic {
     pub run_id: String,
     pub message: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CiInsightsUnavailableReason {
     RepositoryUnavailable,
@@ -494,13 +493,13 @@ pub enum CiInsightsUnavailableReason {
     HistoryIncomplete,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "data")]
 pub enum CiInsights {
     Ready(CiInsightsReport),
     Unavailable { reason: CiInsightsUnavailableReason },
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChangelogEntry {
     pub oid: String,
@@ -510,7 +509,7 @@ pub struct ChangelogEntry {
     pub ticket_keys: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChangelogGroup {
     pub kind: String,
@@ -518,7 +517,7 @@ pub struct ChangelogGroup {
     pub commits: Vec<ChangelogEntry>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChangelogReport {
     pub from_ref: String,
@@ -542,7 +541,7 @@ pub struct CouplingSnapshot {
     pub commits: Vec<CouplingCommit>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct CouplingRelation {
@@ -552,7 +551,7 @@ pub struct CouplingRelation {
     pub path_commits: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum CouplingReport {
     Ready {
@@ -572,7 +571,7 @@ pub enum CouplingReport {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum CouplingUnavailableReason {
     Repository,
@@ -581,21 +580,21 @@ pub enum CouplingUnavailableReason {
     SelectionLimit { selected: usize, limit: usize },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GraphHeatMetric {
     Churn,
     FilesChanged,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphHeatPoint {
     pub position: u64,
     pub value: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphHeatRange {
     pub snapshot: String,
@@ -604,28 +603,28 @@ pub struct GraphHeatRange {
     pub points: Vec<GraphHeatPoint>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "status", content = "data", rename_all = "camelCase")]
 pub enum GraphHeatRangeOutcome {
     Ready(GraphHeatRange),
     Unavailable { reason: GraphInsightUnavailableReason },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GraphInsightUnavailableReason {
     Repository,
     RemoteSession,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphDateBin {
     pub start_timestamp: i64,
     pub count: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphDateMap {
     pub snapshot: String,
@@ -635,14 +634,14 @@ pub struct GraphDateMap {
     pub bins: Vec<GraphDateBin>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "status", content = "data", rename_all = "camelCase")]
 pub enum GraphDateMapOutcome {
     Ready(GraphDateMap),
     Unavailable { reason: GraphInsightUnavailableReason },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphDateSelection {
     pub snapshot: String,
@@ -653,7 +652,7 @@ pub struct GraphDateSelection {
     pub last_position: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "status", content = "data", rename_all = "camelCase")]
 pub enum GraphDateSelectionOutcome {
     Ready(GraphDateSelection),

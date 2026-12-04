@@ -1017,9 +1017,10 @@ impl AgentRunsModel {
                     )
                 },
             );
-        let actual = run
-            .actual_isolation
-            .map_or(copy::AGENT_RUNS_NOT_REPORTED, workspace_runtime::agent_runs::isolation_label);
+        let actual = match run.actual_isolation {
+            Some(isolation) => isolation.to_string(),
+            None => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
+        };
         let flow = self.flow_link().map(|execution| {
             (copy::AGENT_RUN_FACT_FLOW, escape_control(&execution.definition.name))
         });
@@ -1035,10 +1036,7 @@ impl AgentRunsModel {
             (copy::AGENT_RUN_FACT_LEASE, lease),
             (
                 copy::AGENT_RUN_FACT_ISOLATION,
-                copy::agent_runs_isolation_pair(
-                    workspace_runtime::agent_runs::isolation_label(run.required_isolation),
-                    actual,
-                ),
+                copy::agent_runs_isolation_pair(&run.required_isolation.to_string(), &actual),
             ),
             (copy::AGENT_RUN_FACT_ATTEMPT, run.attempt.value().to_string()),
             (copy::AGENT_RUN_FACT_PROGRESS, progress_label(self.progress_of(run.run_id))),

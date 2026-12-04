@@ -1,5 +1,4 @@
 use crate::AccountLease;
-use crate::isolation_label;
 use crate::microvm::session::McpHostChannel;
 use crate::model_lanes::LaneLaunch;
 use crate::process::{
@@ -516,7 +515,7 @@ impl RunHandle {
     ) -> Result<Self> {
         if backend.isolation() != IsolationClass::MicroVm {
             return Err(run_error(AgentRunError::IsolationUnavailable {
-                required: isolation_label(IsolationClass::MicroVm).to_owned(),
+                required: IsolationClass::MicroVm.to_string(),
                 micro_vm_refusal: None,
             }));
         }
@@ -574,7 +573,7 @@ impl RunHandle {
             RunHandleKind::MicroVmSession(backend) => backend.take_events(),
             RunHandleKind::DirectProcess(_, _) => {
                 Err(run_error(AgentRunError::IsolationUnavailable {
-                    required: isolation_label(IsolationClass::MicroVm).to_owned(),
+                    required: IsolationClass::MicroVm.to_string(),
                     micro_vm_refusal: None,
                 }))
             }
@@ -594,7 +593,7 @@ impl RunHandle {
         Box::pin(async move {
             let RunHandleKind::MicroVmSession(backend) = runner.as_ref() else {
                 return Err(run_error(AgentRunError::IsolationUnavailable {
-                    required: isolation_label(IsolationClass::MicroVm).to_owned(),
+                    required: IsolationClass::MicroVm.to_string(),
                     micro_vm_refusal: None,
                 }));
             };
@@ -677,7 +676,7 @@ impl RunHandle {
             }
             RunHandleKind::DirectProcess(_, _) => Box::pin(async move {
                 Err(run_error(AgentRunError::IsolationUnavailable {
-                    required: isolation_label(IsolationClass::MicroVm).to_owned(),
+                    required: IsolationClass::MicroVm.to_string(),
                     micro_vm_refusal: None,
                 }))
             }),
@@ -1139,7 +1138,7 @@ impl AgentRunner for DirectProcessRunner {
             context.input.validate()?;
             if context.required_isolation != isolation {
                 return Err(run_error(AgentRunError::IsolationUnavailable {
-                    required: isolation_label(context.required_isolation).to_owned(),
+                    required: context.required_isolation.to_string(),
                     micro_vm_refusal: None,
                 }));
             }
@@ -1333,7 +1332,7 @@ impl AgentRunner for DirectProcessRunner {
             Ok(handle.status.borrow().clone())
         } else {
             Err(run_error(AgentRunError::IsolationUnavailable {
-                required: isolation_label(self.isolation()).to_owned(),
+                required: self.isolation().to_string(),
                 micro_vm_refusal: None,
             }))
         };
@@ -1345,7 +1344,7 @@ impl AgentRunner for DirectProcessRunner {
             let isolation = self.isolation();
             return Box::pin(async move {
                 Err(run_error(AgentRunError::IsolationUnavailable {
-                    required: isolation_label(isolation).to_owned(),
+                    required: isolation.to_string(),
                     micro_vm_refusal: None,
                 }))
             });
@@ -1398,7 +1397,7 @@ fn stop_direct_process(handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
         RunHandleKind::MicroVmSession(_) => {
             return Box::pin(async {
                 Err(run_error(AgentRunError::IsolationUnavailable {
-                    required: isolation_label(IsolationClass::DirectProcess).to_owned(),
+                    required: IsolationClass::DirectProcess.to_string(),
                     micro_vm_refusal: None,
                 }))
             });
@@ -1619,7 +1618,7 @@ pub fn apply_run_transition(
         RunTransition::Started(isolation) => {
             if *isolation != next.run.required_isolation || next.run.worktree_id.is_none() {
                 return Err(run_error(AgentRunError::IsolationUnavailable {
-                    required: isolation_label(next.run.required_isolation).to_owned(),
+                    required: next.run.required_isolation.to_string(),
                     micro_vm_refusal: None,
                 }));
             }
@@ -2055,7 +2054,7 @@ impl RunLifecycle {
         self.check_permit(&current, permit.as_ref())?;
         if !self.runner.supports_isolation(current.run.required_isolation) {
             return Err(run_error(AgentRunError::IsolationUnavailable {
-                required: isolation_label(current.run.required_isolation).to_owned(),
+                required: current.run.required_isolation.to_string(),
                 micro_vm_refusal: None,
             }));
         }
@@ -2115,7 +2114,7 @@ impl RunLifecycle {
                 return Err(stop_unconfirmed(run_id));
             }
             return Err(run_error(AgentRunError::IsolationUnavailable {
-                required: isolation_label(current.run.required_isolation).to_owned(),
+                required: current.run.required_isolation.to_string(),
                 micro_vm_refusal: None,
             }));
         }
@@ -3253,7 +3252,7 @@ impl RunLifecycle {
                     stop_unconfirmed(run.run_id)
                 } else if handle.isolation() != runner.isolation() {
                     run_error(AgentRunError::IsolationUnavailable {
-                        required: isolation_label(runner.isolation()).to_owned(),
+                        required: runner.isolation().to_string(),
                         micro_vm_refusal: None,
                     })
                 } else {

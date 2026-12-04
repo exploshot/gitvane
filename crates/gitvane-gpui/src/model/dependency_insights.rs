@@ -212,13 +212,6 @@ pub fn severity_style(band: Option<SeverityBand>) -> Option<(&'static str, Badge
     }
 }
 
-pub fn ecosystem_label(ecosystem: Ecosystem) -> &'static str {
-    match ecosystem {
-        Ecosystem::Npm => copy::DEPENDENCY_ECOSYSTEM_NPM,
-        Ecosystem::CratesIo => copy::DEPENDENCY_ECOSYSTEM_CRATES,
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyFindingView {
     pub title: String,

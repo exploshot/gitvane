@@ -17,7 +17,6 @@ pub const DEPENDENCY_FILTER_TRANSITIVE: &str = "Transitive";
 pub const DEPENDENCY_FILTER_OUTDATED: &str = "Outdated";
 pub const DEPENDENCY_FILTER_VULNERABLE: &str = "Vulnerable";
 pub const DEPENDENCY_ECOSYSTEM_NPM: &str = "npm";
-pub const DEPENDENCY_ECOSYSTEM_CRATES: &str = "crates.io";
 pub const DEPENDENCY_SIDEBAR_TOGGLE: &str = "Toggle sidebar";
 pub const DEPENDENCY_SECTION_VIEW: &str = "View";
 pub const DEPENDENCY_FACET_STATUS: &str = "Status";

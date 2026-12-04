@@ -210,6 +210,20 @@ pub enum IsolationClass {
     OsSandbox,
 }
 
+const DIRECT_PROCESS_LABEL: &str = "Direct process";
+const MICRO_VM_LABEL: &str = "microVM";
+const OS_SANDBOX_LABEL: &str = "OS sandbox";
+
+impl fmt::Display for IsolationClass {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::DirectProcess => DIRECT_PROCESS_LABEL,
+            Self::MicroVm => MICRO_VM_LABEL,
+            Self::OsSandbox => OS_SANDBOX_LABEL,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RunKind {

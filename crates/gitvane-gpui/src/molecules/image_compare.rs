@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{App, Div, ElementId, SharedString, Window, div, img, px, relative, rgb};
+use gpui::{App, Div, ElementId, ObjectFit, SharedString, Window, div, img, px, relative, rgb};
 
 use crate::atoms::{SliderRange, meta_text, muted_text, slider_state, slider_value, value_slider};
 use crate::copy;
@@ -31,14 +31,16 @@ fn info_line(preview: Option<&ImagePreview>) -> Option<Div> {
 
 fn face(preview: Option<&ImagePreview>) -> Div {
     match preview {
-        Some(ImagePreview::Ready(ready)) => div().flex_1().min_h_0().child(picture(ready)),
+        Some(ImagePreview::Ready(ready)) => {
+            div().relative().flex_1().min_h_0().overflow_hidden().child(picture(ready))
+        }
         Some(ImagePreview::Notice(notice)) => muted_text(notice.line()),
         None => muted_text(copy::IMAGE_ABSENT),
     }
 }
 
 fn picture(ready: &ReadyImage) -> gpui::Img {
-    img(ready.image.clone()).size_full()
+    img(ready.image.clone()).absolute().size_full().object_fit(ObjectFit::ScaleDown)
 }
 
 fn side(label: &'static str, preview: Option<&ImagePreview>) -> Div {
@@ -116,6 +118,7 @@ impl ImageCompare {
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    .overflow_hidden()
                     .child(picture(before))
                     .children(reveal(after, percent)),
             )
@@ -151,6 +154,7 @@ impl RenderOnce for ImageCompare {
             .gap_1()
             .w_full()
             .h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::DIFF_ROW_HEIGHT_PX))
+            .overflow_hidden()
             .p(px(theme::DIFF_IMAGE_PADDING_PX))
             .bg(rgb(theme::palette().surface))
             .child(body)

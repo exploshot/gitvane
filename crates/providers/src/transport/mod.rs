@@ -233,7 +233,7 @@ const GRAPHQL_SYNC_OPERATION: &str = "PullRequestSyncPage";
 const THREAD_ID_FIELD: &str = "review thread id";
 const REVIEW_THREADS_PAGE_SIZE: usize = 50;
 const REVIEW_THREAD_COMMENTS_PAGE_SIZE: usize = 100;
-const INVALID_GITLAB_QUERY: &str = "GitLab pull request query is invalid";
+const INVALID_GITLAB_QUERY: &str = "GitLab query is invalid";
 const GITLAB_REVIEWER_SIZE_FIELD: &str = "reviewerSize";
 const GITLAB_REVIEWERS_OPERATION: &str = "GitLabMergeRequestReviewerStates";
 const GITLAB_BASE_REFS_OPERATION: &str = "GitLabMergeRequestBaseRefs";
@@ -1531,7 +1531,7 @@ impl ApiClient {
             || iids.is_empty()
             || iids.len() > crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE
         {
-            return Err(invalid(INVALID_GITLAB_QUERY));
+            return Err(invalid(&format!("{operation}: {INVALID_GITLAB_QUERY}")));
         }
         let url = self.credential.origin().gitlab_graphql_url()?;
         let iids: Vec<String> = iids.iter().map(u32::to_string).collect();
@@ -2233,6 +2233,17 @@ fn transport_fault(error: &reqwest::Error, response_received: bool) -> Transport
 
 fn transport_error(error: &reqwest::Error) -> Error {
     provider_error(classify_transport(&ErrorSignature::from_transport_error(error)))
+}
+
+fn endpoint_absent(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED
+    )
+}
+
+fn stack_absent(status: StatusCode) -> bool {
+    endpoint_absent(status) || status == StatusCode::UNPROCESSABLE_ENTITY
 }
 
 fn encode_request(payload: &impl serde::Serialize) -> Result<Vec<u8>> {

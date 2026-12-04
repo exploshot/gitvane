@@ -22,10 +22,11 @@ use crate::contract::{
     },
     time::{MIN_EPOCH_SECONDS, Timestamp},
 };
-use crate::github::{GHOST_LOGIN, GithubAdapter};
+use crate::github::{GHOST_LOGIN, GithubAdapter, SyncPageKey};
 use crate::github_graphql::{
-    PullRequestHoverReview, pull_request_hover_review, pull_request_sync_page,
+    PullRequestHoverReview, PullRequestSyncProbe, pull_request_hover_review, pull_request_sync_page,
 };
+use crate::probe_cache::ChangeMarker;
 use crate::transport::{GitHubHoverReviewRequest, GitHubSyncRequest};
 use crate::wire;
 
@@ -47,6 +48,7 @@ pub(crate) const REVIEWER_KIND_FIELD: &str = "reviewRequests.requestedReviewer._
 const KNOWN_REVIEWER_KINDS: [&str; 4] = ["User", "Bot", "Mannequin", "Team"];
 const UNSELECTED_REVIEWER_KIND: &str = "EnterpriseTeam";
 const SYNC_PULL_REQUESTS: &str = "/data/repository/pullRequests/nodes";
+const SYNC_CONNECTION: &str = "/data/repository/pullRequests";
 const REVIEW_REQUESTS_NODES: &str = "/reviewRequests/nodes";
 const REQUESTED_REVIEWER_KIND: &str = "/requestedReviewer/__typename";
 const SYNC_FACT_PRESENCE: PullRequestFactPresence = PullRequestFactPresence {
@@ -363,12 +365,37 @@ impl GithubAdapter {
         let (owner, name) = repository.locator().require_flat()?;
         let (pass, remote_cursor) = PullRequestSyncPass::from_checkpoint(cursor.end_cursor());
         let request = GitHubSyncRequest::new(owner, name, remote_cursor, pass)?;
+        let key = (owner.to_owned(), name.to_owned(), cursor.end_cursor().map(str::to_owned));
+        if let Some(unchanged) = self.unchanged_sync_page(&key, &request, budget).await? {
+            return Ok(CapabilityOutcome::Available(unchanged));
+        }
         let mut response = self.client().execute_github_sync(&request, budget).await?;
         fold_unknown_reviewer_kinds(response.value.pointer_mut(SYNC_PULL_REQUESTS));
+        let marker = ChangeMarker::from_connection(&response.value, SYNC_CONNECTION);
         let (data, rate_limit) = response.into_data::<pull_request_sync_page::ResponseData>()?;
         let (items, skipped, next) =
             parse_sync_page(data, self.scope(), repository, &cursor, pass)?;
-        Ok(CapabilityOutcome::Available(PullRequestSyncPage { items, skipped, next, rate_limit }))
+        let page = PullRequestSyncPage { items, skipped, next, rate_limit };
+        self.sync_pages.store(key, marker, page.clone()).await;
+        Ok(CapabilityOutcome::Available(page))
+    }
+
+    async fn unchanged_sync_page(
+        &self,
+        key: &SyncPageKey,
+        request: &GitHubSyncRequest,
+        budget: &SyncPageBudget,
+    ) -> Result<Option<PullRequestSyncPage>> {
+        let Some((marker, mut page)) = self.sync_pages.fresh(key).await else {
+            return Ok(None);
+        };
+        let probe = request.capped_to(budget.cap()).probe_variables()?;
+        let response = self.client().execute_github_response::<PullRequestSyncProbe>(probe).await?;
+        if ChangeMarker::from_connection(&response.value, SYNC_CONNECTION) != marker {
+            return Ok(None);
+        }
+        page.rate_limit = response.rate_limit;
+        Ok(Some(page))
     }
 }
 

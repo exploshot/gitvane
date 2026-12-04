@@ -1,0 +1,19 @@
+query PullRequestSyncProbe($owner: String!, $name: String!, $cursor: String, $states: [PullRequestState!]!, $pageSize: Int!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequests(first: $pageSize, states: $states, orderBy: {field: UPDATED_AT, direction: DESC}, after: $cursor) {
+      nodes {
+        number
+        state
+        isDraft
+        headRefOid
+        baseRefOid
+        mergeable
+        reviewDecision
+        updatedAt
+        statusCheckRollup { state }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}

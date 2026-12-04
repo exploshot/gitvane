@@ -16,6 +16,8 @@ impl ReadQuery for PullRequestHoverReview {}
 impl ReadQuery for PullRequestTimeline {}
 impl ReadQuery for PullRequestSyncPage {}
 impl ReadQuery for PullRequestInboxPage {}
+impl ReadQuery for PullRequestSyncProbe {}
+impl ReadQuery for PullRequestInboxProbe {}
 impl ReadQuery for PullRequestReviewThreads {}
 impl ReadQuery for ReviewThreadComments {}
 
@@ -105,6 +107,20 @@ pub(crate) struct PullRequestSyncPage;
     query_path = "graphql/github/pull_request_inbox_page.graphql"
 )]
 pub(crate) struct PullRequestInboxPage;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/pull_request_sync_probe.graphql"
+)]
+pub(crate) struct PullRequestSyncProbe;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/pull_request_inbox_probe.graphql"
+)]
+pub(crate) struct PullRequestInboxProbe;
 
 #[derive(GraphQLQuery)]
 #[graphql(

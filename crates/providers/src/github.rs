@@ -6,8 +6,8 @@ use shared_types::provider::{
     ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderPullRequestAction,
 };
 use shared_types::{
-    IssueDetails, MAX_VIEWER_TEAMS, PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams,
-    ViewerTeamsOutcome,
+    IssueDetails, MAX_VIEWER_TEAMS, PrInboxBucket, PrTeamMembershipUnavailableReason, ViewerTeam,
+    ViewerTeams, ViewerTeamsOutcome,
 };
 
 use crate::contract::{
@@ -23,6 +23,8 @@ use crate::contract::{
     identity::*,
     time::Timestamp,
 };
+use crate::contract::{inbox::PullRequestInboxPage, sync::PullRequestSyncPage};
+use crate::probe_cache::ProbeCache;
 use crate::transport::{
     ApiClient, GuardedPage, MISSING_NATIVE_STACK,
     diagnostics::ConnectionFailure,
@@ -69,7 +71,12 @@ const ACTIONS_RUN_MISSING_STATUS: u16 = 404;
 
 pub struct GithubAdapter {
     client: ApiClient,
+    pub(crate) sync_pages: ProbeCache<SyncPageKey, PullRequestSyncPage>,
+    pub(crate) inbox_pages: ProbeCache<InboxPageKey, PullRequestInboxPage>,
 }
+
+pub(crate) type SyncPageKey = (String, String, Option<String>);
+pub(crate) type InboxPageKey = (PrInboxBucket, Option<String>);
 
 struct WorkflowRun {
     name: String,
@@ -183,7 +190,7 @@ impl GithubAdapter {
         {
             return Err(wire::rejected(INVALID_GHES_ORIGINS));
         }
-        Ok(Self { client })
+        Ok(Self { client, sync_pages: ProbeCache::new(), inbox_pages: ProbeCache::new() })
     }
 
     pub fn save_credential(

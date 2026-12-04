@@ -380,9 +380,13 @@ impl Adapter {
         }
     }
 
-    pub async fn forget_cached_pages(&self) {
-        if let Self::GitHub(adapter) = self {
-            adapter.forget_cached_pages().await;
+    pub async fn forget_cached_pages(
+        &self,
+        repository: &identity::RepositoryIdentity,
+    ) -> Result<(), Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.forget_cached_pages(repository).await,
+            Self::GitLab(_) => Ok(()),
         }
     }
 
@@ -1848,7 +1852,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
     ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage, Error>> + Send + '_>> {
         Box::pin(async move {
             if self.full_refresh {
-                self.adapter.forget_cached_pages().await;
+                self.adapter.forget_cached_pages(&self.identity).await?;
             }
             let mut page = self
                 .adapter

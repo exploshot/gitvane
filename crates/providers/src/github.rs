@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
@@ -191,7 +192,11 @@ impl GithubAdapter {
         {
             return Err(wire::rejected(INVALID_GHES_ORIGINS));
         }
-        Ok(Self { client, sync_pages: ProbeCache::new(), inbox_pages: ProbeCache::new() })
+        Ok(Self {
+            sync_pages: ProbeCache::new(Arc::clone(&client.clock)),
+            inbox_pages: ProbeCache::new(Arc::clone(&client.clock)),
+            client,
+        })
     }
 
     pub fn save_credential(

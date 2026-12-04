@@ -22,11 +22,11 @@ use crate::contract::{
     },
     time::{MIN_EPOCH_SECONDS, Timestamp},
 };
-use crate::github::{GHOST_LOGIN, GithubAdapter, SyncPageKey};
+use crate::github::{GHOST_LOGIN, GithubAdapter};
 use crate::github_graphql::{
     PullRequestHoverReview, PullRequestSyncProbe, pull_request_hover_review, pull_request_sync_page,
 };
-use crate::probe_cache::ChangeMarker;
+use crate::probe_cache::change_marker;
 use crate::transport::{GitHubHoverReviewRequest, GitHubSyncRequest};
 use crate::wire;
 
@@ -366,41 +366,37 @@ impl GithubAdapter {
         let (pass, remote_cursor) = PullRequestSyncPass::from_checkpoint(cursor.end_cursor());
         let request = GitHubSyncRequest::new(owner, name, remote_cursor, pass)?;
         let key = (owner.to_owned(), name.to_owned(), cursor.end_cursor().map(str::to_owned));
-        if let Some(unchanged) = self.unchanged_sync_page(&key, &request, budget).await? {
+        let probe_request = request.capped_to(budget.cap());
+        let probe = async {
+            self.client()
+                .execute_github_response::<PullRequestSyncProbe>(probe_request.probe_variables()?)
+                .await
+        };
+        let unchanged = self
+            .sync_pages
+            .unchanged_or_refetch(&key, SYNC_CONNECTION, probe, |mut page, response| {
+                page.rate_limit = response.rate_limit;
+                Ok(page)
+            })
+            .await?;
+        if let Some(unchanged) = unchanged {
             return Ok(CapabilityOutcome::Available(unchanged));
         }
         let mut response = self.client().execute_github_sync(&request, budget).await?;
         fold_unknown_reviewer_kinds(response.value.pointer_mut(SYNC_PULL_REQUESTS));
-        let marker = ChangeMarker::from_connection(&response.value, SYNC_CONNECTION);
+        let marker = change_marker(&response.value, SYNC_CONNECTION);
         let (data, rate_limit) = response.into_data::<pull_request_sync_page::ResponseData>()?;
         let (items, skipped, next) =
             parse_sync_page(data, self.scope(), repository, &cursor, pass)?;
         let page = PullRequestSyncPage { items, skipped, next, rate_limit };
-        self.sync_pages.store(key, marker, page.clone()).await;
+        self.sync_pages.store(key, marker, page.clone()).await?;
         Ok(CapabilityOutcome::Available(page))
     }
 
-    pub async fn forget_cached_pages(&self) {
-        self.sync_pages.clear().await;
-    }
-
-    async fn unchanged_sync_page(
-        &self,
-        key: &SyncPageKey,
-        request: &GitHubSyncRequest,
-        budget: &SyncPageBudget,
-    ) -> Result<Option<PullRequestSyncPage>> {
-        let Some((marker, mut page)) = self.sync_pages.fresh(key).await else {
-            return Ok(None);
-        };
-        let probe = request.capped_to(budget.cap()).probe_variables()?;
-        let response = self.client().execute_github_response::<PullRequestSyncProbe>(probe).await?;
-        if ChangeMarker::from_connection(&response.value, SYNC_CONNECTION) != marker {
-            return Ok(None);
-        }
-        self.sync_pages.renew(key).await;
-        page.rate_limit = response.rate_limit;
-        Ok(Some(page))
+    pub async fn forget_cached_pages(&self, repository: &RepositoryIdentity) -> Result<()> {
+        let (owner, name) = repository.locator().require_flat()?;
+        self.sync_pages.forget_where(|cached| cached.0 == owner && cached.1 == name).await;
+        Ok(())
     }
 }
 

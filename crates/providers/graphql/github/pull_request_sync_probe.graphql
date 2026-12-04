@@ -1,7 +1,9 @@
-query PullRequestSyncProbe($owner: String!, $name: String!, $cursor: String, $states: [PullRequestState!]!, $pageSize: Int!) {
+query PullRequestSyncProbe($owner: String!, $name: String!, $cursor: String,
+    $states: [PullRequestState!]!, $pageSize: Int!) {
   repository(owner: $owner, name: $name) {
     databaseId
-    pullRequests(first: $pageSize, states: $states, orderBy: {field: UPDATED_AT, direction: DESC}, after: $cursor) {
+    pullRequests(first: $pageSize, states: $states,
+        orderBy: {field: UPDATED_AT, direction: DESC}, after: $cursor) {
       nodes {
         number
         state
@@ -13,7 +15,8 @@ query PullRequestSyncProbe($owner: String!, $name: String!, $cursor: String, $st
         mergeable
         reviewDecision
         updatedAt
-        statusCheckRollup { state contexts { checkRunCountsByState { state count } statusContextCountsByState { state count } } }
+        statusCheckRollup { state contexts {
+          checkRunCountsByState { state count } statusContextCountsByState { state count } } }
         stackEntry { position stack { number } }
       }
       pageInfo { hasNextPage endCursor }

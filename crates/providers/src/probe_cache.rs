@@ -1,99 +1,101 @@
 use std::collections::hash_map::DefaultHasher;
+use std::future::Future;
 use std::hash::{Hash, Hasher};
-use std::time::Instant;
+use std::sync::Arc;
 
 use serde_json::Value;
+use shared_errors::Result;
 use tokio::sync::Mutex;
 
-use crate::contract::sync::{MAX_CACHED_PAGE_AGE, MAX_CACHED_PAGES, MAX_HEAVY_FETCH_AGE};
+use crate::contract::sync::{
+    MAX_CACHED_PAGE_AGE_SECONDS, MAX_CACHED_PAGES, MAX_HEAVY_FETCH_AGE_SECONDS,
+};
+use crate::contract::time::Clock;
+use crate::transport::GraphQlResponse;
 
-const MARKER_FIELDS: [&str; 13] = [
-    "/number",
-    "/state",
-    "/isDraft",
-    "/headRefOid",
-    "/baseRefOid",
-    "/headRefName",
-    "/baseRefName",
-    "/mergeable",
-    "/reviewDecision",
-    "/updatedAt",
-    "/statusCheckRollup",
-    "/stackEntry",
-    "/repository",
-];
-const NODES: &str = "/nodes";
-const PAGE_INFO: &str = "/pageInfo";
+const MARKER_FIELDS: &str = "number state isDraft headRefOid baseRefOid headRefName baseRefName \
+    mergeable reviewDecision updatedAt statusCheckRollup stackEntry repository";
+const NODES: &str = "nodes";
+const PAGE_INFO: &str = "pageInfo";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ChangeMarker(u64);
-
-impl ChangeMarker {
-    pub(crate) fn from_connection(response: &Value, connection: &str) -> Self {
-        let connection = response.pointer(connection);
-        let nodes = connection.and_then(|found| found.pointer(NODES)).and_then(Value::as_array);
-        let mut hasher = DefaultHasher::new();
-        nodes.map(Vec::len).hash(&mut hasher);
-        for node in nodes.into_iter().flatten() {
-            for field in MARKER_FIELDS {
-                node.pointer(field).map(Value::to_string).hash(&mut hasher);
-            }
+pub(crate) fn change_marker(response: &Value, connection: &str) -> u64 {
+    let connection = response.pointer(connection);
+    let nodes = connection.and_then(|found| found.get(NODES)).and_then(Value::as_array);
+    let mut hasher = DefaultHasher::new();
+    for node in nodes.into_iter().flatten() {
+        for field in MARKER_FIELDS.split_ascii_whitespace() {
+            node.get(field).map(Value::to_string).hash(&mut hasher);
         }
-        connection
-            .and_then(|found| found.pointer(PAGE_INFO))
-            .map(Value::to_string)
-            .hash(&mut hasher);
-        Self(hasher.finish())
     }
+    connection.and_then(|found| found.get(PAGE_INFO)).map(Value::to_string).hash(&mut hasher);
+    hasher.finish()
 }
 
 struct Entry<K, P> {
     key: K,
-    marker: ChangeMarker,
+    marker: u64,
     page: P,
-    fetched: Instant,
-    stored: Instant,
+    fetched: i64,
+    stored: i64,
 }
 
 pub(crate) struct ProbeCache<K, P> {
     entries: Mutex<Vec<Entry<K, P>>>,
+    clock: Arc<dyn Clock>,
 }
 
 impl<K: PartialEq, P: Clone> ProbeCache<K, P> {
-    pub(crate) fn new() -> Self {
-        Self { entries: Mutex::new(Vec::new()) }
+    pub(crate) fn new(clock: Arc<dyn Clock>) -> Self {
+        Self { entries: Mutex::new(Vec::new()), clock }
     }
 
-    pub(crate) async fn fresh(&self, key: &K) -> Option<(ChangeMarker, P)> {
-        let entries = self.entries.lock().await;
-        entries
-            .iter()
-            .find(|entry| {
-                entry.key == *key
-                    && entry.stored.elapsed() < MAX_CACHED_PAGE_AGE
-                    && entry.fetched.elapsed() < MAX_HEAVY_FETCH_AGE
-            })
-            .map(|entry| (entry.marker, entry.page.clone()))
-    }
-
-    pub(crate) async fn renew(&self, key: &K) {
-        let mut entries = self.entries.lock().await;
-        if let Some(entry) = entries.iter_mut().find(|entry| entry.key == *key) {
-            entry.stored = Instant::now();
+    pub(crate) async fn unchanged_or_refetch<Probe, Refresh>(
+        &self,
+        key: &K,
+        connection: &str,
+        probe: Probe,
+        refresh: Refresh,
+    ) -> Result<Option<P>>
+    where
+        Probe: Future<Output = Result<GraphQlResponse>>,
+        Refresh: FnOnce(P, GraphQlResponse) -> Result<P>,
+    {
+        let now = self.clock.unix_seconds()?;
+        let cached = self.entries.lock().await.iter().find_map(|entry| {
+            (entry.key == *key
+                && now.saturating_sub(entry.stored) < MAX_CACHED_PAGE_AGE_SECONDS
+                && now.saturating_sub(entry.fetched) < MAX_HEAVY_FETCH_AGE_SECONDS)
+                .then(|| (entry.marker, entry.page.clone()))
+        });
+        let Some((marker, page)) = cached else {
+            return Ok(None);
+        };
+        match probe.await {
+            Ok(response) if change_marker(&response.value, connection) == marker => {
+                let renewed = self.clock.unix_seconds()?;
+                if let Some(entry) =
+                    self.entries.lock().await.iter_mut().find(|entry| entry.key == *key)
+                {
+                    entry.stored = renewed;
+                }
+                refresh(page, response).map(Some)
+            }
+            Ok(_) | Err(_) => Ok(None),
         }
     }
 
-    pub(crate) async fn store(&self, key: K, marker: ChangeMarker, page: P) {
+    pub(crate) async fn store(&self, key: K, marker: u64, page: P) -> Result<()> {
+        let now = self.clock.unix_seconds()?;
         let mut entries = self.entries.lock().await;
         entries.retain(|entry| entry.key != key);
         if entries.len() >= MAX_CACHED_PAGES {
             entries.remove(0);
         }
-        let now = Instant::now();
         entries.push(Entry { key, marker, page, fetched: now, stored: now });
+        Ok(())
     }
 
-    pub(crate) async fn clear(&self) {
-        self.entries.lock().await.clear();
+    pub(crate) async fn forget_where(&self, matches: impl Fn(&K) -> bool) {
+        self.entries.lock().await.retain(|entry| !matches(&entry.key));
     }
 }

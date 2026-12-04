@@ -2,6 +2,7 @@ use std::string::{String as BigInt, String as DateTime, String as GitObjectID, S
 
 use graphql_client::GraphQLQuery;
 
+use self::pull_request_sync_page::PullRequestState;
 use crate::github_mutations::{
     MinimizeClassifier as ReportedContentClassifiers, PullRequestReviewState, ReactionContent,
 };
@@ -111,7 +112,8 @@ pub(crate) struct PullRequestInboxPage;
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "graphql/octokit/schema.graphql",
-    query_path = "graphql/github/pull_request_sync_probe.graphql"
+    query_path = "graphql/github/pull_request_sync_probe.graphql",
+    extern_enums("PullRequestState")
 )]
 pub(crate) struct PullRequestSyncProbe;
 

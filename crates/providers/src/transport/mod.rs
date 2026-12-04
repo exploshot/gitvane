@@ -455,18 +455,11 @@ impl GitHubSyncRequest {
     }
 
     pub(crate) fn probe_variables(&self) -> Result<pull_request_sync_probe::Variables> {
-        use PullRequestSyncPass::{Full, History, Open};
-        use pull_request_sync_probe::PullRequestState::{CLOSED, MERGED, OPEN};
-        let states = match self.pass {
-            Open => vec![OPEN],
-            History => vec![MERGED, CLOSED],
-            Full => vec![OPEN, MERGED, CLOSED],
-        };
         Ok(pull_request_sync_probe::Variables {
             owner: self.owner.clone(),
             name: self.name.clone(),
             cursor: self.cursor.clone(),
-            states,
+            states: self.states(),
             page_size: to_graphql_int(self.page_size)?,
         })
     }
@@ -846,7 +839,7 @@ pub struct ApiClient {
     transport: Arc<dyn HttpTransport>,
     session: Option<Arc<crate::oauth::session::OAuthSession>>,
     rate_limits: Arc<RateLimitLedger>,
-    clock: Arc<dyn Clock>,
+    pub(crate) clock: Arc<dyn Clock>,
     sleeper: Arc<dyn Sleeper>,
     jitter: Arc<dyn Jitter>,
     validators: Arc<ValidatorCache>,

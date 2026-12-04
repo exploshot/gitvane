@@ -11,13 +11,13 @@ use crate::contract::{
     },
     sync::{MAX_PULL_REQUESTS_PER_PAGE, PullRequestReviewerKind, PullRequestSyncState},
 };
-use crate::github::{GithubAdapter, InboxPageKey};
+use crate::github::GithubAdapter;
 use crate::github_graphql::{PullRequestInboxProbe, pull_request_inbox_page};
 use crate::github_sync::{
     Ci, Label, Latest, Page, Person, PullRequestFields, Requested, RequestedKind, Stack,
     fold_unknown_reviewer_kinds, inbox_scalars, parse_item, unknown_reviewer,
 };
-use crate::probe_cache::ChangeMarker;
+use crate::probe_cache::change_marker;
 use crate::transport::{GitHubGraphQlRequest, GitHubInboxRequest};
 use crate::wire;
 
@@ -51,13 +51,25 @@ impl GithubAdapter {
         cursor.verify(self.scope(), bucket)?;
         let request = GitHubInboxRequest::new(bucket, cursor.checkpoint())?;
         let key = (bucket, cursor.checkpoint().map(str::to_owned));
-        if let Some(unchanged) = self.unchanged_inbox_page(&key, &request).await? {
+        let probe = async {
+            self.client()
+                .execute_github_response::<PullRequestInboxProbe>(request.probe_variables()?)
+                .await
+        };
+        let unchanged = self
+            .inbox_pages
+            .unchanged_or_refetch(&key, SEARCH_CONNECTION, probe, |page, response| {
+                let (items, next, _) = page.into_parts();
+                PullRequestInboxPage::new(items, next, response.rate_limit)
+            })
+            .await?;
+        if let Some(unchanged) = unchanged {
             return Ok(CapabilityOutcome::Available(unchanged));
         }
         let mut response =
             self.client().execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await?;
         fold_unknown_reviewer_kinds(response.value.pointer_mut(SEARCH_PULL_REQUESTS));
-        let marker = ChangeMarker::from_connection(&response.value, SEARCH_CONNECTION);
+        let marker = change_marker(&response.value, SEARCH_CONNECTION);
         let (data, rate_limit) = response.into_data::<pull_request_inbox_page::ResponseData>()?;
         let viewer_id = data.viewer.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
         if u64::try_from(viewer_id).map_err(|_| wire::rejected("databaseId"))?.to_string()
@@ -74,28 +86,8 @@ impl GithubAdapter {
             &cursor,
         )?;
         let page = PullRequestInboxPage::new(items, next, rate_limit)?;
-        self.inbox_pages.store(key, marker, page.clone()).await;
+        self.inbox_pages.store(key, marker, page.clone()).await?;
         Ok(CapabilityOutcome::Available(page))
-    }
-
-    async fn unchanged_inbox_page(
-        &self,
-        key: &InboxPageKey,
-        request: &GitHubInboxRequest,
-    ) -> Result<Option<PullRequestInboxPage>> {
-        let Some((marker, page)) = self.inbox_pages.fresh(key).await else {
-            return Ok(None);
-        };
-        let response = self
-            .client()
-            .execute_github_response::<PullRequestInboxProbe>(request.probe_variables()?)
-            .await?;
-        if ChangeMarker::from_connection(&response.value, SEARCH_CONNECTION) != marker {
-            return Ok(None);
-        }
-        self.inbox_pages.renew(key).await;
-        let (items, next, _) = page.into_parts();
-        PullRequestInboxPage::new(items, next, response.rate_limit).map(Some)
     }
 }
 

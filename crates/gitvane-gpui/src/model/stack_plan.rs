@@ -161,7 +161,7 @@ pub struct PlanLayerView {
     pub picker_open: bool,
     pub commits: Vec<PlanCommitRow>,
     pub issue: Option<PlanIssue>,
-    pub issue_shown: bool,
+    pub attention: bool,
     pub first: bool,
     pub last: bool,
 }
@@ -251,6 +251,7 @@ impl StackPlanModel {
         self.load = PlanLoad::Loaded;
         self.persisted = draft.is_some();
         self.draft = draft;
+        self.touch_all();
         match std::mem::take(&mut self.open_requested) {
             true => PlanEffect::ResolveTrunk,
             false => PlanEffect::Unchanged,
@@ -424,8 +425,8 @@ impl StackPlanModel {
                             selected: picked.contains(&commit.oid),
                         })
                         .collect(),
-                    issue,
-                    issue_shown: self.touched_layers.contains(&layer.id),
+                    issue: issue.filter(|_| self.touched_layers.contains(&layer.id)),
+                    attention: issue.is_some(),
                     first: position == 0,
                     last: position + 1 == count,
                 }

@@ -2404,8 +2404,7 @@ impl RepositoryView {
                 });
             }
             WorkingEffect::Applied => {
-                self.messages
-                    .update(cx, |messages, cx| messages.dismiss_worktree_status(&path_text, cx));
+                self.dismiss_worktree_messages(&[path_text], cx);
                 self.load_working_stats(generation, target, cx);
                 if target == WorkingTarget::Current {
                     self.refresh_coupling(cx);
@@ -2413,10 +2412,7 @@ impl RepositoryView {
                 }
                 self.refresh_amend_notices(cx);
             }
-            WorkingEffect::Unavailable => {
-                self.messages
-                    .update(cx, |messages, cx| messages.dismiss_worktree_status(&path_text, cx));
-            }
+            WorkingEffect::Unavailable => self.dismiss_worktree_messages(&[path_text], cx),
             WorkingEffect::Stale => {}
         }
         cx.notify();
@@ -2458,7 +2454,8 @@ impl RepositoryView {
             .into_iter()
             .filter(|path| self.worktree_health.begin_read(path))
             .collect::<Vec<_>>();
-        self.read_worktree_states(&pending, cx);
+        self.worktree_queue.extend(pending);
+        self.pump_worktree_reads(cx);
     }
 
     fn forget_worktree_reads(&mut self, cx: &mut Context<Self>) {
@@ -2482,11 +2479,6 @@ impl RepositoryView {
                 messages.dismiss_worktree_status(path, cx);
             }
         });
-    }
-
-    fn read_worktree_states(&mut self, paths: &[String], cx: &mut Context<Self>) {
-        self.worktree_queue.extend(paths.iter().cloned());
-        self.pump_worktree_reads(cx);
     }
 
     fn pump_worktree_reads(&mut self, cx: &mut Context<Self>) {
@@ -2621,7 +2613,8 @@ impl RepositoryView {
             })
             .map(|(path, _)| path)
             .collect::<Vec<_>>();
-        self.read_worktree_states(&due, cx);
+        self.worktree_queue.extend(due);
+        self.pump_worktree_reads(cx);
     }
 
     fn load_identity(&mut self, cx: &mut Context<Self>) {

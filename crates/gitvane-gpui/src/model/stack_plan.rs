@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use gitvane_core::stack_plan::{StackNameFault, layer_branch, stack_name_fault};
+use gitvane_core::stack_plan::{StackNameFault, layer_bases, layer_branch, stack_name_fault};
 use store::{StackPlanDraft, StackPlanLayer, StackPlanLayerSource};
 
 use crate::copy;
@@ -367,7 +367,7 @@ impl StackPlanModel {
         let draft = self.draft.as_ref().filter(|_| self.open)?;
         let (name_issue, issues) = self.issues(context);
         let ready = name_issue.is_none() && issues.iter().all(Option::is_none);
-        let branches: Vec<&str> = draft.layers.iter().map(layer_branch).collect();
+        let bases = layer_bases(&self.trunk, &draft.layers);
         let count = draft.layers.len();
         let choices: Rc<[String]> =
             context.branches.iter().map(|name| (*name).to_owned()).collect();
@@ -376,11 +376,8 @@ impl StackPlanModel {
             .iter()
             .enumerate()
             .zip(issues)
-            .map(|((position, layer), issue)| {
-                let base = match position {
-                    0 => self.trunk.clone(),
-                    _ => branches[position - 1].to_owned(),
-                };
+            .zip(bases)
+            .map(|(((position, layer), issue), base)| {
                 let picked: &[String] = match &layer.source {
                     StackPlanLayerSource::Commits { oids } => oids,
                     StackPlanLayerSource::Existing { .. } | StackPlanLayerSource::Empty => &[],
@@ -391,7 +388,7 @@ impl StackPlanModel {
                     kind: PlanSourceKind::of(&layer.source),
                     branch_name: layer.branch_name.clone(),
                     title: layer.title.clone(),
-                    base,
+                    base: base.to_owned(),
                     picked_branch: match &layer.source {
                         StackPlanLayerSource::Existing { branch } => branch.clone(),
                         StackPlanLayerSource::Commits { .. } | StackPlanLayerSource::Empty => {

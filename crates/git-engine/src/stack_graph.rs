@@ -494,7 +494,7 @@ fn acyclic_order(parents_by_child: &ParentsByChild<'_>) -> Result<Vec<StackNode>
     Ok(ordered)
 }
 
-pub(crate) fn validated_branch_name(name: &str) -> Result<(), Error> {
+pub fn validated_branch_name(name: &str) -> Result<(), Error> {
     match local_branch_name_is_valid(name) {
         Ok(true) => Ok(()),
         Ok(false) => Err(Error::Validation { reason: format!("branch name '{name}' is invalid") }),

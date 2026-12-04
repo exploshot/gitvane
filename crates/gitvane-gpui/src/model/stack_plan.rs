@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use git_engine::validated_branch_name;
 use gitvane_core::stack_plan::{StackNameFault, layer_bases, layer_branch, stack_name_fault};
 use store::{StackPlanDraft, StackPlanLayer, StackPlanLayerSource};
 
@@ -90,6 +91,7 @@ pub enum PlanIssue {
     NameTooLong,
     NameInvalid,
     BranchMissing,
+    BranchInvalid,
     BranchDuplicate,
     BranchExists,
     BranchGone,
@@ -104,6 +106,7 @@ impl PlanIssue {
             Self::NameTooLong => copy::STACK_PLAN_NAME_TOO_LONG,
             Self::NameInvalid => copy::STACK_PLAN_NAME_INVALID,
             Self::BranchMissing => copy::STACK_PLAN_BRANCH_MISSING,
+            Self::BranchInvalid => copy::STACK_PLAN_BRANCH_INVALID,
             Self::BranchDuplicate => copy::STACK_PLAN_BRANCH_DUPLICATE,
             Self::BranchExists => copy::STACK_PLAN_BRANCH_EXISTS,
             Self::BranchGone => copy::STACK_PLAN_BRANCH_GONE,
@@ -111,6 +114,12 @@ impl PlanIssue {
             Self::CommitsMissing => copy::STACK_PLAN_COMMITS_MISSING,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum PlanField {
+    Name,
+    Layer(u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +167,7 @@ pub struct PlanLayerView {
     pub picker_open: bool,
     pub commits: Vec<PlanCommitRow>,
     pub issue: Option<PlanIssue>,
+    pub issue_shown: bool,
     pub first: bool,
     pub last: bool,
 }
@@ -185,6 +195,7 @@ pub struct StackPlanModel {
     dirty: bool,
     create_after_save: bool,
     creating: bool,
+    touched: BTreeSet<PlanField>,
 }
 
 fn stack_name_issue(name: &str) -> Option<PlanIssue> {
@@ -213,6 +224,8 @@ fn layer_issue(
         .any(|(other, candidate)| other != position && layer_branch(candidate) == branch);
     if duplicate {
         Some(PlanIssue::BranchDuplicate)
+    } else if !existing && validated_branch_name(branch).is_err() {
+        Some(PlanIssue::BranchInvalid)
     } else if existing && !known {
         Some(PlanIssue::BranchGone)
     } else if !existing && known {
@@ -284,6 +297,7 @@ impl StackPlanModel {
         self.close();
         self.draft = None;
         self.persisted = false;
+        self.touched.clear();
     }
 
     pub fn begin_create(&mut self) -> bool {
@@ -363,6 +377,14 @@ impl StackPlanModel {
         }
     }
 
+    fn touch_all(&mut self) {
+        let Some(draft) = &self.draft else {
+            return;
+        };
+        self.touched.insert(PlanField::Name);
+        self.touched.extend(draft.layers.iter().map(|layer| PlanField::Layer(layer.id)));
+    }
+
     pub fn view(&self, context: &PlanContext<'_>) -> Option<StackPlanView> {
         let draft = self.draft.as_ref().filter(|_| self.open)?;
         let (name_issue, issues) = self.issues(context);
@@ -407,6 +429,7 @@ impl StackPlanModel {
                         })
                         .collect(),
                     issue,
+                    issue_shown: self.touched.contains(&PlanField::Layer(layer.id)),
                     first: position == 0,
                     last: position + 1 == count,
                 }
@@ -414,7 +437,7 @@ impl StackPlanModel {
             .collect();
         Some(StackPlanView {
             name: draft.display_name.clone(),
-            name_issue,
+            name_issue: name_issue.filter(|_| self.touched.contains(&PlanField::Name)),
             layers,
             ready,
             creating: self.creating,
@@ -443,6 +466,7 @@ impl StackPlanModel {
             }
             StackPlanAction::Create => {
                 if !self.ready(context) {
+                    self.touch_all();
                     return PlanEffect::Refused(copy::STACK_PLAN_NOT_READY);
                 }
                 self.fill_titles();
@@ -458,6 +482,16 @@ impl StackPlanModel {
             return PlanEffect::Unchanged;
         };
         let count = draft.layers.len();
+        let touching = match &action {
+            StackPlanAction::SetName(_) => Some(PlanField::Name),
+            StackPlanAction::SetSource(index, _)
+            | StackPlanAction::SetBranchName(index, _)
+            | StackPlanAction::PickBranch(index, _)
+            | StackPlanAction::ToggleCommit(index, _) => {
+                draft.layers.get(*index).map(|layer| PlanField::Layer(layer.id))
+            }
+            _ => None,
+        };
         let edited = match action {
             StackPlanAction::SetName(name) => {
                 draft.display_name = name;
@@ -472,7 +506,8 @@ impl StackPlanModel {
                 return PlanEffect::Refused(copy::STACK_PLAN_LAST_LAYER);
             }
             StackPlanAction::RemoveLayer(index) if index < count => {
-                draft.layers.remove(index);
+                let removed = draft.layers.remove(index);
+                self.touched.remove(&PlanField::Layer(removed.id));
                 self.picker = None;
                 true
             }
@@ -550,6 +585,9 @@ impl StackPlanModel {
             | StackPlanAction::MoveDown(_) => false,
         };
         self.dirty |= edited;
+        if edited {
+            self.touched.extend(touching);
+        }
         match edited {
             true => PlanEffect::Edited,
             false => PlanEffect::Unchanged,

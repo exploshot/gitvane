@@ -200,6 +200,7 @@ class SourceFilters(unittest.TestCase):
             'docs/install-testers.md',
             'docs/tests/**',
             'src-tauri/**',
+            'packaging/linux/apparmor/**',
             'src-tauri/src/lib.rs',
             'crates/store/src/schema.rs',
             'crates/agents/src/lib.rs',

@@ -693,7 +693,7 @@ async fn run_review_check_suite_with_sources_and_gate(
                             let result = unavailable(lint_name, NPM_LINT_SCRIPT_MISSING);
                             append_excerpt(
                                 &mut lint.output_excerpt,
-                                &format!("{}: {:?}\n", manifest, result.status),
+                                &format!("{}: {}\n", manifest, status_text(&result.status)),
                             );
                             if matches!(lint.status, LocalCheckStatus::Passed) {
                                 lint.status = result.status;
@@ -721,7 +721,11 @@ async fn run_review_check_suite_with_sources_and_gate(
                     .await?;
                     append_excerpt(
                         &mut lint.output_excerpt,
-                        &format!("{directory}: {:?}\n{}\n", result.status, result.output_excerpt),
+                        &format!(
+                            "{directory}: {}\n{}\n",
+                            status_text(&result.status),
+                            result.output_excerpt
+                        ),
                     );
                     if !matches!(&lint.status, LocalCheckStatus::TeardownFailed { .. })
                         && (matches!(
@@ -898,10 +902,10 @@ fn dependency_status(
                     append_excerpt(
                         &mut output,
                         &format!(
-                            "\n{}: {}: {:?}",
+                            "\n{}: {}: {}",
                             insight.identity.manifest_path,
                             insight.identity.name,
-                            insight.resolution_state
+                            resolution_state_text(&insight.resolution_state)
                         ),
                     );
                 }
@@ -2035,6 +2039,51 @@ fn append_excerpt(output: &mut String, text: &str) {
         output.push_str(text);
     } else if end > 0 {
         output.push_str(&text[..end]);
+    }
+}
+
+pub(crate) fn status_text(status: &LocalCheckStatus) -> String {
+    match status {
+        LocalCheckStatus::Passed => "passed".to_owned(),
+        LocalCheckStatus::Failed { exit_code } => format!("failed with exit code {exit_code}"),
+        LocalCheckStatus::TeardownFailed { exit_code, .. } => {
+            format!("teardown failed with exit code {exit_code}")
+        }
+        LocalCheckStatus::TimedOut => "timed out".to_owned(),
+        LocalCheckStatus::Unavailable { reason } => format!("unavailable: {reason}"),
+        LocalCheckStatus::LaunchFailed { reason } => format!("launch failed: {reason}"),
+    }
+}
+
+pub(crate) fn verdict_text(verdict: &LocalCheckVerdict) -> String {
+    match verdict {
+        LocalCheckVerdict::NotRun => "not run".to_owned(),
+        LocalCheckVerdict::Green => "green".to_owned(),
+        LocalCheckVerdict::Red { failed } => format!("red: {}", failed.join(", ")),
+    }
+}
+
+pub(crate) fn refusal_text(refusal: &LocalCheckRunRefusal) -> String {
+    match refusal {
+        LocalCheckRunRefusal::Missing => "local checks are missing".to_owned(),
+        LocalCheckRunRefusal::NotOpen => "the local pull request is not open".to_owned(),
+        LocalCheckRunRefusal::VmUnavailable => "the check VM is unavailable".to_owned(),
+        LocalCheckRunRefusal::GuestTaskUnsupported => {
+            "the guest does not support check tasks".to_owned()
+        }
+        LocalCheckRunRefusal::HeadMoved { observed_head_oid } => {
+            format!("the head moved to {}", observed_head_oid.as_str())
+        }
+    }
+}
+
+fn resolution_state_text(state: &ResolutionState) -> &'static str {
+    match state {
+        ResolutionState::Resolved => "resolved",
+        ResolutionState::Unresolved => "unresolved",
+        ResolutionState::UnsupportedSource => "unsupported source",
+        ResolutionState::LockfileMissing => "lockfile missing",
+        ResolutionState::LockfileMalformed => "lockfile malformed",
     }
 }
 

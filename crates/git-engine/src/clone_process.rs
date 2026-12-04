@@ -269,7 +269,7 @@ impl CloneProcess {
                 let outcome = terminate(&mut child)
                     .map_err(|error| spawn_refusal(format!("{MISSING_PIPE_DETAIL} ({error})")))?;
                 remove_staging_directory(&parent, &staging_name, &staging)?;
-                return Err(spawn_refusal(format!("{MISSING_PIPE_DETAIL} ({outcome:?})")));
+                return Err(spawn_refusal(format!("{MISSING_PIPE_DETAIL} ({outcome})")));
             }
         };
 
@@ -283,7 +283,7 @@ impl CloneProcess {
                 let outcome = terminate(&mut child)
                     .map_err(|fault| spawn_refusal(format!("{error} ({fault})")))?;
                 remove_staging_directory(&parent, &staging_name, &staging)?;
-                return Err(spawn_refusal(format!("{error} ({outcome:?})")));
+                return Err(spawn_refusal(format!("{error} ({outcome})")));
             }
         };
 
@@ -553,6 +553,15 @@ enum Driven {
 enum Termination {
     AlreadyExited(ExitStatus),
     Killed(ExitStatus),
+}
+
+impl std::fmt::Display for Termination {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AlreadyExited(status) => write!(formatter, "child already exited: {status}"),
+            Self::Killed(status) => write!(formatter, "child killed: {status}"),
+        }
+    }
 }
 
 fn drive<F: FnMut(CloneProgressUpdate)>(

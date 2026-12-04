@@ -28,7 +28,7 @@ const SANDBOX_HOME: &str = "/worktree";
 pub fn unavailable() -> Error {
     Error::AgentRun {
         reason: AgentRunError::IsolationUnavailable {
-            required: "OsSandbox".to_owned(),
+            required: "OS sandbox".to_owned(),
             micro_vm_refusal: None,
         },
     }

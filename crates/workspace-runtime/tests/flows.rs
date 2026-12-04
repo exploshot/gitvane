@@ -719,7 +719,7 @@ impl IsolationRefusedFlowRunner {
     fn error(&self) -> Error {
         Error::AgentRun {
             reason: AgentRunError::IsolationUnavailable {
-                required: "MicroVm".to_owned(),
+                required: "microVM".to_owned(),
                 micro_vm_refusal: self.micro_vm_refusal,
             },
         }

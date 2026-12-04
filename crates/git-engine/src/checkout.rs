@@ -39,7 +39,7 @@ const HEAD_REVISION: &str = "HEAD";
 const HEAD_REVISION_ALIAS: &str = "@";
 const DIRTY_WORKTREE: &str = "checkout requires a clean worktree";
 
-fn reason_text(reason: WorktreeUnavailableReason) -> &'static str {
+pub(crate) fn reason_text(reason: WorktreeUnavailableReason) -> &'static str {
     match reason {
         WorktreeUnavailableReason::PermissionDenied => "the worktree is not accessible",
         WorktreeUnavailableReason::Missing => "the worktree directory is missing",

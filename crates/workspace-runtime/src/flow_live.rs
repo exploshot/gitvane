@@ -42,6 +42,7 @@ use crate::local_agent_review::{
 };
 use crate::local_checks::{
     LocalCheckGuest, LocalCheckMutationFuture, LocalCheckMutationGate, bounded_reason,
+    refusal_text, status_text, verdict_text,
 };
 use crate::local_review_quality;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
@@ -75,7 +76,7 @@ fn check_failure_line(check: &LocalCheckResult) -> Option<String> {
         }
         status => status.clone(),
     };
-    Some(format!("{}: {status:?}", check.name))
+    Some(format!("{}: {}", check.name, status_text(&status)))
 }
 
 fn untrusted_prompt_data(value: &str) -> String {
@@ -1286,7 +1287,7 @@ impl LiveFlowRunner {
                 .await?
             {
                 RunLocalChecksOutcome::Started { run } => {
-                    gates.push(format!("{:?}", run.verdict));
+                    gates.push(verdict_text(&run.verdict));
                     if run.verdict != LocalCheckVerdict::Green {
                         result.outcome = OUTCOME_FAILED.to_owned();
                         gates.extend(run.checks.iter().filter_map(check_failure_line));
@@ -1294,7 +1295,7 @@ impl LiveFlowRunner {
                 }
                 RunLocalChecksOutcome::Refused { reason } => {
                     result.outcome = OUTCOME_FAILED.to_owned();
-                    gates.push(format!("{reason:?}"));
+                    gates.push(refusal_text(&reason));
                 }
             }
         }

@@ -13,6 +13,7 @@ use shared_types::{
     BranchWorktreeCleanliness, StackMergeDetection, StackMergeKind, StackMergeProviderHint,
 };
 
+use crate::checkout::reason_text;
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::merge_cleanup::{CleanupWorktreeBlocker, cleanup_worktree_blocker};
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
@@ -1184,7 +1185,7 @@ fn worktree_cleanliness(
     if prunable || unavailable_reason.is_some() {
         return WorktreeCleanlinessOutcome {
             cleanliness: BranchWorktreeCleanliness::Unavailable,
-            unavailable_reason: unavailable_reason.map(|reason| format!("{reason:?}")),
+            unavailable_reason: unavailable_reason.map(|reason| reason_text(reason).to_owned()),
         };
     }
     let result = open_repository(worktree_path)

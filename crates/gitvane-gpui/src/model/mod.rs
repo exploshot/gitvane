@@ -489,7 +489,7 @@ pub use stack::{
 pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};
 pub use stack_plan::{
-    PLAN_COMMIT_CANDIDATES, PlanCommit, PlanContext, PlanEffect, PlanIssue, PlanLayerView,
+    PLAN_COMMIT_CANDIDATES, PlacedCommit, PlanCommit, PlanContext, PlanEffect, PlanIssue, PlanLayerView,
     PlanSourceKind, SaveNext, StackPlanAction, StackPlanModel, StackPlanView,
 };
 pub use stash_preview::{StashPart, StashPreview};

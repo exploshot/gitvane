@@ -3,8 +3,8 @@ use gpui::Context;
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{
-    GraphModel, PLAN_COMMIT_CANDIDATES, PlanCommit, PlanContext, PlanEffect, RepositorySurface,
-    SaveNext, StackModel, StackPlanAction, StackPlanModel,
+    GraphModel, PLAN_COMMIT_CANDIDATES, PlacedCommit, PlanCommit, PlanContext, PlanEffect,
+    RepositorySurface, SaveNext, StackModel, StackPlanAction, StackPlanModel,
 };
 use crate::organisms::{PlanHandler, StackPlanSurface};
 use shared_types::RefKind;
@@ -24,15 +24,11 @@ pub(super) fn plan_context<'a>(
             .collect(),
         _ => Vec::new(),
     };
-    let mut commits: Vec<PlanCommit> = graph
-        .recent_commits(PLAN_COMMIT_CANDIDATES)
-        .into_iter()
-        .enumerate()
+    let recent = graph.recent_commits(PLAN_COMMIT_CANDIDATES).into_iter().enumerate();
+    let mut commits: Vec<PlanCommit> = recent
         .map(|(index, row)| PlanCommit {
             oid: row.sha,
-            short: row.short,
-            summary: row.summary,
-            index,
+            placed: Some(PlacedCommit { index, short: row.short, summary: row.summary }),
         })
         .collect();
     for oid in plan.picked_oids() {
@@ -44,20 +40,11 @@ pub(super) fn plan_context<'a>(
 }
 
 fn picked_commit(graph: &GraphModel, oid: &str) -> PlanCommit {
-    let indexed = graph.index_of(oid).and_then(|index| {
-        graph.visible(index..index + 1).into_iter().next().map(|(row, _)| (index, row))
+    let placed = graph.index_of(oid).and_then(|index| {
+        let (row, _) = graph.visible(index..index + 1).into_iter().next()?;
+        Some(PlacedCommit { index, short: row.short, summary: row.summary })
     });
-    match indexed {
-        Some((index, row)) => {
-            PlanCommit { oid: row.sha, short: row.short, summary: row.summary, index }
-        }
-        None => PlanCommit {
-            oid: oid.to_owned(),
-            short: oid.to_owned(),
-            summary: String::new(),
-            index: usize::MAX,
-        },
-    }
+    PlanCommit { oid: oid.to_owned(), placed }
 }
 
 impl RepositoryView {

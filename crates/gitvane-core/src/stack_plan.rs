@@ -11,7 +11,7 @@ use crate::stack_commands::{
     StackJobContext, StackServices, create_stack_impl, path_to_utf8_owned, stacks_for_repository,
 };
 
-const STACK_NAME_MAX_CHARS: usize = 128;
+pub const STACK_NAME_MAX_CHARS: usize = 128;
 const INVALID_STACK_NAME: &str =
     "stack name must be nonempty, at most 128 characters, and contain no controls";
 const ROLLBACK_FAILED: &str = "rolling back the created branches failed";

@@ -2,7 +2,8 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use shared_types::{PR_QUERY_MAX_TEXT_BYTES, valid_branch_name};
+use gitvane_core::stack_plan::STACK_NAME_MAX_CHARS;
+use shared_types::valid_branch_name;
 use store::{StackPlanDraft, StackPlanLayer, StackPlanLayerSource};
 
 use crate::copy;
@@ -10,11 +11,16 @@ use crate::copy;
 pub const PLAN_COMMIT_CANDIDATES: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlanCommit {
-    pub oid: String,
+pub struct PlacedCommit {
+    pub index: usize,
     pub short: String,
     pub summary: String,
-    pub index: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanCommit {
+    pub oid: String,
+    pub placed: Option<PlacedCommit>,
 }
 
 pub struct PlanContext<'a> {
@@ -83,6 +89,7 @@ pub enum StackPlanAction {
 pub enum PlanIssue {
     NameMissing,
     NameTooLong,
+    NameInvalid,
     BranchMissing,
     BranchInvalid,
     BranchDuplicate,
@@ -97,6 +104,7 @@ impl PlanIssue {
         match self {
             Self::NameMissing => copy::STACK_PLAN_NAME_MISSING,
             Self::NameTooLong => copy::STACK_PLAN_NAME_TOO_LONG,
+            Self::NameInvalid => copy::STACK_PLAN_NAME_INVALID,
             Self::BranchMissing => copy::STACK_PLAN_BRANCH_MISSING,
             Self::BranchInvalid => copy::STACK_PLAN_BRANCH_INVALID,
             Self::BranchDuplicate => copy::STACK_PLAN_BRANCH_DUPLICATE,
@@ -192,7 +200,8 @@ fn layer_branch(layer: &StackPlanLayer) -> &str {
 fn stack_name_issue(name: &str) -> Option<PlanIssue> {
     match name.trim() {
         "" => Some(PlanIssue::NameMissing),
-        trimmed if trimmed.len() > PR_QUERY_MAX_TEXT_BYTES => Some(PlanIssue::NameTooLong),
+        trimmed if trimmed.chars().count() > STACK_NAME_MAX_CHARS => Some(PlanIssue::NameTooLong),
+        _ if name.chars().any(char::is_control) => Some(PlanIssue::NameInvalid),
         _ => None,
     }
 }
@@ -312,12 +321,12 @@ impl StackPlanModel {
         let draft = self.draft.clone()?;
         self.saving = true;
         self.dirty = false;
-        self.persisted = true;
         Some(draft)
     }
 
     pub fn finish_save(&mut self) -> SaveNext {
         self.saving = false;
+        self.persisted = true;
         if self.dirty {
             SaveNext::Again
         } else if std::mem::take(&mut self.create_after_save) {
@@ -409,7 +418,7 @@ impl StackPlanModel {
                         .iter()
                         .map(|commit| PlanCommitRow {
                             oid: commit.oid.clone(),
-                            label: format!("{} {}", commit.short, commit.summary),
+                            label: commit.label(),
                             selected: picked.contains(&commit.oid),
                         })
                         .collect(),
@@ -540,9 +549,9 @@ impl StackPlanModel {
                 oids.sort_by_key(|picked| Reverse(context.history_index(picked)));
                 if layer.title.trim().is_empty()
                     && let Some(first) = oids.first()
-                    && let Some(commit) = context.commits.iter().find(|row| row.oid == *first)
+                    && let Some(placed) = context.placed(first)
                 {
-                    layer.title.clone_from(&commit.summary);
+                    layer.title.clone_from(&placed.summary);
                 }
                 true
             }),
@@ -585,10 +594,20 @@ fn edit_layer(
 }
 
 impl PlanContext<'_> {
-    fn history_index(&self, oid: &str) -> usize {
-        match self.commits.iter().find(|commit| commit.oid == oid) {
-            Some(commit) => commit.index,
-            None => usize::MAX,
+    fn placed(&self, oid: &str) -> Option<&PlacedCommit> {
+        self.commits.iter().find(|commit| commit.oid == oid)?.placed.as_ref()
+    }
+
+    fn history_index(&self, oid: &str) -> Option<usize> {
+        self.placed(oid).map(|placed| placed.index)
+    }
+}
+
+impl PlanCommit {
+    fn label(&self) -> String {
+        match &self.placed {
+            Some(placed) => format!("{} {}", placed.short, placed.summary),
+            None => self.oid.clone(),
         }
     }
 }

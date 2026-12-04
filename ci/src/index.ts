@@ -1031,7 +1031,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async clippyBody(source: Directory): Promise<string> {
     return this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
-      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--exclude', 'ngg', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--exclude', APP_PACKAGE, '--all-targets', '--keep-going', '--', '-D', 'warnings'])
       .stdout()
   }
 
@@ -1050,7 +1050,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec([...LANE_POPULATION, 'consolidated'])
     const shards = await this.runPreparedTestShards(unprivileged, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, jobs)
     const docs = await unprivileged
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--exclude', 'ngg', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--exclude', APP_PACKAGE, '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
       .stdout()
     return `${shards}\n${docs}`
   }
@@ -1190,7 +1190,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async leaseContractsBody(source: Directory): Promise<string> {
     return this.rustTestContainer(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', 'ngg'])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', APP_PACKAGE])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--test', 'lease_control', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agent-mcp', '--test', 'agent_mcp_integration', '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'shared_types_integration', '--', 'agent_lease_advisory::'])
@@ -1267,7 +1267,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async reviewContractsBody(source: Directory): Promise<string> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', 'ngg'])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', APP_PACKAGE])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-types', '--test', 'shared_types_integration', '--no-fail-fast', '--', 'local_review::', 'repository_provider_link::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'shared_errors_integration', '--no-fail-fast', '--', 'lease_settlement::'])
       .stdout()
@@ -1312,7 +1312,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async daemonBootstrapContractBody(source: Directory): Promise<string> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', 'ngg'])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', APP_PACKAGE])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'shared_types_integration', '--no-fail-fast', '--', 'daemon_bootstrap::', 'remote_connect::'])
       .stdout()
   }
@@ -1325,7 +1325,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async ownedWorkerTestsBody(source: Directory): Promise<string> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', 'ngg'])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', APP_PACKAGE])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', 'agents', '--all-targets', '--', '-D', 'warnings'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--lib', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--test', 'worker', '--test', 'leases', '--test', 'process', '--no-fail-fast'])
@@ -1342,7 +1342,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async runtimeOwnershipTestsBody(source: Directory, runId: string = ''): Promise<string> {
     return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', 'ngg'])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace', '--exclude', APP_PACKAGE])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'shared_errors_integration', '--', 'worker::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers-remote', '--test', 'ssh_launcher', '--test', 'ssh_staging', '--test', 'ssh_connect', '--test', 'transport', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', REMOTE_LIVE_PACKAGE, '--test', REMOTE_BOOTSTRAP_TEST, '--no-fail-fast', '--', '--test-threads=1'])
@@ -1550,7 +1550,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
     return this.withLaneRunId(this.withCargoTargetCache(container, CARGO_MACOS_BUILD_VOLUME_PREFIX), runId)
-      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--exclude', 'ngg', '--all-targets', '--target', CLI_MACOS_TARGET, '--', '-D', 'warnings'])
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--exclude', APP_PACKAGE, '--all-targets', '--target', CLI_MACOS_TARGET, '--', '-D', 'warnings'])
       .stdout()
   }
 
@@ -1622,7 +1622,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
     rust = rust
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
-      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--exclude', 'ngg', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--exclude', APP_PACKAGE, '--all-targets', '--keep-going', '--', '-D', 'warnings'])
     let acceptanceBase: Container | undefined
     let repositoryLeaseRust: Container | undefined
     let rustTestShards: Container | undefined
@@ -1638,7 +1638,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       rustTestShards = rust
     }
     const workspaceRust = (): Container => tests
-      ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--exclude', 'ngg', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
+      ? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--exclude', APP_PACKAGE, '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
         .withDirectory('/src/tools/e2e/tests', source.directory('tools/e2e/tests'))
         .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY])
         .withExec(['install', '-D', `${CARGO_TARGET_PATH}/debug/${CLI_BINARY}`, `/e2e-output/${CLI_BINARY}`])

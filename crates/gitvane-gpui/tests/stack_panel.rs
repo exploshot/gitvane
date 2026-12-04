@@ -280,9 +280,7 @@ fn seed_stacks(tokio: &Runtime, session: &DashboardSession, canonical: &Path) {
         )
         .await
         .expect("save plan");
-        create_stack_from_plan(session, canonical.to_path_buf())
-            .await
-        .expect("create");
+        create_stack_from_plan(session, canonical.to_path_buf()).await.expect("create");
     });
     commit(canonical, "trunk-moved.txt");
 }

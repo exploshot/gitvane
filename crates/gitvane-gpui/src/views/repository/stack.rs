@@ -557,13 +557,10 @@ impl RepositoryView {
     }
 
     pub(super) fn stack_panel(&self, cx: &mut Context<Self>) -> Div {
-        let form = self
-            .stack
-            .renaming()
-            .then(|| StackFormView {
-                subject: self.stack.form_subject(),
-                input: self.search_field(STACK_INPUT_ID),
-            });
+        let form = self.stack.renaming().then(|| StackFormView {
+            subject: self.stack.form_subject(),
+            input: self.search_field(STACK_INPUT_ID),
+        });
         stack_panel(
             &self.stack.body(epoch_seconds(SystemTime::now())),
             form,

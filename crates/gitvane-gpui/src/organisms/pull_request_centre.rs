@@ -10,8 +10,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_SCROLL_ID,
-    PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, PR_PLAN_STACK_ID,
-    pull_request_filter_chip_id,
+    PR_PLAN_STACK_ID, PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, pull_request_filter_chip_id,
 };
 use crate::model::{
     FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestRowView,

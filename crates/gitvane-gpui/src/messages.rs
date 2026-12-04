@@ -96,6 +96,7 @@ pub enum MessageKind {
     RepositoryUnavailable,
     ProgrammeSummariesFailed,
     AvatarFetchFailed,
+    OwnershipUnavailable,
 }
 
 impl MessageKind {
@@ -692,6 +693,20 @@ impl MessageCentre {
             Some(detail),
             cx,
         );
+    }
+
+    pub fn report_ownership_unavailable(
+        &mut self,
+        path: &str,
+        reason: String,
+        cx: &mut Context<Self>,
+    ) {
+        let key = MessageKey {
+            group: path.to_owned(),
+            kind: MessageKind::OwnershipUnavailable,
+            code: Some(reason.clone()),
+        };
+        self.push_keyed(key, copy::OWNERSHIP_UNAVAILABLE, Some(reason), cx);
     }
 
     pub fn report_worktrees_unavailable(

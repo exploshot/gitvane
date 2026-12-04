@@ -2910,7 +2910,7 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         since: i64,
-    ) -> RuntimeFuture<Option<shared_types::repository_insights::OwnershipGaps>> {
+    ) -> RuntimeFuture<shared_types::repository_insights::OwnershipGaps> {
         let session = Arc::clone(&self.session);
         let source = self.dependencies.clone();
         run_on(&self.handle, async move {
@@ -2922,20 +2922,10 @@ impl RepositoryRuntime {
                 Some(source) => resolve_ownership_provider_kind(&source.store, &remotes).await?,
                 None => None,
             };
-            let Some(provider_kind) = provider_kind else {
-                return Ok(None);
-            };
-            let gaps = session
-                .load(
-                    path,
-                    ReadOperation::CurrentOwnershipGaps {
-                        since,
-                        provider_kind: Some(provider_kind),
-                    },
-                )
+            session
+                .load(path, ReadOperation::CurrentOwnershipGaps { since, provider_kind })
                 .await?
-                .into_ownership_gaps()?;
-            Ok(Some(gaps))
+                .into_ownership_gaps()
         })
     }
 

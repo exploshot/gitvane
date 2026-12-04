@@ -5,6 +5,8 @@ use shared_types::repository_insights::OwnershipGaps;
 
 use super::repository::LoadGate;
 use super::times::{SECONDS_PER_DAY, epoch_seconds};
+use workspace_runtime::ownership_gaps::OWNERSHIP_SYNTAX_UNKNOWN;
+
 use crate::copy;
 
 const OWNERSHIP_WINDOW_DAYS: i64 = 90;
@@ -56,6 +58,7 @@ pub enum OwnershipEffect {
     Stale,
     Settled,
     Building,
+    Unavailable(String),
     Failed(Error),
 }
 
@@ -109,11 +112,7 @@ impl OwnershipGapsModel {
         &self.rows
     }
 
-    pub fn apply(
-        &mut self,
-        generation: u64,
-        outcome: Result<Option<OwnershipGaps>>,
-    ) -> OwnershipEffect {
+    pub fn apply(&mut self, generation: u64, outcome: Result<OwnershipGaps>) -> OwnershipEffect {
         if !self.gate.admits(generation) {
             return OwnershipEffect::Stale;
         }
@@ -126,26 +125,26 @@ impl OwnershipGapsModel {
         effect
     }
 
-    fn settle(&mut self, outcome: Result<Option<OwnershipGaps>>) -> OwnershipEffect {
+    fn settle(&mut self, outcome: Result<OwnershipGaps>) -> OwnershipEffect {
         match outcome {
             Err(error) => OwnershipEffect::Failed(error),
-            Ok(None) => OwnershipEffect::Settled,
-            Ok(Some(OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced)) => {
+            Ok(OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced) => {
                 OwnershipEffect::Building
             }
-            Ok(Some(OwnershipGaps::Unavailable { reason })) => {
-                OwnershipEffect::Failed(Error::Validation { reason })
+            Ok(OwnershipGaps::Unavailable { reason }) if reason == OWNERSHIP_SYNTAX_UNKNOWN => {
+                OwnershipEffect::Settled
             }
-            Ok(Some(OwnershipGaps::RepositoryUnavailable { .. })) => OwnershipEffect::Settled,
-            Ok(Some(OwnershipGaps::Available { codeowners_path: None, .. })) => {
+            Ok(OwnershipGaps::Unavailable { reason }) => OwnershipEffect::Unavailable(reason),
+            Ok(OwnershipGaps::RepositoryUnavailable { .. }) => OwnershipEffect::Settled,
+            Ok(OwnershipGaps::Available { codeowners_path: None, .. }) => {
                 self.rows = OwnershipRows::Absent;
                 OwnershipEffect::Settled
             }
-            Ok(Some(OwnershipGaps::Available { files, .. })) if files.is_empty() => {
+            Ok(OwnershipGaps::Available { files, .. }) if files.is_empty() => {
                 self.rows = OwnershipRows::Covered;
                 OwnershipEffect::Settled
             }
-            Ok(Some(OwnershipGaps::Available { files, directories, .. })) => {
+            Ok(OwnershipGaps::Available { files, directories, .. }) => {
                 self.rows = OwnershipRows::Gaps(
                     directories
                         .into_iter()

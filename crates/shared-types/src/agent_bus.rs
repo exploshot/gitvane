@@ -1,5 +1,4 @@
 use crate::AgentRunId;
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub const INBOX_LIST_TOOL_NAME: &str = "inbox_list";
@@ -252,10 +251,6 @@ pub enum BusMcpTool {
     MessageSend,
 }
 
-pub trait BusMcpToolRegistrar {
-    fn register<Request: DeserializeOwned, Response: Serialize>(&mut self, name: &'static str);
-}
-
 impl BusMcpTool {
     pub const ALL: [Self; 4] =
         [Self::InboxList, Self::InboxRead, Self::InboxAck, Self::MessageSend];
@@ -266,17 +261,6 @@ impl BusMcpTool {
             Self::InboxRead => INBOX_READ_TOOL_NAME,
             Self::InboxAck => INBOX_ACK_TOOL_NAME,
             Self::MessageSend => MESSAGE_SEND_TOOL_NAME,
-        }
-    }
-
-    pub fn register<R: BusMcpToolRegistrar>(self, registrar: &mut R) {
-        match self {
-            Self::InboxList => registrar.register::<McpInboxListRequest, BusPage>(self.name()),
-            Self::InboxRead => registrar.register::<McpInboxReadRequest, BusDelivery>(self.name()),
-            Self::InboxAck => registrar.register::<McpInboxAckRequest, BusReceipt>(self.name()),
-            Self::MessageSend => {
-                registrar.register::<McpMessageSendRequest, McpMessageSendResponse>(self.name())
-            }
         }
     }
 }

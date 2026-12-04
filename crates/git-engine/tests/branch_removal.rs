@@ -2,7 +2,7 @@ use crate::common;
 
 use std::path::Path;
 
-use common::{scratch_repo_path, test_signature};
+use common::{enum_variant_count, scratch_repo_path, test_signature};
 use git_engine::{
     BRANCH_REMOVAL_BACKUP_REF_PREFIX, BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
     delete_branch_if_tip, remove_branch_and_worktree, remove_branch_and_worktree_with,
@@ -301,21 +301,6 @@ fn branch_removal_rejection_variant_count() -> usize {
         include_str!("../../shared-errors/src/branch_removal.rs"),
         "BranchRemovalRejection",
     )
-}
-
-fn enum_variant_count(source: &str, name: &str) -> usize {
-    let parsed = syn::parse_file(source).expect("valid source");
-    let found = parsed
-        .items
-        .iter()
-        .find_map(|item| match item {
-            syn::Item::Enum(item) if item.ident == name => Some(item),
-            _ => None,
-        })
-        .expect("the enum exists");
-    let count = found.variants.len();
-    assert!(count > 0, "empty enum {name}");
-    count
 }
 
 fn backup_ref_count(repo: &Repository, branch_name: &str) -> usize {

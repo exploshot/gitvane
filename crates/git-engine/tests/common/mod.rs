@@ -24,6 +24,21 @@ const SEQUENCE_INCREMENT: u64 = 1;
 const SCRATCH_ROOT: &str = "/Volumes/data/claude-scratch";
 static NEXT_SCRATCH_ID: AtomicU64 = AtomicU64::new(INITIAL_SEQUENCE);
 
+pub fn enum_variant_count(source: &str, name: &str) -> usize {
+    let parsed = syn::parse_file(source).expect("valid source");
+    let found = parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == name => Some(item),
+            _ => None,
+        })
+        .expect("the enum exists");
+    let count = found.variants.len();
+    assert!(count > 0, "empty enum {name}");
+    count
+}
+
 pub fn scratch_repo_path(name: &str) -> PathBuf {
     assert_eq!(Path::new(name).file_name(), Some(OsStr::new(name)));
     let sequence = NEXT_SCRATCH_ID.fetch_add(SEQUENCE_INCREMENT, Ordering::Relaxed);

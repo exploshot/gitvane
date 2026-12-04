@@ -23,9 +23,23 @@ fn plan_identity(local: &Local) -> Result<String, Failure> {
 
 async fn show(local: &Local) -> Result<Output, Failure> {
     let identity = plan_identity(local)?;
+    let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
     let draft = blocking(move || store::load_stack_plan_draft(&store, &identity)).await?;
-    let text = views::stack::plan(draft.as_ref());
+    let text = match draft.as_ref() {
+        None => views::stack::plan(None),
+        Some(shown) => {
+            let trunk = blocking(move || {
+                git_engine::StackRepository::open(
+                    &repo_path,
+                    git_engine::STACK_ANCESTRY_MAX_COMMITS,
+                )?
+                .default_trunk_branch()
+            })
+            .await?;
+            views::stack::plan_show(shown, &trunk)
+        }
+    };
     Output::new(PLAN_SHOW_COMMAND, &StackResult::PlanShow(draft), text)
 }
 

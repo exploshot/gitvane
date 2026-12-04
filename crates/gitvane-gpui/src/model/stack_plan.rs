@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gitvane_core::stack_plan::STACK_NAME_MAX_CHARS;
-use shared_types::valid_branch_name;
+use shared_types::review_target::valid_branch_name;
 use store::{StackPlanDraft, StackPlanLayer, StackPlanLayerSource};
 
 use crate::copy;

@@ -342,7 +342,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': 'ac8fe2a9cf7e84636ea1e6e6b7ce08015da88fcecefac9e5cc43fc94bd1ba3ae',
     'store': '69971670c9b05fa36bcf1de9772fea36311546b438982e84c1d3c425528182c4',
-    'providers': 'd6180d5868ff4fdaee286ddfe1573799322fc10edc3c42ee0f635c559378917a',
+    'providers': '18f6ef2d20b823cc30d5abba1767abbe809e0c5a2528e8d6c48953200d44c2cc',
     'shared-errors': 'ca720818a0c0499d300c0212fd3e830830876ff0ec15ebee23fe2ed831b81699',
     'shared-types': '7a8a3e769fed8497da2237651d4635900957b0ce929772774fd2473c08aed5cc',
     'gitvane-cli': '3d47fe872668bf88bf57c01086cd3d828f527842d88ffe0ae2995a331f5e78e8',

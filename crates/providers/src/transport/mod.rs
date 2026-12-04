@@ -1873,7 +1873,7 @@ impl ApiClient {
         call: SpendCall,
     ) -> Result<RateLimitVerdict> {
         let observed_at = self.clock.now()?;
-        let resource = resource_header(&response.headers, route.resource());
+        let resource = resource_header(&response.headers);
         let remaining = read_first_numeric_header(&response.headers, &RATE_LIMIT_REMAINING_HEADERS);
         let reset = read_first_numeric_header(&response.headers, &RATE_LIMIT_RESET_HEADERS);
         let retry_after = retry_advice(&response.headers, &observed_at);
@@ -1882,7 +1882,7 @@ impl ApiClient {
             graphql_operation = ?call.graphql_operation,
             credential_scope = call.source.label(),
             status = response.status.as_u16(),
-            resource,
+            resource = ?resource,
             remaining = ?remaining,
             reset = ?reset,
             retry_after = ?retry_after,

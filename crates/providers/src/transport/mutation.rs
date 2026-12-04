@@ -136,7 +136,7 @@ impl ApiClient {
         Ok(validate_graphql_envelope(
             value,
             operation,
-            self.credential_source,
+            self.call(Some(operation)),
             kind,
             &self.clock.now()?,
             || self.response_reset_at(headers),

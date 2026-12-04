@@ -13,7 +13,7 @@ use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use providers::oauth::session::OAuthSession;
 use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
-    HttpTransport, REPEATED_PROVIDER_PAGE, ReqwestTransport, TransportConfig,
+    HttpTransport, REPEATED_PROVIDER_PAGE, ReqwestTransport, SpendCaller, TransportConfig,
     conditional::ValidatorCapture, pagination::PageCursor,
 };
 use shared_errors::{CredentialStoreUnavailableReason, Error};
@@ -380,6 +380,7 @@ pub struct ProviderService {
     fact_refresh: Arc<FactRefreshQueue<Connection>>,
     review_reconciliation: Arc<ReviewReconciliationQueue>,
     restore_gate: ProviderRestoreGate,
+    caller: SpendCaller,
 }
 
 type ReviewReconciliationWork = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -481,7 +482,13 @@ impl ProviderService {
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
             restore_gate: ProviderRestoreGate::default(),
+            caller: SpendCaller::ManualRefresh,
         })
+    }
+
+    pub fn with_caller(mut self, caller: SpendCaller) -> Self {
+        self.caller = caller;
+        self
     }
 
     pub fn with_credentials(
@@ -525,6 +532,7 @@ impl ProviderService {
             credentials.as_ref(),
             &sessions,
             transport_factory.as_ref(),
+            SpendCaller::ManualRefresh,
             &HashMap::new(),
         )?;
         Ok(Self {
@@ -539,6 +547,7 @@ impl ProviderService {
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
             restore_gate: ProviderRestoreGate::default(),
+            caller: SpendCaller::ManualRefresh,
         })
     }
 
@@ -731,12 +740,14 @@ impl ProviderService {
                 let credentials = Arc::clone(&self.credentials);
                 let sessions = Arc::clone(&self.sessions);
                 let transport_factory = Arc::clone(&self.transport_factory);
+                let caller = self.caller;
                 tokio::task::spawn_blocking(move || {
                     restore_connections(
                         loaded,
                         credentials.as_ref(),
                         &sessions,
                         transport_factory.as_ref(),
+                        caller,
                         &existing,
                     )
                 })
@@ -1585,11 +1596,13 @@ fn restore_connection(
     credentials: &dyn ApiCredentialStore,
     sessions: &Arc<SessionDependencies>,
     transport_factory: &dyn ProviderTransportFactory,
+    caller: SpendCaller,
 ) -> Result<Arc<Connection>, Error> {
     let RestoredAdapter { adapter, session } = restore_adapter_with_transport(
         profile,
         AdapterCredential::Stored { credentials, sessions },
         transport_factory.for_profile(profile)?,
+        caller,
     )?;
     Ok(Arc::new(Connection {
         account: profile.account.clone(),
@@ -1605,6 +1618,7 @@ fn restore_connections(
     credentials: &dyn ApiCredentialStore,
     sessions: &Arc<SessionDependencies>,
     transport_factory: &dyn ProviderTransportFactory,
+    caller: SpendCaller,
     existing: &HashMap<String, Arc<Connection>>,
 ) -> Result<ProviderConnections, Error> {
     let mut state = ProviderConnections {
@@ -1630,7 +1644,7 @@ fn restore_connections(
             state.connections.insert(connection_id, Arc::clone(connection));
             continue;
         }
-        match restore_connection(&profile, credentials, sessions, transport_factory) {
+        match restore_connection(&profile, credentials, sessions, transport_factory, caller) {
             Ok(connection) => {
                 state.connections.insert(profile.account.connection_id.clone(), connection);
             }

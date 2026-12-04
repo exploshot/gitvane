@@ -27,7 +27,7 @@ use providers::review_capture::ReviewCaptureOutcome;
 use providers::review_repository::{ReviewRepositoryCredentialSource, ReviewRepositoryIdentity};
 use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
-    ApiClient, HttpTransport, ReqwestTransport, TransportConfig,
+    ApiClient, HttpTransport, ReqwestTransport, SpendCaller, TransportConfig,
     conditional::{InboxSignalPoll, ValidatorCapture},
     diagnostics::CredentialSource,
     pagination::{Page, PageCursor},
@@ -924,15 +924,17 @@ impl ProviderTransportFactory for SystemProviderTransportFactory {
 pub fn restore_adapter(
     profile: &ProviderProfile,
     credential: AdapterCredential<'_>,
+    caller: SpendCaller,
 ) -> Result<RestoredAdapter, Error> {
     let transport = SystemProviderTransportFactory.for_profile(profile)?;
-    restore_adapter_with_transport(profile, credential, transport)
+    restore_adapter_with_transport(profile, credential, transport, caller)
 }
 
 pub fn restore_adapter_with_transport(
     profile: &ProviderProfile,
     credential: AdapterCredential<'_>,
     transport: Arc<dyn HttpTransport>,
+    caller: SpendCaller,
 ) -> Result<RestoredAdapter, Error> {
     let scope = profile_scope(profile)?;
     let scheme = match (profile.account.kind, profile.token_kind) {
@@ -974,6 +976,7 @@ pub fn restore_adapter_with_transport(
             (client, Some(session))
         }
     };
+    let client = client.with_caller(caller);
     Ok(RestoredAdapter { adapter: Adapter::for_kind(scope.instance().kind(), client)?, session })
 }
 

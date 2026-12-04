@@ -6,6 +6,7 @@ use gitvane_core::review_analysis::{
     get_review_analysis_manifest, get_review_analysis_page, get_review_file_diff_for_review,
     rank_pull_request_inbox, resolve_review_pull_request_id,
 };
+use providers::transport::SpendCaller;
 use shared_errors::Error;
 use shared_types::{ReviewAnalysisScope, WorkspaceReview};
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -76,6 +77,7 @@ fn service(
     sql: &Arc<store::SqlStore>,
 ) -> Result<gitvane_core::provider_service::ProviderService, Error> {
     gitvane_core::provider_service::ProviderService::new(Arc::clone(sql), Arc::clone(sql))
+        .map(|service| service.with_caller(SpendCaller::Cli))
 }
 
 async fn repository_scope(global: &GlobalArgs) -> Result<Arc<RepositoryScope>, Failure> {

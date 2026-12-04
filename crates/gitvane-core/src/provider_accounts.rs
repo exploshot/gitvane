@@ -15,8 +15,8 @@ use providers::oauth::session::{
     RefreshLockFuture,
 };
 use providers::transport::{
-    ApiClient, HttpTransport, ReqwestTransport, TransportConfig, diagnostics::CredentialSource,
-    origin::InstanceOrigin,
+    ApiClient, HttpTransport, ReqwestTransport, SpendCaller, TransportConfig,
+    diagnostics::CredentialSource, origin::InstanceOrigin,
 };
 use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::provider::{
@@ -540,6 +540,7 @@ impl Session {
             &profile,
             credential,
             transport_factory.for_profile(&profile)?,
+            SpendCaller::Cli,
         )?;
         restored.adapter.verify_connection().await?;
         Ok(Self { store, adapter: restored.adapter })

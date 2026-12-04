@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use clap::Subcommand;
 use gitvane_core::model_providers::{ModelProviderLoginPhase, ModelProviderLoginStatus};
+use providers::transport::SpendCaller;
 use shared_errors::Error;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountToolKind, DEFAULT_ACCOUNT_CONCURRENCY_CAP,
@@ -464,7 +465,8 @@ fn provider_store() -> Result<store::SqlStore, Failure> {
 
 fn provider_service() -> Result<gitvane_core::provider_service::ProviderService, Failure> {
     let store = Arc::new(provider_store()?);
-    Ok(gitvane_core::provider_service::ProviderService::new(Arc::clone(&store), store)?)
+    Ok(gitvane_core::provider_service::ProviderService::new(Arc::clone(&store), store)?
+        .with_caller(SpendCaller::Cli))
 }
 
 fn trusted_root(path: std::path::PathBuf) -> Result<String, Error> {

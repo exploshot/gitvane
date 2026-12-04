@@ -96,6 +96,14 @@ const STALE_FILE_PAGE: &str = "provider returned an unchanged file page without 
 const INVALID_API_ROUTE: &str = "provider request is outside the configured API origin";
 const PATH_PLACEHOLDER: &str = "{value}";
 const CODE_SEARCH_SEGMENT: &str = "code";
+const NOTIFICATIONS_SEGMENT: &str = "notifications";
+const USER_SEGMENT: &str = "user";
+const ORGANIZATIONS_SEGMENT: &str = "orgs";
+const REPOSITORY_ROUTE_LABEL: &str = "repository";
+const OTHER_ROUTE_LABEL: &str = "other";
+const GUI_POLL_CALLER: &str = "gui_poll";
+const MANUAL_REFRESH_CALLER: &str = "manual_refresh";
+const CLI_CALLER: &str = "cli";
 const GHES_API_SEGMENT: &str = "api";
 const REPOSITORY_ROUTE_SEGMENTS: [&str; 10] = [
     "pulls", "checks", "issues", "actions", "commits", "statuses", "reviews", "comments", "runs",
@@ -127,6 +135,25 @@ impl<'a> ApiRoute<'a> {
             [GITHUB_SEARCH_RESOURCE, CODE_SEARCH_SEGMENT, ..] => GITHUB_CODE_SEARCH_RESOURCE,
             [GITHUB_SEARCH_RESOURCE, ..] => GITHUB_SEARCH_RESOURCE,
             _ => GITHUB_CORE_RESOURCE,
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        match self.segments.as_slice() {
+            [GITHUB_GRAPHQL_RESOURCE] | [GHES_API_SEGMENT, GITHUB_GRAPHQL_RESOURCE] => {
+                GITHUB_GRAPHQL_RESOURCE
+            }
+            [NOTIFICATIONS_SEGMENT, ..] => NOTIFICATIONS_SEGMENT,
+            [GITHUB_SEARCH_RESOURCE, ..] => GITHUB_SEARCH_RESOURCE,
+            [USER_SEGMENT, ..] => USER_SEGMENT,
+            [ORGANIZATIONS_SEGMENT, ..] => ORGANIZATIONS_SEGMENT,
+            ["repos", _, _, segment, ..] | ["repositories", _, segment, ..] => {
+                match REPOSITORY_ROUTE_SEGMENTS.iter().find(|known| **known == *segment) {
+                    Some(known) => *known,
+                    None => REPOSITORY_ROUTE_LABEL,
+                }
+            }
+            _ => OTHER_ROUTE_LABEL,
         }
     }
 
@@ -638,10 +665,28 @@ impl Attempted {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpendCaller {
+    GuiPoll,
+    ManualRefresh,
+    Cli,
+}
+
+impl SpendCaller {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::GuiPoll => GUI_POLL_CALLER,
+            Self::ManualRefresh => MANUAL_REFRESH_CALLER,
+            Self::Cli => CLI_CALLER,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct SpendCall {
     graphql_operation: Option<&'static str>,
     source: CredentialSource,
+    caller: SpendCaller,
 }
 
 struct AttemptPlan {
@@ -802,6 +847,7 @@ pub struct ApiClient {
     jitter: Arc<dyn Jitter>,
     validators: Arc<ValidatorCache>,
     credential_source: CredentialSource,
+    caller: SpendCaller,
     github_requests: Arc<Semaphore>,
     file_pages: Mutex<BoundedFifoMap<CachedFilePage>>,
 }
@@ -840,6 +886,7 @@ impl ApiClient {
             jitter: Arc::new(SystemJitter),
             validators: Arc::new(ValidatorCache::new()?),
             credential_source: CredentialSource::Supplied,
+            caller: SpendCaller::ManualRefresh,
             github_requests,
             file_pages: Mutex::new(BoundedFifoMap::new(MAX_CACHED_GITHUB_FILE_PAGES)?),
         })
@@ -849,6 +896,11 @@ impl ApiClient {
         self.rate_limits = ledger_for(source)?;
         self.credential_source = source;
         Ok(self)
+    }
+
+    pub fn with_caller(mut self, caller: SpendCaller) -> Self {
+        self.caller = caller;
+        self
     }
 
     // see NGG-336: seed from store records; persist `validator_records`.
@@ -1622,7 +1674,7 @@ impl ApiClient {
                 validate_graphql_envelope(
                     &value,
                     operation,
-                    self.credential_source,
+                    call,
                     self.scope().instance().kind(),
                     &self.clock.now()?,
                     || self.response_reset_at(&attempted.response.headers),
@@ -1870,7 +1922,12 @@ impl ApiClient {
     }
 
     fn call(&self, graphql_operation: Option<&'static str>) -> SpendCall {
-        SpendCall { graphql_operation, source: self.credential_source }
+        let caller = if BACKGROUND_PASS.try_with(|_| ()).is_ok() {
+            SpendCaller::GuiPoll
+        } else {
+            self.caller
+        };
+        SpendCall { graphql_operation, source: self.credential_source, caller }
     }
 
     fn check_rate_limit(
@@ -1908,8 +1965,10 @@ impl ApiClient {
         let retry_after = retry_advice(&response.headers, &observed_at);
         tracing::info!(
             endpoint = %route.endpoint_template(),
+            route = route.label(),
             graphql_operation = ?call.graphql_operation,
             credential_scope = call.source.label(),
+            caller = call.caller.label(),
             status = response.status.as_u16(),
             resource = ?resource,
             remaining = ?remaining,
@@ -2309,6 +2368,7 @@ fn rate_limited_refusal(
         operation,
         graphql_operation = ?call.and_then(|call| call.graphql_operation),
         credential_scope = call.map(|call| call.source.label()),
+        caller = call.map(|call| call.caller.label()),
         category = GRAPHQL_ERROR_RATE_LIMITED,
         reset_at = ?reset_at,
         "provider_rate_limited"
@@ -2344,7 +2404,7 @@ fn append_header_faults(detail: &mut String, faults: &[RateLimitHeaderFault]) {
 fn validate_graphql_envelope(
     value: &Value,
     operation: &'static str,
-    source: CredentialSource,
+    call: SpendCall,
     provider: ProviderKind,
     now: &Timestamp,
     header_reset: impl FnOnce() -> Result<Option<i64>>,
@@ -2371,7 +2431,7 @@ fn validate_graphql_envelope(
                 return Err(rate_limited_refusal(
                     provider.label(),
                     operation,
-                    Some(SpendCall { graphql_operation: Some(operation), source }),
+                    Some(call),
                     detail,
                     reset_at,
                 ));

@@ -6,6 +6,7 @@ use providers::contract::{
     identity,
     time::{Clock, SystemClock},
 };
+use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{ProviderProfile, ProviderRepository, ProviderReviewReceipt};
@@ -483,7 +484,7 @@ impl HeadlessConnection {
                 &OsApiCredentialStore,
             )?),
         };
-        let restored = provider_adapter::restore_adapter(profile, credential)?;
+        let restored = provider_adapter::restore_adapter(profile, credential, SpendCaller::Cli)?;
         let can_review = provider_adapter::review_permitted(
             restored.adapter.scope().instance().kind(),
             profile.oauth.as_ref().map(|grant| grant.scopes.as_slice()),

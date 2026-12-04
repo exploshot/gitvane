@@ -19,6 +19,7 @@ use providers::contract::{
     identity::AccountScope,
 };
 use providers::oauth::secret::OsOAuthCredentialStore;
+use providers::transport::SpendCaller;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
 use shared_types::pr_query::{PrQuery, PrQueryState};
@@ -456,7 +457,8 @@ pub(crate) fn sql_store() -> Result<Arc<store::SqlStore>, Failure> {
 pub(crate) fn provider_service(
     sql: &Arc<store::SqlStore>,
 ) -> Result<gitvane_core::provider_service::ProviderService, Failure> {
-    Ok(gitvane_core::provider_service::ProviderService::new(Arc::clone(sql), Arc::clone(sql))?)
+    Ok(gitvane_core::provider_service::ProviderService::new(Arc::clone(sql), Arc::clone(sql))?
+        .with_caller(SpendCaller::Cli))
 }
 
 struct ScopedCredentialStore {

@@ -9,6 +9,7 @@ use gitvane_core::provider_commands::{
     load_provider_review_events_impl, load_provider_review_page_impl, submit_provider_review_impl,
 };
 use providers::contract::dto::visible_text;
+use providers::transport::SpendCaller;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, ErrorClass};
@@ -312,10 +313,10 @@ pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Outp
         require_confirmation(token, &request)?;
     }
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-    let service = Arc::new(gitvane_core::provider_service::ProviderService::new(
-        Arc::clone(&sql),
-        Arc::clone(&sql),
-    )?);
+    let service = Arc::new(
+        gitvane_core::provider_service::ProviderService::new(Arc::clone(&sql), Arc::clone(&sql))?
+            .with_caller(SpendCaller::Cli),
+    );
     service.restore().await?;
     run_with_service(command, target, service, &sql).await
 }
@@ -323,7 +324,8 @@ pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Outp
 pub async fn run_global(command: ProviderReviewCommand) -> Result<Output, Failure> {
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let service =
-        gitvane_core::provider_service::ProviderService::new(Arc::clone(&sql), Arc::clone(&sql))?;
+        gitvane_core::provider_service::ProviderService::new(Arc::clone(&sql), Arc::clone(&sql))?
+            .with_caller(SpendCaller::Cli);
     service.restore().await?;
     run_read(command, &service).await
 }

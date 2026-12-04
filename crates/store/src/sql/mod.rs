@@ -66,6 +66,7 @@ pub use conditional_validators::{
     delete_conditional_validator, delete_conditional_validators_for_scope,
     load_conditional_validators, upsert_conditional_validator,
 };
+pub(crate) use db_models::PullRequestFilterView;
 pub use db_models::{
     PullRequestRefreshFacts, StoredPullRequest, StoredPullRequestInboxEntry,
     StoredPullRequestSyncState, StoredReviewDraft, StoredSavedPrView,

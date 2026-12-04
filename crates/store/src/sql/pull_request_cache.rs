@@ -204,11 +204,8 @@ fn row_needs_fact_refresh(
         || row.conflict_retry_after.is_none_or(|retry| retry <= now);
     match provider_kind {
         StoredProviderKind::GitHub => {
-            row.facts_refreshed_at.is_none()
-                || (open
-                    && conflict_unknown
-                    && row.conflict_attempt_head_oid.is_some()
-                    && attempt_stale)
+            open && (row.facts_refreshed_at.is_none()
+                || (conflict_unknown && row.conflict_attempt_head_oid.is_some() && attempt_stale))
         }
         StoredProviderKind::GitLab => {
             open && (row.facts_refreshed_at.is_none()

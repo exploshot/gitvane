@@ -96,14 +96,14 @@ pub(super) fn rewrite_keyspace<V>(
     Ok(())
 }
 
-pub(super) fn backfill_index<S, I>(
+pub(super) fn backfill_index<S, P, I>(
     table: &mut EngineTable<'_>,
     source: &Keyspace<S>,
     index: &Keyspace<I>,
-    derive: impl Fn(&S) -> (RecordKey, I),
+    derive: impl Fn(&P) -> (RecordKey, I),
 ) -> Result<(), Error>
 where
-    S: DeserializeOwned,
+    P: DeserializeOwned,
     I: serde::Serialize,
 {
     let prefix = source.prefix().bytes;
@@ -113,7 +113,7 @@ where
         if !key.value().starts_with(prefix) {
             break;
         }
-        let record = source.decode_record(stored.value())?;
+        let record = source.decode_projection::<P>(stored.value())?;
         let (index_key, index_value) = derive(&record.value);
         derived.push((
             index.physical_key(&index_key),

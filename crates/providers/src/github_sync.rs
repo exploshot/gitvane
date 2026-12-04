@@ -754,6 +754,7 @@ fn parse_record(
         conflict_target_oid: None,
         conflict_attempt_head_oid: None,
         conflict_retry_after: None,
+        conflict_attempts: 0,
         is_stacked: fields.stack.as_ref().map(|_| true),
         additions: Some(additions),
         deletions: Some(deletions),

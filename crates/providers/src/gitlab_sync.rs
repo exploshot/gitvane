@@ -745,6 +745,7 @@ fn parse_gitlab_record(
         conflict_target_oid,
         conflict_attempt_head_oid: None,
         conflict_retry_after: None,
+        conflict_attempts: 0,
         is_stacked: None,
         additions: None,
         deletions: None,

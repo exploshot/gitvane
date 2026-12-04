@@ -88,6 +88,8 @@ mod preview;
 mod provider_profiles;
 #[path = "../provider_refresh_lock.rs"]
 mod provider_refresh_lock;
+#[path = "../pull_request_conflict_attempts_migration.rs"]
+mod pull_request_conflict_attempts_migration;
 #[path = "../pull_request_inbox_lock.rs"]
 mod pull_request_inbox_lock;
 #[path = "../recovery_retention.rs"]

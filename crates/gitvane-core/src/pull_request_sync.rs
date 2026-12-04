@@ -112,6 +112,7 @@ pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservati
             .map(CommitOid::parse)
             .transpose()?,
         conflict_retry_after: item.facts.conflict_retry_after,
+        conflict_attempts: item.facts.conflict_attempts,
         is_stacked: item.facts.is_stacked,
         additions: item.facts.additions,
         deletions: item.facts.deletions,

@@ -14,12 +14,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import install_cli
 
 
+GV_SCHEMA = 16
+
+
+def binary_text(version: str, name: str) -> str:
+    if name != 'gv':
+        return f'{version}:{name}'
+    return f'#!/bin/sh\nprintf "%s\\n" "{version}:gv schema {GV_SCHEMA}"\n'
+
+
 class InstallCliTests(unittest.TestCase):
     def pair(self, directory: Path, version: str) -> None:
         directory.mkdir(parents=True, exist_ok=True)
         for name in install_cli.BINARIES:
             binary = directory / name
-            binary.write_text(f'{version}:{name}')
+            binary.write_text(binary_text(version, name))
             binary.chmod(0o700)
 
     def cross_volume_replace(self, release_root: Path):
@@ -50,9 +59,9 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual(os.readlink(destination / 'gv'),
                              f'{install_cli.RELEASES}/{install_cli.LAUNCHER}')
             self.assertEqual((destination / install_cli.RELEASES / install_cli.CURRENT / 'gv').read_text(),
-                             'built:gv')
+                             binary_text('built', 'gv'))
             self.assertEqual((destination / 'gitvane-structural-helper').read_text(),
-                             'built:gitvane-structural-helper')
+                             binary_text('built', 'gitvane-structural-helper'))
 
     def test_release_layout_source_without_current_release_is_refused(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -78,9 +87,9 @@ class InstallCliTests(unittest.TestCase):
 
             install_cli.install(source, destination)
 
-            self.assertEqual(launcher.read_text(), 'second:gv')
+            self.assertEqual(launcher.read_text(), binary_text('second', 'gv'))
             self.assertEqual((destination / install_cli.RELEASES / install_cli.CURRENT / 'gv').read_text(),
-                             'second:gv')
+                             binary_text('second', 'gv'))
 
     def test_legacy_executable_and_helper_move_together(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -96,14 +105,14 @@ class InstallCliTests(unittest.TestCase):
             releases = destination / install_cli.RELEASES
             previous = (releases / install_cli.PREVIOUS).resolve()
             self.assertEqual((previous / 'gv').stat().st_ino, old_inode)
-            self.assertEqual((previous / 'gv').read_text(), 'legacy:gv')
+            self.assertEqual((previous / 'gv').read_text(), binary_text('legacy', 'gv'))
             self.assertEqual(
                 (previous / 'gitvane-structural-helper').read_text(),
-                'legacy:gitvane-structural-helper',
+                binary_text('legacy', 'gitvane-structural-helper'),
             )
             self.assertEqual(os.readlink(destination / 'gv'),
                              f'{install_cli.RELEASES}/{install_cli.LAUNCHER}')
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'new:gv')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), binary_text('new', 'gv'))
 
     def test_legacy_release_is_previous_until_the_next_install_replaces_it(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -120,18 +129,18 @@ class InstallCliTests(unittest.TestCase):
             self.assertTrue(legacy.name.startswith('.legacy-'))
             self.assertEqual((legacy / 'gv').stat().st_ino, old_inode)
             self.assertEqual((legacy / 'gitvane-structural-helper').read_text(),
-                             'legacy:gitvane-structural-helper')
+                             binary_text('legacy', 'gitvane-structural-helper'))
 
             self.pair(source, 'second')
             install_cli.install(source, destination)
             self.assertFalse(legacy.exists())
             first = (releases / install_cli.PREVIOUS).resolve()
-            self.assertEqual((first / 'gv').read_text(), 'first:gv')
+            self.assertEqual((first / 'gv').read_text(), binary_text('first', 'gv'))
             self.assertEqual((first / 'gitvane-structural-helper').read_text(),
-                             'first:gitvane-structural-helper')
+                             binary_text('first', 'gitvane-structural-helper'))
             self.assertEqual(os.readlink(destination / 'gv'),
                              f'{install_cli.RELEASES}/{install_cli.LAUNCHER}')
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'second:gv')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), binary_text('second', 'gv'))
 
     def test_symlinked_releases_migrates_legacy_binaries_across_volumes(self):
         with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as release_temporary:
@@ -149,10 +158,10 @@ class InstallCliTests(unittest.TestCase):
 
             self.assertGreater(len(install_cli.BINARIES), 0)
             self.assertEqual(len(rejected), len(install_cli.BINARIES))
-            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'legacy:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), binary_text('legacy', 'gv'))
             self.assertEqual((releases / install_cli.PREVIOUS / install_cli.HELPER_BINARY).read_text(),
-                             f'legacy:{install_cli.HELPER_BINARY}')
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'new:gv')
+                             binary_text('legacy', install_cli.HELPER_BINARY))
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), binary_text('new', 'gv'))
             self.assertTrue(all((destination / name).is_symlink() for name in install_cli.BINARIES))
 
     def test_symlinked_releases_restores_legacy_binaries_across_volumes(self):
@@ -174,7 +183,7 @@ class InstallCliTests(unittest.TestCase):
             self.assertGreater(len(install_cli.BINARIES), 0)
             self.assertEqual(len(rejected), 2 * len(install_cli.BINARIES))
             self.assertTrue(all(not (destination / name).is_symlink() for name in install_cli.BINARIES))
-            self.assertTrue(all((destination / name).read_text() == f'legacy:{name}'
+            self.assertTrue(all((destination / name).read_text() == binary_text('legacy', name)
                                 for name in install_cli.BINARIES))
             self.assertEqual(self.store_builds(destination), set())
 
@@ -199,8 +208,8 @@ class InstallCliTests(unittest.TestCase):
             linked = {os.readlink(releases / install_cli.CURRENT), os.readlink(releases / install_cli.PREVIOUS)}
             self.assertEqual(linked, {builds[2], builds[1]})
             self.assertEqual(self.store_builds(destination), linked)
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
-            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), binary_text('third', 'gv'))
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), binary_text('second', 'gv'))
 
     def test_relative_releases_path_prunes_idle_release(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -224,8 +233,8 @@ class InstallCliTests(unittest.TestCase):
                     pass
 
                 self.assertFalse(idle.exists())
-                self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'current:gv')
-                self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'previous:gv')
+                self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), binary_text('current', 'gv'))
+                self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), binary_text('previous', 'gv'))
                 self.assertEqual(sum(entry.is_dir() and not entry.is_symlink()
                                      for entry in releases.iterdir()), 2)
             finally:
@@ -270,8 +279,8 @@ class InstallCliTests(unittest.TestCase):
                                 for origin, target in release_replacements))
             self.assertEqual(len(backup_directories), 1)
             self.assertTrue(backup_directories[0].resolve().is_relative_to(release_root))
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
-            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), binary_text('third', 'gv'))
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), binary_text('second', 'gv'))
             self.assertEqual(len(self.store_builds(destination)), 2)
 
     def test_linux_unrelated_unreadable_process_does_not_block_pruning(self):
@@ -329,8 +338,8 @@ class InstallCliTests(unittest.TestCase):
             install_cli.install(source, destination)
 
             self.assertTrue((releases / second).is_dir())
-            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
-            self.assertEqual((destination / 'gv').read_text(), 'third:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), binary_text('second', 'gv'))
+            self.assertEqual((destination / 'gv').read_text(), binary_text('third', 'gv'))
             self.assertEqual(len(self.store_builds(destination)), 2)
 
     def test_nested_link_target_preserves_its_parent(self):
@@ -359,8 +368,8 @@ class InstallCliTests(unittest.TestCase):
             self.assertFalse(first.exists())
             self.assertTrue((retained / second.name).is_dir())
             self.assertFalse(unlinked.exists())
-            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), binary_text('second', 'gv'))
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), binary_text('third', 'gv'))
             self.assertEqual(len(self.store_builds(destination)), 2)
 
     def test_direct_nested_release_lease_preserves_its_parent(self):
@@ -411,9 +420,9 @@ class InstallCliTests(unittest.TestCase):
             self.assertFalse(first.exists())
             self.assertTrue((parent / 'build').is_symlink())
             self.assertFalse((parent / 'stale').exists())
-            self.assertEqual((second / 'gv').read_text(), 'second:gv')
-            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
+            self.assertEqual((second / 'gv').read_text(), binary_text('second', 'gv'))
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), binary_text('second', 'gv'))
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), binary_text('third', 'gv'))
 
     def test_install_holds_lock_through_prune(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -498,9 +507,9 @@ class InstallCliTests(unittest.TestCase):
     def assert_first_install_intact(self, destination: Path, launcher_inode: int) -> None:
         releases = destination / install_cli.RELEASES
         launcher = releases / install_cli.LAUNCHER
-        self.assertEqual(launcher.read_text(), 'first:gv')
+        self.assertEqual(launcher.read_text(), binary_text('first', 'gv'))
         self.assertEqual(launcher.stat().st_ino, launcher_inode)
-        self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'first:gv')
+        self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), binary_text('first', 'gv'))
         self.assertFalse(os.path.lexists(releases / install_cli.PREVIOUS))
         self.assertEqual(len(self.store_builds(destination)), 1)
         self.assertEqual({entry.name for entry in destination.iterdir()},
@@ -600,10 +609,10 @@ class InstallCliTests(unittest.TestCase):
             self.assertTrue((releases / install_cli.CURRENT).is_symlink())
             self.assertEqual(os.readlink(releases / install_cli.CURRENT), prior_current)
             self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), prior_previous)
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'second:gv')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), binary_text('second', 'gv'))
             self.assertEqual((releases / install_cli.CURRENT / 'gitvane-structural-helper').read_text(),
-                             'second:gitvane-structural-helper')
-            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'first:gv')
+                             binary_text('second', 'gitvane-structural-helper'))
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), binary_text('first', 'gv'))
             self.assertEqual(os.readlink(destination / 'gv'),
                              f'{install_cli.RELEASES}/{install_cli.LAUNCHER}')
             self.assertEqual(len(self.store_builds(destination)), 2)
@@ -639,7 +648,7 @@ class InstallCliTests(unittest.TestCase):
 
             self.assertEqual(os.readlink(releases / install_cli.CURRENT), current)
             self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), previous)
-            self.assertEqual((destination / 'gv').read_text(), 'second:gv')
+            self.assertEqual((destination / 'gv').read_text(), binary_text('second', 'gv'))
             self.assertEqual(self.store_builds(destination), {current, previous})
 
     def test_partial_retirement_restores_indirect_previous(self):
@@ -679,9 +688,9 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual(os.readlink(releases / install_cli.CURRENT), prior_current)
             self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), prior_previous)
             for name in install_cli.BINARIES:
-                self.assertEqual((releases / install_cli.CURRENT / name).read_text(), f'second:{name}')
-                self.assertEqual((releases / install_cli.PREVIOUS / name).read_text(), f'first:{name}')
-            self.assertEqual((destination / 'gv').read_text(), 'second:gv')
+                self.assertEqual((releases / install_cli.CURRENT / name).read_text(), binary_text('second', name))
+                self.assertEqual((releases / install_cli.PREVIOUS / name).read_text(), binary_text('first', name))
+            self.assertEqual((destination / 'gv').read_text(), binary_text('second', 'gv'))
 
     def run_refusing(self, source: Path, destination: Path, refused: str):
         driver = (
@@ -733,9 +742,9 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual(os.readlink(releases / install_cli.CURRENT), prior_current)
             self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), prior_previous)
             for name in install_cli.BINARIES:
-                self.assertEqual((releases / prior_current / name).read_text(), f'second:{name}')
-                self.assertEqual((releases / prior_previous / name).read_text(), f'first:{name}')
-            self.assertEqual((destination / 'gv').read_text(), 'second:gv')
+                self.assertEqual((releases / prior_current / name).read_text(), binary_text('second', name))
+                self.assertEqual((releases / prior_previous / name).read_text(), binary_text('first', name))
+            self.assertEqual((destination / 'gv').read_text(), binary_text('second', 'gv'))
 
 
 if __name__ == '__main__':

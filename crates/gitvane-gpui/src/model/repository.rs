@@ -1096,13 +1096,8 @@ fn listed<T>(kind: RefSectionKind, groups: Vec<RefGroup>, listing: &Listing<T>) 
 
 pub fn sidebar_sections(data: &RepositoryData, query: &str) -> Vec<RefSection> {
     let query = query.trim();
-    let section = |kind, groups| RefSection {
-        kind,
-        groups,
-        unavailable: false,
-        loading: false,
-        count: None,
-    };
+    let section =
+        |kind, groups| RefSection { kind, groups, unavailable: false, loading: false, count: None };
     let sections = [
         section(RefSectionKind::Branches, vec![local_group(data, query)]),
         section(RefSectionKind::Remotes, remote_groups(data, query)),

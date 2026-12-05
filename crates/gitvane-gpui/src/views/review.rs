@@ -1151,12 +1151,14 @@ impl ReviewView {
                     let current = view.constellation_generation == generation;
                     if current {
                         view.constellation.receive(&batch);
-                        let cards =
-                            view.constellation.constellation().map_or(0, |c| c.nodes().len());
-                        if cards > 0 {
-                            if let Some(clock) = view.constellation_clock.take() {
-                                clock.emit_cards(CONSTELLATION_FIRST_CARD_EVENT, cards);
-                            }
+                        if let Some(cards) = view
+                            .constellation
+                            .constellation()
+                            .map(|c| c.nodes().len())
+                            .filter(|cards| *cards > 0)
+                            && let Some(clock) = view.constellation_clock.take()
+                        {
+                            clock.emit_cards(CONSTELLATION_FIRST_CARD_EVENT, cards);
                         }
                         batch.iter().for_each(|page| view.analysis_groups.absorb(page));
                         cx.notify();

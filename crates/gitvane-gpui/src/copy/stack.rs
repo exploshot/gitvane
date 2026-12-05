@@ -800,16 +800,6 @@ pub const STACK_PLAN_NO_REPOSITORY: &str = "Open a repository to plan a stack";
 pub const STACK_PLAN_LOAD_FAILED: &str = "Could not read the draft plan";
 pub const STACK_PLAN_SAVE_FAILED: &str = "Could not save the draft plan";
 pub const STACK_PLAN_DISCARD_FAILED: &str = "Could not discard the draft plan";
-pub const STACK_PLAN_NAME_MISSING: &str = "Enter a stack name";
-pub const STACK_PLAN_NAME_TOO_LONG: &str = "Use a shorter name";
-pub const STACK_PLAN_NAME_INVALID: &str = "Remove control characters from the name";
-pub const STACK_PLAN_BRANCH_MISSING: &str = "Choose or enter a branch name";
-pub const STACK_PLAN_BRANCH_INVALID: &str = "This is not a valid branch name";
-pub const STACK_PLAN_BRANCH_DUPLICATE: &str = "Another layer in this plan uses this branch";
-pub const STACK_PLAN_BRANCH_EXISTS: &str = "A branch with this name already exists";
-pub const STACK_PLAN_BRANCH_GONE: &str = "This branch no longer exists";
-pub const STACK_PLAN_BRANCH_IN_STACK: &str = "This branch already belongs to another stack";
-pub const STACK_PLAN_COMMITS_MISSING: &str = "Pick at least one commit";
 
 pub fn stack_plan_layer_label(number: usize) -> String {
     format!("Layer {number}")

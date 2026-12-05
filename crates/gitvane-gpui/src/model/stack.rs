@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use gitvane_core::ci_finished::{CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES};
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
+use gitvane_core::stack_plan::owned_branches;
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::{
     ConflictAgentDraft, ConflictAgentLane, ConflictAgentProposal, ForeignStackTool, PrQueryState,
@@ -2388,12 +2389,7 @@ impl StackModel {
     }
 
     pub fn owned_branches(&self) -> BTreeSet<&str> {
-        self.data
-            .iter()
-            .flat_map(|data| data.listing.stacks.iter())
-            .flat_map(|stack| stack.nodes.iter())
-            .map(|node| node.branch_name.as_str())
-            .collect()
+        self.data.iter().flat_map(|data| owned_branches(&data.listing.stacks)).collect()
     }
 
     pub fn open_rename(&mut self) -> Result<(), StackRefusal> {

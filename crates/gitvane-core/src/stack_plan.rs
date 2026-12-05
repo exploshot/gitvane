@@ -1,10 +1,11 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use shared_errors::{Error, Result, StackRejection};
 use shared_types::{
-    BranchDeleteRequest, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode,
-    StackProvenance,
+    BranchDeleteRequest, BranchRef, RefKind, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId,
+    StackNode, StackProvenance,
 };
 
 use crate::stack_commands::{
@@ -12,6 +13,13 @@ use crate::stack_commands::{
 };
 
 pub const STACK_NAME_MAX_CHARS: usize = 128;
+const LAYER_BRANCH_MISSING: &str = "Choose or enter a branch name";
+const LAYER_BRANCH_INVALID: &str = "This is not a valid branch name";
+const LAYER_BRANCH_DUPLICATE: &str = "Another layer in this plan uses this branch";
+const LAYER_BRANCH_EXISTS: &str = "A branch with this name already exists";
+const LAYER_BRANCH_GONE: &str = "This branch no longer exists";
+const LAYER_BRANCH_IN_STACK: &str = "This branch already belongs to another stack";
+const LAYER_COMMITS_MISSING: &str = "Pick at least one commit";
 const INVALID_STACK_NAME: &str = "stack name must be nonempty, within the length limit, \
      and contain no controls";
 const ROLLBACK_FAILED: &str = "rolling back the created branches failed";
@@ -36,8 +44,7 @@ pub fn create_stack_from_plan_impl(
     let sources: Vec<git_engine::StackPlanSource> = draft.layers.iter().map(plan_source).collect();
     let materialized = git_engine::materialize_stack_plan(&repo_path, &trunk, &sources)?;
     let titles = layer_titles(&draft);
-    let bases = layer_bases(&trunk, &draft.layers);
-    let stack = plan_stack(stack_id, identity.clone(), display_name, &trunk, &bases, &materialized);
+    let stack = plan_stack(stack_id, identity.clone(), display_name, &trunk, &materialized);
     let persisted = persist_plan(
         services,
         &store,
@@ -102,6 +109,16 @@ pub enum StackNameFault {
     Controls,
 }
 
+impl StackNameFault {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Missing => "Enter a stack name",
+            Self::TooLong => "Use a shorter name",
+            Self::Controls => "Remove control characters from the name",
+        }
+    }
+}
+
 pub fn stack_name_fault(display_name: &str) -> Option<StackNameFault> {
     match display_name.trim() {
         "" => Some(StackNameFault::Missing),
@@ -129,6 +146,58 @@ pub fn layer_branch(layer: &store::StackPlanLayer) -> &str {
 
 pub fn layer_bases<'a>(trunk: &'a str, layers: &'a [store::StackPlanLayer]) -> Vec<&'a str> {
     std::iter::once(trunk).chain(layers.iter().map(layer_branch)).take(layers.len()).collect()
+}
+
+pub fn owned_branches(stacks: &[Stack]) -> BTreeSet<&str> {
+    stacks
+        .iter()
+        .flat_map(|stack| stack.nodes.iter())
+        .map(|node| node.branch_name.as_str())
+        .collect()
+}
+
+pub fn local_branch_names(refs: &[BranchRef]) -> Vec<&str> {
+    refs.iter()
+        .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+        .map(|branch| branch.name.as_str())
+        .collect()
+}
+
+pub fn layer_faults(
+    layers: &[store::StackPlanLayer],
+    branches: &[&str],
+    owned: &BTreeSet<&str>,
+) -> Vec<Option<&'static str>> {
+    let fault = |position: usize, layer: &store::StackPlanLayer| {
+        let branch = layer_branch(layer);
+        if branch.is_empty() {
+            return Some(LAYER_BRANCH_MISSING);
+        }
+        let existing = matches!(layer.source, store::StackPlanLayerSource::Existing { .. });
+        let known = branches.contains(&branch);
+        let duplicate = layers
+            .iter()
+            .enumerate()
+            .any(|(other, candidate)| other != position && layer_branch(candidate) == branch);
+        if duplicate {
+            Some(LAYER_BRANCH_DUPLICATE)
+        } else if !existing && git_engine::validated_branch_name(branch).is_err() {
+            Some(LAYER_BRANCH_INVALID)
+        } else if existing && !known {
+            Some(LAYER_BRANCH_GONE)
+        } else if !existing && known {
+            Some(LAYER_BRANCH_EXISTS)
+        } else if owned.contains(branch) {
+            Some(LAYER_BRANCH_IN_STACK)
+        } else if let store::StackPlanLayerSource::Commits { oids } = &layer.source
+            && oids.is_empty()
+        {
+            Some(LAYER_COMMITS_MISSING)
+        } else {
+            None
+        }
+    };
+    layers.iter().enumerate().map(|(position, layer)| fault(position, layer)).collect()
 }
 
 fn plan_source(layer: &store::StackPlanLayer) -> git_engine::StackPlanSource {
@@ -184,12 +253,12 @@ fn plan_stack(
     repository_identity: String,
     display_name: String,
     trunk_branch: &str,
-    bases: &[&str],
     materialized: &[git_engine::MaterializedStackBranch],
 ) -> Stack {
     let mut nodes = Vec::with_capacity(materialized.len());
     let mut edges = Vec::with_capacity(materialized.len());
-    for (branch, base) in materialized.iter().zip(bases) {
+    let mut parent = trunk_branch;
+    for branch in materialized {
         nodes.push(StackNode {
             branch_name: branch.branch_name.clone(),
             tip_oid: branch.tip_oid.clone(),
@@ -197,10 +266,11 @@ fn plan_stack(
         });
         edges.push(StackEdge {
             child_branch: branch.branch_name.clone(),
-            parent_branch: (*base).to_string(),
+            parent_branch: parent.to_string(),
             fork_oid: branch.fork_oid.clone(),
             primary: true,
         });
+        parent = &branch.branch_name;
     }
     Stack {
         id,

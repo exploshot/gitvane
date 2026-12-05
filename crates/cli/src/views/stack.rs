@@ -1,6 +1,6 @@
 use crate::views::{render_table, sanitize};
 use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt, StackLandState};
-use gitvane_core::stack_plan::{StackNameFault, layer_bases, stack_name_fault};
+use gitvane_core::stack_plan::{layer_bases, layer_faults, stack_name_fault};
 use gitvane_core::stack_provider_binding::StackProviderBindPreview;
 use shared_types::provider::ProviderRequestState;
 use shared_types::{
@@ -8,6 +8,7 @@ use shared_types::{
     StackPreview, StackPreviewEdge, StackRestorePoint, StackRestorePointStatus, StackStepState,
     StackSubmissionAction, StackSubmissionPreview, StackSubmissionReceipt, WorktreeOverlapReport,
 };
+use std::collections::BTreeSet;
 use store::{StackPlanDraft, StackPlanLayerSource};
 
 const OVERLAP_TITLE: &str = "Worktree overlaps";
@@ -147,9 +148,8 @@ const PLAN_HEADERS: [&str; 4] = ["ID", "BRANCH", "TITLE", "SOURCE"];
 const PLAN_SHOW_HEADERS: [&str; 5] = ["ID", "BRANCH", "TITLE", "SOURCE", "BASE"];
 const PLAN_SOURCE_EMPTY: &str = "empty";
 const PLAN_VALID: &str = "validation: valid\n";
-const PLAN_NAME_MISSING: &str = "validation: stack name is missing\n";
-const PLAN_NAME_TOO_LONG: &str = "validation: stack name is too long\n";
-const PLAN_NAME_CONTROLS: &str = "validation: stack name contains control characters\n";
+const PLAN_LAYER_PREFIX: &str = "layer ";
+const PLAN_VALIDATION_PREFIX: &str = "validation: ";
 
 pub fn plan(draft: Option<&StackPlanDraft>) -> String {
     let Some(draft) = draft else {
@@ -170,7 +170,12 @@ pub fn plan(draft: Option<&StackPlanDraft>) -> String {
     render_table(&plan_title(draft), PLAN_HEADERS, rows)
 }
 
-pub fn plan_show(draft: &StackPlanDraft, trunk: &str) -> String {
+pub fn plan_show(
+    draft: &StackPlanDraft,
+    trunk: &str,
+    branches: &[&str],
+    owned: &BTreeSet<&str>,
+) -> String {
     let rows = draft
         .layers
         .iter()
@@ -186,21 +191,24 @@ pub fn plan_show(draft: &StackPlanDraft, trunk: &str) -> String {
         })
         .collect();
     let mut text = render_table(&plan_title(draft), PLAN_SHOW_HEADERS, rows);
-    text.push_str(plan_validation(&draft.display_name));
+    let layer_lines =
+        layer_faults(&draft.layers, branches, owned).into_iter().enumerate().filter_map(
+            |(number, fault)| fault.map(|f| format!("{PLAN_LAYER_PREFIX}{}: {f}", number + 1)),
+        );
+    let lines: Vec<String> = stack_name_fault(&draft.display_name)
+        .map(|fault| fault.message().to_owned())
+        .into_iter()
+        .chain(layer_lines)
+        .collect();
+    if lines.is_empty() {
+        text.push_str(PLAN_VALID);
+    }
+    text.extend(lines.iter().map(|line| format!("{PLAN_VALIDATION_PREFIX}{line}\n")));
     text
 }
 
 fn plan_title(draft: &StackPlanDraft) -> String {
     format!("{PLAN_TITLE_PREFIX}{}", sanitize(&draft.display_name))
-}
-
-fn plan_validation(display_name: &str) -> &'static str {
-    match stack_name_fault(display_name) {
-        None => PLAN_VALID,
-        Some(StackNameFault::Missing) => PLAN_NAME_MISSING,
-        Some(StackNameFault::TooLong) => PLAN_NAME_TOO_LONG,
-        Some(StackNameFault::Controls) => PLAN_NAME_CONTROLS,
-    }
 }
 
 pub fn plan_discarded(discarded: bool) -> String {

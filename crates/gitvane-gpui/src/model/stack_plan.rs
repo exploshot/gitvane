@@ -2,8 +2,9 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use git_engine::validated_branch_name;
-use gitvane_core::stack_plan::{StackNameFault, layer_bases, layer_branch, stack_name_fault};
+use gitvane_core::stack_plan::{
+    StackNameFault, layer_bases, layer_branch, layer_faults, stack_name_fault,
+};
 use store::{StackPlanDraft, StackPlanLayer, StackPlanLayerSource};
 
 use crate::copy;
@@ -85,36 +86,7 @@ pub enum StackPlanAction {
     Create,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlanIssue {
-    NameMissing,
-    NameTooLong,
-    NameInvalid,
-    BranchMissing,
-    BranchInvalid,
-    BranchDuplicate,
-    BranchExists,
-    BranchGone,
-    BranchInStack,
-    CommitsMissing,
-}
-
-impl PlanIssue {
-    pub fn line(self) -> &'static str {
-        match self {
-            Self::NameMissing => copy::STACK_PLAN_NAME_MISSING,
-            Self::NameTooLong => copy::STACK_PLAN_NAME_TOO_LONG,
-            Self::NameInvalid => copy::STACK_PLAN_NAME_INVALID,
-            Self::BranchMissing => copy::STACK_PLAN_BRANCH_MISSING,
-            Self::BranchInvalid => copy::STACK_PLAN_BRANCH_INVALID,
-            Self::BranchDuplicate => copy::STACK_PLAN_BRANCH_DUPLICATE,
-            Self::BranchExists => copy::STACK_PLAN_BRANCH_EXISTS,
-            Self::BranchGone => copy::STACK_PLAN_BRANCH_GONE,
-            Self::BranchInStack => copy::STACK_PLAN_BRANCH_IN_STACK,
-            Self::CommitsMissing => copy::STACK_PLAN_COMMITS_MISSING,
-        }
-    }
-}
+type PlanIssues = (Option<&'static str>, Vec<Option<&'static str>>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanEffect {
@@ -160,7 +132,7 @@ pub struct PlanLayerView {
     pub branch_choices: Rc<[String]>,
     pub picker_open: bool,
     pub commits: Vec<PlanCommitRow>,
-    pub issue: Option<PlanIssue>,
+    pub issue: Option<&'static str>,
     pub attention: bool,
     pub first: bool,
     pub last: bool,
@@ -168,7 +140,7 @@ pub struct PlanLayerView {
 
 pub struct StackPlanView {
     pub name: String,
-    pub name_issue: Option<PlanIssue>,
+    pub name_issue: Option<&'static str>,
     pub layers: Vec<PlanLayerView>,
     pub ready: bool,
     pub creating: bool,
@@ -191,47 +163,6 @@ pub struct StackPlanModel {
     creating: bool,
     name_touched: bool,
     touched_layers: BTreeSet<u64>,
-}
-
-fn stack_name_issue(name: &str) -> Option<PlanIssue> {
-    stack_name_fault(name).map(|fault| match fault {
-        StackNameFault::Missing => PlanIssue::NameMissing,
-        StackNameFault::TooLong => PlanIssue::NameTooLong,
-        StackNameFault::Controls => PlanIssue::NameInvalid,
-    })
-}
-
-fn layer_issue(
-    layer: &StackPlanLayer,
-    position: usize,
-    layers: &[StackPlanLayer],
-    context: &PlanContext<'_>,
-) -> Option<PlanIssue> {
-    let branch = layer_branch(layer);
-    if branch.is_empty() {
-        return Some(PlanIssue::BranchMissing);
-    }
-    let existing = matches!(layer.source, StackPlanLayerSource::Existing { .. });
-    let known = context.branches.contains(&branch);
-    let duplicate = layers
-        .iter()
-        .enumerate()
-        .any(|(other, candidate)| other != position && layer_branch(candidate) == branch);
-    if duplicate {
-        Some(PlanIssue::BranchDuplicate)
-    } else if !existing && validated_branch_name(branch).is_err() {
-        Some(PlanIssue::BranchInvalid)
-    } else if existing && !known {
-        Some(PlanIssue::BranchGone)
-    } else if !existing && known {
-        Some(PlanIssue::BranchExists)
-    } else if context.owned.contains(branch) {
-        Some(PlanIssue::BranchInStack)
-    } else if matches!(&layer.source, StackPlanLayerSource::Commits { oids } if oids.is_empty()) {
-        Some(PlanIssue::CommitsMissing)
-    } else {
-        None
-    }
 }
 
 impl StackPlanModel {
@@ -344,16 +275,11 @@ impl StackPlanModel {
         self.create_after_save = true;
     }
 
-    pub fn issues(&self, context: &PlanContext<'_>) -> (Option<PlanIssue>, Vec<Option<PlanIssue>>) {
+    pub fn issues(&self, context: &PlanContext<'_>) -> PlanIssues {
         match &self.draft {
             Some(draft) => (
-                stack_name_issue(&draft.display_name),
-                draft
-                    .layers
-                    .iter()
-                    .enumerate()
-                    .map(|(position, layer)| layer_issue(layer, position, &draft.layers, context))
-                    .collect(),
+                stack_name_fault(&draft.display_name).map(StackNameFault::message),
+                layer_faults(&draft.layers, &context.branches, &context.owned),
             ),
             None => (None, Vec::new()),
         }

@@ -124,8 +124,14 @@ impl OwnershipGapsModel {
 
     fn settle(&mut self, outcome: Result<OwnershipGaps>) -> OwnershipEffect {
         match outcome {
-            Err(error) if is_superseded(&error) => OwnershipEffect::Settled,
-            Err(error) => OwnershipEffect::Unavailable(failure_detail(&error)),
+            Err(error) => {
+                self.loaded = None;
+                if is_superseded(&error) {
+                    OwnershipEffect::Settled
+                } else {
+                    OwnershipEffect::Unavailable(failure_detail(&error))
+                }
+            }
             Ok(OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced) => {
                 OwnershipEffect::Building
             }

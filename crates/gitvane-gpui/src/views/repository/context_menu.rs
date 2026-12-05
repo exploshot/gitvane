@@ -775,6 +775,7 @@ impl RepositoryView {
                 self.start_pull_request(remote_ref_name, expected_oid, cx)
             }
             ContextEffect::Pin(reference) => self.pin_graph(reference, cx),
+            ContextEffect::ToggleSection(kind) => self.toggle_section_visibility(kind, cx),
             ContextEffect::ToggleHiddenRef(name) => self.toggle_hidden_ref(&name, cx),
             ContextEffect::ToggleSoloRef(name) => self.toggle_solo_ref(&name, cx),
             ContextEffect::CreatePatch(sha) => self.create_commit_patch(sha, cx),

@@ -174,6 +174,7 @@ const HEAD_REVISION: &str = "HEAD";
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
+const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
 const DEPENDENCY_DETAIL_OPERATION: &str = "dependency_detail";
@@ -2288,6 +2289,40 @@ impl RepositoryRuntime {
             Ok(SavedGraphView {
                 pinned_ref: state.as_ref().and_then(|state| state.pinned_ref.clone()),
                 seed_filter: state.and_then(|state| state.graph_seed_filter),
+            })
+        })
+    }
+
+    pub fn explorer_sections(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<std::collections::BTreeMap<String, bool>>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let store = session.store();
+            let state =
+                run_blocking(PANE_LAYOUT_OPERATION, move || saved_view_state(&store, &path))
+                    .await?;
+            Ok(state.map(|state| state.explorer_sections))
+        })
+    }
+
+    pub fn set_explorer_sections(
+        &self,
+        path: PathBuf,
+        edits: std::collections::BTreeMap<String, Option<bool>>,
+    ) -> RuntimeFuture<()> {
+        self.patch_view(path, move |worktree_path| {
+            let sections = edits
+                .into_iter()
+                .map(|(key, expanded)| (key, serde_json::Value::from(expanded)))
+                .collect::<serde_json::Map<_, _>>();
+            Ok(shared_types::WorktreeViewPatch {
+                worktree_path,
+                changes: std::collections::BTreeMap::from([(
+                    EXPLORER_SECTIONS_PATCH_FIELD.to_owned(),
+                    serde_json::Value::Object(sections),
+                )]),
             })
         })
     }

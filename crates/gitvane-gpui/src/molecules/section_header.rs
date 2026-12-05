@@ -1,12 +1,40 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb};
+use std::rc::Rc;
+
+use gpui::{
+    App, ClickEvent, Div, FontWeight, MouseButton, Pixels, Point, SharedString, Stateful, Window,
+    div, px, rgb,
+};
 
 use crate::atoms::{
     ClickHandler, IconButtonKind, IconName, IconSize, count_badge, icon_button, icon_sized, press,
     pressable,
 };
 use crate::element_ids::{section_action_selector, section_selector};
+use crate::model::{RefSectionKind, SectionDrag};
+use crate::molecules::DragPreview;
 use crate::theme;
+
+pub type SectionMove = Rc<dyn Fn(RefSectionKind, RefSectionKind, &mut App)>;
+pub type SectionMenu = Rc<dyn Fn(Point<Pixels>, &mut App)>;
+
+#[derive(Clone)]
+pub struct SectionArrange {
+    pub kind: RefSectionKind,
+    pub on_move: SectionMove,
+    pub on_menu: SectionMenu,
+}
+
+pub fn arrangeable_section(row: Stateful<Div>, arrange: SectionArrange) -> Stateful<Div> {
+    let SectionArrange { kind, on_move, on_menu } = arrange;
+    let label = SharedString::from(kind.title());
+    row.on_drag(SectionDrag { kind }, move |_, _, _, cx| {
+        cx.new(|_| DragPreview { label: label.clone() })
+    })
+    .drag_over::<SectionDrag>(|style, _, _, _| style.bg(theme::palette().accent_bg.rgba()))
+    .on_drop::<SectionDrag>(move |dragged, _, cx| on_move(dragged.kind, kind, cx))
+    .on_mouse_down(MouseButton::Right, move |event, _, cx| on_menu(event.position, cx))
+}
 
 pub struct SectionAction {
     pub icon: IconName,

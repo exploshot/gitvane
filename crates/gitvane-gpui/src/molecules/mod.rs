@@ -232,7 +232,9 @@ pub use review_header_controls::{ReviewHeaderControls, review_header_controls};
 pub use review_mark_toggle::review_mark_toggle;
 pub use row_columns::{faded, fixed_column, graph_cell, graph_row_states, name_column};
 pub use section_caption::section_caption;
-pub use section_header::{SectionAction, section_header};
+pub use section_header::{
+    SectionAction, SectionArrange, SectionMenu, SectionMove, arrangeable_section, section_header,
+};
 pub use selectable_tab::selectable_tab;
 pub use settings_group::{danger_group, settings_group, settings_groups, settings_rows};
 pub use settings_row_frame::{

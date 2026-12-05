@@ -264,3 +264,7 @@ pub fn folder_subject(prefix: &str, count: usize, remote: Option<&str>, skipped:
     };
     format!("{} in {prefix}{location}{skipped}", plural(count, "branch", "branches"))
 }
+pub const SIDEBAR_LAYOUT_LOAD_FAILED: &str = "Could not restore the sidebar section layout";
+pub const SIDEBAR_LAYOUT_SAVE_FAILED: &str = "Could not save the sidebar section layout";
+pub const MENU_REASON_LAST_SECTION: &str = "At least one section stays visible";
+pub const MENU_CHECK_MARK: &str = "\u{2713}";

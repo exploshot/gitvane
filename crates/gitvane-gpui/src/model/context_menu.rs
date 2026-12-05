@@ -16,7 +16,10 @@ use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::rebase::short_oid;
 use super::repository_commands::CommandKind;
 use super::working_tree::WorkingGroup;
-use super::{IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RepositorySurface};
+use super::{
+    ARRANGEABLE_SECTIONS, IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RefSectionKind,
+    RepositorySurface, SidebarLayout,
+};
 use crate::copy;
 use crate::element_ids as ids;
 use crate::shortcuts::{MOVE_COMMIT_DOWN_ID, STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID};
@@ -231,6 +234,7 @@ pub enum ContextTarget {
         current: bool,
         available: bool,
     },
+    Sections(SidebarLayout),
     Header {
         tags: Option<usize>,
         submodules_loading: bool,
@@ -331,6 +335,7 @@ pub enum ContextCommand {
     CopyFolderPrefix,
     DeleteFolderBranches,
     DeleteFolderRemoteBranches,
+    ToggleSection(RefSectionKind),
 }
 
 impl ContextCommand {
@@ -422,6 +427,7 @@ impl ContextCommand {
             Self::CopyFolderPrefix => copy::MENU_COPY_FOLDER_PREFIX,
             Self::DeleteFolderBranches => copy::MENU_DELETE_FOLDER_BRANCHES,
             Self::DeleteFolderRemoteBranches => copy::MENU_DELETE_FOLDER_REMOTE_BRANCHES,
+            Self::ToggleSection(kind) => kind.title(),
         }
     }
 
@@ -506,6 +512,7 @@ impl ContextCommand {
             Self::CopyFolderPrefix => ids::CONTEXT_SLUG_COPY_FOLDER_PREFIX,
             Self::DeleteFolderBranches => ids::CONTEXT_SLUG_DELETE_FOLDER_BRANCHES,
             Self::DeleteFolderRemoteBranches => ids::CONTEXT_SLUG_DELETE_FOLDER_REMOTE_BRANCHES,
+            Self::ToggleSection(kind) => kind.slug(),
         }
     }
 
@@ -626,6 +633,7 @@ pub struct ContextItem {
     pub reason: Option<&'static str>,
     pub separated: bool,
     pub count: Option<usize>,
+    pub checked: bool,
 }
 
 impl ContextItem {
@@ -679,6 +687,7 @@ pub enum ContextEffect {
     Issue(IssueTarget, fn(usize) -> IssuesAction),
     Surface(RepositorySurface),
     Management(ManagementAction),
+    ToggleSection(RefSectionKind),
 }
 
 pub fn remote_delete_request(branch: &BranchRef) -> Option<DeleteRemoteBranchRequest> {
@@ -816,6 +825,26 @@ const WORKTREE_GROUPS: &[Group] = &[
     &[C::RemoveWorktree, C::RemoveWorktreeWithBranch],
 ];
 
+const SECTION_COMMANDS: [ContextCommand; ARRANGEABLE_SECTIONS.len()] = section_commands();
+const SECTION_GROUPS: &[Group] = &[&SECTION_COMMANDS];
+
+const fn section_commands() -> [ContextCommand; ARRANGEABLE_SECTIONS.len()] {
+    let mut commands = [C::ToggleSection(ARRANGEABLE_SECTIONS[0]); ARRANGEABLE_SECTIONS.len()];
+    let mut index = 0;
+    while index < commands.len() {
+        commands[index] = C::ToggleSection(ARRANGEABLE_SECTIONS[index]);
+        index += 1;
+    }
+    commands
+}
+
+fn section_checked(target: &ContextTarget, command: ContextCommand) -> bool {
+    match (target, command) {
+        (ContextTarget::Sections(layout), C::ToggleSection(kind)) => layout.is_visible(kind),
+        _ => false,
+    }
+}
+
 fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
     match target {
         ContextTarget::Branch(..) => &[BRANCH_GROUPS],
@@ -832,6 +861,7 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
         ContextTarget::Header { .. } => {
             &[&[&[C::OpenSettings, C::OpenRelease, C::ManageWorktrees, C::RefreshSubmodules]]]
         }
+        ContextTarget::Sections(_) => &[SECTION_GROUPS],
         ContextTarget::Worktree { .. } => &[WORKTREE_GROUPS],
         ContextTarget::Folder { .. } => &[&[
             &[C::ExpandAllFolders, C::CollapseAllFolders],
@@ -965,6 +995,9 @@ fn blocked(
                 _ => None,
             }
         }
+        (ContextTarget::Sections(layout), C::ToggleSection(kind)) => {
+            needs(layout.can_toggle(kind), copy::MENU_REASON_LAST_SECTION)
+        }
         (ContextTarget::Header { tags, .. }, C::OpenRelease) => match tags {
             Some(count) => needs(*count >= RELEASE_MINIMUM_TAGS, copy::RELEASE_NO_TAGS),
             None => Some(copy::RELEASE_TAGS_UNAVAILABLE),
@@ -1003,6 +1036,7 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                         separated: false,
                         count: folder_deletion(target, *command)
                             .map(|deletion| deletion.branches.len()),
+                        checked: section_checked(target, *command),
                     }
                 })
                 .collect::<Vec<_>>()
@@ -1320,6 +1354,9 @@ fn effect_on_mainline(
             Ok(ContextEffect::Pin(Some(id.to_owned())))
         }
         (_, C::UnpinFromLeft) => Ok(ContextEffect::Pin(None)),
+        (ContextTarget::Sections(_), C::ToggleSection(kind)) => {
+            Ok(ContextEffect::ToggleSection(kind))
+        }
         (_, C::HideRef | C::ShowRef) => {
             let (id, _) = ref_view(target).ok_or(OperationRefusal::ActionUnsupported)?;
             Ok(ContextEffect::ToggleHiddenRef(id.to_owned()))
@@ -1567,7 +1604,7 @@ fn subject(target: &ContextTarget) -> Option<String> {
         | ContextTarget::ReviewFile(path)
         | ContextTarget::Worktree { path, .. } => path.clone(),
         ContextTarget::Issue(target) => target.issue_id.clone(),
-        ContextTarget::Header { .. } => return None,
+        ContextTarget::Header { .. } | ContextTarget::Sections(_) => return None,
         ContextTarget::Folder { prefix, deletion, .. } => {
             let deletion = deletion.as_ref()?;
             copy::folder_subject(

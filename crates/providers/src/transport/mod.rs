@@ -99,6 +99,7 @@ const CODE_SEARCH_SEGMENT: &str = "code";
 const NOTIFICATIONS_SEGMENT: &str = "notifications";
 const USER_SEGMENT: &str = "user";
 const ORGANIZATIONS_SEGMENT: &str = "orgs";
+const GITLAB_PROJECTS_SEGMENT: &str = "projects";
 const REPOSITORY_ROUTE_LABEL: &str = "repository";
 const OTHER_ROUTE_LABEL: &str = "other";
 const GUI_POLL_CALLER: &str = "gui_poll";
@@ -109,6 +110,10 @@ const REPOSITORY_ROUTE_SEGMENTS: [&str; 10] = [
     "pulls", "checks", "issues", "actions", "commits", "statuses", "reviews", "comments", "runs",
     "teams",
 ];
+const GITLAB_TOP_LEVEL_SEGMENTS: [&str; 5] =
+    ["version", "projects", "personal_access_tokens", "users", "merge_requests"];
+const GITLAB_PROJECT_SEGMENTS: [&str; 5] =
+    ["merge_requests", "issues", "repository", "pipelines", "jobs"];
 const REPOSITORY_ITEM_SEGMENTS: [&str; 7] =
     ["files", "reviews", "comments", "commits", "statuses", "runs", "checks"];
 
@@ -153,7 +158,19 @@ impl<'a> ApiRoute<'a> {
                     None => REPOSITORY_ROUTE_LABEL,
                 }
             }
-            _ => OTHER_ROUTE_LABEL,
+            [GITLAB_PROJECTS_SEGMENT, _, segment, ..] => {
+                match GITLAB_PROJECT_SEGMENTS.iter().find(|known| **known == *segment) {
+                    Some(known) => known,
+                    None => REPOSITORY_ROUTE_LABEL,
+                }
+            }
+            [segment, ..] => {
+                match GITLAB_TOP_LEVEL_SEGMENTS.iter().find(|known| **known == *segment) {
+                    Some(known) => known,
+                    None => OTHER_ROUTE_LABEL,
+                }
+            }
+            [] => OTHER_ROUTE_LABEL,
         }
     }
 

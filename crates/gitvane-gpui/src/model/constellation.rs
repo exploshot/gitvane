@@ -31,6 +31,7 @@ pub const FRAME_HEADER_PX: f32 = 28.0;
 pub const FRAME_PAD_PX: f32 = 10.0;
 pub const OPEN_UNFOLDED_MAX_UNITS: usize = 40;
 pub const NEAR_DIFF_LINES: usize = 16;
+const OPEN_DIFF_LINES: usize = 32;
 pub const STACK_PAGE_SIZE: usize = 40;
 pub const CARD_FAR: (f32, f32) = (240.0, 72.0);
 pub const CARD_MID: (f32, f32) = (300.0, 128.0);
@@ -477,7 +478,7 @@ impl Constellation {
         }
         let measured = self.card_rows.get(&unit);
         let total = measured.map_or_else(|| Self::hunk_rows(node), |rows| rows.lines.max(1));
-        let shown = if self.hunk_open(unit) { total } else { total.min(NEAR_DIFF_LINES) };
+        let shown = total.min(if self.hunk_open(unit) { OPEN_DIFF_LINES } else { NEAR_DIFF_LINES });
         let control = usize::from(total > NEAR_DIFF_LINES);
         let notes = measured.map_or(0, |rows| rows.notes);
         (

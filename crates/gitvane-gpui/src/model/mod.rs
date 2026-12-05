@@ -495,7 +495,7 @@ pub use stack_plan::{
     PLAN_COMMIT_CANDIDATES, PlacedCommit, PlanCommit, PlanContext, PlanEffect, PlanLayerView,
     PlanSourceKind, SaveNext, StackPlanAction, StackPlanModel, StackPlanView,
 };
-pub use stash_preview::{StashPart, StashPreview};
+pub use stash_preview::{StashCommand, StashPart, StashPreview};
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
 pub use text_flow::{HOffset, RowHeights, TextFlow, WrappedText, char_count};

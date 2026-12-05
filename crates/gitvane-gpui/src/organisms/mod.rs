@@ -84,6 +84,7 @@ mod shortcuts_modal;
 mod source_dialog;
 mod source_editor;
 mod stack;
+mod stash_page;
 mod status_bar;
 mod submodule_inspector;
 mod tab_strip;
@@ -228,6 +229,7 @@ pub use source_editor::{SourceAction, SourceActions, SourceEditor, source_editor
 pub use stack::{
     PlanHandler, StackFormView, StackHandler, StackPlanSurface, StackSide, stack_panel,
 };
+pub use stash_page::{StashPage, stash_page};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
 pub use submodule_inspector::submodule_inspector;
 pub use tab_strip::{RepositoryTab, TabPressHandler, TabScroll, TabStrip, tab_strip};

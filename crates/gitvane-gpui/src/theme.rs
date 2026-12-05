@@ -551,6 +551,7 @@ pub const CHECK_LOG_REFRESH_INTERVAL: std::time::Duration = std::time::Duration:
 pub const FEEDBACK_LOG_VIEWPORT_PX: f32 = 128.0;
 pub const SOURCE_LIST_MAX_HEIGHT_PX: f32 = 220.0;
 pub const SOURCE_LIST_MAX_ROWS: usize = 200;
+pub const STASH_FILES_WIDTH_PX: f32 = 280.0;
 pub const REMOTE_COMPLETION_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const MENU_GAP_PX: f32 = 4.0;
 pub const TRAFFIC_LIGHT_X_PX: f32 = 10.0;

@@ -10,7 +10,7 @@ use gpui::{
 use workspace_runtime::workdir_files::WorkdirFileAction;
 
 use shared_errors::Error;
-use shared_types::{BranchDeleteRequest, DeleteRemoteBranchRequest, DiffTarget};
+use shared_types::{BranchDeleteRequest, DeleteRemoteBranchRequest, DiffTarget, StashEntry};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -341,6 +341,22 @@ impl RepositoryView {
 
     fn create_commit_patch(&mut self, sha: String, cx: &mut Context<Self>) {
         let creating = self.runtime.commit_patch(self.path.clone(), sha);
+        self.spawn_tracked(
+            copy::JOB_CREATING_PATCH,
+            creating,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(patch) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(patch));
+                    view.announce(copy::PATCH_COPIED, cx);
+                }
+                Err(error) => view.report_operation_error(copy::PATCH_CREATE_FAILED, &error, cx),
+            },
+        );
+    }
+
+    pub(super) fn copy_stash_patch(&mut self, stash: &StashEntry, cx: &mut Context<Self>) {
+        let creating = self.runtime.stash_patch(self.path.clone(), stash);
         self.spawn_tracked(
             copy::JOB_CREATING_PATCH,
             creating,

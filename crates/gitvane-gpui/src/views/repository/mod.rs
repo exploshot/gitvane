@@ -80,13 +80,13 @@ use crate::model::{
     RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
     SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
     SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention,
-    StackModel, StackPlanModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu,
-    ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
-    WorktreeRowView, commit_prefix, message_notices, next_hit, reorder_block, row_scroll_offset_px,
-    saved_view_id, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
-    unavailable_line, watch_start_effect, with_saved_views, worktree_rows, worktree_status_targets,
-    worktree_unavailable_line,
+    StackModel, StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu,
+    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
+    WorktreeReadout, WorktreeRowView, commit_prefix, message_notices, next_hit, reorder_block,
+    row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, sidebar_stops, stash_label,
+    tracker_index, unavailable_line, watch_start_effect, with_saved_views, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, ComposerTab, Unavailable};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
@@ -106,12 +106,13 @@ use crate::organisms::{
     FocusTrap, GraphInsightsProps, GraphIssueCard, HunkAction, HunkStepAction, InsightsClear,
     LayoutAction, LineAction, MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct,
     SelectRef, SidebarActions, SidebarFrame, SidebarNavigation, SourceActions, SourceEditor,
-    ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
+    StashPage, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
     WorkingTree, WorktreeOpen, code_search_bar, code_search_panel, commit_composer, commit_detail,
     commit_graph, commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer,
     inspector_panel, modal_frame, repository_loading_body, repository_recovery, repository_sidebar,
-    repository_toolbar_actions, source_editor, step_hunk, submodule_inspector, working_tree,
+    repository_toolbar_actions, source_editor, stash_page, step_hunk, submodule_inspector,
+    working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{DeferredListings, RepositoryRuntime, RuntimeFuture};
@@ -1470,6 +1471,7 @@ impl RepositoryView {
             return;
         };
         let subject = stash_label(preview.stash());
+        self.compare_file = None;
         let loading = self.runtime.working_diff(self.path.clone(), preview.target());
         self.load_diff_with(&subject, loading, DiffSlot::History, cx);
     }
@@ -1489,22 +1491,21 @@ impl RepositoryView {
         }
     }
 
-    fn stash_part_tabs(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let preview = self.shown_stash.as_ref()?;
-        let tabs = preview.tabs();
-        if tabs.is_empty() {
-            return None;
-        }
-        let tabs = tabs
+    fn stash_part_tabs(&self, preview: &StashPreview, cx: &mut Context<Self>) -> Div {
+        let loaded =
+            (self.diff.status() == DiffStatus::Ready).then(|| self.diff.file_titles().count());
+        let tabs = preview
+            .tabs()
             .into_iter()
             .map(|part| {
+                let selected = preview.part() == part;
                 centre_tab(
                     &CentreTabView {
                         id: part.id(),
                         label: part.label(),
-                        count: None,
+                        count: loaded.filter(|_| selected),
                         tone: None,
-                        selected: preview.part() == part,
+                        selected,
                     },
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.select_stash_part(part, cx)
@@ -1513,7 +1514,59 @@ impl RepositoryView {
                 .into_any_element()
             })
             .collect();
-        Some(centre_bar(tabs, Vec::new()))
+        centre_bar(tabs, Vec::new())
+    }
+
+    fn stash_command(&mut self, command: StashCommand, cx: &mut Context<Self>) {
+        let Some(stash) = self.shown_stash.as_ref().map(|preview| preview.stash().clone()) else {
+            return;
+        };
+        let Some(row) = self.selected.clone() else {
+            return;
+        };
+        match command {
+            StashCommand::Apply => {
+                self.management_action(ManagementAction::ApplyStash(stash.index), cx)
+            }
+            StashCommand::Pop => {
+                self.management_action(ManagementAction::PopStash(stash.index), cx)
+            }
+            StashCommand::CopyPatch => self.copy_stash_patch(&stash, cx),
+            StashCommand::AskDrop => self.step_stash_drop(StashDropStep::Ask, &row, cx),
+            StashCommand::ConfirmDrop => self.step_stash_drop(StashDropStep::Confirm, &row, cx),
+            StashCommand::CancelDrop => self.step_stash_drop(StashDropStep::Cancel, &row, cx),
+            StashCommand::ShowBase => {
+                self.selected = None;
+                self.clear_selection();
+                self.reveal_commit(&stash.parent_oid, cx);
+                cx.notify();
+            }
+        }
+    }
+
+    fn stash_centre(&self, preview: &StashPreview, cx: &mut Context<Self>) -> Div {
+        let on_command: ActionHandler<StashCommand> = Self::bind(&cx.entity(), Self::stash_command);
+        let files = (self.diff.status() == DiffStatus::Ready).then(|| {
+            self.diff_file_list(cx).flex_none().w(px(theme::STASH_FILES_WIDTH_PX)).h_full()
+        });
+        let reference = preview.reference();
+        let meta = preview.meta(chrono::Utc::now().timestamp());
+        let base = short_oid(&preview.stash().parent_oid);
+        let confirming_drop =
+            self.confirming_stash.is_some() && self.confirming_stash == self.selected;
+        stash_page(
+            &StashPage {
+                reference: &reference,
+                message: &preview.stash().message,
+                meta: &meta,
+                base: &base,
+                confirming_drop,
+            },
+            &on_command,
+            self.stash_part_tabs(preview, cx),
+            files,
+            self.diff_surface(cx),
+        )
     }
 
     fn focus_graph_on_ref(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1876,21 +1929,21 @@ impl RepositoryView {
     }
 
     fn compare_file_selector(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.diff_file_list(cx).flex_none().max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
+    }
+
+    fn diff_file_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let on_select: ActionHandler<usize> = Self::bind(&cx.entity(), Self::select_compare_file);
-        div()
-            .id(COMPARE_FILES_ID)
-            .flex_none()
-            .max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
-            .overflow_y_scroll()
-            .px(px(theme::PANEL_PADDING_X_PX))
-            .child(file_selector(
+        div().id(COMPARE_FILES_ID).overflow_y_scroll().px(px(theme::PANEL_PADDING_X_PX)).child(
+            file_selector(
                 self.diff.file_titles(),
                 self.compare_file,
                 compare_file_id,
                 std::convert::identity,
                 &on_select,
                 None,
-            ))
+            ),
+        )
     }
 
     fn load_detail(&mut self, sha: &str, cx: &mut Context<Self>) {
@@ -4461,11 +4514,10 @@ impl RepositoryView {
                     (history && self.comparing() && self.diff.status() == DiffStatus::Ready)
                         .then(|| self.compare_file_selector(cx));
                 let detail_pane = self.dependency_detail_pane(cx);
-                let stash_tabs = if history { self.stash_part_tabs(cx) } else { None };
-                if files.is_none() && detail_pane.is_none() && stash_tabs.is_none() {
+                if files.is_none() && detail_pane.is_none() {
                     diff
                 } else {
-                    v_flex().flex_1().min_h_0().children(stash_tabs).children(files).child(
+                    v_flex().flex_1().min_h_0().children(files).child(
                         div()
                             .flex()
                             .flex_1()
@@ -5187,16 +5239,16 @@ impl RepositoryView {
         } else {
             DiffDock::Docked(self.diff_height)
         };
-        let centre = self.workbench(bar, body, dock, cx);
         let inspector_handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
-        let layout = div().flex().flex_1().min_h_0();
-        layout
-            .child(sidebar)
-            .child(split_gutter(handle))
-            .child(centre)
-            .child(split_gutter(inspector_handle))
-            .child(detail)
+        let layout = div().flex().flex_1().min_h_0().child(sidebar).child(split_gutter(handle));
+        match &self.shown_stash {
+            Some(preview) => layout.child(self.stash_centre(preview, cx)),
+            None => layout
+                .child(self.workbench(bar, body, dock, cx))
+                .child(split_gutter(inspector_handle))
+                .child(detail),
+        }
     }
 
     fn subview_body(subview: RepositorySubview, panel: Div) -> Stateful<Div> {

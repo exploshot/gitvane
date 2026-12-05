@@ -1714,7 +1714,19 @@ impl RepositoryView {
     }
 
     pub(super) fn sidebar_sections(&self, data: &RepositoryData) -> Vec<RefSection> {
-        with_saved_views(sidebar_sections(data, &self.filter), &self.saved_views, &self.filter)
+        let chips = self.repository_pull_requests.view_chips();
+        let scoped: Vec<SavedRow> = self
+            .saved_views
+            .iter()
+            .map(|row| SavedRow {
+                count: chips
+                    .iter()
+                    .find(|chip| chip.id.as_deref() == Some(row.id.as_str()))
+                    .and_then(|chip| chip.count.clone()),
+                ..row.clone()
+            })
+            .collect();
+        with_saved_views(sidebar_sections(data, &self.filter), &scoped, &self.filter)
     }
 
     pub(super) fn toggle_section(&mut self, kind: RefSectionKind, cx: &mut Context<Self>) {

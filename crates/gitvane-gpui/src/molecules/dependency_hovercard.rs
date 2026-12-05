@@ -61,11 +61,13 @@ pub fn dependency_entry(row: &DependencyDetailRowView) -> Div {
         .child(findings)
 }
 
+pub type DetailsAction = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
 pub fn dependency_hovercard(
     view: &DependencyCardView,
     pinned: bool,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    on_details: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_details: Option<DetailsAction>,
 ) -> impl IntoElement {
     let mut title = div()
         .flex()
@@ -93,10 +95,12 @@ pub fn dependency_hovercard(
             .gap_2()
             .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
             .child(dependency_entry(&view.row))
-            .child(div().flex().justify_end().child(secondary_button(
-                DEPENDENCY_CARD_DETAILS_ID,
-                copy::DEPENDENCY_DETAILS,
-                on_details,
-            ))),
+            .children(on_details.map(|on_details| {
+                div().flex().justify_end().child(secondary_button(
+                    DEPENDENCY_CARD_DETAILS_ID,
+                    copy::DEPENDENCY_DETAILS,
+                    on_details,
+                ))
+            })),
     )
 }

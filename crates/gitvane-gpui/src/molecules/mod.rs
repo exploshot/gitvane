@@ -141,7 +141,9 @@ pub use dashboard_panel::{
     PanelHeader, PanelState, dashboard_panel, dashboard_row, panel, panel_title, skeleton,
 };
 pub use dependency_facet_row::{dependency_facet_chip, dependency_facet_row};
-pub use dependency_hovercard::{dependency_entry, dependency_hovercard, dependency_status_icon};
+pub use dependency_hovercard::{
+    DetailsAction, dependency_entry, dependency_hovercard, dependency_status_icon,
+};
 pub use dependency_policy_card::dependency_policy_card;
 pub use dependency_policy_row::dependency_policy_row;
 pub use dependency_row::{

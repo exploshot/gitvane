@@ -694,6 +694,20 @@ impl RepositoryPullRequestsModel {
         self.viewers.get(&repository.connection_id).map(String::as_str)
     }
 
+    pub fn open_count_label(&self) -> Option<String> {
+        let Some(RepositoryPullRequestsBody::Linked(active)) = &self.body else {
+            return None;
+        };
+        let source = match self.filter.state {
+            PullRequestStateFilter::Open => Some(active),
+            _ => self.state_views.get(&PullRequestStateFilter::Open),
+        };
+        source.filter(|source| !source.loading).map(|source| {
+            let open = |row: &&PullRequestRowView| row.detail.state == Some(PrQueryState::Open);
+            count_text(source.rows.iter().filter(open).count(), source.has_more)
+        })
+    }
+
     pub fn view_chips(&self) -> Vec<ViewChipView> {
         self.views.chips(&self.filter.query, self.filter.state, self.teams_unknown())
     }
@@ -976,27 +990,6 @@ impl RepositoryPullRequestsModel {
             return None;
         }
         self.begin_sync()
-    }
-
-    pub fn clear(&mut self) {
-        self.gate.begin();
-        self.loading = false;
-        self.body = None;
-        self.repository = None;
-        self.sync_wanted = false;
-        self.sync_backoff = false;
-        self.search_pages_left = 0;
-        self.page_failed = false;
-        self.resync = false;
-        self.deselect();
-        self.filter = PullRequestFilter::default();
-        self.state_views.clear();
-        self.viewers.clear();
-        self.viewer_teams.clear();
-        self.viewer_teams_loaded = false;
-        self.provider_kinds.clear();
-        self.clear_preview();
-        self.set_facet_menu(None);
     }
 
     pub fn finish_sync(&mut self) -> Option<ProviderRepository> {

@@ -48,6 +48,7 @@ fn host_section(rows: Vec<RefRowView>) -> RefSection {
         groups: vec![RefGroup { heading: None, rows }],
         unavailable: false,
         loading: false,
+        count: None,
     }
 }
 

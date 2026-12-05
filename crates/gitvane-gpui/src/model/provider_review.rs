@@ -916,6 +916,10 @@ impl ProviderReviewModel {
         self.files.len()
     }
 
+    pub fn file_paths(&self) -> Vec<String> {
+        self.files.iter().map(|file| file.path.clone()).collect()
+    }
+
     pub fn changed_file_total(&self) -> Option<u64> {
         self.request.as_ref()?.changed_files
     }

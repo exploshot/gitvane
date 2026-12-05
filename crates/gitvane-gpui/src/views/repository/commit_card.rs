@@ -7,7 +7,7 @@ use crate::atoms::reveal_row;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     BranchCardView, CardKey, CardMove, CommitCard, CommitCardView, DetailRow, GraphRowKey,
-    SelectionGesture, TokenPointer, cursor_target,
+    SelectionGesture, cursor_target,
 };
 use crate::molecules::{HovercardActions, IssueHover};
 use crate::theme;
@@ -84,18 +84,6 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.hover_card(|view| &mut view.issue_card, key, entered, pointer, None, cx);
-    }
-
-    pub(super) fn hover_dependency_token(
-        &mut self,
-        token: TokenPointer,
-        pointer: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((key, entered)) = self.dependencies_mut(self.shown_slot()).pointer(token) else {
-            return;
-        };
-        self.hover_card(|view| &mut view.dependency_card, &key, entered, pointer, None, cx);
     }
 
     pub(super) fn hover_card(

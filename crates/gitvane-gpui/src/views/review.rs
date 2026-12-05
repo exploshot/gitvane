@@ -29,11 +29,11 @@ use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, escape_control};
 use crate::model::{
     AnalysisState, BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
-    ComposerSurface, ConstellationSession, DiffLayout, DraftComposer, DraftRecoveryAction,
-    LineAnchor, LineRange, MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState,
-    ProviderReviewModel, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts,
-    ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget,
-    ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose,
+    ComposerSurface, ConstellationSession, DependencyInsightsModel, DiffLayout, DraftComposer,
+    DraftRecoveryAction, LineAnchor, LineRange, MarkChange, OwnershipEffect, OwnershipGapsModel,
+    PreviewRuntimeState, ProviderReviewModel, PullRequestCommand, RangeGesture, RangeSource, Rect,
+    ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav,
+    ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose,
     ThreadComposeKind, ThreadWrite, canvas_centre, is_browsable, node_file, ownership_window_start,
     patch_download_name, sync_outcome, thread_slot,
 };
@@ -44,9 +44,9 @@ use crate::molecules::{
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
-    DiffViewer, FocusAction, HunkAction, HunkStepAction, LayoutAction, NodeCanvas, PendingEdit,
-    RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl, ReviewSide,
-    ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
+    DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction, LayoutAction, NodeCanvas,
+    PendingEdit, RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl,
+    ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
     discard_confirmation, node_canvas, review_submit_dialog, review_workspace, scrim_modal,
     step_hunk,
 };
@@ -56,7 +56,8 @@ use crate::runtime::review_hotspots::LinkedRepository;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 use crate::views::{
-    drive_hover_card, pull_request_command_work, spawn_ci_insights, spawn_pull_request_command,
+    dependency_card_host, dependency_token_hover, drive_hover_card, pull_request_command_work,
+    spawn_ci_insights, spawn_pull_request_command,
 };
 use providers::contract::capability::CapabilityOutcome;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
@@ -144,6 +145,9 @@ pub struct ReviewView {
     preview_runtime: PreviewRuntimeState,
     preview_card: CommitCard,
     install_confirm: bool,
+    dependencies: DependencyInsightsModel,
+    dependency_card: CommitCard,
+    files_settled: bool,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -203,6 +207,9 @@ impl ReviewView {
             preview_runtime: PreviewRuntimeState::default(),
             preview_card: CommitCard::default(),
             install_confirm: false,
+            dependencies: DependencyInsightsModel::default(),
+            dependency_card: CommitCard::default(),
+            files_settled: false,
         };
         view.load(cx);
         view.load_constellation(cx);
@@ -262,6 +269,7 @@ impl ReviewView {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let generation = self.model.begin();
+        self.files_settled = false;
         self.load_drafts(cx);
         self.loading = true;
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
@@ -614,6 +622,7 @@ impl ReviewView {
     fn load_remaining_files(&mut self, generation: u64, cx: &mut Context<Self>) {
         let (Some(cursor), Some(head)) = (self.model.pending_files_cursor(), self.current_head())
         else {
+            self.files_settled = self.model.pending_files_cursor().is_none();
             return;
         };
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
@@ -675,6 +684,8 @@ impl ReviewView {
                             Ok(false) => {}
                             Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
                         }
+                        view.files_settled = true;
+                        view.load_dependencies(cx);
                     }
                     cx.notify();
                 });
@@ -728,6 +739,7 @@ impl ReviewView {
                         view.load_review_hotspots(path.clone(), cx);
                         view.load_review_stack(path.clone(), cx);
                         view.load_ownership_gaps(path, cx);
+                        view.load_dependencies(cx);
                     }
                     Ok(None) => {
                         view.linked = None;
@@ -1344,6 +1356,74 @@ impl ReviewView {
         if let Err(error) = self.model.select(index) {
             self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         }
+        self.dependency_card.dismiss();
+        self.focus_dependency_tokens();
+    }
+
+    fn focus_dependency_tokens(&mut self) {
+        if let Some(path) = self.model.selected_file().map(|file| file.path.clone()) {
+            self.dependencies.focus_tokens(&path);
+        }
+    }
+
+    fn load_dependencies(&mut self, cx: &mut Context<Self>) {
+        if !self.files_settled {
+            return;
+        }
+        let (Some(linked), Some(request)) = (self.linked.as_ref(), self.model.request()) else {
+            return;
+        };
+        let path = linked.path.clone();
+        let head = request.head_oid.clone();
+        let bases: Vec<String> = request.base_oid.iter().cloned().collect();
+        self.dependencies.set_commit(&head, &bases);
+        let Some(load) = self.dependencies.begin(&self.model.file_paths()) else {
+            return;
+        };
+        let generation = load.generation;
+        let reading = self.runtime.dependency_summary(path, load.head, load.base, load.paths);
+        self.spawn_tracked(
+            copy::JOB_LOADING_DEPENDENCIES,
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok(summary) => {
+                        if view.dependencies.apply(generation, summary) {
+                            view.focus_dependency_tokens();
+                            if let Some(reasons) = view.dependencies.take_failure_report() {
+                                view.report_diagnostics(copy::DEPENDENCY_FAILED, &reasons, cx);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        if view.dependencies.fail(generation) {
+                            view.report(copy::DEPENDENCY_FAILED, &error, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn dismiss_dependency_card(&mut self) {
+        self.dependency_card.dismiss();
+        self.dependencies.clear_token_hover();
+    }
+
+    fn dependency_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {
+        let key = self.dependency_card.open()?.to_owned();
+        let card = self.dependencies.token_card(&key)?;
+        Some(dependency_card_host(
+            &self.dependency_card,
+            key,
+            card,
+            |view: &mut Self| &mut view.dependency_card,
+            Self::dismiss_dependency_card,
+            None,
+            cx,
+        ))
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -2412,6 +2492,12 @@ impl Render for ReviewView {
                     .into_any_element()
             }) as ComposerBuilder
         });
+        let on_dependency_token = dependency_token_hover(
+            |view: &mut Self, token| view.dependencies.pointer(token),
+            |view: &mut Self| &mut view.dependency_card,
+            cx,
+        );
+        let dependency_card = self.dependency_card_host(cx);
         let diff = diff_viewer(
             &DiffViewer {
                 model: self.model.diff(),
@@ -2431,7 +2517,10 @@ impl Render for ReviewView {
                 on_less_all: &no_less,
                 on_hunk_step: &on_hunk_step,
                 on_wrap: &on_wrap,
-                dependencies: None,
+                dependencies: Some(DependencyLens {
+                    model: &self.dependencies,
+                    on_token: &on_dependency_token,
+                }),
                 agent_markers: None,
                 on_thread: Some(&on_thread),
                 review_mark: self.model.selected().map(|_| ReviewMarkControl {
@@ -2700,6 +2789,7 @@ impl Render for ReviewView {
         .children(dialog)
         .children(install_dialog)
         .children(preview_card)
+        .children(dependency_card)
         .children(check_log_dialog)
     }
 }

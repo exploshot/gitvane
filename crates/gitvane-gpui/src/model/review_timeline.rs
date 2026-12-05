@@ -71,7 +71,7 @@ pub fn timeline_rows<'a>(
     now: i64,
 ) -> Vec<TimelineRow> {
     let mut ordered: Vec<&TimelineEntry> = entries.collect();
-    ordered.sort_by_key(|entry| entry.epoch);
+    ordered.sort_by_key(|entry| std::cmp::Reverse(entry.epoch));
     ordered
         .into_iter()
         .map(|entry| TimelineRow {

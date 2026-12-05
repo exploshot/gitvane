@@ -17,7 +17,7 @@ use crate::model::times::relative_short;
 use crate::model::{
     BranchContext, BranchWorktree, CommandsModel, ContextTarget, HistoryPurgeModel,
     ManagementAction, ManagementModel, OperationsModel, RefView, SavedRow, TooltipCard,
-    describe_worktree, worktree_tooltip,
+    ViewChipView, describe_worktree, worktree_tooltip,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -118,6 +118,7 @@ pub struct RefSection {
     pub groups: Vec<RefGroup>,
     pub unavailable: bool,
     pub loading: bool,
+    pub count: Option<String>,
 }
 
 impl RefSection {
@@ -131,7 +132,10 @@ impl RefSection {
         } else if self.loading {
             copy::SECTION_COUNT_LOADING.to_owned()
         } else {
-            self.row_count().to_string()
+            match &self.count {
+                Some(count) => count.clone(),
+                None => self.row_count().to_string(),
+            }
         }
     }
 
@@ -1086,12 +1090,19 @@ fn listed<T>(kind: RefSectionKind, groups: Vec<RefGroup>, listing: &Listing<T>) 
         groups,
         unavailable: listing.failure().is_some(),
         loading: matches!(listing, Listing::Pending),
+        count: None,
     }
 }
 
 pub fn sidebar_sections(data: &RepositoryData, query: &str) -> Vec<RefSection> {
     let query = query.trim();
-    let section = |kind, groups| RefSection { kind, groups, unavailable: false, loading: false };
+    let section = |kind, groups| RefSection {
+        kind,
+        groups,
+        unavailable: false,
+        loading: false,
+        count: None,
+    };
     let sections = [
         section(RefSectionKind::Branches, vec![local_group(data, query)]),
         section(RefSectionKind::Remotes, remote_groups(data, query)),
@@ -1110,6 +1121,8 @@ pub fn sidebar_sections(data: &RepositoryData, query: &str) -> Vec<RefSection> {
 pub fn with_saved_views(
     mut sections: Vec<RefSection>,
     views: &[SavedRow],
+    chips: &[ViewChipView],
+    open_pull_requests: Option<String>,
     query: &str,
 ) -> Vec<RefSection> {
     let rows: Vec<RefRowView> = views
@@ -1121,7 +1134,11 @@ pub fn with_saved_views(
                 RefRowKind::SavedPullRequestView,
                 view.name.clone(),
             );
-            RefRowView { meta: view.count.clone(), ..row }
+            let meta = chips
+                .iter()
+                .find(|chip| chip.id.as_deref() == Some(view.id.as_str()))
+                .and_then(|chip| chip.count.clone());
+            RefRowView { meta, ..row }
         })
         .collect();
     if !rows.is_empty() {
@@ -1129,7 +1146,8 @@ pub fn with_saved_views(
             kind: RefSectionKind::PullRequests,
             groups: vec![RefGroup { heading: None, rows }],
             unavailable: false,
-            loading: false,
+            loading: open_pull_requests.is_none(),
+            count: open_pull_requests,
         });
     }
     sections

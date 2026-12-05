@@ -10,7 +10,7 @@ use gpui::{
 use workspace_runtime::workdir_files::WorkdirFileAction;
 
 use shared_errors::Error;
-use shared_types::{BranchDeleteRequest, DeleteRemoteBranchRequest, DiffTarget};
+use shared_types::{BranchDeleteRequest, DeleteRemoteBranchRequest, DiffTarget, StashEntry};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -248,17 +248,6 @@ impl RepositoryView {
         }
     }
 
-    fn preview_stash(&mut self, oid: String, cx: &mut Context<Self>) {
-        let id = match &self.state {
-            RepositoryState::Ready(data) => data.stash_id_for_oid(&oid),
-            _ => None,
-        };
-        match id {
-            Some(id) => self.select(&id, cx),
-            None => self.refuse_management(copy::REFUSAL_STASH_GONE, cx),
-        }
-    }
-
     fn compare_worktree_with_ref(&mut self, path: String, target: String, cx: &mut Context<Self>) {
         let subject = copy::worktree_wip_subject(&target);
         self.dependencies_mut(DiffSlot::History).clear();
@@ -341,6 +330,22 @@ impl RepositoryView {
 
     fn create_commit_patch(&mut self, sha: String, cx: &mut Context<Self>) {
         let creating = self.runtime.commit_patch(self.path.clone(), sha);
+        self.spawn_tracked(
+            copy::JOB_CREATING_PATCH,
+            creating,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(patch) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(patch));
+                    view.announce(copy::PATCH_COPIED, cx);
+                }
+                Err(error) => view.report_operation_error(copy::PATCH_CREATE_FAILED, &error, cx),
+            },
+        );
+    }
+
+    pub(super) fn copy_stash_patch(&mut self, stash: &StashEntry, cx: &mut Context<Self>) {
+        let creating = self.runtime.stash_patch(self.path.clone(), stash);
         self.spawn_tracked(
             copy::JOB_CREATING_PATCH,
             creating,
@@ -780,7 +785,6 @@ impl RepositoryView {
             ContextEffect::ToggleSoloRef(name) => self.toggle_solo_ref(&name, cx),
             ContextEffect::CreatePatch(sha) => self.create_commit_patch(sha, cx),
             ContextEffect::CompareWithHead(sha) => self.compare_commit_with_head(sha, cx),
-            ContextEffect::PreviewStash(oid) => self.preview_stash(oid, cx),
             ContextEffect::CompareWithWorkdir(sha) => self.compare_commit_with_workdir(sha, cx),
             ContextEffect::CompareWorktree { path, target } => {
                 self.compare_worktree_with_ref(path, target, cx)

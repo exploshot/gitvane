@@ -117,7 +117,7 @@ use shared_types::{
     DependencyIdentity, DependencyInsight, DependencyOriginOutcome, DependencyRevision,
 };
 use shared_types::{FileBlame, FileHistoryEntry};
-use shared_types::{SubmoduleListing, SubtreeListing, Worktree};
+use shared_types::{StashEntry, SubmoduleListing, SubtreeListing, Worktree};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -1804,6 +1804,19 @@ impl RepositoryRuntime {
                 .await?
                 .into_create_patch_from_commit()
         })
+    }
+
+    pub fn stash_patch(&self, path: PathBuf, stash: &StashEntry) -> RuntimeFuture<String> {
+        let session = Arc::clone(&self.session);
+        let operation = ReadOperation::StashShowPatch {
+            old_sha: Some(stash.parent_oid.clone()),
+            new_sha: stash.oid.clone(),
+            untracked_sha: stash.untracked_parent_oid.clone(),
+        };
+        run_on(
+            &self.handle,
+            async move { session.load(path, operation).await?.into_stash_show_patch() },
+        )
     }
 
     pub fn export_text(&self, destination: PathBuf, contents: String) -> RuntimeFuture<()> {

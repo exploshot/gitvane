@@ -89,6 +89,17 @@ pub const JOB_CHECKING_SELECTION: &str = "Checking the selected commits";
 pub const HISTORY_LOAD_FAILED: &str = "Could not load the commit history";
 pub const STASH_PART_TRACKED: &str = "Tracked files";
 pub const STASH_PART_UNTRACKED: &str = "Untracked files";
+pub const STASH_COPY_PATCH: &str = "Copy patch";
+pub const STASH_ASK_DROP: &str = "Drop\u{2026}";
+pub const STASH_CONFIRM_DROP: &str = "Drop stash";
+pub const STASH_BASE_LABEL: &str = "Based on";
+pub const STASH_SHOW_BASE: &str = "Show base in history";
+pub fn stash_ref(index: usize) -> String {
+    format!("stash@{{{index}}}")
+}
+pub fn stash_drop_question(reference: &str) -> String {
+    format!("Drop {reference}?")
+}
 pub const HISTORY_ACTIONS: &str = "History actions";
 pub const HISTORY_ACTIONS_LABEL: &str = "Actions";
 pub const CODE_SEARCH_LABEL: &str = "Search";

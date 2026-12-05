@@ -162,7 +162,12 @@ impl RepositoryView {
         }
     }
 
-    fn step_stash_drop(&mut self, step: StashDropStep, row: &str, cx: &mut Context<Self>) {
+    pub(super) fn step_stash_drop(
+        &mut self,
+        step: StashDropStep,
+        row: &str,
+        cx: &mut Context<Self>,
+    ) {
         self.confirming_stash = match step {
             StashDropStep::Ask => Some(row.to_owned()),
             StashDropStep::Confirm | StashDropStep::Cancel => None,

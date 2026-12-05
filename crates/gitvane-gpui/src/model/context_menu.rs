@@ -301,7 +301,6 @@ pub enum ContextCommand {
     RebaseFromHere,
     CompareWorkdir,
     CompareWithHead,
-    PreviewStash,
     PinToLeft,
     UnpinFromLeft,
     HideRef,
@@ -393,7 +392,6 @@ impl ContextCommand {
             Self::RebaseFromHere => copy::MENU_REBASE_FROM_HERE,
             Self::CompareWorkdir => copy::MENU_COMPARE_WORKDIR,
             Self::CompareWithHead => copy::MENU_COMPARE_WITH_HEAD,
-            Self::PreviewStash => copy::MENU_PREVIEW_STASH,
             Self::PinToLeft => copy::MENU_PIN_TO_LEFT,
             Self::UnpinFromLeft => copy::MENU_UNPIN_FROM_LEFT,
             Self::HideRef => copy::MENU_HIDE_REF,
@@ -478,7 +476,6 @@ impl ContextCommand {
             Self::RebaseFromHere => ids::CONTEXT_SLUG_REBASE_FROM_HERE,
             Self::CompareWorkdir => ids::CONTEXT_SLUG_COMPARE_WORKDIR,
             Self::CompareWithHead => ids::CONTEXT_SLUG_COMPARE_WITH_HEAD,
-            Self::PreviewStash => ids::CONTEXT_SLUG_PREVIEW_STASH,
             Self::PinToLeft => ids::CONTEXT_SLUG_PIN_TO_LEFT,
             Self::UnpinFromLeft => ids::CONTEXT_SLUG_UNPIN_FROM_LEFT,
             Self::HideRef => ids::CONTEXT_SLUG_HIDE_REF,
@@ -664,7 +661,6 @@ pub enum ContextEffect {
     SetFolders { keys: Vec<String>, collapsed: bool },
     CompareWithWorkdir(String),
     CompareWithHead(String),
-    PreviewStash(String),
     ApplyPatch,
     StartPullRequest { remote_ref_name: String, expected_oid: String },
     OpenReview(ReviewTarget),
@@ -850,9 +846,7 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
         ContextTarget::Branch(..) => &[BRANCH_GROUPS],
         ContextTarget::Remote(..) => &[REMOTE_GROUPS],
         ContextTarget::Tag(_) => &[&[&[C::CopyName], &[C::DeleteTag]]],
-        ContextTarget::Stash(_) => {
-            &[&[&[C::PreviewStash, C::ApplyStash, C::PopStash, C::DropStash]]]
-        }
+        ContextTarget::Stash(_) => &[&[&[C::ApplyStash, C::PopStash, C::DropStash]]],
         ContextTarget::File { .. } => FILE_GROUPS,
         ContextTarget::ReviewFile(_) => &[&[&[C::PurgeHistory]]],
         ContextTarget::Issue(_) => &[&[&[C::OpenIssue, C::StartWork], &[C::CopyKey]]],
@@ -1325,9 +1319,6 @@ fn effect_on_mainline(
         }
         (ContextTarget::Commit { sha, .. }, C::CompareWithHead) => {
             Ok(ContextEffect::CompareWithHead(sha.clone()))
-        }
-        (ContextTarget::Stash(entry), C::PreviewStash) => {
-            Ok(ContextEffect::PreviewStash(entry.oid.clone()))
         }
         (_, C::CompareWorkdir) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;

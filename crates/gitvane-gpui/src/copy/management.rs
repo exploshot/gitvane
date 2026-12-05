@@ -226,7 +226,7 @@ pub const STASH_APPLY_FAILED: &str = "Could not apply the stash";
 pub const STASH_DROP_FAILED: &str = "Could not drop the stash";
 
 pub fn stash_label(index: usize, message: &str) -> String {
-    format!("stash@{{{index}}}: {message}")
+    format!("{}: {message}", super::stash_ref(index))
 }
 
 pub fn drop_subject(label: &str) -> String {

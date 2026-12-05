@@ -1,7 +1,49 @@
 use shared_types::{DiffTarget, StashEntry};
 
 use crate::copy;
-use crate::element_ids::{STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID};
+use crate::element_ids::{
+    STASH_APPLY_ID, STASH_ASK_DROP_ID, STASH_CANCEL_DROP_ID, STASH_CONFIRM_DROP_ID,
+    STASH_COPY_PATCH_ID, STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID, STASH_POP_ID,
+    STASH_SHOW_BASE_ID,
+};
+use crate::model::repository::stash_meta;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StashCommand {
+    Apply,
+    Pop,
+    CopyPatch,
+    AskDrop,
+    ConfirmDrop,
+    CancelDrop,
+    ShowBase,
+}
+
+impl StashCommand {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Apply => STASH_APPLY_ID,
+            Self::Pop => STASH_POP_ID,
+            Self::CopyPatch => STASH_COPY_PATCH_ID,
+            Self::AskDrop => STASH_ASK_DROP_ID,
+            Self::ConfirmDrop => STASH_CONFIRM_DROP_ID,
+            Self::CancelDrop => STASH_CANCEL_DROP_ID,
+            Self::ShowBase => STASH_SHOW_BASE_ID,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Apply => copy::STASH_APPLY,
+            Self::Pop => copy::STASH_POP,
+            Self::CopyPatch => copy::STASH_COPY_PATCH,
+            Self::AskDrop => copy::STASH_ASK_DROP,
+            Self::ConfirmDrop => copy::STASH_CONFIRM_DROP,
+            Self::CancelDrop => copy::STASH_DROP_CONFIRM_CANCEL,
+            Self::ShowBase => copy::STASH_SHOW_BASE,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StashPart {
@@ -50,11 +92,19 @@ impl StashPreview {
     }
 
     pub fn tabs(&self) -> Vec<StashPart> {
+        let mut parts = vec![StashPart::Tracked];
         if self.stash.untracked_parent_oid.is_some() {
-            vec![StashPart::Tracked, StashPart::Untracked]
-        } else {
-            Vec::new()
+            parts.push(StashPart::Untracked);
         }
+        parts
+    }
+
+    pub fn reference(&self) -> String {
+        copy::stash_ref(self.stash.index)
+    }
+
+    pub fn meta(&self, now: i64) -> String {
+        stash_meta(&self.stash, now)
     }
 
     pub fn select(&mut self, part: StashPart) -> bool {

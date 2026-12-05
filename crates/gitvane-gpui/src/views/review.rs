@@ -25,6 +25,9 @@ use crate::element_ids::{
     REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_INSTALL_CONFIRMATION, REVIEW_SIDE_HANDLE_ID,
     REVIEW_TREE_HANDLE_ID, hunk_revert_id,
 };
+use crate::instrumentation::{
+    CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
+};
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, escape_control};
 use crate::model::{
@@ -134,6 +137,7 @@ pub struct ReviewView {
     card_range: LineRange,
     card_hunks: HashMap<usize, Vec<DiffLine>>,
     constellation_generation: u64,
+    constellation_clock: Option<StartupClock>,
     constellation_head: Option<String>,
     canvas_bounds: CanvasBounds,
     canvas_focus: FocusHandle,
@@ -198,6 +202,7 @@ impl ReviewView {
             card_range: LineRange::default(),
             card_hunks: HashMap::new(),
             constellation_generation: 0,
+            constellation_clock: None,
             constellation_head: None,
             canvas_bounds: Rc::new(Cell::new(Rect::default())),
             canvas_focus: cx.focus_handle(),
@@ -1119,6 +1124,9 @@ impl ReviewView {
         self.constellation_head = self.current_head();
         self.constellation_generation += 1;
         let generation = self.constellation_generation;
+        let clock = StartupClock::start();
+        clock.emit(CONSTELLATION_LOAD_STARTED_EVENT);
+        self.constellation_clock = Some(clock);
         self.constellation.begin_load();
         self.analysis = None;
         self.analysis_groups = ReviewGroups::default();
@@ -1143,6 +1151,13 @@ impl ReviewView {
                     let current = view.constellation_generation == generation;
                     if current {
                         view.constellation.receive(&batch);
+                        let cards =
+                            view.constellation.constellation().map_or(0, |c| c.nodes().len());
+                        if cards > 0 {
+                            if let Some(clock) = view.constellation_clock.take() {
+                                clock.emit_cards(CONSTELLATION_FIRST_CARD_EVENT, cards);
+                            }
+                        }
                         batch.iter().for_each(|page| view.analysis_groups.absorb(page));
                         cx.notify();
                     }

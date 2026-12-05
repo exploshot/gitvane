@@ -156,11 +156,7 @@ impl RepositoryView {
         if !crate::runtime::is_remote_path(&self.path) {
             self.resolve_picture_origin(cx);
         }
-        if self.subview == RepositorySubview::PullRequests {
-            self.load_repository_pull_requests(true, cx);
-        } else {
-            self.repository_pull_requests.clear();
-        }
+        self.load_repository_pull_requests(self.subview == RepositorySubview::PullRequests, cx);
         if self.settings.tab() == Some(RepositorySettingsTab::Integrations) {
             self.load_integrations(cx);
         }

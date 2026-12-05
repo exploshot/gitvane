@@ -15,8 +15,7 @@ use gpui_base::v_flex;
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 
 use crate::atoms::{
-    HoverHandler, SearchInput, TokenHover, action_click, flow_width_px, jump_to_row, keep_top,
-    muted_text, split_pane_handle,
+    SearchInput, action_click, flow_width_px, jump_to_row, keep_top, muted_text, split_pane_handle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -32,14 +31,14 @@ use crate::model::{
     DraftRecoveryAction, MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState,
     ProviderReviewModel, PullRequestCommand, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
     ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
-    SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, TokenPointer,
-    canvas_centre, is_browsable, node_file, ownership_window_start, patch_download_name,
-    sync_outcome, thread_slot,
+    SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre,
+    is_browsable, node_file, ownership_window_start, patch_download_name, sync_outcome,
+    thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
-    CardReview, DraftEditor, GapAction, ThreadAction, ThreadIntent, dependency_hovercard,
-    draft_editor, hovercard_host, hunk_actions, keyed_hover, preview_runtime_hovercard,
+    CardReview, DraftEditor, GapAction, ThreadAction, ThreadIntent, draft_editor, hovercard_host,
+    hunk_actions, keyed_hover, preview_runtime_hovercard,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
@@ -55,7 +54,8 @@ use crate::runtime::review_hotspots::LinkedRepository;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 use crate::views::{
-    drive_hover_card, pull_request_command_work, spawn_ci_insights, spawn_pull_request_command,
+    dependency_card_host, dependency_token_hover, drive_hover_card, pull_request_command_work,
+    spawn_ci_insights, spawn_pull_request_command,
 };
 use providers::contract::capability::CapabilityOutcome;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
@@ -144,6 +144,7 @@ pub struct ReviewView {
     install_confirm: bool,
     dependencies: DependencyInsightsModel,
     dependency_card: CommitCard,
+    files_settled: bool,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -204,6 +205,7 @@ impl ReviewView {
             install_confirm: false,
             dependencies: DependencyInsightsModel::default(),
             dependency_card: CommitCard::default(),
+            files_settled: false,
         };
         view.load(cx);
         view.load_constellation(cx);
@@ -263,6 +265,7 @@ impl ReviewView {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let generation = self.model.begin();
+        self.files_settled = false;
         self.load_drafts(cx);
         self.loading = true;
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
@@ -620,6 +623,7 @@ impl ReviewView {
     fn load_remaining_files(&mut self, generation: u64, cx: &mut Context<Self>) {
         let (Some(cursor), Some(head)) = (self.model.pending_files_cursor(), self.current_head())
         else {
+            self.files_settled = self.model.pending_files_cursor().is_none();
             return;
         };
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
@@ -681,6 +685,7 @@ impl ReviewView {
                             Ok(false) => {}
                             Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
                         }
+                        view.files_settled = true;
                         view.load_dependencies(cx);
                     }
                     cx.notify();
@@ -1364,6 +1369,9 @@ impl ReviewView {
     }
 
     fn load_dependencies(&mut self, cx: &mut Context<Self>) {
+        if !self.files_settled {
+            return;
+        }
         let (Some(linked), Some(request)) = (self.linked.as_ref(), self.model.request()) else {
             return;
         };
@@ -1401,65 +1409,22 @@ impl ReviewView {
         );
     }
 
-    fn hover_dependency_token(
-        &mut self,
-        token: TokenPointer,
-        pointer: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((key, entered)) = self.dependencies.pointer(token) else {
-            return;
-        };
-        drive_hover_card(
-            self,
-            |view| &mut view.dependency_card,
-            &key,
-            (entered, pointer),
-            None,
-            cx,
-        );
-    }
-
-    fn dependency_token_hover(cx: &mut Context<Self>) -> TokenHover {
-        let entity = cx.entity();
-        Rc::new(move |token: TokenPointer, pointer: Point<Pixels>, cx: &mut App| {
-            entity.update(cx, |view, cx| view.hover_dependency_token(token, pointer, cx))
-        })
+    fn dismiss_dependency_card(&mut self) {
+        self.dependency_card.dismiss();
+        self.dependencies.clear_token_hover();
     }
 
     fn dependency_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {
         let key = self.dependency_card.open()?.to_owned();
         let card = self.dependencies.token_card(&key)?;
-        let hover = cx.entity();
-        let closer = cx.entity();
-        let on_hover: HoverHandler = Box::new(move |hovered, window, cx| {
-            let pointer = window.mouse_position();
-            hover.update(cx, |view, cx| {
-                drive_hover_card(
-                    view,
-                    |view| &mut view.dependency_card,
-                    &key,
-                    (*hovered, pointer),
-                    None,
-                    cx,
-                )
-            })
-        });
-        let on_close = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            closer.update(cx, |view, cx| {
-                view.dependency_card.dismiss();
-                view.dependencies.clear_token_hover();
-                cx.notify();
-            })
-        };
-        let panel = dependency_hovercard(card, self.dependency_card.pinned(), on_close, None)
-            .into_any_element();
-        Some(hovercard_host(
-            panel,
-            theme::COMMIT_CARD_WIDTH_PX,
-            self.dependency_card.anchor(),
-            on_hover,
+        Some(dependency_card_host(
+            &self.dependency_card,
+            key,
+            card,
+            |view: &mut Self| &mut view.dependency_card,
+            Self::dismiss_dependency_card,
             None,
+            cx,
         ))
     }
 
@@ -2524,7 +2489,11 @@ impl Render for ReviewView {
                     .into_any_element()
             }) as ComposerBuilder
         });
-        let on_dependency_token = Self::dependency_token_hover(cx);
+        let on_dependency_token = dependency_token_hover(
+            |view: &mut Self, token| view.dependencies.pointer(token),
+            |view: &mut Self| &mut view.dependency_card,
+            cx,
+        );
         let dependency_card = self.dependency_card_host(cx);
         let diff = diff_viewer(
             &DiffViewer {

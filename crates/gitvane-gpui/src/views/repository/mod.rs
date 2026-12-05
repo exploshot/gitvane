@@ -856,6 +856,15 @@ impl RepositoryView {
         self.load_identity(cx);
         self.load_commit_prefix(cx);
         self.load_command_options(cx);
+        self.load_open_pull_request_count(cx);
+    }
+
+    fn load_open_pull_request_count(&mut self, cx: &mut Context<Self>) {
+        if self.repository_pull_requests.body().is_none()
+            && !self.repository_pull_requests.is_loading()
+        {
+            self.load_repository_pull_requests(false, cx);
+        }
     }
 
     fn finish_first_page(&mut self, cx: &mut Context<Self>) {
@@ -1714,19 +1723,13 @@ impl RepositoryView {
     }
 
     pub(super) fn sidebar_sections(&self, data: &RepositoryData) -> Vec<RefSection> {
-        let chips = self.repository_pull_requests.view_chips();
-        let scoped: Vec<SavedRow> = self
-            .saved_views
-            .iter()
-            .map(|row| SavedRow {
-                count: chips
-                    .iter()
-                    .find(|chip| chip.id.as_deref() == Some(row.id.as_str()))
-                    .and_then(|chip| chip.count.clone()),
-                ..row.clone()
-            })
-            .collect();
-        with_saved_views(sidebar_sections(data, &self.filter), &scoped, &self.filter)
+        with_saved_views(
+            sidebar_sections(data, &self.filter),
+            &self.saved_views,
+            &self.repository_pull_requests.view_chips(),
+            self.repository_pull_requests.open_count_label(),
+            &self.filter,
+        )
     }
 
     pub(super) fn toggle_section(&mut self, kind: RefSectionKind, cx: &mut Context<Self>) {

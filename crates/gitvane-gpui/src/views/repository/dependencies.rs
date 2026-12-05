@@ -1,24 +1,21 @@
-use std::rc::Rc;
 use std::time::SystemTime;
 
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, ClickEvent, Context, Deferred, Div, Entity,
-    EventEmitter, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, Pixels,
-    Point, Stateful, Styled, Window, deferred, px, rgb,
+    EventEmitter, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, Stateful,
+    Styled, Window, deferred, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::AdvisoryCorpusSyncOutcome;
 
-use crate::atoms::{ActionHandler, HoverHandler, TokenHover};
+use crate::atoms::{ActionHandler, TokenHover};
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobOutcome, settle};
 use crate::messages::MessageCentre;
 use crate::messages::MessageSeverity;
-use crate::model::{
-    DependencyAction, DependencyConfigDialog, DependencyInsightsModel, TokenPointer, epoch_day,
-};
-use crate::molecules::{DetailsAction, dependency_hovercard, hovercard_host};
+use crate::model::{DependencyAction, DependencyConfigDialog, DependencyInsightsModel, epoch_day};
+use crate::molecules::DetailsAction;
 use crate::organisms::{
     FocusTrap, dependency_config_dialog, dependency_detail_pane, modal_frame_sized,
 };
@@ -27,6 +24,7 @@ use crate::theme;
 
 use super::operations::push_note;
 use super::{DiffSlot, RepositoryEvent, RepositoryView};
+use crate::views::{dependency_card_host, dependency_token_hover};
 
 impl RepositoryView {
     pub(super) fn comparing(&self) -> bool {
@@ -159,10 +157,11 @@ impl RepositoryView {
     }
 
     pub(super) fn dependency_token_hover(&self, cx: &mut Context<Self>) -> TokenHover {
-        let entity = cx.entity();
-        Rc::new(move |token: TokenPointer, pointer: Point<Pixels>, cx: &mut App| {
-            entity.update(cx, |this, cx| this.hover_dependency_token(token, pointer, cx))
-        })
+        dependency_token_hover(
+            |view: &mut Self, token| view.dependencies_mut(view.shown_slot()).pointer(token),
+            |view: &mut Self| &mut view.dependency_card,
+            cx,
+        )
     }
 
     pub(super) fn dismiss_dependency_card(&mut self) {
@@ -173,35 +172,20 @@ impl RepositoryView {
     pub(super) fn dependency_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {
         let key = self.dependency_card.open()?.to_owned();
         let card = self.dependencies_in(self.shown_slot()).token_card(&key)?;
-        let entity = cx.entity();
-        let closer = cx.entity();
         let opener = cx.entity();
         let name = card.row.name.clone();
-        let on_hover: HoverHandler = Box::new(move |hovered, window, cx| {
-            let pointer = window.mouse_position();
-            entity.update(cx, |this, cx| {
-                this.hover_card(|view| &mut view.dependency_card, &key, *hovered, pointer, None, cx)
-            })
-        });
-        let on_close = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            closer.update(cx, |this, cx| {
-                this.dismiss_dependency_card();
-                cx.notify();
-            })
-        };
         let on_details: DetailsAction =
             Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 opener.update(cx, |this, cx| this.open_dependency_detail(&name, cx))
             });
-        let panel =
-            dependency_hovercard(card, self.dependency_card.pinned(), on_close, Some(on_details))
-                .into_any_element();
-        Some(hovercard_host(
-            panel,
-            theme::COMMIT_CARD_WIDTH_PX,
-            self.dependency_card.anchor(),
-            on_hover,
-            None,
+        Some(dependency_card_host(
+            &self.dependency_card,
+            key,
+            card,
+            |view: &mut Self| &mut view.dependency_card,
+            Self::dismiss_dependency_card,
+            Some(on_details),
+            cx,
         ))
     }
 

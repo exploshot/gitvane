@@ -1,10 +1,60 @@
+use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AsyncApp, Context, Pixels, Point, WeakEntity};
+use gpui::{
+    App, AsyncApp, ClickEvent, Context, Deferred, IntoElement, Pixels, Point, WeakEntity, Window,
+};
 
-use crate::model::{CardTimer, CommitCard};
+use crate::atoms::{HoverHandler, TokenHover};
+use crate::model::{CardTimer, CommitCard, DependencyCardView, TokenPointer};
+use crate::molecules::{DetailsAction, dependency_hovercard, hovercard_host};
+use crate::theme;
 
 pub(crate) type CardOpened<V> = fn(&mut V, &str, &mut Context<V>);
+
+pub(crate) type CardSlot<V> = fn(&mut V) -> &mut CommitCard;
+
+pub(crate) fn dependency_token_hover<V: 'static>(
+    pointed: fn(&mut V, TokenPointer) -> Option<(String, bool)>,
+    slot: CardSlot<V>,
+    cx: &mut Context<V>,
+) -> TokenHover {
+    let entity = cx.entity();
+    Rc::new(move |token: TokenPointer, pointer: Point<Pixels>, cx: &mut App| {
+        entity.update(cx, |view, cx| {
+            if let Some((key, entered)) = pointed(view, token) {
+                drive_hover_card(view, slot, &key, (entered, pointer), None, cx);
+            }
+        })
+    })
+}
+
+pub(crate) fn dependency_card_host<V: 'static>(
+    state: &CommitCard,
+    key: String,
+    card: &DependencyCardView,
+    slot: CardSlot<V>,
+    dismiss: fn(&mut V),
+    details: Option<DetailsAction>,
+    cx: &mut Context<V>,
+) -> Deferred {
+    let hover = cx.entity();
+    let closer = cx.entity();
+    let on_hover: HoverHandler = Box::new(move |hovered, window, cx| {
+        let pointer = window.mouse_position();
+        hover.update(cx, |view, cx| {
+            drive_hover_card(view, slot, &key, (*hovered, pointer), None, cx)
+        })
+    });
+    let on_close = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+        closer.update(cx, |view, cx| {
+            dismiss(view);
+            cx.notify();
+        })
+    };
+    let panel = dependency_hovercard(card, state.pinned(), on_close, details).into_any_element();
+    hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, state.anchor(), on_hover, None)
+}
 
 pub(crate) fn drive_hover_card<V: 'static>(
     view: &mut V,

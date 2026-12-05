@@ -16,7 +16,9 @@ pub use app_shell::AppShell;
 pub use ci_insights::spawn_ci_insights;
 pub use dashboard::{ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
 pub use feedback::FeedbackView;
-pub(crate) use hover_card::{CardOpened, drive_hover_card};
+pub(crate) use hover_card::{
+    CardOpened, dependency_card_host, dependency_token_hover, drive_hover_card,
+};
 pub use pull_request_commands::{
     PullRequestCommandSettled, pull_request_command_work, spawn_pull_request_command,
 };

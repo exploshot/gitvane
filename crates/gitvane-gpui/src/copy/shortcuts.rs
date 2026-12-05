@@ -39,6 +39,7 @@ pub const PALETTE_ACTION_STACK: &str = "Go to Stacks";
 pub const PALETTE_ACTION_BRANCH: &str = "New branch";
 pub const PALETTE_ACTION_WORKTREES: &str = "Go to Worktrees";
 pub const PALETTE_ACTION_HISTORY_PURGE: &str = "Purge history";
+pub const PALETTE_ACTION_LAUNCH_WORKER: &str = "Launch remote worker";
 pub const PALETTE_ACTION_RELEASE: &str = "View release notes";
 pub const PALETTE_REASON_NO_REPOSITORY: &str = "Open a repository first";
 pub const SHORTCUT_REFRESH_LABEL: &str = "Refresh the repository";

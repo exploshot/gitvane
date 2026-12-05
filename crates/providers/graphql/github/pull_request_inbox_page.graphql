@@ -1,4 +1,5 @@
-query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
+query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!,
+    $labelSize: Int!, $reviewerSize: Int!) {
   viewer { databaseId login }
   search(query: $search, type: ISSUE, first: $pageSize, after: $cursor) {
     nodes {

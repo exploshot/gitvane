@@ -8,7 +8,8 @@ use shared_errors::Result;
 use tokio::sync::Mutex;
 
 use crate::contract::sync::{
-    MAX_CACHED_PAGE_AGE_SECONDS, MAX_CACHED_PAGES, MAX_HEAVY_FETCH_AGE_SECONDS,
+    MAX_CACHED_PAGE_AGE_SECONDS, MAX_CACHED_PAGE_BYTES, MAX_CACHED_PAGES,
+    MAX_HEAVY_FETCH_AGE_SECONDS,
 };
 use crate::contract::time::Clock;
 use crate::transport::GraphQlResponse;
@@ -34,6 +35,7 @@ pub(crate) fn change_marker(response: &Value, connection: &str) -> u64 {
 struct Entry<K, P> {
     key: K,
     marker: u64,
+    bytes: usize,
     page: P,
     fetched: i64,
     stored: i64,
@@ -84,14 +86,18 @@ impl<K: PartialEq, P: Clone> ProbeCache<K, P> {
         }
     }
 
-    pub(crate) async fn store(&self, key: K, marker: u64, page: P) -> Result<()> {
+    pub(crate) async fn store(&self, key: K, marker: u64, bytes: usize, page: P) -> Result<()> {
         let now = self.clock.unix_seconds()?;
         let mut entries = self.entries.lock().await;
         entries.retain(|entry| entry.key != key);
-        if entries.len() >= MAX_CACHED_PAGES {
-            entries.remove(0);
+        if bytes > MAX_CACHED_PAGE_BYTES {
+            return Ok(());
         }
-        entries.push(Entry { key, marker, page, fetched: now, stored: now });
+        let mut held: usize = entries.iter().map(|entry| entry.bytes).sum();
+        while entries.len() >= MAX_CACHED_PAGES || held + bytes > MAX_CACHED_PAGE_BYTES {
+            held -= entries.remove(0).bytes;
+        }
+        entries.push(Entry { key, marker, bytes, page, fetched: now, stored: now });
         Ok(())
     }
 

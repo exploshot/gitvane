@@ -361,6 +361,7 @@ pub const HISTORY_SYNC_PAGE_SIZE: usize = 50;
 pub const SYNC_PAGE_SIZE_FLOOR: usize = 10;
 pub const SYNC_PAGE_SIZE_DIVISOR: usize = 2;
 pub(crate) const MAX_CACHED_PAGES: usize = 64;
+pub(crate) const MAX_CACHED_PAGE_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_HEAVY_FETCH_AGE_SECONDS: i64 = 1800;
 pub(crate) const MAX_CACHED_PAGE_AGE_SECONDS: i64 = 600;
 

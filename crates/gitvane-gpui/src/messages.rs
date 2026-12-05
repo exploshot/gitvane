@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -697,12 +698,12 @@ impl MessageCentre {
 
     pub fn report_ownership_unavailable(
         &mut self,
-        path: &str,
+        path: &Path,
         reason: String,
         cx: &mut Context<Self>,
     ) {
         let key = MessageKey {
-            group: path.to_owned(),
+            group: path.display().to_string(),
             kind: MessageKind::OwnershipUnavailable,
             code: Some(reason.clone()),
         };

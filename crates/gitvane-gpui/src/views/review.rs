@@ -733,15 +733,9 @@ impl ReviewView {
             match view.ownership.apply(generation, outcome) {
                 OwnershipEffect::Stale | OwnershipEffect::Settled => {}
                 OwnershipEffect::Building => view.retry_ownership_gaps(generation, path, cx),
-                OwnershipEffect::Unavailable(reason) => {
-                    let group = path.display().to_string();
-                    view.messages.update(cx, |messages, cx| {
-                        messages.report_ownership_unavailable(&group, reason, cx);
-                    });
-                }
-                OwnershipEffect::Failed(error) => {
-                    view.report(copy::OWNERSHIP_UNAVAILABLE, &error, cx);
-                }
+                OwnershipEffect::Unavailable(reason) => view.messages.update(cx, |messages, cx| {
+                    messages.report_ownership_unavailable(&path, reason, cx);
+                }),
             }
         });
     }

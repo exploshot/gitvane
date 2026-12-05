@@ -2,6 +2,7 @@ mod agents;
 mod app_shell;
 mod ci_insights;
 mod dashboard;
+mod diff_images;
 mod feedback;
 mod hover_card;
 mod pull_request_commands;

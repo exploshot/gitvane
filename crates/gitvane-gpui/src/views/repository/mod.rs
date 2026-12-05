@@ -16,9 +16,9 @@ use gpui_component::input::{MoveDown, MoveUp};
 use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
-    HistorySearchMode, ImageBlobRead, MessageInsights, RefKind, RepositoryStatus,
-    RepositoryUnavailableReason, StashEntry, WorkingFileRead, WorkingFileSave, Worktree,
-    WorktreeStateRead, WorktreeUnavailableReason,
+    HistorySearchMode, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason,
+    StashEntry, WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::history_reveal::RevealOutcome;
@@ -71,12 +71,12 @@ use crate::model::{
     DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus,
     DiscardTarget, DivergenceKey, FileLocation, FindState, GraphColumn, GraphColumns, GraphHover,
     GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip,
-    HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, ImageDimensions, InsightsModel,
-    IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction,
-    LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction,
-    MenuChoice, MenuHighlight, OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD,
-    PageEffect, PageRequest, PaletteStep, PurgeAction, RebaseDraft, RefRowView, RefSection,
-    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill,
+    IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel,
+    LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
+    MenuHighlight, OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD, PageEffect,
+    PageRequest, PaletteStep, PurgeAction, RebaseDraft, RefRowView, RefSection, RefSectionKind,
+    ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
     RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
     RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
     SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
@@ -119,6 +119,7 @@ use crate::shortcuts::{
     REPOSITORY_CONTEXT, ShortcutRegistry, TAB_OWNER_CONTEXT, TEXT_FIELD_CONTEXT,
 };
 use crate::theme;
+use crate::views::diff_images::load_diff_images;
 use gpui_base::v_flex;
 use worktree_inspection::{InspectedWorktree, WorkingTarget};
 
@@ -2253,38 +2254,23 @@ impl RepositoryView {
     }
 
     fn load_images(&mut self, generation: u64, slot: DiffSlot, cx: &mut Context<Self>) {
-        for oid in self.slot_diff(slot).pending_images() {
-            let loading = self.runtime.image_blob(self.path.clone(), oid.clone());
-            let messages = self.messages.clone();
-            let jobs = self.jobs.clone();
-            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                let outcome = track(&jobs, &messages, copy::JOB_LOADING_IMAGE, loading, cx).await;
-                if let Some(view) = this.upgrade() {
-                    view.update(cx, |view, cx| {
-                        view.apply_image(generation, &oid, slot, outcome, cx)
-                    });
-                }
+        let loads = self
+            .slot_diff(slot)
+            .pending_images()
+            .into_iter()
+            .map(|oid| {
+                let loading = self.runtime.image_blob(self.path.clone(), oid.clone());
+                (oid, loading)
             })
-            .detach();
-        }
-    }
-
-    fn apply_image(
-        &mut self,
-        generation: u64,
-        oid: &str,
-        slot: DiffSlot,
-        outcome: Result<ImageBlobRead>,
-        cx: &mut Context<Self>,
-    ) {
-        let renderer = cx.svg_renderer();
-        let effect = self.slot_diff_mut(slot).apply_image(generation, oid, outcome, |image| {
-            ImageDimensions::measure(image, renderer)
-        });
-        if let DiffEffect::Failed(detail) = effect {
-            push_note(&self.messages, copy::IMAGE_LOAD_FAILED, Some(detail), cx);
-        }
-        cx.notify();
+            .collect();
+        load_diff_images(
+            &self.jobs,
+            &self.messages,
+            generation,
+            loads,
+            move |view: &mut Self| view.slot_diff_mut(slot),
+            cx,
+        );
     }
 
     fn scroll_to_pending_file(&mut self, cx: &mut Context<Self>) {

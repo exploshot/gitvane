@@ -1,8 +1,132 @@
+use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use shared_types::{DiffLine, DiffLineOrigin, DiffSide};
 
-use crate::model::LineAnchor;
+use super::diff::comment_line;
+use crate::model::{CommentTarget, LineAnchor};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RangeGesture {
+    Begin { anchor: LineAnchor, extend: bool },
+    Extend(LineAnchor),
+    Activate(LineAnchor),
+    Clear,
+}
+
+pub trait RangeSource {
+    fn range_lines(&self, anchor: LineAnchor) -> Option<(&str, Cow<'_, [DiffLine]>)>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LineRange(Option<RangeSelection>);
+
+impl LineRange {
+    pub fn apply(
+        &mut self,
+        source: &impl RangeSource,
+        gesture: RangeGesture,
+    ) -> Option<CommentTarget> {
+        match gesture {
+            RangeGesture::Begin { anchor, extend } => {
+                self.begin(source, anchor, extend);
+                None
+            }
+            RangeGesture::Extend(anchor) => {
+                self.extend(source, anchor);
+                None
+            }
+            RangeGesture::Activate(anchor) => {
+                self.begin(source, anchor, false);
+                self.finish(source, anchor)
+            }
+            RangeGesture::Clear => {
+                self.clear();
+                None
+            }
+        }
+    }
+
+    pub fn held(&self) -> bool {
+        self.0.is_some_and(|range| range.held())
+    }
+
+    pub fn side(&self) -> Option<DiffSide> {
+        self.0.map(|range| range.side())
+    }
+
+    fn begin(&mut self, source: &impl RangeSource, anchor: LineAnchor, extend: bool) {
+        let side = source
+            .range_lines(anchor)
+            .and_then(|(_, lines)| comment_line(lines.get(anchor.index as usize)?));
+        let Some((side, _)) = side else {
+            return;
+        };
+        match self.0.filter(|_| extend) {
+            Some(range) => {
+                self.0 = Some(range.hold());
+                self.extend(source, anchor);
+            }
+            None => self.0 = Some(RangeSelection::start(anchor, side)),
+        }
+    }
+
+    pub fn extend(&mut self, source: &impl RangeSource, requested: LineAnchor) -> bool {
+        let Some(range) = self.0.filter(RangeSelection::held) else {
+            return false;
+        };
+        let anchor = range.anchor();
+        let head = source
+            .range_lines(anchor)
+            .and_then(|(_, lines)| clamp_head(&lines, range.side(), anchor, requested));
+        let Some(head) = head else {
+            return false;
+        };
+        let moved = range.with_head(head);
+        self.0 = Some(moved);
+        moved != range
+    }
+
+    pub fn finish(&mut self, source: &impl RangeSource, at: LineAnchor) -> Option<CommentTarget> {
+        self.0.filter(RangeSelection::held)?;
+        self.extend(source, at);
+        self.release(source)
+    }
+
+    pub fn release(&mut self, source: &impl RangeSource) -> Option<CommentTarget> {
+        let range = self.0?.release();
+        self.0 = Some(range);
+        let anchor = range.anchor();
+        let (low, high) = range.bounds();
+        let (path, lines) = source.range_lines(anchor)?;
+        let first = line_on(lines.get(low as usize)?, range.side())?;
+        let line = line_on(lines.get(high as usize)?, range.side())?;
+        Some(CommentTarget { path: path.to_owned(), side: range.side(), first, line })
+    }
+
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
+
+    pub fn abandon(&mut self) {
+        self.0 = self.0.filter(|range| !range.held());
+    }
+
+    pub fn marks(
+        &self,
+        at: LineAnchor,
+        origin: DiffLineOrigin,
+        old: Option<u32>,
+        new: Option<u32>,
+        cell: Option<DiffSide>,
+    ) -> bool {
+        self.0.is_some_and(|range| {
+            range.contains(at)
+                && cell.is_none_or(|cell| cell == range.side())
+                && number_on(origin, old, new, range.side()).is_some()
+        })
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RangeSelection {
@@ -53,7 +177,7 @@ impl RangeSelection {
     }
 }
 
-pub fn number_on(
+fn number_on(
     origin: DiffLineOrigin,
     old: Option<u32>,
     new: Option<u32>,
@@ -68,11 +192,11 @@ pub fn number_on(
     }
 }
 
-pub fn line_on(line: &DiffLine, side: DiffSide) -> Option<u32> {
+fn line_on(line: &DiffLine, side: DiffSide) -> Option<u32> {
     number_on(line.origin, line.old_lineno, line.new_lineno, side)
 }
 
-pub fn clamp_head(
+fn clamp_head(
     lines: &[DiffLine],
     side: DiffSide,
     anchor: LineAnchor,

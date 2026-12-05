@@ -43,8 +43,9 @@ pub use button::{
 };
 pub use count_badge::{CountStyle, count_badge, count_pill};
 pub use diff_line::{
-    LineDecoration, LineFlow, TokenHover, decorated_diff_line, diff_line, gutter_background,
-    line_background, line_bar, line_foreground, scrolling_diff_line,
+    LineDecoration, LineFlow, RangeAction, TokenHover, decorated_diff_line, diff_line,
+    gutter_background, line_background, line_bar, line_foreground, range_background, ranged,
+    scrolling_diff_line,
 };
 pub use flow_list::{
     HScroll, flow_list, flow_top, flow_width_px, flow_window, hscrollbar, jump_to_row, keep_top,

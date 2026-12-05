@@ -981,7 +981,7 @@ impl AgentsView {
             | CanvasAction::ToggleReviewedFold(_)
             | CanvasAction::Thread(_)
             | CanvasAction::RevealNotes(_)
-            | CanvasAction::Comment { .. }
+            | CanvasAction::Range(_)
             | CanvasAction::Resize { .. }
             | CanvasAction::ResetSize(_)
             | CanvasAction::FitWidth => {}

@@ -238,6 +238,7 @@ pub use diff::{
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;
+pub use diff_range::{LineRange, RangeGesture, RangeSource};
 pub use diff_syntax::{
     Emphasis, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges, syntax_language,
     syntax_ranges, text_runs, word_emphasis,

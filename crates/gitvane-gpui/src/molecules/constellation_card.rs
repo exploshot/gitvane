@@ -2,15 +2,18 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, MouseButton, Pixels, Point, ScrollEvent, SharedString, Stateful, div, px,
-    rgb,
+    AnyElement, App, Div, MouseButton, MouseMoveEvent, Pixels, Point, ScrollEvent, SharedString,
+    Stateful, div, px, rgb,
 };
 use gpui_base::{InteractiveElementExt as _, v_flex};
 use gpui_component::scroll::ScrollableElement;
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
-use crate::atoms::{IconName, TooltipExt, hover_wash, icon, press, pressable, scrolling_diff_line};
+use crate::atoms::{
+    IconName, RangeAction, TooltipExt, hover_wash, icon, range_background, ranged,
+    scrolling_diff_line,
+};
 use crate::copy;
 use crate::element_ids::{
     CONSTELLATION_CODE_PREFIX, CONSTELLATION_RESIZE_PREFIXES, constellation_card_id,
@@ -18,13 +21,14 @@ use crate::element_ids::{
     constellation_title_id,
 };
 use crate::model::{
-    CARD_GUTTERS, CardEdge, CardNote, CardThread, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES,
-    NodeProgress, Rect, diff_text, syntax_language,
+    CARD_GUTTERS, CardEdge, CardNote, CardThread, DetailLevel, Emphasis, FoldView, LineAnchor,
+    LineRange, NEAR_DIFF_LINES, NodeProgress, RangeGesture, Rect, diff_text, syntax_language,
 };
 use crate::molecules::{ThreadAction, icon_label, inline_thread, review_mark_toggle};
 use crate::theme;
 
 const RESIZE_EDGES: [CardEdge; 3] = [CardEdge::Right, CardEdge::Bottom, CardEdge::Corner];
+const CARD_RANGE_HUNK: usize = 0;
 
 pub struct CardFold {
     pub view: FoldView,
@@ -37,9 +41,8 @@ pub struct CardReview {
     pub notes: Vec<CardNote>,
     pub threads: Vec<CardThread>,
     pub saving: bool,
+    pub range: LineRange,
 }
-
-pub type LineComment = Rc<dyn Fn(usize, &mut App)>;
 
 pub type ResizeBegin = Rc<dyn Fn(CardEdge, Point<Pixels>, &mut App)>;
 
@@ -50,7 +53,7 @@ pub struct CardActions {
     pub toggle_reviewed: Rc<dyn Fn(&mut App)>,
     pub toggle_reviewed_fold: Rc<dyn Fn(&mut App)>,
     pub reveal_notes: Rc<dyn Fn(&mut App)>,
-    pub comment: Option<LineComment>,
+    pub range: Option<RangeAction>,
     pub thread: ThreadAction,
 }
 
@@ -140,21 +143,33 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
     };
     let rows = shown_lines.iter().enumerate().flat_map(|(position, line)| {
         let text = SharedString::from(diff_text(&line.content).into_owned());
-        let row =
-            div().flex_none().h(px(theme::DIFF_ROW_HEIGHT_PX)).flex().child(scrolling_diff_line(
-                &[line.new_lineno.or(line.old_lineno); CARD_GUTTERS],
-                Some(line.origin),
-                text,
-                &emphasis,
-            ));
-        let row = match &props.actions.comment {
-            Some(comment) => {
-                let comment = Rc::clone(comment);
-                hover_wash(pressable(
-                    row.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-                    constellation_line_id(props.index, position),
-                    press(move |_, _, cx| comment(position, cx)),
-                ))
+        let at = LineAnchor { file: props.index, hunk: CARD_RANGE_HUNK, index: position as u32 };
+        let marked =
+            props.review.range.marks(at, line.origin, line.old_lineno, line.new_lineno, None);
+        let content = scrolling_diff_line(
+            &[line.new_lineno.or(line.old_lineno); CARD_GUTTERS],
+            Some(line.origin),
+            text,
+            &emphasis,
+        )
+        .when(marked, |content| content.bg(rgb(range_background(Some(line.origin)))));
+        let row = div().flex_none().h(px(theme::DIFF_ROW_HEIGHT_PX)).flex().child(content);
+        let row = match &props.actions.range {
+            Some(action) => {
+                let extend = Rc::clone(action);
+                hover_wash(
+                    ranged(
+                        row.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                        constellation_line_id(props.index, position),
+                        at,
+                        action,
+                    )
+                    .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
+                        if event.dragging() {
+                            extend(RangeGesture::Extend(at), cx);
+                        }
+                    }),
+                )
                 .into_any_element()
             }
             None => row.into_any_element(),

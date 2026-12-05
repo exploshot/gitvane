@@ -7,11 +7,13 @@ use gitvane_core::dashboard_pull_requests::{
     restore_dashboard_accounts, sweep_dashboard_pull_requests,
 };
 use gitvane_core::pr_fact_refresh::FactRefreshEmitter;
+use gitvane_core::provider_adapter::SystemProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_restore::{ProviderRestoreGate, ProviderRestoreOutcome};
 use gitvane_core::provider_service::ProviderService;
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
+use providers::oauth::secret::OsOAuthCredentialStore;
 use shared_errors::Error;
 use shared_types::provider::ProviderProfile;
 
@@ -57,6 +59,20 @@ impl ApiCredentialStore for BlockingCredentials {
     fn disconnect(&self, _: &AccountScope) -> Result<(), Error> {
         Ok(())
     }
+}
+
+fn deferred_service(
+    sql: &Arc<store::SqlStore>,
+    credentials: Arc<dyn ApiCredentialStore>,
+) -> Result<ProviderService, Error> {
+    ProviderService::deferred_with_dependencies(
+        Arc::clone(sql),
+        Arc::clone(sql),
+        credentials,
+        Arc::new(OsOAuthCredentialStore),
+        Arc::new(SystemProviderTransportFactory),
+        SpendCaller::ManualRefresh,
+    )
 }
 
 fn profile() -> ProviderProfile {
@@ -121,15 +137,7 @@ async fn restore_once_rearms_when_cancelled_mid_restore() {
         entered: Mutex::new(Some(entered_tx)),
         release: Mutex::new(release_rx),
     });
-    let service = Arc::new(
-        ProviderService::deferred_with_credentials(
-            Arc::clone(&database),
-            database,
-            credentials as Arc<dyn ApiCredentialStore>,
-            SpendCaller::ManualRefresh,
-        )
-        .expect("provider service"),
-    );
+    let service = Arc::new(deferred_service(&database, credentials).expect("provider service"));
 
     let pending = tokio::spawn({
         let service = Arc::clone(&service);
@@ -162,13 +170,7 @@ async fn restore_once_restores_profiles_a_single_time_until_retry_is_allowed() {
     let profile = profile();
     store::put_provider_profile(&database, &profile).expect("profile stored");
     let credentials = Arc::new(CountingCredentials(AtomicUsize::new(0)));
-    let service = ProviderService::deferred_with_credentials(
-        Arc::clone(&database),
-        database,
-        Arc::clone(&credentials) as Arc<dyn ApiCredentialStore>,
-        SpendCaller::ManualRefresh,
-    )
-    .expect("provider service");
+    let service = deferred_service(&database, Arc::clone(&credentials)).expect("provider service");
     assert_eq!(credentials.0.load(Ordering::SeqCst), 0);
 
     let ProviderRestoreOutcome::Restored(listing) =

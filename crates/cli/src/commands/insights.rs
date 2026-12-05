@@ -1,6 +1,5 @@
 use crate::commands::pr::linked_account;
 use clap::{Subcommand, ValueEnum};
-use providers::transport::SpendCaller;
 use shared_errors::{Error, InsightUnavailability};
 use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::repository_insights::{
@@ -340,11 +339,7 @@ pub fn ci_collect_failure(error: Failure) -> Result<Output, Failure> {
 async fn collect(number: Option<u64>, target: &Target) -> Result<CiInsights, Failure> {
     let directory = data_dir::app_data_dir()?;
     let sql = Arc::new(store::open_peer_sql_store(&directory)?);
-    let service = gitvane_core::provider_service::ProviderService::new(
-        Arc::clone(&sql),
-        Arc::clone(&sql),
-        SpendCaller::Cli,
-    )?;
+    let service = crate::commands::pr::provider_service(&sql)?;
     service.restore().await?;
     let linked = match target {
         Target::Local(local) => linked_account(&sql, local).await?,

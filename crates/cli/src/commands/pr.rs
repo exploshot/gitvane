@@ -456,12 +456,12 @@ pub(crate) fn sql_store() -> Result<Arc<store::SqlStore>, Failure> {
 
 pub(crate) fn provider_service(
     sql: &Arc<store::SqlStore>,
-) -> Result<gitvane_core::provider_service::ProviderService, Failure> {
-    Ok(gitvane_core::provider_service::ProviderService::new(
+) -> Result<gitvane_core::provider_service::ProviderService, Error> {
+    gitvane_core::provider_service::ProviderService::new(
         Arc::clone(sql),
         Arc::clone(sql),
         SpendCaller::Cli,
-    )?)
+    )
 }
 
 struct ScopedCredentialStore {
@@ -500,7 +500,7 @@ fn provider_service_with_token(
     connection_id: &str,
 ) -> Result<gitvane_core::provider_service::ProviderService, Failure> {
     if !token.selected() {
-        return provider_service(sql);
+        return Ok(provider_service(sql)?);
     }
     Ok(gitvane_core::provider_service::ProviderService::deferred_with_dependencies(
         Arc::clone(sql),

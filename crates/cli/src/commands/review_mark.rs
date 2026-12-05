@@ -4,7 +4,6 @@ use clap::Subcommand;
 use gitvane_core::review_marks::{
     clear_review_mark_impl, list_review_marks_impl, set_review_mark_impl,
 };
-use providers::transport::SpendCaller;
 use shared_types::review_marks::ReviewMarkRequest;
 use shared_types::{ReviewAnalysisScope, WorkspaceReview};
 
@@ -41,11 +40,7 @@ pub enum ReviewMarkCommand {
 
 pub async fn run(command: ReviewMarkCommand) -> Result<Output, Failure> {
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-    let service = gitvane_core::provider_service::ProviderService::new(
-        Arc::clone(&sql),
-        Arc::clone(&sql),
-        SpendCaller::Cli,
-    )?;
+    let service = super::pr::provider_service(&sql)?;
     service.restore().await?;
     run_with_context(command, &sql, &service).await
 }

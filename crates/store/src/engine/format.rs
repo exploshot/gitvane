@@ -32,6 +32,7 @@ pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
 const BACKUP_STAGING_SUFFIX: &str = ".backup.partial";
+const FORMAT_MARKER_SUFFIX: &str = ".format";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MigrationBackup {
@@ -69,6 +70,17 @@ pub fn backup_staging_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(BACKUP_STAGING_SUFFIX);
     PathBuf::from(name)
+}
+
+fn format_marker_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(FORMAT_MARKER_SUFFIX);
+    PathBuf::from(name)
+}
+
+pub(super) fn record_format_marker(path: &Path, format: u32) -> Result<(), Error> {
+    fs::write(format_marker_path(path), format.to_string())
+        .map_err(store_err("write", ENGINE_SUBJECT))
 }
 
 pub(super) fn open_database(path: &Path, mode: ConcurrencyMode) -> Result<Database, Error> {
@@ -111,7 +123,7 @@ pub(super) fn containing_directory(path: &Path) -> io::Result<PathBuf> {
 }
 
 pub(super) fn refuse_newer_format(path: &Path, target: u32) -> Result<(), Error> {
-    match stored_engine_format(path)? {
+    match probe_engine_format(path)? {
         Some(found) if found > target => {
             Err(Error::Migration { version_found: found, version_expected: target })
         }
@@ -120,6 +132,21 @@ pub(super) fn refuse_newer_format(path: &Path, target: u32) -> Result<(), Error>
 }
 
 pub fn stored_engine_format(path: &Path) -> Result<Option<u32>, Error> {
+    if !holds_records(path)? {
+        return Ok(None);
+    }
+    match fs::read_to_string(format_marker_path(path)) {
+        Ok(text) => text
+            .trim()
+            .parse()
+            .map(Some)
+            .map_err(|_| store_failure("read", ENGINE_SUBJECT, "format marker invalid")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => probe_engine_format(path),
+        Err(error) => Err(store_err("read", ENGINE_SUBJECT)(error)),
+    }
+}
+
+fn probe_engine_format(path: &Path) -> Result<Option<u32>, Error> {
     if !holds_records(path)? {
         return Ok(None);
     }

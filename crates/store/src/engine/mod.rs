@@ -109,8 +109,8 @@ use self::{
     committer::{QueuedWrite, begin_immediate},
     foreign_commits::ForeignCommitWatch,
     format::{
-        MIGRATION_STEPS, migrate, open_database, refuse_network_filesystem, refuse_newer_format,
-        stored_format,
+        MIGRATION_STEPS, migrate, open_database, record_format_marker, refuse_network_filesystem,
+        refuse_newer_format, stored_format,
     },
     metrics::EngineMetrics,
     published::PublishedCounter,
@@ -178,7 +178,9 @@ impl Engine {
         if stored_format(&database)?.is_some_and(|stored| stored < target_format) {
             database = migrate(path, database, target_format, steps, backup)?;
         }
-        Self::start(database, limits, target_format, Some(path))
+        let engine = Self::start(database, limits, target_format, Some(path))?;
+        record_format_marker(path, target_format)?;
+        Ok(engine)
     }
 
     pub fn import(source: &Path, destination: &Path) -> Result<(), Error> {

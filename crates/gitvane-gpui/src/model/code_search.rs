@@ -21,11 +21,10 @@ pub enum CodeSearchStatus {
 impl CodeSearchStatus {
     pub fn line(self) -> Option<&'static str> {
         match self {
-            Self::Idle => Some(copy::CODE_SEARCH_IDLE),
             Self::Empty => Some(copy::CODE_SEARCH_EMPTY),
             Self::Found => Some(copy::CODE_SEARCH_FOUND),
             Self::Truncated => Some(copy::CODE_SEARCH_TRUNCATED),
-            Self::Searching | Self::Failed => None,
+            Self::Idle | Self::Searching | Self::Failed => None,
         }
     }
 }

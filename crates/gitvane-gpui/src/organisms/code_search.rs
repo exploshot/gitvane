@@ -83,11 +83,9 @@ pub fn code_search_panel(model: &CodeSearchModel, handlers: &CodeSearchHandlers)
         .p_2()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .child(
-            div()
-                .debug_selector(|| CODE_SEARCH_STATUS_SELECTOR.to_owned())
-                .children(model.status().line().map(muted_text)),
-        )
+        .children(model.status().line().map(|line| {
+            div().debug_selector(|| CODE_SEARCH_STATUS_SELECTOR.to_owned()).child(muted_text(line))
+        }))
         .child(
             div()
                 .id(CODE_SEARCH_HITS_ID)

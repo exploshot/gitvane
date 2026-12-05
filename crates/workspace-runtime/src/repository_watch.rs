@@ -572,9 +572,13 @@ impl RepositoryWatchService {
                         }
                     }
                     Err(error) => {
-                        if !record_callback_error(&callback_error, &error.to_string()) {
+                        let budget = matches!(error.kind, notify::ErrorKind::MaxFilesWatch);
+                        if !record_callback_error(&callback_error, &callback_detail(&error)) {
                             callback_stop.store(true, Ordering::Release);
                             return;
+                        }
+                        if budget {
+                            callback_topology.store(true, Ordering::Release);
                         }
                     }
                 }
@@ -1280,6 +1284,12 @@ fn lock_ref_changes(mutex: &RefChanges) -> Result<MutexGuard<'_, Option<BTreeSet
 }
 fn invalid(detail: &str) -> Error {
     Error::Ipc { detail: detail.to_string() }
+}
+fn callback_detail(error: &notify::Error) -> String {
+    match error.kind {
+        notify::ErrorKind::MaxFilesWatch => Error::WatchBudgetExceeded.to_string(),
+        _ => error.to_string(),
+    }
 }
 pub(crate) fn watch_error(error: notify::Error) -> Error {
     if matches!(error.kind, notify::ErrorKind::MaxFilesWatch) {

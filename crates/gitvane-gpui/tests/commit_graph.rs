@@ -1152,7 +1152,6 @@ fn mount_recording<'a>(
 fn tree(path: &str, counts: ChangeCounts, current: bool) -> WorktreeRowView {
     WorktreeRowView {
         path: path.to_owned(),
-        name: path.rsplit('/').next().map(str::to_owned),
         readout: WorktreeReadout::Counts(counts),
         current,
         head: Some(sha(0)),
@@ -1697,7 +1696,7 @@ const NO_CONFLICTS: ChangeCounts =
     ChangeCounts { conflicted: 0, modified: 2, added: 3, deleted: 4 };
 const CLEAN: ChangeCounts = ChangeCounts { conflicted: 0, modified: 0, added: 0, deleted: 0 };
 #[test]
-fn the_wip_row_shows_counts_the_current_marker_and_the_worktree_name() {
+fn the_wip_row_shows_counts_the_current_marker_and_the_author_cell() {
     let mut cx = TestAppContext::single();
     let window = mount_wip(&mut cx, vec![tree(CHECKOUT, ALL_COUNTS, true)], Rc::default(), false);
     let selectors = [
@@ -2072,7 +2071,6 @@ fn navigation_keys_typed_in_a_sibling_input_never_reach_the_commit_rows() {
 fn unavailable_tree(path: &str) -> WorktreeRowView {
     WorktreeRowView {
         path: path.to_owned(),
-        name: None,
         readout: WorktreeReadout::Unavailable(None),
         current: false,
         head: None,

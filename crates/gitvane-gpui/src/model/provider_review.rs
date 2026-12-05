@@ -1124,6 +1124,14 @@ impl ProviderReviewModel {
         Ok(Some(self.diff.apply(generation, Ok(vec![converted]))))
     }
 
+    pub fn next_unreviewed_file(&self) -> Option<usize> {
+        let after = self.selected?;
+        self.files.iter().enumerate().skip(after + 1).find_map(|(index, file)| {
+            let markable = self.marks.file_id(&file.path).is_some();
+            (markable && !self.marks.is_reviewed(&file.path)).then_some(index)
+        })
+    }
+
     pub fn step_target(&self, delta: isize) -> Option<usize> {
         self.selected?.checked_add_signed(delta).filter(|index| *index < self.files.len())
     }

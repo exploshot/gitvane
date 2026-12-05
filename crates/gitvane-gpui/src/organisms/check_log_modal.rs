@@ -11,8 +11,8 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     ButtonKind, HScroll, IconButtonKind, IconName, LineFlow, action_click, button,
-    counted_input_field, flow_list, flow_width_px, flow_window, icon_button, mono_text, press,
-    press_if, pressable, secondary_button, section_title, status_dot, wrapped_styled,
+    counted_input_field, flow_list, flow_width_px, flow_window, hscrollbar, icon_button, mono_text,
+    press, press_if, pressable, secondary_button, section_title, status_dot, wrapped_styled,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -426,8 +426,16 @@ fn log_view(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         .map(|(row, line)| log_row(props, row, line, flow, on_action))
         .collect();
     let hscroll = (!log.flow().wrap()).then(|| HScroll { offset: log.flow().hscroll(), max_px });
+    let scrollbar = hscroll.as_ref().and_then(|hscroll| hscrollbar(props.scroll, hscroll));
     let list = flow_list(REVIEW_CHECK_LOG_LIST_ID, props.scroll, &heights, window, rows, hscroll);
-    v_flex().flex_1().min_w_0().min_h_0().bg(rgb(palette.surface_sunken)).child(list)
+    v_flex()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .bg(rgb(palette.surface_sunken))
+        .child(list)
+        .children(scrollbar)
 }
 
 fn footer(log: &CheckLog) -> Div {

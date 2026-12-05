@@ -19,12 +19,12 @@ use crate::element_ids::{
     REVIEW_COPY_OID_MENU_ID, REVIEW_DESCRIPTION_EMPTY_SELECTOR, REVIEW_DESCRIPTION_ID,
     REVIEW_DESCRIPTION_OVERFLOW_ID, REVIEW_DESCRIPTION_TOGGLE_ID, REVIEW_DETAILS_FETCHED_ID,
     REVIEW_DETAILS_MERGEABILITY_ID, REVIEW_DETAILS_SELECTOR, REVIEW_FILES_EMPTY_SELECTOR,
-    REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_MARK_BAR_SELECTOR,
-    REVIEW_MARK_TOGGLE_ID, REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID,
-    REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY,
-    REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR,
-    REVIEW_SELECT_FILE_SELECTOR, REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR,
-    REVIEW_UNAVAILABLE_SELECTOR, review_directory_id, review_file_id,
+    REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_MODE_CONSTELLATION_ID,
+    REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR,
+    REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIOUS_FILE_ID,
+    REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
+    REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
+    review_directory_id, review_file_id,
 };
 use crate::model::{
     BranchSide, DraftRecoveryAction, FileStats, LineCounts, PillView, ReviewAvailability,
@@ -34,7 +34,7 @@ use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, clamped_content,
     directory_row, dropdown_host, empty_state, file_stat_cells, icon_empty_state,
     inspector_field_row, inspector_mono_field_row, keyed_hover, labelled_row, menu_row, mode_pill,
-    review_header_controls, review_mark_toggle, section_caption, timeline_rows,
+    review_header_controls, section_caption, timeline_rows,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::organisms::review_summary::{mergeability, review_summary};
@@ -144,8 +144,6 @@ pub struct ReviewWorkspace<'a> {
     pub hidden_stacks: Option<usize>,
     pub tree_scroll: &'a ScrollHandle,
     pub marks_available: bool,
-    pub selected_reviewed: Option<bool>,
-    pub marks_saving: bool,
     pub reviewed_count: usize,
     pub notice: Option<&'static str>,
     pub preview_block: Option<&'static str>,
@@ -475,29 +473,6 @@ fn reviewed_check(reviewed: bool) -> Div {
         .children(reviewed.then(|| icon(IconName::Check, theme::palette().success)))
 }
 
-fn reviewed_bar(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Option<Div> {
-    props.selected?;
-    let available = props.selected_reviewed.is_some();
-    let on = props.selected_reviewed == Some(true);
-    let bar = div()
-        .debug_selector(|| REVIEW_MARK_BAR_SELECTOR.to_owned())
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_end()
-        .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .h(px(theme::ROW_H_PX))
-        .child(review_mark_toggle(
-            REVIEW_MARK_TOGGLE_ID,
-            on,
-            available && !props.marks_saving,
-            (!available).then_some(copy::REVIEW_MARK_UNAVAILABLE),
-            action_click(on_action, ReviewAction::ToggleReviewed),
-        ));
-    Some(bar)
-}
-
 fn tree_rows_in_window(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
     let window = scrolled_rows(props.tree_scroll, props.rows.len(), theme::REF_ROW_HEIGHT_PX);
     props
@@ -688,7 +663,7 @@ pub(super) fn skeleton_column(lines: usize) -> Div {
     })
 }
 
-fn centre(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) -> Div {
+fn centre(props: &ReviewWorkspace<'_>, diff: Div) -> Div {
     let column =
         surface(SurfaceVariant::Island).flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
     if props.file_count == 0 {
@@ -699,11 +674,10 @@ fn centre(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) -> 
     match (props.selected, props.notice) {
         (None, _) => column
             .child(empty_state(copy::REVIEW_SELECT_FILE, None, REVIEW_SELECT_FILE_SELECTOR).p_3()),
-        (Some(_), Some(line)) => column
-            .children(reviewed_bar(props, on_action))
-            .child(empty_state(line, None, REVIEW_NOTICE_SELECTOR).p_3())
-            .child(diff),
-        (Some(_), None) => column.children(reviewed_bar(props, on_action)).child(diff),
+        (Some(_), Some(line)) => {
+            column.child(empty_state(line, None, REVIEW_NOTICE_SELECTOR).p_3()).child(diff)
+        }
+        (Some(_), None) => column.child(diff),
     }
 }
 
@@ -757,13 +731,13 @@ fn panes(
 ) -> Div {
     let body = div().flex().flex_1().min_h_0().py(px(theme::ISLAND_GAP_PX));
     if props.diff_focused {
-        return body.child(centre(props, diff, on_action));
+        return body.child(centre(props, diff));
     }
     match props.header {
         Some(header) => body
             .child(tree(props, on_action))
             .child(gutters.tree)
-            .child(centre(props, diff, on_action))
+            .child(centre(props, diff))
             .child(gutters.side)
             .child(review_side_pane(
                 props.side_width,

@@ -11,8 +11,8 @@ use shared_types::{DiffLineOrigin, DiffSide};
 use crate::atoms::{
     ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow, TokenHover,
     TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top, flow_width_px, flow_window,
-    focus_ring, icon_button, jump_to_row, line_background, muted_text, press, press_if, pressable,
-    scrolled_rows, secondary_button, text_input, virtual_list,
+    focus_ring, hscrollbar, icon_button, jump_to_row, line_background, muted_text, press, press_if,
+    pressable, scrolled_rows, secondary_button, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -21,7 +21,7 @@ use crate::element_ids::{
     DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_DIFF_ID,
     DIFF_MODE_FILE_ID, DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID,
     DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR,
-    KEY_ESCAPE, diff_agent_marker_id, diff_line_id, diff_line_selector,
+    KEY_ESCAPE, REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_line_id, diff_line_selector,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, DependencyInsightsModel, DiffLayout, DiffLineView,
@@ -31,7 +31,7 @@ use crate::model::{
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, blame_cell,
     context_gap, empty_state, hunk_header, hunk_stepper, image_compare, inline_thread,
-    inspection_row, segmented_control,
+    inspection_row, review_mark_toggle, segmented_control,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
@@ -83,6 +83,14 @@ pub struct FileText<'a> {
 }
 
 #[derive(Clone, Copy)]
+pub struct ReviewMarkControl<'a> {
+    pub on: bool,
+    pub available: bool,
+    pub saving: bool,
+    pub on_toggle: &'a FocusAction,
+}
+
+#[derive(Clone, Copy)]
 pub struct DiffTools<'a> {
     pub file: FileText<'a>,
     pub on_mode: &'a ModeAction,
@@ -118,6 +126,7 @@ pub struct DiffViewer<'a> {
     pub dependencies: Option<DependencyLens<'a>>,
     pub agent_markers: Option<AgentMarkers<'a>>,
     pub on_thread: Option<&'a ThreadAction>,
+    pub review_mark: Option<ReviewMarkControl<'a>>,
 }
 
 fn agent_marker(
@@ -567,6 +576,17 @@ fn whitespace_toggle(model: &DiffModel, on_whitespace: &FocusAction) -> Stateful
     )
 }
 
+fn review_mark_control(control: ReviewMarkControl) -> Div {
+    let toggle = Rc::clone(control.on_toggle);
+    review_mark_toggle(
+        REVIEW_MARK_TOGGLE_ID,
+        control.on,
+        control.available && !control.saving,
+        (!control.available).then_some(copy::REVIEW_MARK_UNAVAILABLE),
+        move |_, _, cx| toggle(cx),
+    )
+}
+
 fn toolbar(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div {
     let model = props.model;
     let focus = Rc::clone(props.on_focus);
@@ -625,6 +645,7 @@ fn toolbar(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div {
                 )
                 .children(diff_mode.then(|| layout_switch(model.layout(), on_layout)))
                 .children(diff_mode.then(|| wrap_toggle(model, props.on_wrap)))
+                .children(props.review_mark.map(review_mark_control))
                 .child(icon_button(
                     DIFF_FOCUS_ID,
                     focus_glyph,
@@ -791,6 +812,7 @@ fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement
                 offset: model.flow().hscroll(),
                 max_px: model.max_hscroll(flow_width_px(props.scroll)),
             });
+            let scrollbar = hscroll.as_ref().and_then(|hscroll| hscrollbar(props.scroll, hscroll));
             v_flex()
                 .relative()
                 .flex_1()
@@ -799,6 +821,7 @@ fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement
                     flow_list(DIFF_LIST_ID, props.scroll, heights, window, rows, hscroll)
                         .debug_selector(|| DIFF_LIST_SELECTOR.to_owned()),
                 )
+                .children(scrollbar)
                 .children(pinned.map(|header| pinned_header(header.clone())))
                 .into_any_element()
         }

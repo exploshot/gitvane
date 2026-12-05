@@ -180,7 +180,7 @@ struct CachedHeights {
 
 #[derive(Debug, Default)]
 pub struct TextFlow {
-    wrap: bool,
+    unwrapped: bool,
     chars: Vec<usize>,
     longest: usize,
     hscroll: HOffset,
@@ -190,11 +190,11 @@ pub struct TextFlow {
 
 impl TextFlow {
     pub fn wrap(&self) -> bool {
-        self.wrap
+        !self.unwrapped
     }
 
     pub fn toggle_wrap(&mut self) {
-        self.wrap = !self.wrap;
+        self.unwrapped = !self.unwrapped;
         self.hscroll.reset();
     }
 
@@ -213,11 +213,11 @@ impl TextFlow {
     }
 
     pub fn columns(&self, text_px: f32, font_px: f32) -> Option<usize> {
-        columns_for(text_px, font_px).filter(|_| self.wrap)
+        columns_for(text_px, font_px).filter(|_| self.wrap())
     }
 
     pub fn max_scroll(&self, font_px: f32, text_px: f32) -> f32 {
-        if self.wrap { 0.0 } else { max_scroll_px(self.longest, font_px, text_px) }
+        if self.wrap() { 0.0 } else { max_scroll_px(self.longest, font_px, text_px) }
     }
 
     pub fn x_px(&self, max_px: f32) -> f32 {

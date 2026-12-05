@@ -42,10 +42,10 @@ use crate::molecules::{
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
     DiffViewer, FocusAction, HunkAction, HunkStepAction, LayoutAction, NodeCanvas, PendingEdit,
-    RangeAction, RangeGesture, RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
-    ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
-    discard_confirmation, node_canvas, review_submit_dialog, review_workspace, scrim_modal,
-    step_hunk,
+    RangeAction, RangeGesture, RerunUi, ReviewAction, ReviewGutters, ReviewHandler,
+    ReviewMarkControl, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
+    check_log_modal, diff_viewer, discard_confirmation, node_canvas, review_submit_dialog,
+    review_workspace, scrim_modal, step_hunk,
 };
 use crate::picker::picked_save_path;
 use crate::pull_requests::ProviderRequestMode;
@@ -65,6 +65,12 @@ use shared_types::{
     DiffLine, DiffTarget, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress,
 };
 use tokio::sync::{mpsc, watch};
+
+#[derive(Clone, Copy)]
+enum Advance {
+    File(usize),
+    Card(usize),
+}
 
 #[derive(PartialEq)]
 enum CheckJump {
@@ -920,7 +926,11 @@ impl ReviewView {
 
     fn toggle_reviewed(&mut self, cx: &mut Context<Self>) {
         if let Some((scope, changes)) = self.model.selected_mark_request() {
-            self.save_marks(scope, changes, None, cx);
+            let advance = (self.model.selected_reviewed() == Some(false))
+                .then_some(self.model.selected())
+                .flatten()
+                .map(Advance::File);
+            self.save_marks(scope, changes, advance, cx);
         }
     }
 
@@ -946,7 +956,8 @@ impl ReviewView {
                 .collect()
         };
         let changes = marks.card_changes(&node.nodes, &file_sections);
-        let advance = (marking && self.constellation.selected() == Some(unit)).then_some(unit);
+        let advance =
+            (marking && self.constellation.selected() == Some(unit)).then_some(Advance::Card(unit));
         self.save_marks(scope, changes, advance, cx);
     }
 
@@ -954,7 +965,7 @@ impl ReviewView {
         &mut self,
         scope: ReviewAnalysisScope,
         changes: Vec<MarkChange>,
-        advance: Option<usize>,
+        advance: Option<Advance>,
         cx: &mut Context<Self>,
     ) {
         if self.saving_marks {
@@ -968,7 +979,7 @@ impl ReviewView {
             let mut reloading = false;
             if view.model.admits(generation) {
                 match outcome.and_then(|marks| view.model.apply_mark_set(&marks)) {
-                    Ok(()) => view.advance_after_mark(advance),
+                    Ok(()) => view.advance_after_mark(advance, cx),
                     Err(error) => {
                         view.report(copy::REVIEW_MARK_FAILED, &error, cx);
                         view.load_review_marks(true, cx);
@@ -980,9 +991,18 @@ impl ReviewView {
         });
     }
 
-    fn advance_after_mark(&mut self, advance: Option<usize>) {
-        if advance.is_some() && advance == self.constellation.selected() {
-            self.constellation.step(1);
+    fn advance_after_mark(&mut self, advance: Option<Advance>, cx: &mut Context<Self>) {
+        match advance {
+            Some(Advance::File(file)) if self.model.selected() == Some(file) => {
+                if let Some(next) = self.model.next_unreviewed_file() {
+                    self.select(next, cx);
+                }
+            }
+            Some(Advance::Card(unit)) if self.constellation.selected() == Some(unit) => {
+                let marks = self.model.marks();
+                self.constellation.advance_past(unit, |nodes| marks.progress(nodes).complete());
+            }
+            _ => {}
         }
     }
 
@@ -2328,6 +2348,10 @@ impl Render for ReviewView {
                 entity.update(cx, |view, cx| view.range_gesture(gesture, cx))
             })
         };
+        let on_mark: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_reviewed(cx)))
+        };
         let on_wrap: FocusAction = {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| {
@@ -2406,6 +2430,12 @@ impl Render for ReviewView {
                 dependencies: None,
                 agent_markers: None,
                 on_thread: Some(&on_thread),
+                review_mark: self.model.selected().map(|_| ReviewMarkControl {
+                    on: self.model.selected_reviewed() == Some(true),
+                    available: self.model.selected_reviewed().is_some(),
+                    saving: self.saving_marks,
+                    on_toggle: &on_mark,
+                }),
             },
             &on_layout,
         );
@@ -2605,8 +2635,6 @@ impl Render for ReviewView {
                     .map(|constellation| constellation.hidden_stacks()),
                 tree_scroll: &self.tree_scroll,
                 marks_available: self.model.marks_available(),
-                selected_reviewed: self.model.selected_reviewed(),
-                marks_saving: self.saving_marks,
                 reviewed_count: self.model.reviewed_count(),
                 notice: self.model.file_notice(),
                 preview_block: self

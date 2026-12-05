@@ -4407,6 +4407,7 @@ impl RepositoryView {
                 on_open: &on_open_agent_tab,
             }),
             on_thread: None,
+            review_mark: None,
         };
         let diff = diff_viewer(&viewer, &on_layout)
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
@@ -5278,7 +5279,11 @@ impl RepositoryView {
             DiffDock::Docked(height) => {
                 let diff = self.diff_surface(cx);
                 let handle = self.split_handle(DIFF_RESIZE_HANDLE_ID, SplitSide::Diff, cx);
-                column.child(bar).child(body).child(handle).child(diff.flex_none().h(px(height)))
+                column
+                    .child(bar)
+                    .child(body)
+                    .child(handle)
+                    .child(diff.flex_shrink().min_h_0().h(px(height)))
             }
         }
     }

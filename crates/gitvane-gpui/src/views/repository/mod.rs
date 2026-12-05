@@ -5119,7 +5119,7 @@ impl RepositoryView {
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_commit_card(cx)));
-        let history = v_flex()
+        let body = v_flex()
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -5177,8 +5177,6 @@ impl RepositoryView {
                     cx.listener(|this, event: &KeyDownEvent, _, cx| this.files_key(event, cx)),
                 )
         };
-        let body =
-            history.min_h(px(theme::COMMIT_MIN_VISIBLE_ROWS as f32 * theme::COMMIT_ROW_HEIGHT_PX));
         let sections = self.sidebar_sections(data);
         let handlers = self.sidebar_handlers(cx);
         let actions = SidebarActions {

@@ -22,4 +22,5 @@ query PullRequestSyncProbe($owner: String!, $name: String!, $cursor: String,
       pageInfo { hasNextPage endCursor }
     }
   }
+  rateLimit { cost }
 }

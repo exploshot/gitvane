@@ -61,4 +61,5 @@ query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String, $sta
       pageInfo { hasNextPage endCursor }
     }
   }
+  rateLimit { cost }
 }

@@ -33,25 +33,6 @@ use shared_types::{
 
 use crate::flow_execution::FlowProgress;
 
-const STATUS_PASSED: &str = "passed";
-const STATUS_FAILED: &str = "failed with exit code";
-const STATUS_TEARDOWN_FAILED: &str = "teardown failed with exit code";
-const STATUS_TIMED_OUT: &str = "timed out";
-const STATUS_UNAVAILABLE: &str = "unavailable: ";
-const STATUS_LAUNCH_FAILED: &str = "launch failed: ";
-const VERDICT_NOT_RUN: &str = "not run";
-const VERDICT_GREEN: &str = "green";
-const VERDICT_RED: &str = "red: ";
-const REFUSAL_MISSING: &str = "local checks are missing";
-const REFUSAL_NOT_OPEN: &str = "the local pull request is not open";
-const REFUSAL_VM_UNAVAILABLE: &str = "the check VM is unavailable";
-const REFUSAL_GUEST_TASK_UNSUPPORTED: &str = "the guest does not support check tasks";
-const REFUSAL_HEAD_MOVED: &str = "the head moved to ";
-const RESOLUTION_RESOLVED: &str = "resolved";
-const RESOLUTION_UNRESOLVED: &str = "unresolved";
-const RESOLUTION_UNSUPPORTED_SOURCE: &str = "unsupported source";
-const RESOLUTION_LOCKFILE_MISSING: &str = "lockfile missing";
-const RESOLUTION_LOCKFILE_MALFORMED: &str = "lockfile malformed";
 const OWNER: &str = "local-check-runner";
 const TASK: &str = "local-check";
 const WORKER_CAPACITY: usize = 1;
@@ -712,7 +693,7 @@ async fn run_review_check_suite_with_sources_and_gate(
                             let result = unavailable(lint_name, NPM_LINT_SCRIPT_MISSING);
                             append_excerpt(
                                 &mut lint.output_excerpt,
-                                &format!("{}: {}\n", manifest, status_text(&result.status)),
+                                &format!("{}: {}\n", manifest, result.status),
                             );
                             if matches!(lint.status, LocalCheckStatus::Passed) {
                                 lint.status = result.status;
@@ -740,11 +721,7 @@ async fn run_review_check_suite_with_sources_and_gate(
                     .await?;
                     append_excerpt(
                         &mut lint.output_excerpt,
-                        &format!(
-                            "{directory}: {}\n{}\n",
-                            status_text(&result.status),
-                            result.output_excerpt
-                        ),
+                        &format!("{directory}: {}\n{}\n", result.status, result.output_excerpt),
                     );
                     if !matches!(&lint.status, LocalCheckStatus::TeardownFailed { .. })
                         && (matches!(
@@ -924,7 +901,7 @@ fn dependency_status(
                             "\n{}: {}: {}",
                             insight.identity.manifest_path,
                             insight.identity.name,
-                            resolution_state_text(&insight.resolution_state)
+                            insight.resolution_state
                         ),
                     );
                 }
@@ -2058,49 +2035,6 @@ fn append_excerpt(output: &mut String, text: &str) {
         output.push_str(text);
     } else if end > 0 {
         output.push_str(&text[..end]);
-    }
-}
-
-pub(crate) fn status_text(status: &LocalCheckStatus) -> String {
-    match status {
-        LocalCheckStatus::Passed => STATUS_PASSED.to_owned(),
-        LocalCheckStatus::Failed { exit_code } => format!("{STATUS_FAILED} {exit_code}"),
-        LocalCheckStatus::TeardownFailed { exit_code, .. } => {
-            format!("{STATUS_TEARDOWN_FAILED} {exit_code}")
-        }
-        LocalCheckStatus::TimedOut => STATUS_TIMED_OUT.to_owned(),
-        LocalCheckStatus::Unavailable { reason } => format!("{STATUS_UNAVAILABLE}{reason}"),
-        LocalCheckStatus::LaunchFailed { reason } => format!("{STATUS_LAUNCH_FAILED}{reason}"),
-    }
-}
-
-pub(crate) fn verdict_text(verdict: &LocalCheckVerdict) -> String {
-    match verdict {
-        LocalCheckVerdict::NotRun => VERDICT_NOT_RUN.to_owned(),
-        LocalCheckVerdict::Green => VERDICT_GREEN.to_owned(),
-        LocalCheckVerdict::Red { failed } => format!("{VERDICT_RED}{}", failed.join(", ")),
-    }
-}
-
-pub(crate) fn refusal_text(refusal: &LocalCheckRunRefusal) -> String {
-    match refusal {
-        LocalCheckRunRefusal::Missing => REFUSAL_MISSING.to_owned(),
-        LocalCheckRunRefusal::NotOpen => REFUSAL_NOT_OPEN.to_owned(),
-        LocalCheckRunRefusal::VmUnavailable => REFUSAL_VM_UNAVAILABLE.to_owned(),
-        LocalCheckRunRefusal::GuestTaskUnsupported => REFUSAL_GUEST_TASK_UNSUPPORTED.to_owned(),
-        LocalCheckRunRefusal::HeadMoved { observed_head_oid } => {
-            format!("{REFUSAL_HEAD_MOVED}{}", observed_head_oid.as_str())
-        }
-    }
-}
-
-fn resolution_state_text(state: &ResolutionState) -> &'static str {
-    match state {
-        ResolutionState::Resolved => RESOLUTION_RESOLVED,
-        ResolutionState::Unresolved => RESOLUTION_UNRESOLVED,
-        ResolutionState::UnsupportedSource => RESOLUTION_UNSUPPORTED_SOURCE,
-        ResolutionState::LockfileMissing => RESOLUTION_LOCKFILE_MISSING,
-        ResolutionState::LockfileMalformed => RESOLUTION_LOCKFILE_MALFORMED,
     }
 }
 

@@ -1,8 +1,9 @@
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Div, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, Window, deferred, div, px,
+    MouseDownEvent, Stateful, Window, deferred, div, px, rgb,
 };
+use gpui_base::v_flex;
 
 use crate::element_ids::KEY_ESCAPE;
 use crate::shortcuts::{FocusNext, FocusPrev};
@@ -78,3 +79,89 @@ pub trait FocusTrap: InteractiveElement + Sized {
 }
 
 impl<T: InteractiveElement + Sized> FocusTrap for T {}
+
+const SHELL_PRIORITY: usize = 1;
+
+pub struct ModalShell<'a> {
+    pub selector: &'static str,
+    pub width_px: f32,
+    pub height_px: f32,
+    pub focus: &'a FocusHandle,
+}
+
+pub struct ModalSections {
+    pub header: Div,
+    pub toolbar: Div,
+    pub body: Div,
+    pub footer: Div,
+}
+
+pub fn modal_shell(
+    shell: &ModalShell<'_>,
+    sections: ModalSections,
+    on_escape: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let palette = theme::palette();
+    let selector = shell.selector;
+    let panel = v_flex()
+        .debug_selector(move || selector.to_owned())
+        .h(px(shell.height_px))
+        .max_h_full()
+        .overflow_hidden()
+        .rounded(px(theme::RADIUS_LG_PX))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .bg(rgb(palette.surface))
+        .child(sections.header)
+        .child(sections.toolbar)
+        .child(sections.body)
+        .child(sections.footer);
+    deferred(
+        modal_frame_sized(panel, shell.width_px)
+            .bg(theme::MODAL_SCRIM.rgba())
+            .trap_focus(shell.focus)
+            .on_escape(on_escape),
+    )
+    .with_priority(SHELL_PRIORITY)
+    .into_any_element()
+}
+
+pub fn modal_bar() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .border_b_1()
+        .border_color(rgb(theme::palette().border))
+}
+
+pub fn modal_outline(id: &'static str) -> Stateful<Div> {
+    let palette = theme::palette();
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(theme::CHECK_LOG_OUTLINE_WIDTH_PX))
+        .py_2()
+        .overflow_y_scroll()
+        .border_r_1()
+        .border_color(rgb(palette.border))
+        .bg(rgb(palette.surface))
+}
+
+pub fn modal_footer() -> Div {
+    let palette = theme::palette();
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .py_1()
+        .border_t_1()
+        .border_color(rgb(palette.border))
+        .text_size(px(theme::CHECK_LOG_FOOTER_TEXT_PX))
+        .text_color(rgb(palette.text_faint))
+}

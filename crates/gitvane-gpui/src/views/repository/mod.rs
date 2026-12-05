@@ -167,6 +167,7 @@ mod sidebar_layout;
 mod stack;
 mod stack_plan;
 mod tracked;
+mod worktrees_modal;
 use tracked::LoadKind;
 mod workers;
 mod worktree_inspection;
@@ -372,6 +373,7 @@ pub struct RepositoryView {
     local_review: LocalReviewModel,
     pull_requests_focus: FocusHandle,
     management_focus: FocusHandle,
+    worktrees_modal: worktrees_modal::WorktreesModalState,
     workers: workers::WorkersState,
     _watching: Option<Task<()>>,
 }
@@ -562,6 +564,7 @@ impl RepositoryView {
             local_review: LocalReviewModel::default(),
             pull_requests_focus: cx.focus_handle(),
             management_focus: cx.focus_handle(),
+            worktrees_modal: worktrees_modal::WorktreesModalState::new(cx),
             workers: workers::WorkersState::new(),
             _watching: None,
         };
@@ -1224,6 +1227,9 @@ impl RepositoryView {
     }
 
     fn management_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if self.worktrees_modal_open() {
+            return None;
+        }
         let panel = self.management_panel(cx)?;
         Some(
             div()
@@ -5418,6 +5424,7 @@ impl Render for RepositoryView {
         };
         self.composer_focus = None;
         self.settle_context_focus(window, cx);
+        self.worktrees_modal.take_focus(window, cx);
         let surface_open = self.surface_open();
         if surface_open && !self.surface_was_open {
             window.focus(&self.root_focus, cx);
@@ -5481,7 +5488,8 @@ impl Render for RepositoryView {
                 .children(self.context_panel(window, cx))
                 .children(self.discard_modal(cx))
                 .children(self.dependency_config_modal(cx))
-                .children(self.workers_modal(cx));
+                .children(self.workers_modal(cx))
+                .children(self.worktrees_modal(cx));
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());
         }

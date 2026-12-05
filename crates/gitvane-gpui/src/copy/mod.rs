@@ -51,6 +51,7 @@ mod source_edit;
 mod stack;
 mod summary;
 mod working_tree;
+mod worktrees_modal;
 
 pub use accounts::*;
 pub use agent_channels::*;
@@ -105,6 +106,7 @@ pub use source_edit::*;
 pub use stack::*;
 pub use summary::*;
 pub use working_tree::*;
+pub use worktrees_modal::*;
 
 pub const WINDOW_TITLE: &str = "GitVane";
 pub const WINDOW_BOUNDS_SAVE_FAILED: &str = "Could not save the window position";

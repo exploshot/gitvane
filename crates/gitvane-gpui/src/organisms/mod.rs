@@ -88,6 +88,7 @@ mod status_bar;
 mod submodule_inspector;
 mod tab_strip;
 mod working_tree;
+mod worktrees_modal;
 
 pub use account_connect::{account_connect, tracker_connect, tracker_empty_line};
 pub use agent_bus_panel::agent_bus_panel;
@@ -160,7 +161,8 @@ pub use management::{
 };
 pub use message_list::message_list;
 pub use modal_overlay::{
-    FocusTrap, dismissable_overlay, modal_frame, modal_frame_sized, scrim_modal,
+    FocusTrap, ModalSections, ModalShell, dismissable_overlay, modal_bar, modal_footer,
+    modal_frame, modal_frame_sized, modal_outline, modal_shell, scrim_modal,
 };
 pub use model_provider_form::model_provider_form;
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view};
@@ -235,3 +237,4 @@ pub use working_tree::{
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
     WorkingTree, working_tree,
 };
+pub use worktrees_modal::{WorktreesHandler, WorktreesModal, worktrees_modal};

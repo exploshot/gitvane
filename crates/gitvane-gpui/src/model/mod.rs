@@ -128,6 +128,7 @@ pub mod times;
 mod tooltip;
 mod working_tree;
 mod worktree_health;
+mod worktree_modal;
 
 use std::fmt::Display;
 
@@ -515,6 +516,10 @@ pub use working_tree::{
 };
 pub use workspace_runtime::repository_insights::period_start;
 pub use worktree_health::{WorktreeFailure, WorktreeHealth};
+pub use worktree_modal::{
+    WorktreeCreateDraft, WorktreeEntry, WorktreeGroup, WorktreeListRow, WorktreeModalAction,
+    WorktreeModalModel, group_position, left_ellipsis, worktree_entries, worktree_list_rows,
+};
 
 fn invalid(reason: &str) -> shared_errors::Error {
     shared_errors::Error::Validation { reason: reason.to_owned() }

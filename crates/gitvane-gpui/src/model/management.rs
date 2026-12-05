@@ -34,6 +34,7 @@ const FORBIDDEN_NAME_CHARACTERS: [char; 2] = ['/', '\\'];
 const HIDDEN_NAME_PREFIX: char = '.';
 const SUBTREE_DEFAULT_REF: &str = "HEAD";
 const WORKTREE_REMOVE_WITHOUT_FORCE: u8 = 0;
+const WORKTREE_REMOVE_OVERRIDE_DIRTY: u8 = 1;
 const MANAGEMENT_FIELD_COUNT: usize = 3;
 pub const PRIMARY_FIELD: usize = 0;
 
@@ -168,6 +169,7 @@ pub enum ManagementAction {
     RenameRemote(usize),
     RemoveRemote(usize),
     RemoveWorktree(usize),
+    ForceRemoveWorktree(usize),
     RemoveWorktreeWithBranch(usize),
     OpenWorktree(usize),
     WorktreeMenu(usize, Point<Pixels>),
@@ -413,6 +415,7 @@ impl Default for HealthControls {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pending {
     RemoveWorktree(usize),
+    ForceRemoveWorktree(usize),
     RemoveWorktreeWithBranch(usize),
     Prune,
     BreakLease(usize),
@@ -793,6 +796,10 @@ impl ManagementModel {
         self.request_worktree(Pending::RemoveWorktree(index), index);
     }
 
+    pub fn request_force_removal(&mut self, index: usize) {
+        self.request_worktree(Pending::ForceRemoveWorktree(index), index);
+    }
+
     pub fn request_removal_with_branch(&mut self, index: usize) -> Option<ConsequenceRequest> {
         self.request_worktree(Pending::RemoveWorktreeWithBranch(index), index);
         self.consequence = None;
@@ -862,7 +869,7 @@ impl ManagementModel {
 
     fn blocked(&self, pending: Pending) -> bool {
         match pending {
-            Pending::RemoveWorktree(index) => {
+            Pending::RemoveWorktree(index) | Pending::ForceRemoveWorktree(index) => {
                 !self.worktree_clear(index) || self.pending_worktree(index).is_none()
             }
             Pending::RemoveWorktreeWithBranch(index) => {
@@ -923,6 +930,7 @@ impl ManagementModel {
         match self.pending {
             Some(
                 Pending::RemoveWorktree(index)
+                | Pending::ForceRemoveWorktree(index)
                 | Pending::RemoveWorktreeWithBranch(index)
                 | Pending::BreakLease(index),
             ) if self.pending_worktree(index).is_none() => copy::WORKTREE_ROW_CHANGED,
@@ -944,6 +952,15 @@ impl ManagementModel {
                     title: copy::REMOVE_WORKTREE_TITLE,
                     warning: copy::REMOVE_WORKTREE_WARNING,
                     confirm: copy::ACTION_REMOVE,
+                    subject: copy::remove_subject(&worktree.path),
+                })
+            }
+            Pending::ForceRemoveWorktree(index) => {
+                let worktree = self.pending_worktree(index)?;
+                Some(ManagementConfirmation {
+                    title: copy::FORCE_REMOVE_WORKTREE_TITLE,
+                    warning: copy::FORCE_REMOVE_WORKTREE_WARNING,
+                    confirm: copy::WORKTREE_FORCE_REMOVE,
                     subject: copy::remove_subject(&worktree.path),
                 })
             }
@@ -1027,6 +1044,11 @@ impl ManagementModel {
         match pending {
             Pending::RemoveWorktree(index) => {
                 self.worktrees.as_ref()?.listed()?.get(index).map(remove_worktree_plan)
+            }
+            Pending::ForceRemoveWorktree(index) => {
+                self.worktrees.as_ref()?.listed()?.get(index).map(|worktree| {
+                    remove_worktree_plan_forced(worktree, WORKTREE_REMOVE_OVERRIDE_DIRTY)
+                })
             }
             Pending::RemoveWorktreeWithBranch(index) => {
                 let worktree = self.worktrees.as_ref()?.listed()?.get(index)?;
@@ -1197,6 +1219,7 @@ impl ManagementModel {
             | ManagementAction::RenameRemote(_)
             | ManagementAction::RemoveRemote(_)
             | ManagementAction::RemoveWorktree(_)
+            | ManagementAction::ForceRemoveWorktree(_)
             | ManagementAction::RemoveWorktreeWithBranch(_)
             | ManagementAction::PruneWorktrees
             | ManagementAction::BreakLease(_)
@@ -1363,6 +1386,18 @@ impl ManagementModel {
         })
     }
 
+    pub fn worktree_listing(&self) -> Option<&[Worktree]> {
+        self.worktrees.as_ref()?.listed().map(Vec::as_slice)
+    }
+
+    pub fn worktree_leases(&self) -> Option<&Listing<Vec<AgentWorktreeLease>>> {
+        self.leases.as_ref()
+    }
+
+    pub fn lease_state_confirmed(&self) -> bool {
+        self.leases_confirmed()
+    }
+
     pub fn worktree_path(&self, index: usize) -> Option<&str> {
         let worktrees = self.worktrees.as_ref()?.listed()?;
         worktrees.get(index).map(|worktree| worktree.path.as_str())
@@ -1520,7 +1555,7 @@ fn rows_or(rows: impl Iterator<Item = ManagementRow>, empty: &'static str) -> Ma
     if rows.is_empty() { ManagementBody::Notice(empty) } else { ManagementBody::Rows(rows) }
 }
 
-fn single_word(draft: &str) -> Option<&str> {
+pub(super) fn single_word(draft: &str) -> Option<&str> {
     let word = draft.trim();
     (!word.is_empty() && !word.contains(char::is_whitespace)).then_some(word)
 }
@@ -1532,7 +1567,7 @@ fn ref_word(draft: &str) -> Result<&str, ManagementRefusal> {
     }
 }
 
-fn valid_name(draft: &str) -> Result<&str, ManagementRefusal> {
+pub(super) fn valid_name(draft: &str) -> Result<&str, ManagementRefusal> {
     let name = draft.trim();
     if name.is_empty() {
         return Err(ManagementRefusal::EmptyName);
@@ -1569,13 +1604,14 @@ pub fn worktree_unavailable_line(reason: WorktreeUnavailableReason) -> &'static 
 }
 
 pub fn remove_worktree_plan(worktree: &Worktree) -> ManagementPlan {
+    remove_worktree_plan_forced(worktree, WORKTREE_REMOVE_WITHOUT_FORCE)
+}
+
+fn remove_worktree_plan_forced(worktree: &Worktree, force: u8) -> ManagementPlan {
     let operation = if worktree.prunable || worktree.unavailable_reason.is_some() {
         MutationOperation::RemoveWorktreeRegistration { worktree_path: worktree.path.clone() }
     } else {
-        MutationOperation::RemoveWorktree {
-            worktree_path: worktree.path.clone(),
-            force: WORKTREE_REMOVE_WITHOUT_FORCE,
-        }
+        MutationOperation::RemoveWorktree { worktree_path: worktree.path.clone(), force }
     };
     ManagementPlan {
         operation,
@@ -1642,7 +1678,7 @@ pub fn drop_stash_plan(stash: &StashEntry) -> ManagementPlan {
     }
 }
 
-fn live_lease_for<'a>(
+pub(super) fn live_lease_for<'a>(
     leases: Option<&'a Listing<Vec<AgentWorktreeLease>>>,
     worktree: &Worktree,
 ) -> Option<&'a AgentWorktreeLease> {
@@ -1663,6 +1699,28 @@ fn prune_row(worktrees: &[Worktree], leases_confirmed: bool) -> Option<Managemen
     })
 }
 
+pub(super) fn registration_only(worktree: &Worktree) -> bool {
+    worktree.unavailable_reason.is_some() || worktree.prunable
+}
+
+pub(super) fn worktree_remove_refusal(
+    worktree: &Worktree,
+    lease: Option<&AgentWorktreeLease>,
+    confirmed: bool,
+) -> Option<&'static str> {
+    if worktree.is_current {
+        Some(copy::WORKTREE_REMOVE_CURRENT)
+    } else if worktree.locked {
+        Some(copy::WORKTREE_REMOVE_LOCKED)
+    } else if lease.is_some() {
+        Some(copy::WORKTREE_REMOVE_LEASED)
+    } else if !confirmed {
+        Some(copy::LEASE_UNCONFIRMED)
+    } else {
+        None
+    }
+}
+
 fn worktree_row(
     index: usize,
     worktree: &Worktree,
@@ -1680,18 +1738,8 @@ fn worktree_row(
         lease.map(|lease| copy::lease_detail(&lease.owner, &lease.task_id)),
         lease_failed.then(|| copy::LEASE_UNCONFIRMED.to_owned()),
     ];
-    let registration_only = worktree.unavailable_reason.is_some() || worktree.prunable;
-    let remove_refusal = if worktree.is_current {
-        Some(copy::WORKTREE_REMOVE_CURRENT)
-    } else if worktree.locked {
-        Some(copy::WORKTREE_REMOVE_LOCKED)
-    } else if lease.is_some() {
-        Some(copy::WORKTREE_REMOVE_LEASED)
-    } else if !confirmed {
-        Some(copy::LEASE_UNCONFIRMED)
-    } else {
-        None
-    };
+    let registration_only = registration_only(worktree);
+    let remove_refusal = worktree_remove_refusal(worktree, lease, confirmed);
     ManagementRow {
         label: description.name,
         detail: join(

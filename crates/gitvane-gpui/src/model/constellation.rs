@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::SharedString;
 use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit};
-use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
+use shared_types::{ReviewAnalysisPage, ReviewNodeId, ReviewRelationKind};
 
 use crate::copy;
 use crate::model::ThreadBlock;
@@ -1181,6 +1181,29 @@ impl ConstellationSession {
         let Some(target) = step_target(constellation.order(), self.selected, delta) else {
             return;
         };
+        self.go_to(target);
+    }
+
+    pub fn advance_past(&mut self, unit: usize, complete: impl Fn(&[ReviewNodeId]) -> bool) {
+        let Some(constellation) = self.constellation() else {
+            return;
+        };
+        let order = constellation.order();
+        let Some(position) = order.iter().position(|candidate| *candidate == unit) else {
+            return;
+        };
+        let nodes = constellation.nodes();
+        let target = order
+            .iter()
+            .skip(position + 1)
+            .copied()
+            .find(|candidate| nodes.get(*candidate).is_some_and(|node| !complete(&node.nodes)));
+        if let Some(target) = target {
+            self.go_to(target);
+        }
+    }
+
+    fn go_to(&mut self, target: usize) {
         self.zoom = self.zoom.max(ZOOM_MID);
         if self.select(target) {
             return;

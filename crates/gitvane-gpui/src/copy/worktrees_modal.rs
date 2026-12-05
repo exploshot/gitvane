@@ -51,10 +51,6 @@ pub fn worktrees_shown(shown: usize, total: usize) -> String {
     format!("Showing {shown} of {total}")
 }
 
-pub fn worktrees_selected(count: usize) -> String {
-    format!("{count} selected")
-}
-
 pub fn worktrees_changes(count: usize) -> String {
     format!("{count} changed")
 }

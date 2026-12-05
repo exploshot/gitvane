@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use shared_types::{AgentWorktreeLease, Worktree};
@@ -183,7 +182,6 @@ pub enum WorktreeModalAction {
     Query(String),
     Filter(Option<WorktreeGroup>),
     Jump(WorktreeGroup),
-    ToggleSelect(usize),
     OpenCreate,
     CloseCreate,
     CreateExisting(bool),
@@ -199,7 +197,6 @@ pub struct WorktreeModalModel {
     query: String,
     filter: Option<WorktreeGroup>,
     create: Option<WorktreeCreateDraft>,
-    selected: BTreeSet<String>,
 }
 
 impl WorktreeModalModel {
@@ -239,20 +236,6 @@ impl WorktreeModalModel {
         if let Some(draft) = self.create.as_mut() {
             edit(draft);
         }
-    }
-
-    pub fn toggle_selected(&mut self, path: &str) {
-        if !self.selected.remove(path) {
-            self.selected.insert(path.to_owned());
-        }
-    }
-
-    pub fn is_selected(&self, path: &str) -> bool {
-        self.selected.contains(path)
-    }
-
-    pub fn selected_count(&self) -> usize {
-        self.selected.len()
     }
 
     pub fn visible<'a>(&self, entries: &'a [WorktreeEntry]) -> Vec<&'a WorktreeEntry> {

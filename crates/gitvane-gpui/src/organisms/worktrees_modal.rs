@@ -9,8 +9,8 @@ use gpui_base::v_flex;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
-    edit_action, icon_button, mono_text, press, press_if, pressable, scrolled_rows, status_dot,
-    text_input, virtual_list,
+    edit_action, icon_button, mono_text, press, press_if, scrolled_rows, status_dot, text_input,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -295,7 +295,7 @@ fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Di
                 WorktreeListRow::Header(group, count) => group_header(*group, *count),
                 WorktreeListRow::Entry(index) => {
                     let entry = props.entries.iter().find(|entry| entry.index == *index)?;
-                    entry_row(props, entry, on_action)
+                    entry_row(entry, on_action)
                 }
             })
         })
@@ -409,70 +409,61 @@ fn entry_actions(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> Div {
         }))
 }
 
-fn entry_row(
-    props: &WorktreesModal<'_>,
-    entry: &WorktreeEntry,
-    on_action: &WorktreesHandler,
-) -> AnyElement {
+fn entry_row(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> AnyElement {
     let palette = theme::palette();
-    let selected = props.model.is_selected(&entry.path);
     let changes =
         entry.changes.map_or(copy::WORKTREES_CHANGES_UNKNOWN.to_owned(), copy::worktrees_changes);
-    pressable(
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .h(px(theme::WORKTREES_ROW_HEIGHT_PX))
-            .px_3()
-            .text_xs()
-            .child(div().flex_none().child(status_dot(entry.group.color())))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(theme::WORKTREES_BRANCH_WIDTH_PX))
-                    .truncate()
-                    .child(entry.name.clone()),
-            )
-            .child(div().flex_1().min_w_0().truncate().child(mono_text(
-                crate::model::left_ellipsis(&entry.path, theme::WORKTREES_PATH_MAX_CHARS),
-                palette.text_muted,
-            )))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(theme::WORKTREES_BRANCH_WIDTH_PX))
-                    .truncate()
-                    .child(mono_text(entry.branch.clone(), palette.text_faint)),
-            )
-            .child(div().flex_none().w(px(theme::WORKTREES_CHANGES_WIDTH_PX)).child(mono_text(
-                changes,
-                if entry.dirty() { palette.warning } else { palette.text_faint },
-            )))
-            .child(entry_actions(entry, on_action)),
-        worktrees_row_id(entry.index),
-        press(action_click(on_action, WorktreeModalAction::ToggleSelect(entry.index))),
-    )
-    .on_mouse_down(MouseButton::Right, {
-        let menu = Rc::clone(on_action);
-        let index = entry.index;
-        let available = entry.menu;
-        move |event: &MouseDownEvent, _, cx| {
-            if available {
-                menu(
-                    WorktreeModalAction::Manage(ManagementAction::WorktreeMenu(
-                        index,
-                        event.position,
-                    )),
-                    cx,
-                )
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .h(px(theme::WORKTREES_ROW_HEIGHT_PX))
+        .px_3()
+        .text_xs()
+        .child(div().flex_none().child(status_dot(entry.group.color())))
+        .child(
+            div()
+                .flex_none()
+                .w(px(theme::WORKTREES_BRANCH_WIDTH_PX))
+                .truncate()
+                .child(entry.name.clone()),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(mono_text(
+            crate::model::left_ellipsis(&entry.path, theme::WORKTREES_PATH_MAX_CHARS),
+            palette.text_muted,
+        )))
+        .child(
+            div()
+                .flex_none()
+                .w(px(theme::WORKTREES_BRANCH_WIDTH_PX))
+                .truncate()
+                .child(mono_text(entry.branch.clone(), palette.text_faint)),
+        )
+        .child(div().flex_none().w(px(theme::WORKTREES_CHANGES_WIDTH_PX)).child(mono_text(
+            changes,
+            if entry.dirty() { palette.warning } else { palette.text_faint },
+        )))
+        .child(entry_actions(entry, on_action))
+        .id(worktrees_row_id(entry.index))
+        .on_mouse_down(MouseButton::Right, {
+            let menu = Rc::clone(on_action);
+            let index = entry.index;
+            let available = entry.menu;
+            move |event: &MouseDownEvent, _, cx| {
+                if available {
+                    menu(
+                        WorktreeModalAction::Manage(ManagementAction::WorktreeMenu(
+                            index,
+                            event.position,
+                        )),
+                        cx,
+                    )
+                }
             }
-        }
-    })
-    .group(ROW_GROUP)
-    .when(selected, |row| row.bg(rgb(palette.surface_sunken)))
-    .hover(|row| row.bg(rgb(palette.wash_hover)))
-    .into_any_element()
+        })
+        .group(ROW_GROUP)
+        .hover(|row| row.bg(rgb(palette.wash_hover)))
+        .into_any_element()
 }
 
 fn footer(props: &WorktreesModal<'_>) -> Div {
@@ -480,7 +471,6 @@ fn footer(props: &WorktreesModal<'_>) -> Div {
     modal_footer()
         .flex()
         .gap_3()
-        .child(copy::worktrees_selected(props.model.selected_count()))
         .child(copy::worktrees_shown(shown, props.entries.len()))
         .child(div().flex_1())
         .child(copy::WORKTREES_KEY_HINT)

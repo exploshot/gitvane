@@ -5485,11 +5485,11 @@ impl Render for RepositoryView {
                 .children(self.operations_toolbar(cx))
                 .children(self.management_toolbar(cx))
                 .child(body)
-                .children(self.context_panel(window, cx))
                 .children(self.discard_modal(cx))
                 .children(self.dependency_config_modal(cx))
                 .children(self.workers_modal(cx))
-                .children(self.worktrees_modal(cx));
+                .children(self.worktrees_modal(cx))
+                .children(self.context_panel(window, cx));
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());
         }

@@ -43,9 +43,6 @@ impl RepositoryView {
                 self.management.close();
                 self.settings.close();
             }
-            ManagementAction::AddWorktree => {
-                self.spawn_or_refuse(self.management.add_worktree(&self.path), cx)
-            }
             ManagementAction::CreateBranch => match self.management.branch_form_sha() {
                 Some(sha) => self.spawn_or_refuse(self.management.create_branch(sha), cx),
                 None => self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx),

@@ -57,11 +57,6 @@ impl RepositoryView {
                 self.worktrees_modal.model.set_filter(next);
             }
             WorktreeModalAction::Jump(group) => self.jump_to_worktree_group(group),
-            WorktreeModalAction::ToggleSelect(index) => {
-                if let Some(path) = self.management.worktree_path(index).map(str::to_owned) {
-                    self.worktrees_modal.model.toggle_selected(&path);
-                }
-            }
             WorktreeModalAction::OpenCreate => self.worktrees_modal.model.open_create(),
             WorktreeModalAction::CloseCreate => self.worktrees_modal.model.close_create(),
             WorktreeModalAction::CreateExisting(existing) => {

@@ -147,29 +147,6 @@ fn removal_needs_confirmation() {
 }
 
 #[test]
-fn add_worktree_validates_name_and_places_sibling() {
-    let mut model = ManagementModel::default();
-    model.open(ManagementTab::Worktrees);
-    let repository = Path::new(REPOSITORY);
-    assert_eq!(model.add_worktree(repository).err(), Some(ManagementRefusal::EmptyName));
-    for invalid in ["a/b", "a\\b", ".hidden"] {
-        fill(&mut model, &[invalid]);
-        assert_eq!(model.add_worktree(repository).err(), Some(ManagementRefusal::InvalidName));
-    }
-    fill(&mut model, &["topic"]);
-    let plan = model.add_worktree(repository).ok();
-    let Some(plan) = plan else { panic!("valid name refused") };
-    match plan.operation {
-        MutationOperation::AddWorktree { worktree_path, branch_name, .. } => {
-            assert_eq!(worktree_path, "/work/repo-topic");
-            assert_eq!(branch_name, "topic");
-        }
-        other => panic!("unexpected {other:?}"),
-    }
-    assert_eq!(model.add_worktree(Path::new("/")).err(), Some(ManagementRefusal::NoParent));
-}
-
-#[test]
 fn stash_actions_dispatch_save_apply_drop() {
     let stashes = vec![stash(0), stash(1)];
     let mut model = ManagementModel::default();

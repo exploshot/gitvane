@@ -38,8 +38,6 @@ pub fn remove_remote_subject(name: &str) -> String {
     format!("{ACTION_REMOVE} {name}")
 }
 
-pub const WORKTREE_ADD: &str = "Add worktree";
-pub const WORKTREE_NAME_PLACEHOLDER: &str = "New branch name";
 pub const WORKTREE_REMOVE_REGISTRATION: &str = "Remove registration";
 pub const WORKTREE_DETACHED: &str = "Detached";
 pub const WORKTREE_MISSING: &str = "Unavailable: the worktree path no longer exists";

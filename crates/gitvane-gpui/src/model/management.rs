@@ -14,7 +14,7 @@ use shared_types::{
     SubtreePullRequest, SubtreePushRequest, Worktree, WorktreeRemoveWithBranchRequest,
     WorktreeUnavailableReason,
 };
-use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
+use workspace_runtime::mutations::MutationOperation;
 
 use super::Listing;
 use super::consequence::{ConsequenceRead, ConsequenceView};
@@ -89,9 +89,6 @@ impl ManagementTab {
 
     pub fn input(self) -> Option<ManagementInput> {
         let (fields, option, submit_label, submit) = match self {
-            Self::Worktrees => {
-                (WORKTREE_FIELDS, None, copy::WORKTREE_ADD, ManagementAction::AddWorktree)
-            }
             Self::Stashes => (
                 STASH_FIELDS,
                 Some(copy::STASH_INCLUDE_UNTRACKED),
@@ -108,7 +105,7 @@ impl ManagementTab {
             Self::BranchHealth => {
                 (HEALTH_FIELDS, None, copy::HEALTH_DAYS_APPLY, ManagementAction::SetStaleDays)
             }
-            Self::Submodules => return None,
+            Self::Worktrees | Self::Submodules => return None,
         };
         Some(ManagementInput { fields, option_label: option, submit_label, submit })
     }
@@ -118,8 +115,6 @@ const fn field(label: &'static str, placeholder: &'static str) -> ManagementFiel
     ManagementField { label, placeholder }
 }
 
-const WORKTREE_FIELDS: &[ManagementField] =
-    &[field(copy::FIELD_NAME, copy::WORKTREE_NAME_PLACEHOLDER)];
 const STASH_FIELDS: &[ManagementField] =
     &[field(copy::FIELD_MESSAGE, copy::STASH_MESSAGE_PLACEHOLDER)];
 const BRANCH_FIELDS: &[ManagementField] = &[field(copy::FIELD_NAME, copy::BRANCH_NAME_PLACEHOLDER)];
@@ -160,7 +155,6 @@ pub enum ManagementAction {
     Open(ManagementTab),
     Close,
     ToggleOption,
-    AddWorktree,
     SaveStash,
     CreateBranch,
     DismissBranchForm,
@@ -1081,24 +1075,6 @@ impl ManagementModel {
         })
     }
 
-    pub fn add_worktree(&self, repository: &Path) -> Result<ManagementPlan, ManagementRefusal> {
-        let name = valid_name(&self.drafts[PRIMARY_FIELD])?;
-        let parent = repository.parent().ok_or(ManagementRefusal::NoParent)?;
-        let folder = repository.file_name().ok_or(ManagementRefusal::NoParent)?;
-        let path = parent.join(format!("{}-{name}", folder.to_string_lossy()));
-        let worktree_path = path.to_str().ok_or(ManagementRefusal::NoParent)?.to_owned();
-        Ok(ManagementPlan {
-            operation: MutationOperation::AddWorktree {
-                name: name.to_owned(),
-                worktree_path,
-                branch_name: name.to_owned(),
-                placement: WorktreePlacement::OutsideRepository,
-            },
-            job: copy::JOB_ADDING_WORKTREE,
-            failure: copy::WORKTREE_ADD_FAILED,
-        })
-    }
-
     pub fn create_branch(&self, start_point: &str) -> Result<ManagementPlan, ManagementRefusal> {
         let name = self.drafts[PRIMARY_FIELD].trim();
         if name.is_empty() {
@@ -1201,7 +1177,6 @@ impl ManagementModel {
             | ManagementAction::ToggleOption
             | ManagementAction::OpenWorktree(_)
             | ManagementAction::WorktreeMenu(..)
-            | ManagementAction::AddWorktree
             | ManagementAction::SaveStash
             | ManagementAction::CreateBranch
             | ManagementAction::DismissBranchForm
@@ -1494,8 +1469,9 @@ impl ManagementModel {
 
     pub fn body(&self, stashes: &[StashEntry]) -> ManagementBody {
         match self.tab {
-            None => ManagementBody::Notice(copy::MANAGEMENT_PLACEHOLDER),
-            Some(ManagementTab::Worktrees) => ManagementBody::Rows(Vec::new()),
+            None | Some(ManagementTab::Worktrees) => {
+                ManagementBody::Notice(copy::MANAGEMENT_PLACEHOLDER)
+            }
             Some(ManagementTab::Stashes) => {
                 rows_or(stashes.iter().enumerate().map(stash_row), copy::STASH_EMPTY)
             }

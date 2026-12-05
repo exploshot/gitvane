@@ -351,7 +351,6 @@ impl RepositoryView {
                 tree_width: self.review_tree.width(),
                 side_width: self.review_side.width(),
                 diff,
-                diff_focused: self.diff_pane.is_expanded(),
             },
             gutters,
             &self.local_review_handler(cx),

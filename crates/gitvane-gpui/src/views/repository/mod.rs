@@ -5180,9 +5180,6 @@ impl RepositoryView {
         let inspector_handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         let layout = div().flex().flex_1().min_h_0();
-        if expanded {
-            return layout.child(centre);
-        }
         layout
             .child(sidebar)
             .child(split_gutter(handle))

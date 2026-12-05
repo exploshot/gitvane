@@ -1587,7 +1587,6 @@ fn remote_row((index, remote): (usize, &RemoteEntry)) -> ManagementRow {
             (ManagementAction::RenameRemote(index), copy::REMOTE_RENAME),
             (ManagementAction::RemoveRemote(index), copy::ACTION_REMOVE),
         ],
-        worktree: None,
     }
 }
 
@@ -1670,7 +1669,6 @@ fn stash_row((index, stash): (usize, &StashEntry)) -> ManagementRow {
             (ManagementAction::PopStash(index), copy::STASH_POP),
             (ManagementAction::DropStash(index), copy::STASH_DROP),
         ],
-        worktree: None,
     }
 }
 
@@ -1743,7 +1741,6 @@ fn submodule_row(index: usize, entry: &SubmoduleEntry) -> ManagementRow {
                 .chain(pin_lines(&entry.head_pin, &entry.index_pin)),
         ),
         actions: vec![(ManagementAction::InspectSubmodule(index), copy::SUBMODULE_INSPECT)],
-        worktree: None,
     }
 }
 
@@ -1939,7 +1936,6 @@ fn subtree_row((index, entry): (usize, &SubtreeEntry)) -> ManagementRow {
         .into_iter()
         .flatten()
         .collect(),
-        worktree: None,
     }
 }
 

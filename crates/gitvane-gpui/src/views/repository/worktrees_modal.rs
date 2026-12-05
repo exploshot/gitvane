@@ -1,7 +1,6 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, FocusHandle, ScrollHandle, Window, point, px};
 
 use super::{RepositoryState, RepositoryView};

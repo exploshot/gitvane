@@ -1,11 +1,11 @@
 use gpui::prelude::*;
-use gpui::{Div, ElementId, Stateful, div, rgb};
+use gpui::{Div, ElementId, SharedString, Stateful, div, rgb};
 
 use crate::atoms::{ClickHandler, mono_text, pressable, status_dot};
 
 pub struct OutlineRow {
     pub dot: u32,
-    pub label: String,
+    pub label: SharedString,
     pub label_color: u32,
     pub count: String,
     pub count_color: u32,

@@ -272,7 +272,7 @@ fn outline(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful
             outline_row(
                 OutlineRow {
                     dot: group.color(),
-                    label: group.label().to_owned(),
+                    label: group.label().into(),
                     label_color: palette.text_muted,
                     count: count.to_string(),
                     count_color: palette.text_faint,

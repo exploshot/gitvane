@@ -318,6 +318,10 @@ pub enum ReadOperation {
         path: String,
         previous_path: Option<String>,
     },
+    ReviewFiles {
+        base_oid: String,
+        head_oid: String,
+    },
     DiffPath {
         target: DiffTarget,
         path: String,
@@ -480,6 +484,7 @@ pub enum ReadResult {
     DiffFile(DiffFile),
     ImageBlob(ImageBlobRead),
     ReviewFileDiff(Option<DiffFile>),
+    ReviewFiles(Vec<crate::review_inventory::LocalReviewFile>),
     DiffPath(Vec<DiffFile>),
     DiffContext(Vec<DiffLine>),
     WorkingFile(WorkingFileRead),
@@ -581,6 +586,7 @@ impl ReadOperation {
             Self::DiffFile { .. } => "get_diff_file",
             Self::ImageBlob { .. } => "read_image_blob",
             Self::ReviewFileDiff { .. } => "get_review_file_diff",
+            Self::ReviewFiles { .. } => "get_review_files",
             Self::DiffPath { .. } => "get_diff_path",
             Self::DiffContext { .. } => "get_diff_context",
             Self::WorkingFile { .. } => "read_working_file",
@@ -687,6 +693,7 @@ impl ReadOperation {
             Self::DiffFile { .. } => GitOperationKind::Read,
             Self::ImageBlob { .. } => GitOperationKind::Read,
             Self::ReviewFileDiff { .. } => GitOperationKind::Read,
+            Self::ReviewFiles { .. } => GitOperationKind::HeavyRead,
             Self::DiffPath { .. } => GitOperationKind::Read,
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
@@ -779,6 +786,7 @@ impl ReadResult {
         into_diff_file => DiffFile: DiffFile,
         into_image_blob => ImageBlob: ImageBlobRead,
         into_review_file_diff => ReviewFileDiff: Option<DiffFile>,
+        into_review_files => ReviewFiles: Vec<crate::review_inventory::LocalReviewFile>,
         into_diff_path => DiffPath: Vec<DiffFile>,
         into_diff_context => DiffContext: Vec<DiffLine>,
         into_working_file => WorkingFile: WorkingFileRead,
@@ -914,6 +922,7 @@ impl ReadResult {
                 | (Self::DiffFile(_), ReadOperation::DiffFile { .. })
                 | (Self::ImageBlob(_), ReadOperation::ImageBlob { .. })
                 | (Self::ReviewFileDiff(_), ReadOperation::ReviewFileDiff { .. })
+                | (Self::ReviewFiles(_), ReadOperation::ReviewFiles { .. })
                 | (Self::DiffPath(_), ReadOperation::DiffPath { .. })
                 | (Self::DiffContext(_), ReadOperation::DiffContext { .. })
                 | (Self::WorkingFile(_), ReadOperation::WorkingFile { .. })
@@ -1798,6 +1807,9 @@ fn dispatch_read(
                 checkpoint,
             )?))
         }
+        ReadOperation::ReviewFiles { base_oid, head_oid } => Ok(ReadResult::ReviewFiles(
+            crate::review_inventory::local_review_files(path, &base_oid, &head_oid)?,
+        )),
         ReadOperation::DiffPath { target, path: file, ignore_whitespace } => {
             Ok(ReadResult::DiffPath(git_engine::get_diff_path_whitespace_with_checkpoint(
                 path,

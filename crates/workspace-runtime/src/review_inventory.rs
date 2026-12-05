@@ -49,15 +49,40 @@ fn probe_commit_pair(path: &str, base_oid: &str, head_oid: &str) -> CommitPairPr
     }
 }
 
-fn local_inventory_file_count(path: &str, base_oid: &str, head_oid: &str) -> Result<usize> {
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalReviewFile {
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub status: DiffFileStatus,
+    pub additions: usize,
+    pub deletions: usize,
+}
+
+fn review_path(bytes: &[u8]) -> Result<String> {
+    let path = std::str::from_utf8(bytes).map_err(|_| Error::Validation {
+        reason: "local review diff path is not UTF-8".to_owned(),
+    })?;
+    validate_repository_path(path, "local review diff path")?;
+    Ok(path.to_owned())
+}
+
+pub fn local_review_files(
+    path: &str,
+    base_oid: &str,
+    head_oid: &str,
+) -> Result<Vec<LocalReviewFile>> {
+    validate_oid(base_oid, "review base oid")?;
+    validate_oid(head_oid, "review head oid")?;
     let inventory =
         ReviewDiffFileEvidence::exact_tree_to_tree_review_inventory(path, base_oid, head_oid)?;
     if inventory.is_empty() {
         return Err(refused(ReviewCaptureRejection::LocalComparisonUnavailable));
     }
     let mut paths = BTreeSet::new();
-    for file in &inventory {
-        let bytes = if file.status == DiffFileStatus::Deleted {
+    let mut files = Vec::with_capacity(inventory.len());
+    for file in inventory {
+        let current = if file.status == DiffFileStatus::Deleted {
             file.old_path.as_deref()
         } else {
             file.new_path.as_deref().or(file.old_path.as_deref())
@@ -65,22 +90,30 @@ fn local_inventory_file_count(path: &str, base_oid: &str, head_oid: &str) -> Res
         .ok_or_else(|| Error::Validation {
             reason: "local review diff path is absent".to_owned(),
         })?;
-        let path = std::str::from_utf8(bytes).map_err(|_| Error::Validation {
-            reason: "local review diff path is not UTF-8".to_owned(),
-        })?;
-        validate_repository_path(path, "local review diff path")?;
-        if !paths.insert(path) {
+        let current = review_path(current)?;
+        if !paths.insert(current.clone()) {
             return Err(Error::Validation {
                 reason: "local review diff repeats a path".to_owned(),
             });
         }
+        let previous_path = match (&file.old_path, &file.new_path) {
+            (Some(old), Some(new)) if old != new => Some(review_path(old)?),
+            _ => None,
+        };
+        files.push(LocalReviewFile {
+            path: current,
+            previous_path,
+            status: file.status,
+            additions: file.added_lines,
+            deletions: file.deleted_lines,
+        });
     }
-    Ok(inventory.len())
+    Ok(files)
 }
 
 fn probe_local_inventory(path: &str, base_oid: &str, head_oid: &str) -> LocalInventoryProbe {
-    match local_inventory_file_count(path, base_oid, head_oid) {
-        Ok(file_count) => LocalInventoryProbe::Present(file_count),
+    match local_review_files(path, base_oid, head_oid) {
+        Ok(files) => LocalInventoryProbe::Present(files.len()),
         Err(error) => LocalInventoryProbe::Unavailable(error),
     }
 }

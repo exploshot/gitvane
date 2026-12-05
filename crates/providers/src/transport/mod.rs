@@ -58,9 +58,9 @@ use diagnostics::{
     is_body_secondary_rate_limit, status_delivery,
 };
 use headers::{
-    RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS,
-    RATE_LIMIT_RESOURCE_HEADER, RETRY_AFTER_HEADER, poll_interval as read_poll_interval,
-    read_first_numeric_header,
+    HeaderReading, RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS,
+    RATE_LIMIT_RESET_HEADERS, RATE_LIMIT_RESOURCE_HEADER, RETRY_AFTER_HEADER,
+    poll_interval as read_poll_interval, read_first_numeric_header,
 };
 use jitter::{Jitter, SystemJitter};
 use pagination::{
@@ -232,6 +232,7 @@ const GRAPHQL_ERROR_NOT_FOUND: &str = "not_found";
 const GRAPHQL_ERROR_RATE_LIMITED: &str = "rate_limited";
 const GRAPHQL_RATE_LIMIT_FIELD: &str = "rateLimit";
 const GRAPHQL_RESET_AT_FIELD: &str = "resetAt";
+const GRAPHQL_COST_FIELD: &str = "cost";
 const GRAPHQL_RESET_AT_MALFORMED: &str = "; resetAt malformed";
 const TRANSPORT_OPERATION: &str = "transport";
 const GRAPHQL_ERROR_INVALID: &str = "invalid";
@@ -1969,6 +1970,7 @@ impl ApiClient {
             remaining = ?remaining,
             reset = ?reset,
             retry_after = ?retry_after,
+            graphql_cost = ?graphql_cost(call, &response.body),
             "provider_rate_limit_observation"
         );
         retry_after?;
@@ -2448,6 +2450,26 @@ enum GraphQlReset {
     Absent,
     Malformed,
     Bounded(i64),
+}
+
+fn graphql_cost(call: SpendCall, body: &[u8]) -> HeaderReading {
+    if call.graphql_operation.is_none() {
+        return HeaderReading::Absent;
+    }
+    let Ok(value) = serde_json::from_slice::<Value>(body) else {
+        return HeaderReading::Malformed;
+    };
+    let Some(rate_limit) = value.get("data").and_then(|data| data.get(GRAPHQL_RATE_LIMIT_FIELD))
+    else {
+        return HeaderReading::Absent;
+    };
+    match rate_limit.get(GRAPHQL_COST_FIELD) {
+        None | Some(Value::Null) => HeaderReading::Absent,
+        Some(cost) => match cost.as_u64() {
+            Some(points) => HeaderReading::Value(points),
+            None => HeaderReading::Malformed,
+        },
+    }
 }
 
 fn graphql_reset_at(value: &Value, now: &Timestamp) -> Result<GraphQlReset> {

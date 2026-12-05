@@ -3,4 +3,5 @@ query PullRequestHoverReview($owner: String!, $name: String!, $number: Int!) {
     databaseId
     pullRequest(number: $number) { number reviewDecision }
   }
+  rateLimit { cost }
 }

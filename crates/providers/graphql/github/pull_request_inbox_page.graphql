@@ -53,4 +53,5 @@ query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!, $
     }
     pageInfo { hasNextPage endCursor }
   }
+  rateLimit { cost }
 }

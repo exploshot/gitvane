@@ -48,4 +48,5 @@ query PullRequestReviewThreads($owner: String!, $name: String!, $number: Int!, $
       }
     }
   }
+  rateLimit { cost }
 }

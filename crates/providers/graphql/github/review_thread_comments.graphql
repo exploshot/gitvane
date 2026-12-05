@@ -28,4 +28,5 @@ query ReviewThreadComments($threadId: ID!, $cursor: String, $commentSize: Int!) 
       }
     }
   }
+  rateLimit { cost }
 }

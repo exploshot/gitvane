@@ -21,4 +21,5 @@ query PullRequestTimeline($owner: String!, $name: String!, $number: Int!, $limit
       }
     }
   }
+  rateLimit { cost }
 }

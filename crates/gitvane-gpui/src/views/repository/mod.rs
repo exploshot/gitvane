@@ -683,7 +683,7 @@ impl RepositoryView {
                     self.load_management(ManagementTab::Worktrees, cx);
                 }
                 if self.subview == RepositorySubview::Stacks {
-                    let wanted = self.stack.selected_id();
+                    let wanted = self.stack.wanted_stack_id();
                     self.load_stacks(wanted, cx);
                 }
                 if !self.open_deferred {

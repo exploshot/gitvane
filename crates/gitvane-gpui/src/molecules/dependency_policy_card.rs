@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div};
 use shared_types::PolicyKind;
 
-use super::action_row::outlined_card;
 use super::dependency_policy_row::policy_header;
+use super::outlined_card::outlined_card;
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, meta_text, muted_text, press, press_if,
 };

@@ -504,7 +504,7 @@ pub struct StackModel {
     handoff: Option<ForeignStackTool>,
     preview: Option<StackPreview>,
     submission: Option<StackSubmissionPreview>,
-    preview_submission_on_load: bool,
+    submission_preview_target: Option<String>,
     upstream: Option<StackUpstreamMergeCheck>,
     upstream_review: bool,
     upstream_scan_rounds: usize,
@@ -3135,12 +3135,17 @@ impl StackModel {
         Ok(StackPlan::Preview(self.selected()?.clone(), None))
     }
 
-    pub fn preview_submission_on_load(&mut self) {
-        self.preview_submission_on_load = true;
+    pub fn preview_submission_of(&mut self, stack_id: String) {
+        self.submission_preview_target = Some(stack_id);
+    }
+
+    pub fn wanted_stack_id(&self) -> Option<String> {
+        self.submission_preview_target.clone().or_else(|| self.selected_id())
     }
 
     pub fn take_submission_preview_request(&mut self) -> bool {
-        std::mem::take(&mut self.preview_submission_on_load)
+        let target = self.submission_preview_target.take();
+        target.is_some() && target == self.selected_id()
     }
 
     pub fn submission_plan(&self) -> Result<StackPlan, StackRefusal> {

@@ -104,24 +104,23 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         .py_2()
         .border_b_1()
         .border_color(rgb(palette.border))
-        .child(status_dot(state_color(props.state)))
-        .child(section_title(log.name().clone()))
-        .children(props.state.map(check_badge))
-        .children((!facts.is_empty()).then(|| mono_text(facts, palette.text_muted)))
-        .child(div().flex_1())
-        .child(button(
+        .child(div().flex_none().child(status_dot(state_color(props.state))))
+        .child(section_title(log.name().clone()).flex_1().min_w_0().truncate())
+        .children(props.state.map(|state| div().flex_none().child(check_badge(state))))
+        .children((!facts.is_empty()).then(|| mono_text(facts, palette.text_muted).flex_none()))
+        .child(div().flex_none().child(button(
             ButtonKind::Secondary,
             REVIEW_CHECK_LOG_BROWSER_ID,
             copy::REPO_PR_OPEN_BROWSER,
             press_if(log.url().is_some(), action_click(on_action, ReviewAction::OpenCheckLogUrl)),
-        ))
-        .child(icon_button(
+        )))
+        .child(div().flex_none().child(icon_button(
             REVIEW_CHECK_LOG_CLOSE_ID,
             IconName::X,
             copy::REVIEW_CHECK_LOG_CLOSE,
             IconButtonKind::Chrome,
             press(action_click(on_action, ReviewAction::CloseCheckLog)),
-        ))
+        )))
 }
 
 fn toggle(
@@ -341,6 +340,15 @@ fn gutter(width_px: f32, text: Option<SharedString>, color: u32) -> Div {
         .children(text)
 }
 
+fn group_rail() -> Div {
+    div()
+        .flex_none()
+        .w(px(theme::CHECK_LOG_GROUP_INDENT_PX))
+        .h_full()
+        .border_l_1()
+        .border_color(rgb(theme::palette().control_border))
+}
+
 fn log_row(
     props: &CheckLogModal<'_>,
     row: usize,
@@ -362,6 +370,7 @@ fn log_row(
         CheckLogLineKind::Warning => rgb(palette.warning).into(),
         _ => transparent_black(),
     };
+    let member = line.group.is_some() && line.kind != CheckLogLineKind::GroupStart;
     let header = log.group_header(line);
     let failing = header.as_ref().is_some_and(|header| header.failing);
     let text = div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(
@@ -396,6 +405,7 @@ fn log_row(
                 palette.ansi_dim,
             ))
         })
+        .when(member, |frame| frame.child(group_rail()))
         .child(text);
     match line.group {
         Some(group) if line.kind == CheckLogLineKind::GroupStart => pressable(
@@ -457,6 +467,4 @@ fn footer(log: &CheckLog) -> Div {
         })
         .children(log.fetched_label().map(|label| copy::review_check_log_fetched(&label)))
         .children(log.truncated().then_some(copy::REVIEW_CHECK_LOG_TRUNCATED))
-        .child(div().flex_1())
-        .child(copy::REVIEW_CHECK_LOG_SANITISED)
 }

@@ -187,7 +187,12 @@ impl CheckLog {
                     .suffix
                     .map_or(0, |suffix| char_count(GROUP_SUFFIX_SEPARATOR) + char_count(&suffix))
         });
-        line.spans.iter().fold(header, |total, span| total + char_count(&span.text))
+        let indent = if line.group.is_some() && line.kind != CheckLogLineKind::GroupStart {
+            group_indent_chars()
+        } else {
+            0
+        };
+        line.spans.iter().fold(header + indent, |total, span| total + char_count(&span.text))
     }
 
     pub fn flow(&self) -> &TextFlow {
@@ -415,4 +420,9 @@ pub fn wrapping_step(current: Option<usize>, total: usize, forward: bool) -> Opt
         (Some(rank), true) => (rank + 1) % total,
         (Some(rank), false) => (rank + last) % total,
     })
+}
+
+fn group_indent_chars() -> usize {
+    (theme::CHECK_LOG_GROUP_INDENT_PX / (theme::TYPE_MONO_PX * theme::MONO_ADVANCE_EM)).ceil()
+        as usize
 }

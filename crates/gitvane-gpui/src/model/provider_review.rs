@@ -1667,6 +1667,7 @@ fn diff_file(file: &ProviderChangedFile) -> Result<DiffFile> {
         binary,
         old_blob: None,
         new_blob: None,
+        encoding: None,
         hunks,
     })
 }

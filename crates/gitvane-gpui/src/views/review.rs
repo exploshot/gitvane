@@ -21,7 +21,7 @@ use crate::copy;
 use crate::element_ids::{
     KEY_ESCAPE, REVIEW_COMPOSER_CANCEL_ID, REVIEW_COMPOSER_FIELD_ID, REVIEW_COMPOSER_SAVE_ID,
     REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_INSTALL_CONFIRMATION, REVIEW_SIDE_HANDLE_ID,
-    REVIEW_TREE_HANDLE_ID,
+    REVIEW_TREE_HANDLE_ID, hunk_revert_id,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, escape_control};
@@ -37,12 +37,12 @@ use crate::model::{
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
     CardReview, DraftEditor, GapAction, ThreadAction, ThreadIntent, draft_editor, hovercard_host,
-    keyed_hover, preview_runtime_hovercard,
+    hunk_actions, keyed_hover, preview_runtime_hovercard,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
-    DiffViewer, FocusAction, HunkStepAction, LayoutAction, NodeCanvas, PendingEdit, RangeAction,
-    RangeGesture, RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
+    DiffViewer, FocusAction, HunkAction, HunkStepAction, LayoutAction, NodeCanvas, PendingEdit,
+    RangeAction, RangeGesture, RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
     ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
     discard_confirmation, node_canvas, review_submit_dialog, review_workspace, scrim_modal,
     step_hunk,
@@ -61,7 +61,9 @@ use review_analysis::WalkUnit;
 use shared_types::provider::{
     ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
 };
-use shared_types::{DiffLine, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
+use shared_types::{
+    DiffLine, DiffTarget, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress,
+};
 use tokio::sync::{mpsc, watch};
 
 #[derive(PartialEq)]
@@ -426,6 +428,53 @@ impl ReviewView {
             threads: self.card_threads(unit),
             saving: self.saving_marks,
         }
+    }
+
+    fn revert_target(&self) -> Option<DiffTarget> {
+        let request = self.model.request()?;
+        let new_sha = request.head_oid.clone();
+        Some(match &request.base_oid {
+            Some(old_sha) => DiffTarget::TreeToTree { old_sha: old_sha.clone(), new_sha },
+            None => DiffTarget::EmptyTreeToTree { new_sha },
+        })
+    }
+
+    fn revert_hunk(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
+        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            return;
+        };
+        let operation = self
+            .revert_target()
+            .and_then(|target| self.model.diff().revert_operation(&target, file, hunk));
+        let Some(operation) = operation else {
+            return;
+        };
+        let reverting = self.runtime.mutate_all(path, vec![operation]);
+        self.spawn_tracked(copy::JOB_REVERTING_HUNK, reverting, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report(copy::HUNK_REVERT_FAILED, &error, cx);
+            }
+        });
+    }
+
+    fn revert_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
+        let entity = cx.entity();
+        (self.linked.is_some() && self.revert_target().is_some()).then(|| {
+            Rc::new(move |file: usize, hunk: usize, _chosen: usize| {
+                let entity = entity.clone();
+                Some(
+                    hunk_actions(
+                        hunk_revert_id(file, hunk),
+                        copy::HUNK_REVERT,
+                        move |_, _, cx| {
+                            entity.update(cx, |view, cx| view.revert_hunk(file, hunk, cx))
+                        },
+                        None,
+                    )
+                    .into_any_element(),
+                )
+            }) as HunkAction
+        })
     }
 
     fn save_draft_comment(&mut self, cx: &mut Context<Self>) {
@@ -2264,6 +2313,7 @@ impl Render for ReviewView {
                 })
             })
         };
+        let hunk_action = self.revert_action(cx);
         let no_context: GapAction = Rc::new(|_, _, _, _| {});
         let no_less: FocusAction = Rc::new(|_| {});
         let on_hunk_step: HunkStepAction = {
@@ -2338,7 +2388,7 @@ impl Render for ReviewView {
             &DiffViewer {
                 model: self.model.diff(),
                 scroll: &self.scroll,
-                hunk_action: None,
+                hunk_action: hunk_action.as_ref(),
                 line_action: None,
                 range_action: (self.drafts.can_comment() && self.drafts.composer().is_none())
                     .then_some(&on_range),

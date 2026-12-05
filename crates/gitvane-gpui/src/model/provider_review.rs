@@ -1190,7 +1190,6 @@ impl ProviderReviewModel {
         let request = self.request.as_ref()?;
         Some(ReviewHeader {
             number: request.number,
-            heading: SharedString::from(copy::review_heading(request.number, &request.title)),
             author: request.author.clone(),
             source_branch: escape_control(&request.source_branch),
             target_branch: escape_control(&request.target_branch),
@@ -1202,7 +1201,6 @@ impl ProviderReviewModel {
             from_fork: request.from_fork,
             description: (!request.body.trim().is_empty()).then(|| request.body.clone()),
             web_url: request.web_url.clone(),
-            repository: self.target.full_path.clone(),
             changed_files: request.changed_files,
             commit_count: request.commit_count.or(self.timeline_commit_count),
             timeline: timeline_rows(
@@ -1223,7 +1221,6 @@ impl ProviderReviewModel {
 
 #[derive(Debug, Clone)]
 pub struct ReviewHeader {
-    pub heading: SharedString,
     pub number: u64,
     pub author: String,
     pub source_branch: String,
@@ -1236,7 +1233,6 @@ pub struct ReviewHeader {
     pub from_fork: bool,
     pub description: Option<String>,
     pub web_url: String,
-    pub repository: String,
     pub changed_files: Option<u64>,
     pub commit_count: Option<u32>,
     pub timeline: Vec<TimelineRow>,

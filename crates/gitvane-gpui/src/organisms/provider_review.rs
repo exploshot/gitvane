@@ -211,32 +211,17 @@ pub(super) fn grouped_actions(groups: impl IntoIterator<Item = Div>) -> Div {
 
 fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     let has_link = props.header.is_some_and(|header| !header.web_url.is_empty());
+    let items = [
+        (REVIEW_COPY_OID_MENU_ID, copy::REVIEW_COPY_OID, ready(props), ReviewAction::CopyOid),
+        (REVIEW_COPY_LINK_ID, copy::REVIEW_COPY_LINK, has_link, ReviewAction::CopyLink),
+        (REVIEW_OPEN_PROVIDER_ID, copy::REVIEW_OPEN_BROWSER, has_link, ReviewAction::OpenProvider),
+        (REVIEW_REFRESH_ID, copy::REVIEW_REFRESH, !props.loading, ReviewAction::Refresh),
+    ];
     let panel = props.overflow_open.then(|| {
         v_flex()
-            .child(menu_row(
-                REVIEW_COPY_OID_MENU_ID,
-                copy::REVIEW_COPY_OID,
-                false,
-                press_if(ready(props), action_click(on_action, ReviewAction::CopyOid)),
-            ))
-            .child(menu_row(
-                REVIEW_COPY_LINK_ID,
-                copy::REVIEW_COPY_LINK,
-                false,
-                press_if(has_link, action_click(on_action, ReviewAction::CopyLink)),
-            ))
-            .child(menu_row(
-                REVIEW_OPEN_PROVIDER_ID,
-                copy::REVIEW_OPEN_BROWSER,
-                false,
-                press_if(has_link, action_click(on_action, ReviewAction::OpenProvider)),
-            ))
-            .child(menu_row(
-                REVIEW_REFRESH_ID,
-                copy::REVIEW_REFRESH,
-                false,
-                press_if(!props.loading, action_click(on_action, ReviewAction::Refresh)),
-            ))
+            .children(items.into_iter().map(|(id, label, enabled, action)| {
+                menu_row(id, label, false, press_if(enabled, action_click(on_action, action)))
+            }))
             .into_any_element()
     });
     let dismiss = Rc::clone(on_action);
@@ -492,10 +477,8 @@ fn reviewed_check(reviewed: bool) -> Div {
 
 fn reviewed_bar(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Option<Div> {
     props.selected?;
-    let (available, on) = match props.selected_reviewed {
-        Some(reviewed) => (true, reviewed),
-        None => (false, false),
-    };
+    let available = props.selected_reviewed.is_some();
+    let on = props.selected_reviewed == Some(true);
     let bar = div()
         .debug_selector(|| REVIEW_MARK_BAR_SELECTOR.to_owned())
         .flex()
@@ -564,36 +547,29 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
 }
 
 fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
+    let caption = section_caption(copy::REVIEW_SIDE_DESCRIPTION, None);
     let Some(text) = &header.description else {
-        return v_flex().gap_1().child(section_caption(copy::REVIEW_SIDE_DESCRIPTION, None)).child(
-            icon_empty_state(
-                IconName::File,
-                copy::REVIEW_NO_DESCRIPTION,
-                REVIEW_DESCRIPTION_EMPTY_SELECTOR,
-            ),
-        );
+        return v_flex().gap_1().child(caption).child(icon_empty_state(
+            IconName::File,
+            copy::REVIEW_NO_DESCRIPTION,
+            REVIEW_DESCRIPTION_EMPTY_SELECTOR,
+        ));
     };
     let toggle_label = if header.description_expanded {
         copy::REVIEW_DESCRIPTION_SHOW_LESS
     } else {
         copy::REVIEW_DESCRIPTION_SHOW_MORE
     };
+    let toggle = header.description_overflows.then(|| {
+        text_action(
+            REVIEW_DESCRIPTION_TOGGLE_ID,
+            toggle_label,
+            press(action_click(on_action, ReviewAction::ToggleDescription)),
+        )
+    });
     v_flex()
         .gap_1()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(section_caption(copy::REVIEW_SIDE_DESCRIPTION, None))
-                .children(header.description_overflows.then(|| {
-                    text_action(
-                        REVIEW_DESCRIPTION_TOGGLE_ID,
-                        toggle_label,
-                        press(action_click(on_action, ReviewAction::ToggleDescription)),
-                    )
-                })),
-        )
+        .child(div().flex().items_center().justify_between().child(caption).children(toggle))
         .child(
             side_card()
                 .px(px(theme::REVIEW_CARD_PADDING_X_PX))

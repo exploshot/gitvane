@@ -34,6 +34,7 @@ const FINDER_METADATA: &str = ".DS_Store";
 const RECORDED_FINDER_BYTES: &[u8] = b"recorded finder metadata";
 const REWRITTEN_FINDER_BYTES: &[u8] = b"finder rewrote this metadata file after the snapshot";
 const SUBMODULE_BRANCH: &str = "submodule-topic";
+const UNPUSHED_BRANCH: &str = "unpushed-work";
 const SUBMODULE_PATH: &str = "vendor-sub";
 const GIT_IDENTITY: [&str; 4] = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
 const ALLOW_FILE_PROTOCOL: [&str; 2] = ["-c", "protocol.file.allow=always"];
@@ -709,14 +710,24 @@ fn branch_hygiene_cleanup_removes_a_worktree_with_a_relative_submodule_gitdir() 
 }
 
 #[test]
-fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_an_unpushed_commit() {
+fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_an_unpushed_branch() {
     let fixture = common::repository();
     let worktree = submodule_worktree(&fixture);
-    git_in(&worktree.join(SUBMODULE_PATH), &["commit", "--allow-empty", "-m", "unpushed"]);
+    let submodule = worktree.join(SUBMODULE_PATH);
+    git_in(&submodule, &["switch", "-c", UNPUSHED_BRANCH]);
+    git_in(&submodule, &["commit", "--allow-empty", "-m", "unpushed"]);
+    git_in(&submodule, &["switch", "--detach", "HEAD~1"]);
     let population = fixture.repo.worktrees().unwrap().len();
-    let reply = hygiene_cleanup(&fixture);
-    let removed = reply["result"]["removed"].as_array().unwrap();
-    assert!(removed.iter().all(|change| change["branchName"] != SUBMODULE_BRANCH), "{reply}");
+    let output = run(
+        &fixture,
+        &fixture.path,
+        &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s", "--json"],
+    );
+    assert_ne!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let failures = reply["result"]["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 1, "{reply}");
+    assert_eq!(failures[0]["branchName"], SUBMODULE_BRANCH);
     assert!(worktree.exists());
     assert!(fixture.repo.find_branch(SUBMODULE_BRANCH, BranchType::Local).is_ok());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), population);

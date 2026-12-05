@@ -435,6 +435,7 @@ pub struct RepositoryPullRequestsModel {
     facet_filter: String,
     facet_options: Vec<FacetOption>,
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
+    open_backfill: bool,
     views: PrSavedViews,
     viewers: HashMap<String, String>,
     viewer_teams: HashMap<String, ViewerTeams>,
@@ -721,6 +722,7 @@ impl RepositoryPullRequestsModel {
                     source.has_more,
                 ))
             }
+            None if self.open_backfill => OpenCount::Loading,
             None => OpenCount::Unknown,
         }
     }
@@ -907,12 +909,14 @@ impl RepositoryPullRequestsModel {
         self.repository = None;
         self.sync_wanted = false;
         self.state_views.clear();
+        self.open_backfill = false;
         self.deselect();
         self.loading = true;
         self.gate.begin()
     }
 
     pub fn begin_reload(&mut self) -> u64 {
+        self.open_backfill = false;
         self.sync_wanted = false;
         self.loading = true;
         self.gate.begin()
@@ -1091,6 +1095,16 @@ impl RepositoryPullRequestsModel {
         linked: &LinkedPullRequests,
         now_seconds: i64,
     ) -> Result<RepositoryPullRequestsBody> {
+        let view = self.linked_view(linked, now_seconds)?;
+        let (targets, bases) = preview_inputs(&linked.page.items)?;
+        self.preview.set_targets(targets);
+        self.comparison.bases = bases;
+        self.repository = Some(linked.repository.clone());
+        self.sync_wanted = needs_sync(&linked.page.freshness);
+        Ok(RepositoryPullRequestsBody::Linked(view))
+    }
+
+    fn linked_view(&self, linked: &LinkedPullRequests, now_seconds: i64) -> Result<LinkedView> {
         let viewer = self.viewers.get(&linked.repository.connection_id).map(String::as_str);
         let scope = team_scope(&self.viewer_teams, &linked.repository);
         let origin = Self::avatar_origin(&self.provider_kinds, &linked.repository);
@@ -1100,12 +1114,7 @@ impl RepositoryPullRequestsModel {
             .iter()
             .map(|item| linked_row(item, &linked.repository, viewer, &scope, &origin, now_seconds))
             .collect::<Result<Vec<_>>>()?;
-        let (targets, bases) = preview_inputs(&linked.page.items)?;
-        self.preview.set_targets(targets);
-        self.comparison.bases = bases;
-        self.repository = Some(linked.repository.clone());
-        self.sync_wanted = needs_sync(&linked.page.freshness);
-        Ok(RepositoryPullRequestsBody::Linked(LinkedView {
+        Ok(LinkedView {
             rows,
             freshness: freshness_view(&linked.page.freshness),
             stale_remote: linked.stale_remote_url.as_ref().map(stale_remote_line),
@@ -1115,7 +1124,45 @@ impl RepositoryPullRequestsModel {
             has_more: has_more(&linked.page),
             paging: false,
             counts: NO_COUNTS,
-        }))
+        })
+    }
+
+    pub fn begin_open_backfill(&mut self) -> Option<u64> {
+        let backfill = matches!(self.body, Some(RepositoryPullRequestsBody::Linked(_)))
+            && self.filter.state != PullRequestStateFilter::Open
+            && !self.state_views.contains_key(&PullRequestStateFilter::Open)
+            && !self.open_backfill;
+        if backfill {
+            self.open_backfill = true;
+            return Some(self.gate.current());
+        }
+        None
+    }
+
+    pub fn apply_open_backfill(
+        &mut self,
+        generation: u64,
+        loaded: &RepositoryPullRequests,
+        now_seconds: i64,
+    ) -> Result<()> {
+        if !self.gate.admits(generation) {
+            return Ok(());
+        }
+        self.open_backfill = false;
+        if let RepositoryPullRequests::Linked(linked) = loaded {
+            let view = self.linked_view(linked, now_seconds)?;
+            self.state_views.insert(PullRequestStateFilter::Open, view);
+            self.refresh_counts();
+        }
+        Ok(())
+    }
+
+    pub fn fail_open_backfill(&mut self, generation: u64) -> bool {
+        let admitted = self.gate.admits(generation);
+        if admitted {
+            self.open_backfill = false;
+        }
+        admitted
     }
 
     pub fn begin_load_more(&mut self) -> Option<(u64, ProviderRepository, u32)> {

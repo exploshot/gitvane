@@ -24,8 +24,8 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     AccountViews, CardMove, EscapeStep, HighlightStep, PrDensity, PrFacet, PreviewAction,
     PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
-    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositorySettingsTab,
-    RepositorySubview, escape_step, near_end, sync_outcome,
+    PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
+    RepositorySettingsTab, RepositorySubview, escape_step, near_end, sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, pr_query_box};
 use crate::organisms::{
@@ -260,6 +260,7 @@ impl RepositoryView {
                     }
                 }
                 Ok(()) => {
+                    view.backfill_open_count(cx);
                     view.reload_pull_request_views(cx);
                     view.sync_context_review(cx);
                     view.start_requested_preview(cx);
@@ -276,6 +277,32 @@ impl RepositoryView {
                     view.walk_repository_pull_request_search(cx);
                 }
             }
+        });
+    }
+
+    fn backfill_open_count(&mut self, cx: &mut Context<Self>) {
+        let Some(generation) = self.repository_pull_requests.begin_open_backfill() else {
+            return;
+        };
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let loading = retry_superseded(move || {
+            runtime.repository_pull_requests(
+                path.clone(),
+                Some(PullRequestStateFilter::Open.query_state()),
+            )
+        });
+        let work = async move { Ok((loading.await?, now_seconds()?)) };
+        self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
+            let applied = outcome.and_then(|(loaded, now)| {
+                view.repository_pull_requests.apply_open_backfill(generation, &loaded, now)
+            });
+            if let Err(error) = applied
+                && view.repository_pull_requests.fail_open_backfill(generation)
+            {
+                view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+            }
+            cx.notify();
         });
     }
 

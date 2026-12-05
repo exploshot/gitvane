@@ -321,6 +321,33 @@ fn is_current_connection(state: &ProviderConnections, connection: &Arc<Connectio
         .is_some_and(|current| Arc::ptr_eq(current, connection))
 }
 
+fn is_listed(listing: &ProviderAccountListing, connection_id: &str) -> bool {
+    listing.accounts.iter().any(|account| account.connection_id == connection_id)
+        || listing.unavailable.iter().any(|account| account.connection_id == connection_id)
+}
+
+fn dismissal_group(account: &ProviderAccountUnavailable) -> &str {
+    match &account.provider_account_id {
+        Some(id) => id,
+        None => &account.connection_id,
+    }
+}
+
+fn unavailable_entry(
+    connection_id: String,
+    error: &Error,
+    can_disconnect: bool,
+) -> ProviderAccountUnavailable {
+    ProviderAccountUnavailable {
+        connection_id,
+        detail: error.to_string(),
+        error_code: error.code().to_owned(),
+        can_disconnect,
+        credential_store_reason: credential_store_reason(error),
+        provider_account_id: None,
+    }
+}
+
 fn mark_unavailable(state: &mut ProviderConnections, connection_id: &str, error: &Error) {
     record_restore_mutation(state, connection_id);
     state.connections.remove(connection_id);
@@ -330,14 +357,9 @@ fn mark_unavailable(state: &mut ProviderConnections, connection_id: &str, error:
         state.credential_unavailable.insert(connection_id.to_owned(), *reason);
     }
     state.unavailable.retain(|entry| entry.connection_id != connection_id);
-    state.unavailable.push(ProviderAccountUnavailable {
-        connection_id: connection_id.to_owned(),
-        detail: error.to_string(),
-        error_code: error.code().to_owned(),
-        can_disconnect: true,
-        credential_store_reason: credential_store_reason(error),
-        provider_account_id,
-    });
+    let mut entry = unavailable_entry(connection_id.to_owned(), error, true);
+    entry.provider_account_id = provider_account_id;
+    state.unavailable.push(entry);
     state.unavailable.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
 }
 
@@ -633,56 +655,35 @@ impl ProviderService {
             .await;
         }
         for account in &listing.unavailable {
-            let (detail, code) = (&account.detail, &account.error_code);
-            match &account.provider_account_id {
-                Some(id) => emit_sync_failed(&emit, id, detail, code),
-                None => emit_sync_failed(&emit, &account.connection_id, detail, code),
-            }
+            emit_sync_failed(&emit, dismissal_group(account), &account.detail, &account.error_code);
         }
+    }
+
+    async fn profile_load(&self) -> Result<store::ProviderProfileLoad, Error> {
+        let database = Arc::clone(&self.database);
+        tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
+            .await
+            .map_err(|_| invalid(PROVIDER_PROFILE_LIST_TASK_FAILED))?
     }
 
     pub async fn cached_accounts(&self) -> Result<ProviderAccountListing, Error> {
         let mut listing = self.accounts().await?;
-        let database = Arc::clone(&self.database);
-        let loaded = tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
-            .await
-            .map_err(|_| invalid(PROVIDER_PROFILE_LIST_TASK_FAILED))??;
-        for entry in loaded.unavailable {
-            if listing.accounts.iter().any(|account| account.connection_id == entry.connection_id)
-                || listing
-                    .unavailable
-                    .iter()
-                    .any(|account| account.connection_id == entry.connection_id)
-            {
-                continue;
-            }
-            listing.unavailable.push(ProviderAccountUnavailable {
-                connection_id: entry.connection_id,
-                detail: entry.error.to_string(),
-                error_code: entry.error.code().to_owned(),
-                can_disconnect: false,
-                credential_store_reason: credential_store_reason(&entry.error),
-                provider_account_id: None,
-            });
-        }
-        for profile in loaded.profiles {
-            let connection_id = &profile.account.connection_id;
-            if listing.accounts.iter().any(|account| &account.connection_id == connection_id)
-                || listing.unavailable.iter().any(|account| &account.connection_id == connection_id)
-            {
-                continue;
-            }
+        let loaded = self.profile_load().await?;
+        let slow_profiles = loaded.profiles.into_iter().map(|profile| {
             let error = Error::CredentialStoreUnavailable {
                 reason: CredentialStoreUnavailableReason::Slow,
             };
-            listing.unavailable.push(ProviderAccountUnavailable {
-                connection_id: connection_id.clone(),
-                detail: error.to_string(),
-                error_code: error.code().to_owned(),
-                can_disconnect: true,
-                credential_store_reason: credential_store_reason(&error),
-                provider_account_id: None,
-            });
+            (profile.account.connection_id, error, true)
+        });
+        let candidates = loaded
+            .unavailable
+            .into_iter()
+            .map(|entry| (entry.connection_id, entry.error, false))
+            .chain(slow_profiles);
+        for (connection_id, error, can_disconnect) in candidates {
+            if !is_listed(&listing, &connection_id) {
+                listing.unavailable.push(unavailable_entry(connection_id, &error, can_disconnect));
+            }
         }
         listing.unavailable.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
         Ok(listing)
@@ -702,10 +703,7 @@ impl ProviderService {
                 })
             })
             .collect::<Result<Vec<_>, Error>>()?;
-        let database = Arc::clone(&self.database);
-        let loaded = tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
-            .await
-            .map_err(|_| invalid(PROVIDER_PROFILE_LIST_TASK_FAILED))??;
+        let loaded = self.profile_load().await?;
         let mut reconnect = Vec::new();
         for profile in loaded.profiles {
             let connection_id = profile.account.connection_id.clone();
@@ -1147,10 +1145,7 @@ impl ProviderService {
                 .collect();
             (connected, unavailable, credential_pending)
         };
-        let database = Arc::clone(&self.database);
-        let loaded = tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
-            .await
-            .map_err(|_| invalid(PROVIDER_PROFILE_LIST_TASK_FAILED))??;
+        let loaded = self.profile_load().await?;
         let mut accounts = Vec::new();
         for profile in loaded.profiles {
             let connection_id = &profile.account.connection_id;

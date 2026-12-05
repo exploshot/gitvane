@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use shared_errors::{Error, Result, StackRejection};
 use shared_types::{
-    BranchDeleteRequest, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode,
-    StackProvenance,
+    BranchDeleteRequest, BranchRef, RefKind, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId,
+    StackNode, StackProvenance,
 };
 
 use crate::stack_commands::{
@@ -13,6 +13,13 @@ use crate::stack_commands::{
 };
 
 pub const STACK_NAME_MAX_CHARS: usize = 128;
+const LAYER_BRANCH_MISSING: &str = "Choose or enter a branch name";
+const LAYER_BRANCH_INVALID: &str = "This is not a valid branch name";
+const LAYER_BRANCH_DUPLICATE: &str = "Another layer in this plan uses this branch";
+const LAYER_BRANCH_EXISTS: &str = "A branch with this name already exists";
+const LAYER_BRANCH_GONE: &str = "This branch no longer exists";
+const LAYER_BRANCH_IN_STACK: &str = "This branch already belongs to another stack";
+const LAYER_COMMITS_MISSING: &str = "Pick at least one commit";
 const INVALID_STACK_NAME: &str = "stack name must be nonempty, within the length limit, \
      and contain no controls";
 const ROLLBACK_FAILED: &str = "rolling back the created branches failed";
@@ -142,40 +149,30 @@ pub fn layer_bases<'a>(trunk: &'a str, layers: &'a [store::StackPlanLayer]) -> V
     std::iter::once(trunk).chain(layers.iter().map(layer_branch)).take(layers.len()).collect()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LayerFault {
-    Missing,
-    Invalid,
-    Duplicate,
-    Exists,
-    Gone,
-    InStack,
-    CommitsMissing,
+pub fn owned_branches(stacks: &[Stack]) -> BTreeSet<&str> {
+    stacks
+        .iter()
+        .flat_map(|stack| stack.nodes.iter())
+        .map(|node| node.branch_name.as_str())
+        .collect()
 }
 
-impl LayerFault {
-    pub fn message(self) -> &'static str {
-        match self {
-            Self::Missing => "Choose or enter a branch name",
-            Self::Invalid => "This is not a valid branch name",
-            Self::Duplicate => "Another layer in this plan uses this branch",
-            Self::Exists => "A branch with this name already exists",
-            Self::Gone => "This branch no longer exists",
-            Self::InStack => "This branch already belongs to another stack",
-            Self::CommitsMissing => "Pick at least one commit",
-        }
-    }
+pub fn local_branch_names(refs: &[BranchRef]) -> Vec<&str> {
+    refs.iter()
+        .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+        .map(|branch| branch.name.as_str())
+        .collect()
 }
 
 pub fn layer_faults(
     layers: &[store::StackPlanLayer],
     branches: &[&str],
     owned: &BTreeSet<&str>,
-) -> Vec<Option<LayerFault>> {
+) -> Vec<Option<&'static str>> {
     let fault = |position: usize, layer: &store::StackPlanLayer| {
         let branch = layer_branch(layer);
         if branch.is_empty() {
-            return Some(LayerFault::Missing);
+            return Some(LAYER_BRANCH_MISSING);
         }
         let existing = matches!(layer.source, store::StackPlanLayerSource::Existing { .. });
         let known = branches.contains(&branch);
@@ -184,19 +181,19 @@ pub fn layer_faults(
             .enumerate()
             .any(|(other, candidate)| other != position && layer_branch(candidate) == branch);
         if duplicate {
-            Some(LayerFault::Duplicate)
+            Some(LAYER_BRANCH_DUPLICATE)
         } else if !existing && git_engine::validated_branch_name(branch).is_err() {
-            Some(LayerFault::Invalid)
+            Some(LAYER_BRANCH_INVALID)
         } else if existing && !known {
-            Some(LayerFault::Gone)
+            Some(LAYER_BRANCH_GONE)
         } else if !existing && known {
-            Some(LayerFault::Exists)
+            Some(LAYER_BRANCH_EXISTS)
         } else if owned.contains(branch) {
-            Some(LayerFault::InStack)
+            Some(LAYER_BRANCH_IN_STACK)
         } else if let store::StackPlanLayerSource::Commits { oids } = &layer.source
             && oids.is_empty()
         {
-            Some(LayerFault::CommitsMissing)
+            Some(LAYER_COMMITS_MISSING)
         } else {
             None
         }

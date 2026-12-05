@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gitvane_core::stack_plan::{
-    LayerFault, StackNameFault, layer_bases, layer_branch, layer_faults, stack_name_fault,
+    StackNameFault, layer_bases, layer_branch, layer_faults, stack_name_fault,
 };
 use store::{StackPlanDraft, StackPlanLayer, StackPlanLayerSource};
 
@@ -279,10 +279,7 @@ impl StackPlanModel {
         match &self.draft {
             Some(draft) => (
                 stack_name_fault(&draft.display_name).map(StackNameFault::message),
-                layer_faults(&draft.layers, &context.branches, &context.owned)
-                    .into_iter()
-                    .map(|fault| fault.map(LayerFault::message))
-                    .collect(),
+                layer_faults(&draft.layers, &context.branches, &context.owned),
             ),
             None => (None, Vec::new()),
         }

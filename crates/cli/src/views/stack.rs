@@ -190,17 +190,19 @@ pub fn plan_show(
         })
         .collect();
     let mut text = render_table(&plan_title(draft), PLAN_SHOW_HEADERS, rows);
-    let name_fault = stack_name_fault(&draft.display_name);
-    let faults = layer_faults(&draft.layers, branches, owned);
-    if name_fault.is_none() && faults.iter().all(Option::is_none) {
+    let layer_lines = layer_faults(&draft.layers, branches, owned)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(number, fault)| fault.map(|f| format!("layer {}: {f}", number + 1)));
+    let lines: Vec<String> = stack_name_fault(&draft.display_name)
+        .map(|fault| fault.message().to_owned())
+        .into_iter()
+        .chain(layer_lines)
+        .collect();
+    if lines.is_empty() {
         text.push_str(PLAN_VALID);
     }
-    text.extend(name_fault.map(|fault| format!("{PLAN_VALIDATION_PREFIX}{}\n", fault.message())));
-    for (number, fault) in faults.into_iter().enumerate() {
-        text.extend(fault.map(|fault| {
-            format!("{PLAN_VALIDATION_PREFIX}layer {}: {}\n", number + 1, fault.message())
-        }));
-    }
+    text.extend(lines.iter().map(|line| format!("{PLAN_VALIDATION_PREFIX}{line}\n")));
     text
 }
 

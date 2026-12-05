@@ -1,5 +1,4 @@
 use super::*;
-use shared_types::RefKind;
 use store::StackPlanDraft;
 
 const PLAN_SHOW_COMMAND: &str = "stack.plan-show";
@@ -38,12 +37,6 @@ async fn show(local: &Local) -> Result<Output, Failure> {
                 repo_path.clone(),
             )
             .await?;
-            let owned = listing
-                .stacks
-                .iter()
-                .flat_map(|stack| stack.nodes.iter())
-                .map(|node| node.branch_name.as_str())
-                .collect();
             let (trunk, refs) = blocking(move || {
                 let trunk = git_engine::StackRepository::open(
                     &repo_path,
@@ -53,11 +46,8 @@ async fn show(local: &Local) -> Result<Output, Failure> {
                 Ok((trunk, git_engine::list_branch_refs(&repo_path)?))
             })
             .await?;
-            let branches: Vec<&str> = refs
-                .iter()
-                .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
-                .map(|branch| branch.name.as_str())
-                .collect();
+            let owned = gitvane_core::stack_plan::owned_branches(&listing.stacks);
+            let branches = gitvane_core::stack_plan::local_branch_names(&refs);
             views::stack::plan_show(shown, &trunk, &branches, &owned)
         }
     };

@@ -7,7 +7,7 @@ use crate::model::{
     RepositorySurface, SaveNext, StackModel, StackPlanAction, StackPlanModel,
 };
 use crate::organisms::{PlanHandler, StackPlanSurface};
-use shared_types::RefKind;
+use gitvane_core::stack_plan::local_branch_names;
 
 pub(super) fn plan_context<'a>(
     state: &'a RepositoryState,
@@ -16,12 +16,7 @@ pub(super) fn plan_context<'a>(
     plan: &StackPlanModel,
 ) -> PlanContext<'a> {
     let branches = match state {
-        RepositoryState::Ready(data) => data
-            .branches
-            .iter()
-            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
-            .map(|branch| branch.name.as_str())
-            .collect(),
+        RepositoryState::Ready(data) => local_branch_names(&data.branches),
         _ => Vec::new(),
     };
     let recent = graph.recent_commits(PLAN_COMMIT_CANDIDATES).into_iter().enumerate();

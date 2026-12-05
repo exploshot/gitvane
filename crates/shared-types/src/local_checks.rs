@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{LocalCommitOid, LocalPullRequestId};
@@ -127,4 +129,58 @@ pub enum LocalCheckRunRefusal {
         #[serde(rename = "observedHeadOid")]
         observed_head_oid: LocalCommitOid,
     },
+}
+
+const STATUS_PASSED: &str = "passed";
+const STATUS_FAILED: &str = "failed with exit code";
+const STATUS_TEARDOWN_FAILED: &str = "teardown failed with exit code";
+const STATUS_TIMED_OUT: &str = "timed out";
+const STATUS_UNAVAILABLE: &str = "unavailable: ";
+const STATUS_LAUNCH_FAILED: &str = "launch failed: ";
+const VERDICT_NOT_RUN: &str = "not run";
+const VERDICT_GREEN: &str = "green";
+const VERDICT_RED: &str = "red: ";
+const REFUSAL_MISSING: &str = "local checks are missing";
+const REFUSAL_NOT_OPEN: &str = "the local pull request is not open";
+const REFUSAL_VM_UNAVAILABLE: &str = "the check VM is unavailable";
+const REFUSAL_GUEST_TASK_UNSUPPORTED: &str = "the guest does not support check tasks";
+const REFUSAL_HEAD_MOVED: &str = "the head moved to ";
+
+impl fmt::Display for LocalCheckStatus {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Passed => formatter.write_str(STATUS_PASSED),
+            Self::Failed { exit_code } => write!(formatter, "{STATUS_FAILED} {exit_code}"),
+            Self::TeardownFailed { exit_code, .. } => {
+                write!(formatter, "{STATUS_TEARDOWN_FAILED} {exit_code}")
+            }
+            Self::TimedOut => formatter.write_str(STATUS_TIMED_OUT),
+            Self::Unavailable { reason } => write!(formatter, "{STATUS_UNAVAILABLE}{reason}"),
+            Self::LaunchFailed { reason } => write!(formatter, "{STATUS_LAUNCH_FAILED}{reason}"),
+        }
+    }
+}
+
+impl fmt::Display for LocalCheckVerdict {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotRun => formatter.write_str(VERDICT_NOT_RUN),
+            Self::Green => formatter.write_str(VERDICT_GREEN),
+            Self::Red { failed } => write!(formatter, "{VERDICT_RED}{}", failed.join(", ")),
+        }
+    }
+}
+
+impl fmt::Display for LocalCheckRunRefusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing => formatter.write_str(REFUSAL_MISSING),
+            Self::NotOpen => formatter.write_str(REFUSAL_NOT_OPEN),
+            Self::VmUnavailable => formatter.write_str(REFUSAL_VM_UNAVAILABLE),
+            Self::GuestTaskUnsupported => formatter.write_str(REFUSAL_GUEST_TASK_UNSUPPORTED),
+            Self::HeadMoved { observed_head_oid } => {
+                write!(formatter, "{REFUSAL_HEAD_MOVED}{}", observed_head_oid.as_str())
+            }
+        }
+    }
 }

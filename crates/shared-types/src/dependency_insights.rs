@@ -200,6 +200,24 @@ pub enum ResolutionState {
     LockfileMalformed,
 }
 
+const RESOLUTION_RESOLVED: &str = "resolved";
+const RESOLUTION_UNRESOLVED: &str = "unresolved";
+const RESOLUTION_UNSUPPORTED_SOURCE: &str = "unsupported source";
+const RESOLUTION_LOCKFILE_MISSING: &str = "lockfile missing";
+const RESOLUTION_LOCKFILE_MALFORMED: &str = "lockfile malformed";
+
+impl std::fmt::Display for ResolutionState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Resolved => RESOLUTION_RESOLVED,
+            Self::Unresolved => RESOLUTION_UNRESOLVED,
+            Self::UnsupportedSource => RESOLUTION_UNSUPPORTED_SOURCE,
+            Self::LockfileMissing => RESOLUTION_LOCKFILE_MISSING,
+            Self::LockfileMalformed => RESOLUTION_LOCKFILE_MALFORMED,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdvisoryIdentifier {

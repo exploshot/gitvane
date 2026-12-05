@@ -555,15 +555,6 @@ enum Termination {
     Killed(ExitStatus),
 }
 
-impl std::fmt::Display for Termination {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::AlreadyExited(status) => write!(formatter, "child already exited: {status}"),
-            Self::Killed(status) => write!(formatter, "child killed: {status}"),
-        }
-    }
-}
-
 fn drive<F: FnMut(CloneProgressUpdate)>(
     child: &mut Child,
     receiver: &Receiver<ReaderEvent>,

@@ -1722,18 +1722,22 @@ impl HistoryIndexService {
         self.layout_validation_reads.load(Ordering::Acquire)
     }
 
-    fn cancellation(&self) -> Error {
+    fn ensure_running(&self) -> Result<()> {
         if self.stopped.load(Ordering::Acquire) {
-            Error::HistoryIndexServiceStopped
-        } else {
-            Error::HistoryIndexCancelled
+            return Err(Error::HistoryIndexServiceStopped);
+        }
+        Ok(())
+    }
+
+    fn cancellation(&self) -> Error {
+        match self.ensure_running() {
+            Err(stopped) => stopped,
+            Ok(()) => Error::HistoryIndexCancelled,
         }
     }
 
     fn accepts(&self, admission: &HistoryAdmission) -> Result<()> {
-        if self.stopped.load(Ordering::Acquire) {
-            return Err(Error::HistoryIndexServiceStopped);
-        }
+        self.ensure_running()?;
         if !Arc::ptr_eq(&self.scope, &admission.scope) {
             return Err(Error::RepositoryNotInSession { path: None });
         }
@@ -1822,9 +1826,7 @@ impl HistoryIndexService {
     ) -> Result<HistoryIndexStatus> {
         let shutdown =
             self.shutdown_lock.lock().map_err(|_| invalid("history shutdown lock poisoned"))?;
-        if self.stopped.load(Ordering::Acquire) {
-            return Err(Error::HistoryIndexServiceStopped);
-        }
+        self.ensure_running()?;
         self.validate(&admission)?;
         let retained_admission = admission.clone();
         let preferred_pin = snapshot
@@ -1843,9 +1845,7 @@ impl HistoryIndexService {
         let token = snapshot.identity().to_owned();
         let mut entries =
             self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
-        if self.stopped.load(Ordering::Acquire) {
-            return Err(Error::HistoryIndexServiceStopped);
-        }
+        self.ensure_running()?;
         if let Some(status) = self.reclaim_or_reuse_entry(
             &entries,
             &live,
@@ -2134,9 +2134,7 @@ impl HistoryIndexService {
         admission: &HistoryAdmission,
         snapshot: &str,
     ) -> Result<HistoryIndexStatus> {
-        if self.stopped.load(Ordering::Acquire) {
-            return Err(Error::HistoryIndexServiceStopped);
-        }
+        self.ensure_running()?;
         self.validate(admission)?;
         let canonical_repo = admission.repository_key().to_path_buf();
         let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;

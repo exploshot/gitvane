@@ -353,6 +353,7 @@ fn diff_locates_the_header_row_of_a_selected_file() {
         binary: true,
         old_blob: None,
         new_blob: None,
+        encoding: None,
         hunks: Vec::new(),
     };
     let mut diff = DiffModel::default();

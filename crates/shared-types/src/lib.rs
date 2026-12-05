@@ -651,7 +651,19 @@ pub struct DiffFile {
     pub old_blob: Option<DiffBlob>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_blob: Option<DiffBlob>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<DiffEncoding>,
     pub hunks: Vec<DiffHunk>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DiffEncoding {
+    Utf8,
+    Utf8Bom,
+    Utf16Le,
+    Utf16Be,
+    Unknown,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

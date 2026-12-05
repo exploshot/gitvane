@@ -82,6 +82,7 @@ fn file(path: &str, hunks: Vec<DiffHunk>) -> DiffFile {
         binary: false,
         old_blob: None,
         new_blob: None,
+        encoding: None,
         hunks,
     }
 }

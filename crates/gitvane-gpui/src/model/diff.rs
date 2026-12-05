@@ -7,8 +7,8 @@ use std::sync::Arc;
 use gpui::{Image, ImageFormat, SharedString, SvgRenderer};
 use shared_errors::{Error, Result};
 use shared_types::{
-    DiffBlob, DiffContextRequest, DiffFile, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
-    HunkLineSelection, HunkSelection, ImageBlobRead,
+    DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffHunk, DiffLine, DiffLineOrigin,
+    DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -109,6 +109,7 @@ pub enum FileLocation {
 pub struct FileHeader {
     pub title: SharedString,
     pub status: &'static str,
+    pub encoding: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -550,6 +551,16 @@ fn push_gap(
     push_context(rows, position.0, &gap.tail, &emphasis, layout);
 }
 
+fn encoding_label(encoding: DiffEncoding) -> &'static str {
+    match encoding {
+        DiffEncoding::Utf8 => copy::ENCODING_UTF8,
+        DiffEncoding::Utf8Bom => copy::ENCODING_UTF8_BOM,
+        DiffEncoding::Utf16Le => copy::ENCODING_UTF16_LE,
+        DiffEncoding::Utf16Be => copy::ENCODING_UTF16_BE,
+        DiffEncoding::Unknown => copy::ENCODING_UNKNOWN,
+    }
+}
+
 pub fn flatten(
     files: &[DiffFile],
     contexts: &[Option<Vec<ContextGap>>],
@@ -561,6 +572,7 @@ pub fn flatten(
         rows.push(DiffRow::File(FileHeader {
             title: SharedString::from(file_title(entry)),
             status: StatusCode::from(entry.status).label(),
+            encoding: entry.encoding.map(encoding_label),
         }));
         if previewable(entry) && blob_oids(entry).next().is_some() {
             rows.extend((0..theme::DIFF_IMAGE_BLOCK_ROWS).map(|slice| DiffRow::ImageSlice {

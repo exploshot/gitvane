@@ -3,7 +3,8 @@ use std::path::{Component, Path, PathBuf};
 use git2::{Diff, ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
 use shared_types::{
-    DiffContext, DiffContextRequest, DiffFile, DiffFileStatus, DiffLine, DiffLineOrigin, DiffTarget,
+    DiffContext, DiffContextRequest, DiffEncoding, DiffFile, DiffFileStatus, DiffLine,
+    DiffLineOrigin, DiffTarget,
 };
 
 use crate::{
@@ -41,6 +42,24 @@ enum Source {
 enum SourcePair {
     Available(Sources),
     Unavailable(&'static str),
+}
+
+const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+const UTF16_LE_BOM: &[u8] = &[0xFF, 0xFE];
+const UTF16_BE_BOM: &[u8] = &[0xFE, 0xFF];
+
+fn detect_encoding(bytes: &[u8]) -> DiffEncoding {
+    if bytes.starts_with(UTF8_BOM) {
+        DiffEncoding::Utf8Bom
+    } else if bytes.starts_with(UTF16_LE_BOM) {
+        DiffEncoding::Utf16Le
+    } else if bytes.starts_with(UTF16_BE_BOM) {
+        DiffEncoding::Utf16Be
+    } else if std::str::from_utf8(bytes).is_ok() {
+        DiffEncoding::Utf8
+    } else {
+        DiffEncoding::Unknown
+    }
 }
 
 fn context_error(detail: &str) -> Error {
@@ -104,6 +123,11 @@ pub(crate) fn attach_context_for_file(
             context.old_line_count = line_count(&bytes.old)?;
             context.new_line_count = line_count(&bytes.new)?;
             context.id = identity(repo, &context, &bytes)?;
+            file.encoding = Some(detect_encoding(if file.status == DiffFileStatus::Deleted {
+                &bytes.old
+            } else {
+                &bytes.new
+            }));
             file.context = Some(context);
         }
         SourcePair::Unavailable(reason) => {

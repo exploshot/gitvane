@@ -1169,6 +1169,8 @@ impl RepositoryView {
             self.management_action(ManagementAction::Cancel, cx);
         } else if self.management.tab().is_some() {
             self.management_action(ManagementAction::Close, cx);
+        } else if self.close_workers() {
+            cx.notify();
         } else if self.release.is_open() {
             self.release.close();
             cx.notify();
@@ -5452,7 +5454,8 @@ impl Render for RepositoryView {
                 .child(body)
                 .children(self.context_panel(window, cx))
                 .children(self.discard_modal(cx))
-                .children(self.dependency_config_modal(cx));
+                .children(self.dependency_config_modal(cx))
+                .children(self.workers_modal(cx));
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());
         }

@@ -122,6 +122,6 @@ impl RepositoryView {
             .min_h_0()
             .child(sidebar)
             .child(split_gutter(handle))
-            .child(surface(SurfaceVariant::Island).flex_1().p_4().children(self.workers_panel(cx)))
+            .child(surface(SurfaceVariant::Island).flex_1().p_4())
     }
 }

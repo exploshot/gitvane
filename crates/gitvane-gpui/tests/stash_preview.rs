@@ -14,9 +14,9 @@ fn stash(untracked: Option<&str>) -> StashEntry {
 }
 
 #[test]
-fn stash_without_untracked_parent_has_no_tabs_and_tracked_target() {
+fn stash_without_untracked_parent_has_only_the_tracked_tab_and_target() {
     let mut preview = StashPreview::new(stash(None));
-    assert!(preview.tabs().is_empty());
+    assert_eq!(preview.tabs(), vec![StashPart::Tracked]);
     assert!(!preview.select(StashPart::Untracked));
     assert_eq!(preview.part(), StashPart::Tracked);
     assert!(matches!(preview.target(), DiffTarget::TreeToTree { .. }));

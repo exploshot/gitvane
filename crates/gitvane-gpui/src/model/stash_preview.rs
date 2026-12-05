@@ -6,7 +6,7 @@ use crate::element_ids::{
     STASH_COPY_PATCH_ID, STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID, STASH_POP_ID,
     STASH_SHOW_BASE_ID,
 };
-use crate::model::times::relative_long;
+use crate::model::repository::stash_meta;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StashCommand {
@@ -104,14 +104,7 @@ impl StashPreview {
     }
 
     pub fn meta(&self, now: i64) -> String {
-        let branch = match self.stash.branch_name.as_deref() {
-            Some(branch) => branch,
-            None => copy::STASH_NO_BRANCH,
-        };
-        match self.stash.created_at {
-            Some(created) => copy::stash_meta_line(branch, &relative_long(now, created)),
-            None => branch.to_owned(),
-        }
+        stash_meta(&self.stash, now)
     }
 
     pub fn select(&mut self, part: StashPart) -> bool {

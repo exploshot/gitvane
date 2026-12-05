@@ -975,7 +975,7 @@ fn stash_tooltip(stash: &StashEntry) -> TooltipCard {
     }
 }
 
-fn stash_meta(stash: &StashEntry, now: i64) -> String {
+pub(crate) fn stash_meta(stash: &StashEntry, now: i64) -> String {
     match (stash.created_at, stash.branch_name.as_deref()) {
         (Some(created), _) => relative_short(created, now),
         (None, Some(branch)) => branch.to_owned(),

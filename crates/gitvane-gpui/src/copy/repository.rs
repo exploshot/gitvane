@@ -100,9 +100,6 @@ pub fn stash_ref(index: usize) -> String {
 pub fn stash_drop_question(reference: &str) -> String {
     format!("Drop {reference}?")
 }
-pub fn stash_meta_line(branch: &str, age: &str) -> String {
-    format!("{branch} \u{b7} {age}")
-}
 pub const HISTORY_ACTIONS: &str = "History actions";
 pub const HISTORY_ACTIONS_LABEL: &str = "Actions";
 pub const CODE_SEARCH_LABEL: &str = "Search";

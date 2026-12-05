@@ -29,13 +29,14 @@ use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, escape_control};
 use crate::model::{
     AnalysisState, BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
-    ComposerSurface, ConstellationSession, DependencyInsightsModel, DiffEffect, DiffLayout,
-    DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange, OwnershipEffect,
-    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestCommand, RangeGesture,
-    RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab,
-    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute,
-    ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre, is_browsable, node_file,
-    ownership_window_start, patch_download_name, sync_outcome, thread_slot,
+    ComposerSurface, ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect,
+    DiffLayout, DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange,
+    OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel,
+    PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
+    ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
+    SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre,
+    is_browsable, node_file, ownership_window_start, patch_download_name, sync_outcome,
+    thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -131,6 +132,7 @@ pub struct ReviewView {
     mode: ReviewMode,
     constellation: ConstellationSession,
     card_range: LineRange,
+    card_hunks: HashMap<usize, Vec<DiffLine>>,
     constellation_generation: u64,
     constellation_head: Option<String>,
     canvas_bounds: CanvasBounds,
@@ -194,6 +196,7 @@ impl ReviewView {
             mode: ReviewMode::Files,
             constellation: ConstellationSession::default(),
             card_range: LineRange::default(),
+            card_hunks: HashMap::new(),
             constellation_generation: 0,
             constellation_head: None,
             canvas_bounds: Rc::new(Cell::new(Rect::default())),
@@ -389,7 +392,7 @@ impl ReviewView {
     }
 
     fn card_range_gesture(&mut self, gesture: RangeGesture, cx: &mut Context<Self>) {
-        let source = CardLines { constellation: &self.constellation, model: &self.model };
+        let source = CardLines { constellation: &self.constellation, hunks: &self.card_hunks };
         let target = self.card_range.apply(&source, gesture);
         self.compose(target, ComposerSurface::Dialog, cx);
     }
@@ -635,6 +638,7 @@ impl ReviewView {
             return;
         };
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            self.files_settled = true;
             return;
         };
         let (pages, mut arrivals) = mpsc::unbounded_channel();
@@ -687,11 +691,13 @@ impl ReviewView {
             };
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    if view.model.admits(generation) && !append_failed {
-                        match outcome {
-                            Ok(true) => view.report_files_capped(job, cx),
-                            Ok(false) => {}
-                            Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
+                    if view.model.admits(generation) {
+                        if !append_failed {
+                            match outcome {
+                                Ok(true) => view.report_files_capped(job, cx),
+                                Ok(false) => {}
+                                Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
+                            }
                         }
                         view.files_settled = true;
                         view.load_dependencies(cx);
@@ -726,7 +732,7 @@ impl ReviewView {
     }
 
     fn repository_unlinked(&self) -> bool {
-        self.linked.is_none() && self.stack != ReviewStackNav::Pending
+        self.linked.is_none() && self.stack == ReviewStackNav::Unlinked
     }
 
     fn notice_once(&mut self, notice: ReviewNotice, line: String, cx: &mut Context<Self>) {
@@ -1459,20 +1465,17 @@ impl ReviewView {
             reading,
             cx,
             move |view, outcome, cx| {
-                match outcome {
-                    Ok(summary) => {
-                        if view.dependencies.apply(generation, summary) {
-                            view.focus_dependency_tokens();
-                            if let Some(reasons) = view.dependencies.take_failure_report() {
-                                view.report_diagnostics(copy::DEPENDENCY_FAILED, &reasons, cx);
-                            }
+                match view.dependencies.settle(generation, outcome) {
+                    DependencySettled::Applied(reasons) => {
+                        view.focus_dependency_tokens();
+                        if let Some(reasons) = reasons {
+                            view.report_diagnostics(copy::DEPENDENCY_FAILED, &reasons, cx);
                         }
                     }
-                    Err(error) => {
-                        if view.dependencies.fail(generation) {
-                            view.report(copy::DEPENDENCY_FAILED, &error, cx);
-                        }
+                    DependencySettled::Failed(error) => {
+                        view.report(copy::DEPENDENCY_FAILED, &error, cx)
                     }
+                    DependencySettled::Quiet => {}
                 }
                 cx.notify();
             },
@@ -1511,7 +1514,7 @@ impl ReviewView {
         };
         let generation = self.model.diff().generation();
         let loading = self.runtime.review_file_diff(path.clone(), base, head, file, previous);
-        self.spawn_tracked(copy::JOB_LOADING_REVIEW, loading, cx, move |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW_DIFF, loading, cx, move |view, outcome, cx| {
             match view.model.apply_local_diff(generation, outcome) {
                 Ok(DiffEffect::Applied) => {
                     let loads = view
@@ -2262,7 +2265,7 @@ impl ReviewView {
             self.compose(target, ComposerSurface::Diff, cx);
         }
         if self.card_range.held() {
-            let source = CardLines { constellation: &self.constellation, model: &self.model };
+            let source = CardLines { constellation: &self.constellation, hunks: &self.card_hunks };
             let target = self.card_range.release(&source);
             self.compose(target, ComposerSurface::Dialog, cx);
         }
@@ -2778,13 +2781,14 @@ impl Render for ReviewView {
             .flatten()
             .unzip();
         self.constellation.set_card_rows(card_rows);
+        self.card_hunks = hunks;
         let canvas = (self.mode == ReviewMode::Constellation).then(|| {
             node_canvas(
                 &NodeCanvas {
                     session: &self.constellation,
                     bounds: &self.canvas_bounds,
                     focus: &self.canvas_focus,
-                    hunks: &|unit: usize| hunks.get(&unit).map(Vec::as_slice),
+                    hunks: &|unit: usize| self.card_hunks.get(&unit).map(Vec::as_slice),
                     review: &|unit: &WalkUnit| self.card_review(unit),
                     commenting: self.drafts.can_comment(),
                 },
@@ -2909,14 +2913,14 @@ impl Render for ReviewView {
 
 struct CardLines<'a> {
     constellation: &'a ConstellationSession,
-    model: &'a ProviderReviewModel,
+    hunks: &'a HashMap<usize, Vec<DiffLine>>,
 }
 
 impl RangeSource for CardLines<'_> {
     fn range_lines(&self, anchor: LineAnchor) -> Option<(&str, Cow<'_, [DiffLine]>)> {
         let node = self.constellation.constellation()?.nodes().get(anchor.file)?;
-        let lines = self.model.hunk_lines(&node.path, node.lines)?;
-        Some((node.path.as_str(), Cow::Owned(lines)))
+        let lines = self.hunks.get(&anchor.file)?;
+        Some((node.path.as_str(), Cow::Borrowed(lines.as_slice())))
     }
 }
 

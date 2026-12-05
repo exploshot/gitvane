@@ -14,7 +14,9 @@ use crate::copy;
 use crate::jobs::{BackgroundJobs, JobOutcome, settle};
 use crate::messages::MessageCentre;
 use crate::messages::MessageSeverity;
-use crate::model::{DependencyAction, DependencyConfigDialog, DependencyInsightsModel, epoch_day};
+use crate::model::{
+    DependencyAction, DependencyConfigDialog, DependencyInsightsModel, DependencySettled, epoch_day,
+};
 use crate::molecules::DetailsAction;
 use crate::organisms::{
     FocusTrap, dependency_config_dialog, dependency_detail_pane, modal_frame_sized,
@@ -95,19 +97,15 @@ impl RepositoryView {
         outcome: Result<DependencyDiffSummary>,
         cx: &mut Context<Self>,
     ) {
-        match outcome {
-            Ok(summary) => {
-                if self.dependencies_mut(slot).apply(generation, summary) {
-                    self.focus_dependency_tokens(slot);
-                    let reasons = self.dependencies_mut(slot).take_failure_report();
-                    self.report_dependency_failure(reasons, cx);
-                }
+        match self.dependencies_mut(slot).settle(generation, outcome) {
+            DependencySettled::Applied(reasons) => {
+                self.focus_dependency_tokens(slot);
+                self.report_dependency_failure(reasons, cx);
             }
-            Err(error) => {
-                if self.dependencies_mut(slot).fail(generation) {
-                    self.report_operation_error(copy::DEPENDENCY_FAILED, &error, cx);
-                }
+            DependencySettled::Failed(error) => {
+                self.report_operation_error(copy::DEPENDENCY_FAILED, &error, cx)
             }
+            DependencySettled::Quiet => {}
         }
         cx.notify();
     }

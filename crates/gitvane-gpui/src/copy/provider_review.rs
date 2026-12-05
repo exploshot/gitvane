@@ -32,6 +32,7 @@ pub fn review_status_with_progress(counts: &str, reviewed: usize, total: usize) 
 }
 
 pub const JOB_LOADING_REVIEW_FILES: &str = "Loading remaining changed files";
+pub const JOB_LOADING_REVIEW_DIFF: &str = "Loading file diff";
 pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";

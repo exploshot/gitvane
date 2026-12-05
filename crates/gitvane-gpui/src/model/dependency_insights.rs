@@ -13,7 +13,7 @@ use gitvane_core::dependency_local::{
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
 use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus, compare_versions, severity_band};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
@@ -274,6 +274,13 @@ struct DetailSlot {
     scanned: bool,
     pending: bool,
     detail: Option<DependencyDetail>,
+}
+
+#[derive(Debug)]
+pub enum DependencySettled {
+    Quiet,
+    Applied(Option<Vec<String>>),
+    Failed(Error),
 }
 
 #[derive(Debug, Default)]
@@ -759,6 +766,20 @@ impl DependencyInsightsModel {
         self.summary = None;
         self.loading = false;
         !std::mem::replace(&mut self.summary_failure_reported, true)
+    }
+
+    pub fn settle(
+        &mut self,
+        generation: u64,
+        outcome: Result<DependencyDiffSummary>,
+    ) -> DependencySettled {
+        match outcome {
+            Ok(summary) if self.apply(generation, summary) => {
+                DependencySettled::Applied(self.take_failure_report())
+            }
+            Err(error) if self.fail(generation) => DependencySettled::Failed(error),
+            _ => DependencySettled::Quiet,
+        }
     }
 
     pub fn is_loading(&self) -> bool {

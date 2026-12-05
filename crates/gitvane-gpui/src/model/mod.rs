@@ -216,9 +216,9 @@ pub use dependency_insights::{
     DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView, DependencyFindingView,
     DependencyGroupView, DependencyInsightsModel, DependencyInventoryBody, DependencyInventoryLoad,
     DependencyInventoryRowView, DependencyInventoryView, DependencyLineView, DependencyLoad,
-    DependencyOriginView, DependencyRowView, DependencySelection, DependencySort, DependencyStatus,
-    DependencyStep, RiskGroup, SeverityBand, StatusNote, ecosystem_tone, read_omission,
-    severity_style,
+    DependencyOriginView, DependencyRowView, DependencySelection, DependencySettled,
+    DependencySort, DependencyStatus, DependencyStep, RiskGroup, SeverityBand, StatusNote,
+    ecosystem_tone, read_omission, severity_style,
 };
 pub use dependency_policy_form::{
     AdvisoryCardView, ChangelogLineView, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS,

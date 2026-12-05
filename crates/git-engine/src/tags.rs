@@ -33,7 +33,7 @@ const LIST_TAGS: &str = "list_tags";
 const DELETE_TAG: &str = "delete_tag";
 const CREATE_TAG: &str = "create_tag";
 const SIGNED_TAG_REQUIRES_MESSAGE: &str = "signed tags require an annotation message";
-const SIGNED_TAG_REFERENCE_MISSING: &str = "Git did not create a direct tag reference";
+const TAG_REFERENCE_MISSING: &str = "Git did not create a direct tag reference";
 const TAG_GPG_SIGN: &str = "tag.gpgSign";
 const GIT_CONFIG_MISSING_EXIT_CODE: i32 = 1;
 const GIT_CONFIG_TRUE: &[u8] = b"true\n";
@@ -253,7 +253,7 @@ fn create_tag_with_git(
         .map_err(|err| git_err(CREATE_TAG, err))?;
     let oid = reference.target().ok_or_else(|| Error::Git {
         operation: CREATE_TAG,
-        detail: SIGNED_TAG_REFERENCE_MISSING.to_string(),
+        detail: TAG_REFERENCE_MISSING.to_string(),
     })?;
     Ok(TagCreateOutcome {
         tag_name: tag_name.to_string(),

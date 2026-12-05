@@ -1645,14 +1645,7 @@ fn restore_connections(
         unavailable: loaded
             .unavailable
             .into_iter()
-            .map(|entry| ProviderAccountUnavailable {
-                connection_id: entry.connection_id,
-                detail: entry.error.to_string(),
-                error_code: entry.error.code().to_owned(),
-                can_disconnect: false,
-                credential_store_reason: credential_store_reason(&entry.error),
-                provider_account_id: None,
-            })
+            .map(|entry| unavailable_entry(entry.connection_id, &entry.error, false))
             .collect(),
     };
     for profile in loaded.profiles {
@@ -1669,14 +1662,11 @@ fn restore_connections(
                 if let Error::CredentialStoreUnavailable { reason } = &error {
                     state.credential_unavailable.insert(connection_id, *reason);
                 }
-                state.unavailable.push(ProviderAccountUnavailable {
-                    connection_id: profile.account.connection_id,
-                    detail: error.to_string(),
-                    error_code: error.code().to_owned(),
-                    can_disconnect: true,
-                    credential_store_reason: credential_store_reason(&error),
-                    provider_account_id: None,
-                });
+                state.unavailable.push(unavailable_entry(
+                    profile.account.connection_id,
+                    &error,
+                    true,
+                ));
             }
         }
     }

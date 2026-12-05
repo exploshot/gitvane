@@ -6,7 +6,7 @@ use gitvane_core::remote_workers::{
     RemoteWorkerLaunch, RemoteWorkerOutputEvent, RemoteWorkerProfile,
 };
 use gpui::prelude::*;
-use gpui::{AsyncApp, Context, Div, WeakEntity, div};
+use gpui::{AnyElement, AsyncApp, Context, Div, WeakEntity, div};
 use shared_errors::{Error, Result};
 use shared_types::remote_consent::ResourceBundleStatus;
 use shared_types::remote_workers::MAX_WORKER_TASK_INPUT_BYTES;
@@ -14,11 +14,15 @@ use shared_types::{RepositoryEndpoint, parse_repository_endpoint};
 
 use super::RepositoryView;
 use super::operations::push_note;
+use crate::atoms::dialog_panel;
 use crate::copy;
-use crate::jobs::track;
+use crate::jobs::{JobOutcome, track};
 use crate::model::{RemoteWorkersModel, SessionKey};
-use crate::organisms::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
+use crate::organisms::{
+    WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel, scrim_modal,
+};
 use crate::remote::{RemoteRuntime, WorkerOutput};
+use crate::theme;
 use crate::worker_reports::{
     report_acknowledge_failure, report_bundle_status, report_profiles_failure,
 };
@@ -31,6 +35,8 @@ pub(super) struct WorkersState {
     truncation_reported: Option<String>,
     blocked: bool,
     bundle: ResourceBundleStatus,
+    open: bool,
+    job: Option<u64>,
 }
 
 impl WorkersState {
@@ -43,6 +49,8 @@ impl WorkersState {
             truncation_reported: None,
             blocked: false,
             bundle: ResourceBundleStatus::Unknown,
+            open: false,
+            job: None,
         }
     }
 }
@@ -60,6 +68,35 @@ impl RepositoryView {
 
     fn report_worker_error(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
         push_note(&self.messages, summary, Some(error.to_string()), cx);
+    }
+
+    pub fn open_workers(&mut self, cx: &mut Context<Self>) {
+        if self.worker_endpoint().is_none() {
+            push_note(&self.messages, copy::WORKER_NOT_REMOTE, None, cx);
+            return;
+        }
+        self.workers.open = true;
+        cx.notify();
+    }
+
+    pub(super) fn close_workers(&mut self) -> bool {
+        std::mem::take(&mut self.workers.open)
+    }
+
+    fn finish_worker_job(&mut self, outcome: JobOutcome, cx: &mut Context<Self>) {
+        let Some(job) = self.workers.job.take() else { return };
+        let finished = self.jobs.update(cx, |jobs, cx| jobs.finish(job, outcome, cx));
+        if let Err(error) = finished {
+            push_note(&self.messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+        }
+    }
+
+    fn settle_worker_job(&mut self, endpoint: &str, cx: &mut Context<Self>) {
+        let Some(run) = self.workers.model.run(endpoint).filter(|run| run.outcome.is_some()) else {
+            return;
+        };
+        let outcome = if run.succeeded() { JobOutcome::Finished } else { JobOutcome::Failed };
+        self.finish_worker_job(outcome, cx);
     }
 
     pub(super) fn load_workers(&mut self, cx: &mut Context<Self>) {
@@ -178,6 +215,7 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     view.workers.model.retire();
+                    view.finish_worker_job(JobOutcome::Failed, cx);
                     view.report_worker_ended(ended, cx);
                     cx.notify();
                 });
@@ -213,6 +251,7 @@ impl RepositoryView {
             let finished =
                 self.workers.model.run(endpoint).is_some_and(|run| run.outcome.is_some());
             if finished {
+                self.settle_worker_job(endpoint, cx);
                 self.refresh_worker_blocked(remote, endpoint, cx);
             }
             self.report_truncation(endpoint, cx);
@@ -342,7 +381,14 @@ impl RepositoryView {
         match outcome {
             Ok(launch) => {
                 match self.workers.model.complete_launch(endpoint, key, profile_id, launch) {
-                    Ok(()) => self.workers.input.clear(),
+                    Ok(()) => {
+                        self.workers.input.clear();
+                        let job = self
+                            .jobs
+                            .update(cx, |jobs, cx| jobs.start(copy::JOB_RUNNING_WORKER, cx));
+                        self.workers.job = Some(job);
+                        self.settle_worker_job(endpoint, cx);
+                    }
                     Err(line) => push_note(&self.messages, line, None, cx),
                 }
                 self.refresh_worker_blocked(remote, endpoint, cx);
@@ -355,7 +401,12 @@ impl RepositoryView {
         cx.notify();
     }
 
-    pub(super) fn workers_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn workers_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let panel = self.workers_panel(cx).filter(|_| self.workers.open)?;
+        Some(scrim_modal(dialog_panel(theme::palette().border).child(panel)))
+    }
+
+    fn workers_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
         let endpoint = self.worker_endpoint()?;
         let entity = cx.entity();
         let on_action: WorkerHandler =

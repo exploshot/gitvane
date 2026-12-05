@@ -29,4 +29,6 @@ pub const WORKER_RELEASE_FAILED: &str = "Worker output could not be released.";
 pub const WORKER_ACKNOWLEDGE_FAILED: &str = "Worker output could not be acknowledged.";
 pub const JOB_LOADING_WORKER_PROFILES: &str = "Loading worker profiles";
 pub const JOB_LAUNCHING_WORKER: &str = "Launching worker";
+pub const JOB_RUNNING_WORKER: &str = "Running remote worker";
+pub const WORKER_NOT_REMOTE: &str = "Remote workers run only on a remote host repository.";
 pub const JOB_CHECKING_WORKER_LEASES: &str = "Checking worktree leases";

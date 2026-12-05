@@ -24,7 +24,6 @@ use crate::theme;
 
 const OPEN_GROUP: &str = "graph-uncommitted-group";
 const REFS_TOOLTIP_ID: &str = "graph-uncommitted-path";
-const NAME_TOOLTIP_ID: &str = "graph-uncommitted-worktree-name";
 const UNAVAILABLE_TOOLTIP_ID: &str = "graph-uncommitted-unavailable";
 
 struct CountEntry {
@@ -224,14 +223,7 @@ pub fn uncommitted_row(
         )
         .child(
             faded(graph_cell(columns, GraphColumn::Author, true), dim)
-                .id(NAME_TOOLTIP_ID)
-                .debug_selector(move || name_selector)
-                .truncate()
-                .text_size(px(theme::GRAPH_WIP_NAME_TEXT_PX))
-                .text_color(rgb(palette.text_muted))
-                .when_some(worktree.name.clone(), |cell, name| {
-                    cell.hint(SharedString::from(name.clone())).child(SharedString::from(name))
-                }),
+                .debug_selector(move || name_selector),
         )
         .child(graph_cell(columns, GraphColumn::When, false))
         .child(graph_cell(columns, GraphColumn::Sha, false));

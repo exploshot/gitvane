@@ -1728,7 +1728,7 @@ impl RepositoryView {
             sidebar_sections(data, &self.filter),
             &self.saved_views,
             &self.repository_pull_requests.view_chips(),
-            self.repository_pull_requests.open_count_label(),
+            self.repository_pull_requests.open_count(),
             &self.filter,
         )
     }

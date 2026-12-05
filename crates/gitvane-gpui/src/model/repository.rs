@@ -11,6 +11,7 @@ use shared_types::{
 
 use super::context_menu::{FolderDeletion, remote_delete_request};
 use super::ref_folders::{folder_scope, folder_subtree};
+use super::repository_pull_requests::OpenCount;
 use crate::copy::{self, BranchLink};
 use crate::jobs::{is_endpoint_unsupported, is_superseded};
 use crate::model::times::relative_short;
@@ -1117,7 +1118,7 @@ pub fn with_saved_views(
     mut sections: Vec<RefSection>,
     views: &[SavedRow],
     chips: &[ViewChipView],
-    open_pull_requests: Option<String>,
+    open_pull_requests: OpenCount,
     query: &str,
 ) -> Vec<RefSection> {
     let rows: Vec<RefRowView> = views
@@ -1137,12 +1138,17 @@ pub fn with_saved_views(
         })
         .collect();
     if !rows.is_empty() {
+        let (loading, count) = match open_pull_requests {
+            OpenCount::Loading => (true, None),
+            OpenCount::Known(count) => (false, Some(count)),
+            OpenCount::Unknown => (false, Some(String::new())),
+        };
         sections.push(RefSection {
             kind: RefSectionKind::PullRequests,
             groups: vec![RefGroup { heading: None, rows }],
             unavailable: false,
-            loading: open_pull_requests.is_none(),
-            count: open_pull_requests,
+            loading,
+            count,
         });
     }
     sections

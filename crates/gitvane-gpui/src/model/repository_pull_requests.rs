@@ -396,6 +396,13 @@ pub fn needs_sync(freshness: &PrCacheFreshness) -> bool {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenCount {
+    Loading,
+    Known(String),
+    Unknown,
+}
+
 #[derive(Default)]
 pub struct RepositoryPullRequestsModel {
     gate: LoadGate,
@@ -694,18 +701,28 @@ impl RepositoryPullRequestsModel {
         self.viewers.get(&repository.connection_id).map(String::as_str)
     }
 
-    pub fn open_count_label(&self) -> Option<String> {
+    pub fn open_count(&self) -> OpenCount {
+        if self.loading {
+            return OpenCount::Loading;
+        }
         let Some(RepositoryPullRequestsBody::Linked(active)) = &self.body else {
-            return None;
+            return OpenCount::Unknown;
         };
         let source = match self.filter.state {
             PullRequestStateFilter::Open => Some(active),
             _ => self.state_views.get(&PullRequestStateFilter::Open),
         };
-        source.filter(|source| !source.loading).map(|source| {
-            let open = |row: &&PullRequestRowView| row.detail.state == Some(PrQueryState::Open);
-            count_text(source.rows.iter().filter(open).count(), source.has_more)
-        })
+        match source {
+            Some(source) if source.loading => OpenCount::Loading,
+            Some(source) => {
+                let open = |row: &&PullRequestRowView| row.detail.state == Some(PrQueryState::Open);
+                OpenCount::Known(count_text(
+                    source.rows.iter().filter(open).count(),
+                    source.has_more,
+                ))
+            }
+            None => OpenCount::Unknown,
+        }
     }
 
     pub fn view_chips(&self) -> Vec<ViewChipView> {

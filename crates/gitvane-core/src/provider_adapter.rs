@@ -1724,21 +1724,28 @@ pub fn account_registration(
     })
 }
 
-fn conflict_attempts_for_head(cached: Option<&store::PullRequestRecord>, head_oid: &str) -> u32 {
-    match cached {
-        Some(record)
-            if record.facts.conflict_attempt_head_oid.as_ref().map(store::CommitOid::as_str)
-                == Some(head_oid) =>
-        {
-            record.facts.conflict_attempts
-        }
-        _ => 0,
-    }
-}
-
 struct ConflictBackoff {
     retry_after: i64,
     attempts: u32,
+}
+
+fn conflict_backoff(
+    cached: Option<&store::PullRequestRecord>,
+    head_oid: &str,
+    now: i64,
+) -> Result<ConflictBackoff, Error> {
+    let attempted = cached.filter(|record| {
+        record.facts.conflict_attempt_head_oid.as_ref().map(store::CommitOid::as_str)
+            == Some(head_oid)
+    });
+    let Some(record) = attempted else {
+        return advance_conflict_backoff(0, now);
+    };
+    let prior_attempts = record.facts.conflict_attempts;
+    if let Some(retry_after) = record.facts.conflict_retry_after.filter(|retry| *retry > now) {
+        return Ok(ConflictBackoff { retry_after, attempts: prior_attempts });
+    }
+    advance_conflict_backoff(prior_attempts, now)
 }
 
 fn advance_conflict_backoff(prior_attempts: u32, now: i64) -> Result<ConflictBackoff, Error> {
@@ -1940,8 +1947,9 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                                 item.facts.conflict_attempts = 0;
                             }
                             None => {
-                                let backoff = advance_conflict_backoff(
-                                    conflict_attempts_for_head(cached.as_ref(), &item.head_oid),
+                                let backoff = conflict_backoff(
+                                    cached.as_ref().filter(|_| cached_target_matches),
+                                    &item.head_oid,
                                     now,
                                 )?;
                                 item.facts.conflict_retry_after = Some(backoff.retry_after);
@@ -2021,34 +2029,18 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             number,
                         )
                         .await?;
-                    let cached_retry = cached
-                        .as_ref()
-                        .filter(|record| {
+                    let backoff = conflict_backoff(
+                        cached.as_ref().filter(|record| {
                             record.base_oid.as_ref().map(store::CommitOid::as_str)
                                 == item.base_oid.as_deref()
                                 && record.head_oid.as_str() == item.head_oid
-                                && record
-                                    .facts
-                                    .conflict_attempt_head_oid
-                                    .as_ref()
-                                    .map(store::CommitOid::as_str)
-                                    == Some(item.head_oid.as_str())
-                        })
-                        .and_then(|record| record.facts.conflict_retry_after);
-                    let cached_attempts =
-                        conflict_attempts_for_head(cached.as_ref(), &item.head_oid);
+                        }),
+                        &item.head_oid,
+                        now,
+                    )?;
                     item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
-                    match cached_retry {
-                        Some(retry_after) if retry_after > now => {
-                            item.facts.conflict_retry_after = Some(retry_after);
-                            item.facts.conflict_attempts = cached_attempts;
-                        }
-                        _ => {
-                            let backoff = advance_conflict_backoff(cached_attempts, now)?;
-                            item.facts.conflict_retry_after = Some(backoff.retry_after);
-                            item.facts.conflict_attempts = backoff.attempts;
-                        }
-                    }
+                    item.facts.conflict_retry_after = Some(backoff.retry_after);
+                    item.facts.conflict_attempts = backoff.attempts;
                 }
             }
             Ok(page)

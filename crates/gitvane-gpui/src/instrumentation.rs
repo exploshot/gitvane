@@ -17,6 +17,8 @@ pub const GRAPH_PAGE_DONE_OPERATION: &str = "graph_page_done";
 pub const REPOSITORY_RENDER_EVENT: &str = "repository_render";
 pub const REPOSITORY_PAGE_RESULT_EVENT: &str = "repository_page_result";
 pub const REPOSITORY_FIRST_RENDER_EVENT: &str = "repository_first_render";
+pub const CONSTELLATION_LOAD_STARTED_EVENT: &str = "constellation_load_started";
+pub const CONSTELLATION_FIRST_CARD_EVENT: &str = "constellation_first_card_applied";
 const MILLIS_PER_SECOND: f64 = 1000.0;
 
 #[derive(Clone, Copy)]
@@ -50,6 +52,16 @@ impl StartupClock {
             event = REPOSITORY_RENDER_EVENT,
             elapsed_ms = self.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
             render_ms = render.as_secs_f64() * MILLIS_PER_SECOND
+        );
+    }
+
+    pub fn emit_cards(&self, event: &'static str, cards: usize) {
+        tracing::event!(
+            target: STARTUP_TARGET,
+            tracing::Level::INFO,
+            event,
+            elapsed_ms = self.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
+            cards
         );
     }
 

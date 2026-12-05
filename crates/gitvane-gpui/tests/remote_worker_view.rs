@@ -577,10 +577,12 @@ fn summaries(mounted: &Mounted, cx: &VisualTestContext) -> Vec<String> {
 }
 
 #[test]
-fn a_remote_endpoint_renders_the_workers_panel_without_a_load_failure() {
+fn a_remote_endpoint_opens_the_workers_panel_on_request_without_a_load_failure() {
     let fixture = fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    assert!(support::bounds(window, WORKER_PANEL_SELECTOR.to_owned()).is_none());
+    mounted.view.update(window, |view, cx| view.open_workers(cx));
     settle(window, |cx| support::bounds(cx, WORKER_PANEL_SELECTOR.to_owned()).is_some());
     assert!(fixture.session.profile_requests.load(Ordering::SeqCst) > 0);
     let shown = summaries(&mounted, window);
@@ -654,6 +656,7 @@ fn launching_through_the_mounted_panel_reaches_the_session() {
     let fixture = fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    mounted.view.update(window, |view, cx| view.open_workers(cx));
     settle(window, |cx| {
         support::bounds(cx, WORKER_LAUNCH_SELECTOR.to_owned()).is_some()
             && fixture.session.lease_requests.load(Ordering::SeqCst) > 0
@@ -1103,6 +1106,8 @@ fn a_failed_worker_session_open_reports_and_renders_no_panel() {
     wait_for_entry(&mounted, window, copy::WORKER_CONNECT_FAILED);
     let posted = entries_for(&mounted, window, copy::WORKER_CONNECT_FAILED);
     assert_eq!(posted, vec![Some(FAULT_MESSAGE.to_owned())]);
+    mounted.view.update(window, |view, cx| view.open_workers(cx));
+    window.run_until_parked();
     assert_eq!(fixture.session.profile_requests.load(Ordering::SeqCst), 0);
     assert!(support::bounds(window, WORKER_PANEL_SELECTOR.to_owned()).is_none());
     assert!(mounted.view.read_with(window, |view, _| view.host().ready().is_some()));

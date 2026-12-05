@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
 
-use shared_types::endpoint::is_remote_endpoint;
 use shared_types::{Worktree, WorktreeUnavailableReason};
 
 use crate::copy;
@@ -62,7 +61,6 @@ pub fn middle_ellipsis(text: &str, max_chars: usize) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeRowView {
     pub path: String,
-    pub name: Option<String>,
     pub readout: WorktreeReadout,
     pub current: bool,
     pub head: Option<String>,
@@ -73,11 +71,6 @@ impl WorktreeRowView {
     fn of(path: &str, readout: WorktreeReadout, current: bool, listed: Option<&Worktree>) -> Self {
         Self {
             path: path.to_owned(),
-            name: if is_remote_endpoint(path) {
-                None
-            } else {
-                Path::new(path).file_name().and_then(OsStr::to_str).map(str::to_owned)
-            },
             readout,
             current,
             head: listed.and_then(|tree| tree.head_oid.clone()),

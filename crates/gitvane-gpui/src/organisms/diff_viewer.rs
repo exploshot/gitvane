@@ -3,16 +3,16 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, ScrollHandle, SharedString,
-    Stateful, Window, div, px, rgb,
+    AnyElement, App, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Stateful, Window,
+    div, px, rgb,
 };
 use shared_types::{DiffLineOrigin, DiffSide};
 
 use crate::atoms::{
-    ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow, TokenHover,
-    TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top, flow_width_px, flow_window,
-    focus_ring, hscrollbar, icon_button, jump_to_row, line_background, muted_text, press, press_if,
-    pressable, scrolled_rows, secondary_button, text_input, virtual_list,
+    ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow, RangeAction,
+    TokenHover, TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top, flow_width_px,
+    flow_window, focus_ring, hscrollbar, icon_button, jump_to_row, muted_text, press, press_if,
+    pressable, range_background, ranged, scrolled_rows, secondary_button, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -26,7 +26,7 @@ use crate::element_ids::{
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, DependencyInsightsModel, DiffLayout, DiffLineView,
     DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths, ImagePreview,
-    InspectionModel, InspectionStatus, LineAnchor, LineToken, RowHeights,
+    InspectionModel, InspectionStatus, LineAnchor, LineToken, RangeGesture, RowHeights,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, blame_cell,
@@ -45,15 +45,7 @@ pub type FocusAction = Rc<dyn Fn(&mut App)>;
 pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
 pub type LineAction = Rc<dyn Fn(LineAnchor, &mut App)>;
-pub type RangeAction = Rc<dyn Fn(RangeGesture, &mut App)>;
 pub type ComposerBuilder = Rc<dyn Fn() -> AnyElement>;
-
-#[derive(Clone, Copy)]
-pub enum RangeGesture {
-    Begin { anchor: LineAnchor, extend: bool },
-    Activate(LineAnchor),
-    Clear,
-}
 pub type HunkStepAction = Rc<dyn Fn(bool, &mut App)>;
 
 pub fn step_hunk(model: &DiffModel, scroll: &ScrollHandle, forward: bool) {
@@ -216,30 +208,14 @@ fn block_slice(slice: usize, rows: usize, content: impl IntoElement) -> Div {
     )
 }
 
-fn ranged(body: Div, anchor: LineAnchor, action: &RangeAction) -> Stateful<Div> {
-    let on_key = Rc::clone(action);
-    let on_down = Rc::clone(action);
-    pressable(
-        body,
-        diff_line_id(anchor),
-        press(move |event, _, cx| {
-            if event.is_keyboard() {
-                on_key(RangeGesture::Activate(anchor), cx);
-            }
-        }),
-    )
-    .debug_selector(|| diff_line_selector(anchor))
-    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-        on_down(RangeGesture::Begin { anchor, extend: event.modifiers.shift }, cx);
-    })
-}
-
 fn selectable(body: Div, view: &DiffLineView, props: &DiffViewer) -> AnyElement {
     let Some(anchor) = view.anchor else {
         return body.into_any_element();
     };
     if let Some(action) = props.range_action {
-        return ranged(body, anchor, action).into_any_element();
+        return ranged(body, diff_line_id(anchor), anchor, action)
+            .debug_selector(|| diff_line_selector(anchor))
+            .into_any_element();
     }
     match props.line_action {
         Some(action) => {
@@ -328,9 +304,7 @@ fn body_line(
         decoration,
         line_flow(props),
     )
-    .when(in_range, |row| {
-        row.bg(rgb(theme::composite(line_background(origin), theme::palette().range_bg)))
-    })
+    .when(in_range, |row| row.bg(rgb(range_background(origin))))
     .children(agent_marker(view, split_old, props));
     match active_blame(props).filter(|_| split_old != Some(true)) {
         Some(tools) => gutter_row(blame_gutter(view, tools), content)

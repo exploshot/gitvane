@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, IconName, action_click, control_button, edge_layer, meta_text, press,
-    secondary_button, skeleton_line,
+    ActionHandler, IconName, RangeAction, action_click, control_button, edge_layer, meta_text,
+    press, secondary_button, skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -20,12 +20,12 @@ use crate::element_ids::{
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, CardEdge, ConstellationSession,
     DetailLevel, EdgeLabels, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom, Point2,
-    Rect, Scene, Viewport, arrow_bounds, canvas_centre, dashed, minimap_frame, place_labels,
-    rounded_polyline, route_bounds, visible_indices,
+    RangeGesture, Rect, Scene, Viewport, arrow_bounds, canvas_centre, dashed, minimap_frame,
+    place_labels, rounded_polyline, route_bounds, visible_indices,
 };
 use crate::molecules::{
-    CardActions, CardFold, CardReview, ConstellationCard, LineComment, ResizeBegin, ThreadAction,
-    ThreadIntent, constellation_card, empty_state,
+    CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, ThreadAction, ThreadIntent,
+    constellation_card, empty_state,
 };
 use crate::theme;
 use review_analysis::WalkUnit;
@@ -51,7 +51,7 @@ pub enum CanvasAction {
     ToggleReviewedFold(usize),
     RevealNotes(usize),
     Thread(ThreadIntent),
-    Comment { unit: usize, line: usize },
+    Range(RangeGesture),
     Resize { unit: usize, edge: CardEdge, at: Point2 },
     ResetSize(usize),
     Delete,
@@ -311,11 +311,11 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                 view,
                 on_toggle: card_action(on_action, CanvasAction::ToggleFold(unit)),
             });
-            let comment = props.commenting.then(|| {
+            let range = props.commenting.then(|| {
                 let handler = on_action.clone();
-                let comment: LineComment =
-                    Rc::new(move |line, cx| handler(CanvasAction::Comment { unit, line }, cx));
-                comment
+                let range: RangeAction =
+                    Rc::new(move |gesture, cx| handler(CanvasAction::Range(gesture), cx));
+                range
             });
             let folded = constellation?.folded(unit)
                 && constellation?.detailed(unit, level, session.selected());
@@ -344,7 +344,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                         reveal_notes: card_action(on_action, CanvasAction::RevealNotes(unit)),
                         reset_size: card_action(on_action, CanvasAction::ResetSize(unit)),
                         resize: resize_action(on_action, props.bounds, unit),
-                        comment,
+                        range,
                         thread: thread_action(on_action),
                     },
                 })

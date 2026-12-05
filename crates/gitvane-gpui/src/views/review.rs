@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -15,7 +16,8 @@ use gpui_base::v_flex;
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 
 use crate::atoms::{
-    SearchInput, action_click, flow_width_px, jump_to_row, keep_top, muted_text, split_pane_handle,
+    RangeAction, SearchInput, action_click, flow_width_px, jump_to_row, keep_top, muted_text,
+    split_pane_handle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -28,11 +30,12 @@ use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, escape_
 use crate::model::{
     AnalysisState, BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
     ComposerSurface, ConstellationSession, DiffLayout, DraftComposer, DraftRecoveryAction,
-    MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel,
-    PullRequestCommand, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab,
-    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute,
-    ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre, is_browsable, node_file,
-    ownership_window_start, patch_download_name, sync_outcome, thread_slot,
+    LineAnchor, LineRange, MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState,
+    ProviderReviewModel, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts,
+    ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget,
+    ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose,
+    ThreadComposeKind, ThreadWrite, canvas_centre, is_browsable, node_file, ownership_window_start,
+    patch_download_name, sync_outcome, thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -42,10 +45,10 @@ use crate::molecules::{
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
     DiffViewer, FocusAction, HunkAction, HunkStepAction, LayoutAction, NodeCanvas, PendingEdit,
-    RangeAction, RangeGesture, RerunUi, ReviewAction, ReviewGutters, ReviewHandler,
-    ReviewMarkControl, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
-    check_log_modal, diff_viewer, discard_confirmation, node_canvas, review_submit_dialog,
-    review_workspace, scrim_modal, step_hunk,
+    RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl, ReviewSide,
+    ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
+    discard_confirmation, node_canvas, review_submit_dialog, review_workspace, scrim_modal,
+    step_hunk,
 };
 use crate::picker::picked_save_path;
 use crate::pull_requests::ProviderRequestMode;
@@ -118,6 +121,7 @@ pub struct ReviewView {
     overflow_open: bool,
     mode: ReviewMode,
     constellation: ConstellationSession,
+    card_range: LineRange,
     constellation_generation: u64,
     constellation_head: Option<String>,
     canvas_bounds: CanvasBounds,
@@ -176,6 +180,7 @@ impl ReviewView {
             overflow_open: false,
             mode: ReviewMode::Files,
             constellation: ConstellationSession::default(),
+            card_range: LineRange::default(),
             constellation_generation: 0,
             constellation_head: None,
             canvas_bounds: Rc::new(Cell::new(Rect::default())),
@@ -356,32 +361,24 @@ impl ReviewView {
     }
 
     fn range_gesture(&mut self, gesture: RangeGesture, cx: &mut Context<Self>) {
-        match gesture {
-            RangeGesture::Begin { anchor, extend } => {
-                self.model.diff_mut().begin_range(anchor, extend);
-            }
-            RangeGesture::Activate(anchor) => {
-                let target = self.model.diff_mut().activate_range(anchor);
-                self.compose(target, ComposerSurface::Diff, cx);
-            }
-            RangeGesture::Clear => {
-                self.autoscroll_at = None;
-                self.cancel_draft_composer();
-            }
+        if gesture == RangeGesture::Clear {
+            self.autoscroll_at = None;
+            self.cancel_draft_composer();
+            cx.notify();
+        } else {
+            let target = self.model.diff_mut().range_gesture(gesture);
+            self.compose(target, ComposerSurface::Diff, cx);
         }
-        cx.notify();
     }
 
-    fn comment_on_card(&mut self, unit: usize, line: usize, cx: &mut Context<Self>) {
-        let target = self
-            .constellation
-            .constellation()
-            .and_then(|constellation| constellation.nodes().get(unit))
-            .and_then(|node| {
-                let lines = self.model.hunk_lines(&node.path, node.lines)?;
-                CommentTarget::on(node.path.clone(), lines.get(line)?)
-            });
+    fn card_range_gesture(&mut self, gesture: RangeGesture, cx: &mut Context<Self>) {
+        let source = CardLines { constellation: &self.constellation, model: &self.model };
+        let target = self.card_range.apply(&source, gesture);
         self.compose(target, ComposerSurface::Dialog, cx);
+    }
+
+    fn range_held(&self) -> bool {
+        self.model.diff().range_held() || self.card_range.held()
     }
 
     fn refuse_open_edit(&mut self, summary: &'static str, cx: &mut Context<Self>) -> bool {
@@ -433,6 +430,7 @@ impl ReviewView {
             notes: self.card_notes(unit),
             threads: self.card_threads(unit),
             saving: self.saving_marks,
+            range: self.card_range,
         }
     }
 
@@ -504,6 +502,7 @@ impl ReviewView {
                 Ok(()) => {
                     if added {
                         view.model.diff_mut().clear_range();
+                        view.card_range.clear();
                     }
                     view.drafts.inline_open()
                 }
@@ -588,6 +587,7 @@ impl ReviewView {
         self.drafts.close_composer();
         if self.drafts.composer().is_none() {
             self.model.diff_mut().clear_range();
+            self.card_range.clear();
         }
         self.drafts_changed();
     }
@@ -1205,7 +1205,7 @@ impl ReviewView {
             CanvasAction::ToggleReviewedFold(unit) => self.constellation.toggle_reviewed_fold(unit),
             CanvasAction::Thread(intent) => self.thread_intent(intent, cx),
             CanvasAction::RevealNotes(unit) => self.constellation.reveal_notes(unit),
-            CanvasAction::Comment { unit, line } => self.comment_on_card(unit, line, cx),
+            CanvasAction::Range(gesture) => self.card_range_gesture(gesture, cx),
             CanvasAction::Resize { unit, edge, at } => {
                 self.constellation.begin_resize(unit, edge, at)
             }
@@ -2014,7 +2014,7 @@ impl ReviewView {
     }
 
     fn sync_escape_watch(&mut self, cx: &mut Context<Self>) {
-        if !self.model.diff().range_held() {
+        if !self.range_held() {
             self.escape_watch = None;
         } else if self.escape_watch.is_none() {
             let view = cx.weak_entity();
@@ -2029,6 +2029,7 @@ impl ReviewView {
     fn end_gesture(&mut self, cx: &mut Context<Self>) {
         self.autoscroll_at = None;
         self.model.diff_mut().abandon_range();
+        self.card_range.abandon();
         cx.notify();
     }
 
@@ -2066,6 +2067,11 @@ impl ReviewView {
             let target = self.model.diff_mut().finish_range_at_row(row);
             self.model.diff_mut().abandon_range();
             self.compose(target, ComposerSurface::Diff, cx);
+        }
+        if self.card_range.held() {
+            let source = CardLines { constellation: &self.constellation, model: &self.model };
+            let target = self.card_range.release(&source);
+            self.compose(target, ComposerSurface::Dialog, cx);
         }
         cx.notify();
     }
@@ -2690,11 +2696,24 @@ impl Render for ReviewView {
                 this.finish_pointer(event.position, cx);
             }),
         )
-        .children(self.model.diff().range_held().then(|| Self::gesture_tracker(entity.clone())))
+        .children(self.range_held().then(|| Self::gesture_tracker(entity.clone())))
         .children(dialog)
         .children(install_dialog)
         .children(preview_card)
         .children(check_log_dialog)
+    }
+}
+
+struct CardLines<'a> {
+    constellation: &'a ConstellationSession,
+    model: &'a ProviderReviewModel,
+}
+
+impl RangeSource for CardLines<'_> {
+    fn range_lines(&self, anchor: LineAnchor) -> Option<(&str, Cow<'_, [DiffLine]>)> {
+        let node = self.constellation.constellation()?.nodes().get(anchor.file)?;
+        let lines = self.model.hunk_lines(&node.path, node.lines)?;
+        Some((node.path.as_str(), Cow::Owned(lines)))
     }
 }
 

@@ -3,18 +3,47 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Div, HighlightStyle, Hsla, Pixels, Point, SharedString, UnderlineStyle, div, px, rgb,
-    transparent_black,
+    App, Div, ElementId, HighlightStyle, Hsla, MouseButton, Pixels, Point, SharedString, Stateful,
+    UnderlineStyle, div, px, rgb, transparent_black,
 };
 use shared_types::DiffLineOrigin;
 
-use crate::atoms::wrapped_styled;
+use crate::atoms::{press, pressable, wrapped_styled};
 use crate::copy;
 use crate::element_ids::{DIFF_GUTTER_SELECTOR, DIFF_MARKER_SELECTOR, DIFF_TOKEN_TEXT_ID};
-use crate::model::{Emphasis, LineToken, SyntaxKind, TokenPointer, text_runs};
+use crate::model::{
+    Emphasis, LineAnchor, LineToken, RangeGesture, SyntaxKind, TokenPointer, text_runs,
+};
 use crate::theme;
 
 pub type TokenHover = Rc<dyn Fn(TokenPointer, Point<Pixels>, &mut App)>;
+pub type RangeAction = Rc<dyn Fn(RangeGesture, &mut App)>;
+
+pub fn ranged(
+    body: Div,
+    id: impl Into<ElementId>,
+    anchor: LineAnchor,
+    action: &RangeAction,
+) -> Stateful<Div> {
+    let on_key = Rc::clone(action);
+    let on_down = Rc::clone(action);
+    pressable(
+        body,
+        id,
+        press(move |event, _, cx| {
+            if event.is_keyboard() {
+                on_key(RangeGesture::Activate(anchor), cx);
+            }
+        }),
+    )
+    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+        on_down(RangeGesture::Begin { anchor, extend: event.modifiers.shift }, cx);
+    })
+}
+
+pub fn range_background(origin: Option<DiffLineOrigin>) -> u32 {
+    theme::composite(line_background(origin), theme::palette().range_bg)
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LineFlow {

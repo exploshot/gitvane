@@ -3,21 +3,59 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Div, Entity, SharedString, Subscription, Window, div, rgb};
+use gpui::{
+    App, Context, Div, Entity, IntoElement, RenderOnce, SharedString, Subscription, Window, div,
+    rgb,
+};
 use gpui_base::input::{InputBaseState, InputModeKind};
 use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState, TabSize};
 
 use super::text_field::{field_frame, sync_value};
-use crate::atoms::{IconName, icon};
-use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
+use crate::atoms::{IconButtonKind, IconName, icon, icon_button, press};
+use crate::copy;
+use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, SEARCH_FIELD_CLEAR_ID};
 use crate::theme;
 
 pub fn input_field(state: &Entity<InputState>) -> Div {
-    field_frame(search_input(state))
+    field_frame(search_input(state).suffix(ClearField { state: state.clone() }))
 }
 
 pub fn counted_input_field(state: &Entity<InputState>, count: SharedString) -> Div {
-    field_frame(search_input(state).suffix(search_counter(count)))
+    field_frame(
+        search_input(state).suffix(
+            div()
+                .flex()
+                .items_center()
+                .child(search_counter(count))
+                .child(ClearField { state: state.clone() }),
+        ),
+    )
+}
+
+#[derive(IntoElement)]
+struct ClearField {
+    state: Entity<InputState>,
+}
+
+impl RenderOnce for ClearField {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = self.state;
+        let filled = state.read(cx).text().len_bytes() > 0;
+        div().children(filled.then(|| {
+            icon_button(
+                SEARCH_FIELD_CLEAR_ID,
+                IconName::X,
+                copy::SEARCH_FIELD_CLEAR,
+                IconButtonKind::Compact,
+                press(move |_, window, cx| {
+                    state.update(cx, |state, cx| {
+                        state.clean(window, cx);
+                        state.focus(window, cx);
+                    });
+                }),
+            )
+        }))
+    }
 }
 
 pub fn search_counter(count: SharedString) -> Div {
@@ -42,7 +80,6 @@ pub fn search_key(key: &str, query_empty: bool) -> SearchKey {
 fn search_input(state: &Entity<InputState>) -> Input {
     Input::new(state)
         .prefix(icon(IconName::Search, theme::palette().text_muted))
-        .cleanable(true)
         .bg(rgb(theme::palette().surface))
         .w_full()
         .text_sm()

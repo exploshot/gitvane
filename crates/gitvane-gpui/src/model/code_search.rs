@@ -1,3 +1,4 @@
+use git_engine::MIN_OID_PREFIX_CHARS;
 use shared_errors::Result;
 use shared_types::{
     HistorySearchHit, HistorySearchMode, HistorySearchOutcome, HistorySearchRequest,
@@ -89,6 +90,9 @@ impl CodeSearchModel {
     pub fn edit(&mut self, pattern: String) {
         if pattern.len() <= theme::CODE_SEARCH_MAX_PATTERN_BYTES {
             self.pattern = pattern;
+            if self.pattern.is_empty() {
+                self.reset_results();
+            }
         }
     }
 
@@ -102,9 +106,7 @@ impl CodeSearchModel {
         }
     }
 
-    pub fn clear(&mut self) {
-        self.pattern.clear();
-        self.path.clear();
+    fn reset_results(&mut self) {
         self.hits.clear();
         self.status = CodeSearchStatus::Idle;
         self.gate.begin();
@@ -113,7 +115,7 @@ impl CodeSearchModel {
     pub fn oid_hit(&self) -> Option<&str> {
         let pattern = self.pattern.trim().to_ascii_lowercase();
         let first = self.hits.first()?;
-        (pattern.len() >= theme::CODE_SEARCH_MIN_OID_CHARS && first.sha.starts_with(&pattern))
+        (pattern.len() >= MIN_OID_PREFIX_CHARS && first.sha.starts_with(&pattern))
             .then_some(first.sha.as_str())
     }
 

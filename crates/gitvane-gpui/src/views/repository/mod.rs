@@ -4908,15 +4908,6 @@ impl RepositoryView {
             cx.listener(move |this, event: &KeyDownEvent, _, cx| run_search(this, event, cx)),
         );
         let code_handlers = CodeSearchHandlers {
-            clear: {
-                let entity = entity.clone();
-                Rc::new(move |cx: &mut App| {
-                    entity.update(cx, |view, cx| {
-                        view.code_search.clear();
-                        cx.notify();
-                    })
-                })
-            },
             mode: {
                 let entity = entity.clone();
                 Rc::new(move |mode: HistorySearchMode, cx: &mut App| {

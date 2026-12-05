@@ -4,12 +4,10 @@ use gpui::prelude::*;
 use gpui::{App, Div, div, px, rgb};
 use shared_types::HistorySearchMode;
 
-use crate::atoms::{
-    ButtonKind, IconButtonKind, IconName, button, icon_button, muted_text, press, press_if,
-};
+use crate::atoms::{ButtonKind, button, muted_text, press_if};
 use crate::copy;
 use crate::element_ids::{
-    CODE_SEARCH_BAR_SELECTOR, CODE_SEARCH_CLEAR_ID, CODE_SEARCH_HITS_ID, CODE_SEARCH_MODE_REGEX_ID,
+    CODE_SEARCH_BAR_SELECTOR, CODE_SEARCH_HITS_ID, CODE_SEARCH_MODE_REGEX_ID,
     CODE_SEARCH_MODE_STRING_ID, CODE_SEARCH_PANEL_SELECTOR, CODE_SEARCH_RUN_ID,
     CODE_SEARCH_STATUS_SELECTOR,
 };
@@ -19,13 +17,11 @@ use crate::theme;
 
 pub type CodeSearchMode = Rc<dyn Fn(HistorySearchMode, &mut App)>;
 pub type CodeSearchRun = Rc<dyn Fn(&mut App)>;
-pub type CodeSearchClear = Rc<dyn Fn(&mut App)>;
 pub type CodeSearchReveal = Rc<dyn Fn(&str, &mut App)>;
 
 pub struct CodeSearchHandlers {
     pub mode: CodeSearchMode,
     pub run: CodeSearchRun,
-    pub clear: CodeSearchClear,
     pub reveal: CodeSearchReveal,
 }
 
@@ -37,7 +33,6 @@ pub fn code_search_bar(
     handlers: &CodeSearchHandlers,
 ) -> Div {
     let run = Rc::clone(&handlers.run);
-    let clear = Rc::clone(&handlers.clear);
     div()
         .debug_selector(|| CODE_SEARCH_BAR_SELECTOR.to_owned())
         .flex()
@@ -70,13 +65,6 @@ pub fn code_search_bar(
             CODE_SEARCH_RUN_ID,
             copy::CODE_SEARCH_RUN,
             press_if(model.can_search(history_ready), move |_, _, cx| run(cx)),
-        ))
-        .child(icon_button(
-            CODE_SEARCH_CLEAR_ID,
-            IconName::X,
-            copy::CODE_SEARCH_CLEAR,
-            IconButtonKind::Compact,
-            press(move |_, _, cx| clear(cx)),
         ))
 }
 

@@ -195,7 +195,7 @@ pub use history_edit::{apply_history_edit, preview_drop_commit};
 pub use history_reorder::history_reorder_preflight;
 pub use history_search::{
     MAX_HISTORY_SEARCH_COMMITS, MAX_HISTORY_SEARCH_HITS, MAX_HISTORY_SEARCH_SUMMARY_CHARS,
-    search_history,
+    MIN_OID_PREFIX_CHARS, search_history,
 };
 pub use image_blob::{MAX_IMAGE_BLOB_BYTES, read_image_blob};
 pub use incremental_graph_layout::IncrementalGraphLayout;

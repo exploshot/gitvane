@@ -615,7 +615,7 @@ pub fn graph_column_handle_id(label: &str) -> SharedString {
 pub const CODE_SEARCH_TOGGLE_ID: &str = "code-search-toggle";
 pub const CODE_SEARCH_INPUT_ID: &str = "code-search-input";
 pub const CODE_SEARCH_PATH_ID: &str = "code-search-path";
-pub const CODE_SEARCH_CLEAR_ID: &str = "code-search-clear";
+pub const SEARCH_FIELD_CLEAR_ID: &str = "search-field-clear";
 pub const CODE_SEARCH_HITS_ID: &str = "code-search-hits";
 pub const CODE_SEARCH_RUN_ID: &str = "code-search-run";
 pub const CODE_SEARCH_MODE_STRING_ID: &str = "code-search-mode-string";

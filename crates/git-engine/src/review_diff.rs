@@ -1,8 +1,8 @@
 use std::{cell::RefCell, mem::size_of};
 
 use git2::{
-    Diff, DiffBinary, DiffDelta, DiffFile as GitDiffFile, DiffFindOptions, DiffHunk, DiffLine,
-    DiffLineType, DiffOptions, FileMode, Repository,
+    Delta, Diff, DiffBinary, DiffDelta, DiffFile as GitDiffFile, DiffFindOptions, DiffHunk,
+    DiffLine, DiffLineType, DiffOptions, FileMode, Repository,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -419,7 +419,7 @@ fn review_file_tree_to_tree_diff<'repository>(
         .map_err(|error| git_err("review_file_diff_tree_to_tree", error))?;
     checkpoint()?;
     if previous_path.is_some() {
-        let mut find = review_similarity_options();
+        let mut find = review_similarity_options(&diff);
         diff.find_similar(Some(&mut find))
             .map_err(|error| git_err("review_file_diff_find_similar", error))?;
         checkpoint()?;
@@ -439,16 +439,26 @@ fn review_tree_to_tree_diff<'repository>(
     let mut diff = repository
         .diff_tree_to_tree(Some(&old_tree), Some(&new_tree), Some(&mut options))
         .map_err(|error| git_err("review_diff_tree_to_tree", error))?;
-    let mut find = review_similarity_options();
+    let mut find = review_similarity_options(&diff);
     diff.find_similar(Some(&mut find))
         .map_err(|error| git_err("review_diff_find_similar", error))?;
     Ok(diff)
 }
 
-fn review_similarity_options() -> DiffFindOptions {
+fn review_similarity_options(diff: &Diff<'_>) -> DiffFindOptions {
     let policy = REVIEW_DIFF_SIMILARITY_POLICY;
+    let (targets, sources) =
+        diff.deltas().fold((0_usize, 0_usize), |(targets, sources), delta| match delta.status() {
+            Delta::Added => (targets.saturating_add(1), sources),
+            Delta::Deleted => (targets, sources.saturating_add(1)),
+            Delta::Modified if policy.copies => (targets, sources.saturating_add(1)),
+            _ => (targets, sources),
+        });
+    let pair_budget =
+        policy.similarity_sources_per_target.saturating_mul(policy.similarity_sources_per_target);
     let mut options = DiffFindOptions::new();
     options
+        .exact_match_only(targets.saturating_mul(sources) > pair_budget)
         .renames(policy.renames)
         .copies(policy.copies)
         .copies_from_unmodified(policy.copies_from_unmodified)

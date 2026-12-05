@@ -15,6 +15,7 @@ impl RepositoryView {
                 return;
             };
             view.update(cx, |view, cx| match outcome {
+                Ok(Some(_)) if view.sidebar_layout_edited => {}
                 Ok(Some(saved)) => {
                     view.sidebar_layout = SidebarLayout::restore(&saved);
                     cx.notify();
@@ -70,6 +71,7 @@ impl RepositoryView {
     }
 
     fn sidebar_layout_changed(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_layout_edited = true;
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         WriteQueue::spawn(

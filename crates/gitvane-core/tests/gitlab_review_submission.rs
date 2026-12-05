@@ -249,7 +249,7 @@ mod reconcile_tests {
     };
     use providers::transport::origin::InstanceOrigin;
     use providers::transport::{
-        ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+        ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
     };
     use reqwest::header::{DATE, HeaderMap, HeaderValue};
     use reqwest::{Method, Request, StatusCode};

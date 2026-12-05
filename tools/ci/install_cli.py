@@ -27,7 +27,7 @@ RETIREMENT_BACKUP_PREFIX = '.gv-retirement-backup-'
 ACTIVE_LEGACY_EXECUTABLE = 'running legacy gv must exit before upgrade'
 LEGACY_LAUNCHER_PREFIX = b'#!/usr/bin/env python3\n'
 SCHEMA_FILE = 'schema'
-SCHEMA_PROBE_SECONDS = 10
+SCHEMA_PROBE_SECONDS = 120
 SCHEMA_OUTPUT = re.compile(r' schema (\d+)\s*$')
 
 
@@ -54,19 +54,21 @@ def release_digest(directory: Path) -> str:
     return digest.hexdigest()
 
 
-def binary_schema(directory: Path) -> int | None:
+def binary_schema(directory: Path) -> int:
+    binary = directory / CLI_BINARY
     try:
-        result = subprocess.run([str(directory / CLI_BINARY), '--version'], capture_output=True,
+        result = subprocess.run([str(binary), '--version'], capture_output=True,
                                 text=True, check=False, timeout=SCHEMA_PROBE_SECONDS)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError(f'cannot determine database schema of {binary}: {error}') from error
     found = SCHEMA_OUTPUT.search(result.stdout) if result.returncode == 0 else None
-    return int(found.group(1)) if found else None
+    if found is None:
+        raise ValueError(f'cannot determine database schema of {binary}: exit {result.returncode}')
+    return int(found.group(1))
 
 
-def record_schema(release: Path, schema: int | None) -> None:
-    if schema is not None:
-        (release / SCHEMA_FILE).write_text(f'{schema}\n')
+def record_schema(release: Path, schema: int) -> None:
+    (release / SCHEMA_FILE).write_text(f'{schema}\n')
 
 
 def add_release(source: Path, releases: Path) -> str:

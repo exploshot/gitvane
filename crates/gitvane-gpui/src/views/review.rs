@@ -2648,7 +2648,6 @@ impl Render for ReviewView {
                     .then_some(copy::REVIEW_PATCH_UNLINKED)
                     .or(self.model.patch_block()),
                 credential_pending: self.credential_pending,
-                diff_focused: self.diff_focused,
                 side: ReviewSide {
                     tab: self.model.side_tab(),
                     threads: self.model.threads(),

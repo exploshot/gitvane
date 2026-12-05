@@ -147,7 +147,6 @@ pub struct ReviewWorkspace<'a> {
     pub preview_hover: Option<&'a CardHover>,
     pub patch_block: Option<&'static str>,
     pub credential_pending: bool,
-    pub diff_focused: bool,
     pub totals: LineCounts,
     pub side: ReviewSide<'a>,
 }
@@ -727,9 +726,6 @@ fn panes(
     on_action: &ReviewHandler,
 ) -> Div {
     let body = div().flex().flex_1().min_h_0().py(px(theme::ISLAND_GAP_PX));
-    if props.diff_focused {
-        return body.child(centre(props, diff));
-    }
     match props.header {
         Some(header) => body
             .child(tree(props, on_action))

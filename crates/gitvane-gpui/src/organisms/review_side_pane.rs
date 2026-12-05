@@ -714,28 +714,22 @@ fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
         .debug_selector(|| REVIEW_PENDING_FOOTER_SELECTOR.to_owned())
         .child(v_flex().children(radios))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    muted_text(copy::review_pending_count(props.pending.len()))
-                        .id(REVIEW_DRAFTS_ID)
-                        .hint(copy::REVIEW_DRAFTS_HINT),
+            muted_text(copy::review_pending_count(props.pending.len()))
+                .id(REVIEW_DRAFTS_ID)
+                .hint(copy::REVIEW_DRAFTS_HINT),
+        )
+        .child(
+            div().flex().flex_wrap().items_center().justify_end().gap_2().children(discard).child(
+                button(
+                    ButtonKind::Primary,
+                    REVIEW_SUBMIT_ID,
+                    copy::REVIEW_SUBMIT_REVIEW,
+                    on_submit,
                 )
-                .child(div().flex_1())
-                .children(discard)
-                .child(
-                    button(
-                        ButtonKind::Primary,
-                        REVIEW_SUBMIT_ID,
-                        copy::REVIEW_SUBMIT_REVIEW,
-                        on_submit,
-                    )
-                    .when(props.pending_edit.is_some(), |submit_button| {
-                        submit_button.hint(copy::REVIEW_DRAFT_COMPOSER_OPEN)
-                    }),
-                ),
+                .when(props.pending_edit.is_some(), |submit_button| {
+                    submit_button.hint(copy::REVIEW_DRAFT_COMPOSER_OPEN)
+                }),
+            ),
         )
 }
 

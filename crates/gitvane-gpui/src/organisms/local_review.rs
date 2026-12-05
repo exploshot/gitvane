@@ -522,7 +522,6 @@ pub struct LocalReviewWorkspace<'a> {
     pub tree_width: f32,
     pub side_width: f32,
     pub diff: Option<Div>,
-    pub diff_focused: bool,
 }
 
 pub fn local_review_workspace(
@@ -537,9 +536,6 @@ pub fn local_review_workspace(
     let header = header(props.view, on_action);
     let body = match (props.availability, props.view) {
         (ReviewAvailability::Unavailable, _) => unavailable_body(),
-        (_, Some(_)) if props.diff_focused => {
-            div().flex().flex_1().min_h_0().child(centre(props.diff))
-        }
         (_, Some(view)) => div()
             .flex()
             .flex_1()

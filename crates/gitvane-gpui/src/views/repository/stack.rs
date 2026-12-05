@@ -362,8 +362,12 @@ impl RepositoryView {
                         }
                         view.load_plan(cx);
                         view.sync_stack_jobs(cx);
+                        if view.stack.take_submission_preview_request() {
+                            view.run_stack(view.stack.submission_plan(), cx);
+                        }
                     }
                     Err(error) => {
+                        view.stack.take_submission_preview_request();
                         let retry = view.retry_action(copy::RETRY, cx, move |view, cx| {
                             view.load_stacks(retry_target.clone(), cx)
                         });

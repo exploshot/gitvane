@@ -16,7 +16,7 @@ use crate::element_ids::{
     STACK_PLAN_PART_TITLE, STACK_PLAN_PART_UP, STACK_PLAN_SELECTOR, stack_plan_layer_id,
 };
 use crate::model::{PlanLayerView, PlanSourceKind, StackPlanAction as Action, StackPlanView};
-use crate::molecules::{labeled_input, radio_row};
+use crate::molecules::{labeled_input, outlined_card, radio_row};
 use crate::organisms::discard_confirmation;
 use crate::theme;
 
@@ -131,19 +131,15 @@ fn plan_input(label: &'static str, input: TextInput) -> Div {
 
 fn layer_card(layer: PlanLayerView, on_action: &PlanHandler) -> Div {
     let index = layer.number - 1;
-    let palette = theme::palette();
     let named = layer.kind != PlanSourceKind::Existing;
     let source = match layer.kind {
         PlanSourceKind::Existing => branch_picker(&layer, index, on_action),
         PlanSourceKind::Commits => commit_picker(&layer, index, on_action),
         PlanSourceKind::Empty => v_flex(),
     };
-    v_flex()
+    outlined_card()
         .gap_2()
         .p_3()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(palette.border))
         .child(layer_header(&layer, index, on_action))
         .child(source_tabs(&layer, index, on_action))
         .child(source)

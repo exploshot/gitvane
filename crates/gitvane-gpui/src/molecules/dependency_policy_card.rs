@@ -1,7 +1,8 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, rgb};
+use gpui::{Div, SharedString, div};
 use shared_types::PolicyKind;
 
+use super::action_row::outlined_card;
 use super::dependency_policy_row::policy_header;
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, meta_text, muted_text, press, press_if,
@@ -9,8 +10,6 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{dependency_policy_extend_id, dependency_policy_remove_id};
 use crate::model::{DependencyAction, PolicyCardView};
-use crate::theme;
-use gpui_base::v_flex;
 
 fn card_actions(card: &PolicyCardView, on_action: &ActionHandler<DependencyAction>) -> Div {
     if card.kind == PolicyKind::Waiver {
@@ -41,12 +40,9 @@ pub fn dependency_policy_card(
     card: &PolicyCardView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    v_flex()
+    outlined_card()
         .gap_1()
         .p_2()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(theme::palette().border))
         .child(policy_header(card.kind, &card.headline, card.expiry))
         .child(muted_text(SharedString::from(card.reason.clone())))
         .child(meta_text(SharedString::from(card.meta.clone())))

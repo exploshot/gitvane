@@ -148,6 +148,7 @@ impl RepositoryView {
             match outcome {
                 Ok(stack) => {
                     view.stack_plan.finish_create(true);
+                    view.stack.preview_submission_on_load();
                     view.reload(cx);
                     view.load_stacks(Some(stack.id.as_str().to_owned()), cx);
                 }

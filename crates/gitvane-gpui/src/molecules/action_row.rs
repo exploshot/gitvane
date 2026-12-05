@@ -64,3 +64,10 @@ pub fn action_row_with_label<A: Clone + 'static>(
             .children(cells)
     }
 }
+
+pub fn outlined_card() -> Div {
+    gpui_base::v_flex()
+        .rounded_md()
+        .border_1()
+        .border_color(gpui::rgb(crate::theme::palette().border))
+}

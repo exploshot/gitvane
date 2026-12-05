@@ -108,7 +108,7 @@ mod window_controls;
 mod window_frame;
 mod workspace_tab;
 
-pub use action_row::{action_cells, action_row, action_row_with_label};
+pub use action_row::{action_cells, action_row, action_row_with_label, outlined_card};
 pub use activity_row::activity_row;
 pub use agent_run_row::agent_run_row;
 pub use ahead_behind::ahead_behind;

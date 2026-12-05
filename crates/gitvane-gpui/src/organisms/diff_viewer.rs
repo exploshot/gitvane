@@ -11,8 +11,8 @@ use shared_types::{DiffLineOrigin, DiffSide};
 use crate::atoms::{
     ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow, TokenHover,
     TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top, flow_width_px, flow_window,
-    focus_ring, icon_button, jump_to_row, line_background, muted_text, press, press_if, pressable,
-    scrolled_rows, secondary_button, text_input, virtual_list,
+    focus_ring, hscrollbar, icon_button, jump_to_row, line_background, muted_text, press, press_if,
+    pressable, scrolled_rows, secondary_button, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -811,6 +811,7 @@ pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
         0.0
     });
     let heights = props.model.row_heights(flow_width_px(props.scroll));
+            let scrollbar = hscroll.as_ref().and_then(|hscroll| hscrollbar(props.scroll, hscroll));
     let top = flow_top(props.scroll, &heights);
     let body = match props.tools {
         Some(tools) if tools.inspection.is_open() => inspection_body(tools),
@@ -819,6 +820,7 @@ pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
         }
         Some(tools) if props.model.mode() == DiffMode::File => file_body(tools.file),
         _ => diff_body(props, &heights, top),
+                .children(scrollbar)
     };
     v_flex()
         .flex_1()

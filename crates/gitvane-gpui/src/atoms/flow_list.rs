@@ -3,7 +3,7 @@ use std::ops::Range;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Div, ElementId, HighlightStyle, ScrollHandle, SharedString, Stateful, StyledText,
-    div, point, px,
+    div, point, px, rgb,
 };
 
 use crate::model::{HOffset, RowHeights, WrappedText};
@@ -58,6 +58,27 @@ pub fn wrapped_styled(
         marks.into_iter().map(|(range, style)| (wrapped.shift(&range), style)).collect();
     let text = wrapped.take_text().map_or(source, SharedString::from);
     (StyledText::new(text).with_highlights(marks), wrapped)
+}
+
+pub fn hscrollbar(handle: &ScrollHandle, hscroll: &HScroll) -> Option<Div> {
+    if hscroll.max_px <= 0.0 {
+        return None;
+    }
+    let viewport = flow_width_px(handle);
+    let thumb =
+        (viewport * viewport / (viewport + hscroll.max_px)).max(theme::HSCROLLBAR_MIN_THUMB_PX);
+    let left = hscroll.offset.clamped(hscroll.max_px) / hscroll.max_px * (viewport - thumb);
+    Some(
+        div().absolute().left_0().right_0().bottom_0().h(px(theme::HSCROLLBAR_HEIGHT_PX)).child(
+            div()
+                .absolute()
+                .left(px(left))
+                .w(px(thumb))
+                .h_full()
+                .rounded_full()
+                .bg(rgb(theme::palette().text_faint)),
+        ),
+    )
 }
 
 fn spacer(height_px: f32) -> Div {

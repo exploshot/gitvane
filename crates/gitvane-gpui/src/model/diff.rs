@@ -7,9 +7,10 @@ use std::sync::Arc;
 use gpui::{Image, ImageFormat, SharedString, SvgRenderer};
 use shared_errors::{Error, Result};
 use shared_types::{
-    DiffBlob, DiffContextRequest, DiffFile, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection,
-    HunkSelection, ImageBlobRead,
+    DiffBlob, DiffContextRequest, DiffFile, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
+    HunkLineSelection, HunkSelection, ImageBlobRead,
 };
+use workspace_runtime::mutations::MutationOperation;
 
 use super::detail::StatusCode;
 use crate::copy;
@@ -679,6 +680,25 @@ impl DiffModel {
             }),
             _ => Some(selection),
         }
+    }
+
+    pub fn revert_operation(
+        &self,
+        target: &DiffTarget,
+        file: usize,
+        hunk: usize,
+    ) -> Option<MutationOperation> {
+        let entry = self.files.get(file)?;
+        let path = entry.new_path.as_ref().or(entry.old_path.as_ref())?.clone();
+        let range = entry.hunks.get(hunk)?;
+        Some(MutationOperation::RevertHunk {
+            target: target.clone(),
+            path,
+            old_start: range.old_start,
+            old_lines: range.old_lines,
+            new_start: range.new_start,
+            new_lines: range.new_lines,
+        })
     }
 
     pub fn set_anchoring(&mut self, anchoring: Anchoring) {

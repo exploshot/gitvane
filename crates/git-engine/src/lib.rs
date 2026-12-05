@@ -262,7 +262,7 @@ pub use overlap::{
     BoundedChangedRanges, MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges,
     changed_ranges_bounded,
 };
-pub use patch::{MAX_PATCH_BYTES, apply_patch, create_patch_from_commit};
+pub use patch::{HunkRange, MAX_PATCH_BYTES, apply_patch, create_patch_from_commit, revert_hunk};
 pub use path_identity::{is_raw_path_identity, literal_path_identity};
 pub use preview_configuration_export::export_preview_configuration_file;
 pub use preview_snapshot::{

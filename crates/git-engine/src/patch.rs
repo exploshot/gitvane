@@ -2,12 +2,13 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use git2::{
-    ApplyLocation, ApplyOptions, Diff, DiffDelta, DiffFile, Email, EmailCreateOptions, ErrorCode,
-    FileMode, Repository,
+    ApplyLocation, ApplyOptions, Diff, DiffDelta, DiffFile, DiffOptions, Email, EmailCreateOptions,
+    ErrorCode, FileMode, Repository,
 };
 use shared_errors::Error;
 use shared_types::{PatchApplyOutcome, PatchApplyRequest};
 
+use crate::diff::resolve_tree;
 use crate::repository::{FirstParentTreeError, first_parent_tree, git_err, open_repository};
 use crate::validation::{
     canonical_git_directories, nearest_existing_ancestor, validated_oid, validated_repo_path,
@@ -38,6 +39,22 @@ const CREATE_PATCH: &str = "create_patch_from_commit";
 const MERGE_PATCH_UNSUPPORTED: &str = "merge commits require a selected mainline parent";
 const EMPTY_COMMIT_PATCH: &str = "commit contains no file changes";
 const PATCH_NOT_UTF8: &str = "generated patch is not UTF-8";
+const HUNK_NOT_IN_REVISION: &str = "hunk is not in the revision diff";
+const REVERT_DIFF: &str = "revert_hunk_diff";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HunkRange {
+    pub old_start: u32,
+    pub old_lines: u32,
+    pub new_start: u32,
+    pub new_lines: u32,
+}
+
+impl HunkRange {
+    fn reversed(self) -> (u32, u32, u32, u32) {
+        (self.new_start, self.new_lines, self.old_start, self.old_lines)
+    }
+}
 
 pub fn create_patch_from_commit(repo_path: &str, commit_oid: &str) -> Result<String, Error> {
     let repo = open_repository(repo_path)?;
@@ -85,6 +102,50 @@ pub fn apply_patch(
     let applied_paths: BTreeSet<String> = delta_paths.into_iter().collect();
     Ok(PatchApplyOutcome {
         applied_paths: applied_paths.into_iter().collect(),
+        conflicted_paths: Vec::new(),
+        skipped_paths: Vec::new(),
+    })
+}
+
+pub fn revert_hunk(
+    repo_path: &str,
+    old_sha: Option<&str>,
+    new_sha: &str,
+    path: &str,
+    range: HunkRange,
+) -> Result<PatchApplyOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    let old_tree = old_sha.map(|sha| resolve_tree(&repo, sha)).transpose()?;
+    let new_tree = resolve_tree(&repo, new_sha)?;
+    let mut diff_options = DiffOptions::new();
+    diff_options.disable_pathspec_match(true).pathspec(path);
+    let diff = repo
+        .diff_tree_to_tree(Some(&new_tree), old_tree.as_ref(), Some(&mut diff_options))
+        .map_err(|err| git_err(REVERT_DIFF, err))?;
+    let delta_paths = validated_delta_paths(&repo, &diff)?;
+    let wanted = range.reversed();
+    let mut matched: usize = 0;
+    {
+        let mut options = ApplyOptions::new();
+        options.hunk_callback(|hunk| {
+            let found = hunk.is_some_and(|hunk| {
+                (hunk.old_start(), hunk.old_lines(), hunk.new_start(), hunk.new_lines()) == wanted
+            });
+            matched += usize::from(found);
+            found
+        });
+        repo.apply(&diff, ApplyLocation::WorkDir, Some(&mut options)).map_err(|failure| {
+            match failure.code() {
+                ErrorCode::ApplyFail => Error::PatchConflict { paths: delta_paths.clone() },
+                _ => Error::PatchRejected { detail: failure.message().to_string() },
+            }
+        })?;
+    }
+    if matched != 1 {
+        return Err(Error::PatchRejected { detail: HUNK_NOT_IN_REVISION.to_string() });
+    }
+    Ok(PatchApplyOutcome {
+        applied_paths: delta_paths,
         conflicted_paths: Vec::new(),
         skipped_paths: Vec::new(),
     })

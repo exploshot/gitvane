@@ -3,12 +3,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
+use gitvane_core::provider_adapter::SystemProviderTransportFactory;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::review_analysis::{
     get_review_analysis_manifest, get_review_file_diff_for_review, resolve_review_record,
 };
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
+use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, SpendCaller};
 use reqwest::{Request, StatusCode, header::HeaderMap};
 use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
@@ -102,6 +104,34 @@ impl HttpTransport for AccountTransport {
     }
 }
 
+fn eager_service(
+    sql: &Arc<store::SqlStore>,
+    credentials: Arc<dyn ApiCredentialStore>,
+) -> Result<ProviderService> {
+    ProviderService::with_dependencies(
+        Arc::clone(sql),
+        Arc::clone(sql),
+        credentials,
+        Arc::new(OsOAuthCredentialStore),
+        Arc::new(SystemProviderTransportFactory),
+        SpendCaller::ManualRefresh,
+    )
+}
+
+fn deferred_service(
+    sql: &Arc<store::SqlStore>,
+    credentials: Arc<dyn ApiCredentialStore>,
+) -> Result<ProviderService> {
+    ProviderService::deferred_with_dependencies(
+        Arc::clone(sql),
+        Arc::clone(sql),
+        credentials,
+        Arc::new(OsOAuthCredentialStore),
+        Arc::new(SystemProviderTransportFactory),
+        SpendCaller::ManualRefresh,
+    )
+}
+
 fn profile() -> ProviderProfile {
     ProviderProfile {
         account: ProviderAccount {
@@ -132,15 +162,7 @@ async fn connect_during_keychain_approval_survives_restore() {
     let (release_tx, release_rx) = mpsc::channel();
     let credentials =
         Arc::new(StalledCredentials { started: started_tx, release: Mutex::new(release_rx) });
-    let service = Arc::new(
-        ProviderService::deferred_with_credentials(
-            Arc::clone(&sql),
-            Arc::clone(&sql),
-            credentials,
-            SpendCaller::ManualRefresh,
-        )
-        .expect("deferred provider service"),
-    );
+    let service = Arc::new(deferred_service(&sql, credentials).expect("deferred provider service"));
     let restoring = {
         let service = Arc::clone(&service);
         tokio::spawn(async move { service.restore().await })
@@ -184,13 +206,7 @@ async fn pending_credential_is_typed_and_connected_session_survives_pr_head_chan
     store::put_provider_profile(&sql, &profile()).expect("provider profile");
     let credentials = Arc::new(CountingCredentials::default());
     credentials.pending.store(true, Ordering::SeqCst);
-    let service = ProviderService::with_credentials(
-        Arc::clone(&sql),
-        Arc::clone(&sql),
-        Arc::clone(&credentials) as Arc<dyn ApiCredentialStore>,
-        SpendCaller::ManualRefresh,
-    )
-    .expect("provider service");
+    let service = eager_service(&sql, Arc::clone(&credentials)).expect("provider service");
     let unavailable = service.accounts().await.expect("account listing");
     assert_eq!(unavailable.unavailable.len(), 1);
     assert!(matches!(
@@ -280,26 +296,16 @@ async fn review_file_diff_preserves_pending_credential_reason_for_saved_account(
     let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
     store::put_provider_profile(&sql, &profile()).expect("provider profile");
     let available_credentials = Arc::new(CountingCredentials::default());
-    let available_service = ProviderService::with_credentials(
-        Arc::clone(&sql),
-        Arc::clone(&sql),
-        available_credentials as Arc<dyn ApiCredentialStore>,
-        SpendCaller::ManualRefresh,
-    )
-    .expect("available provider service");
+    let available_service =
+        eager_service(&sql, available_credentials).expect("available provider service");
     let accounts = available_service.accounts().await.expect("registered account");
     assert_eq!(accounts.accounts.len(), 1);
     let account_id = accounts.accounts[0].provider_account_id.clone();
 
     let pending_credentials = Arc::new(CountingCredentials::default());
     pending_credentials.pending.store(true, Ordering::SeqCst);
-    let pending_service = ProviderService::with_credentials(
-        Arc::clone(&sql),
-        Arc::clone(&sql),
-        Arc::clone(&pending_credentials) as Arc<dyn ApiCredentialStore>,
-        SpendCaller::ManualRefresh,
-    )
-    .expect("pending provider service");
+    let pending_service =
+        eager_service(&sql, Arc::clone(&pending_credentials)).expect("pending provider service");
     assert_eq!(pending_service.accounts().await.expect("pending accounts").unavailable.len(), 1);
     let scope = ReviewAnalysisScope {
         provider_kind: ProviderKind::GitHub,
@@ -339,13 +345,7 @@ async fn disconnect_clears_pending_credential_reason() {
     store::put_provider_profile(&sql, &profile()).expect("provider profile");
     let credentials = Arc::new(CountingCredentials::default());
     credentials.pending.store(true, Ordering::SeqCst);
-    let service = ProviderService::with_credentials(
-        Arc::clone(&sql),
-        Arc::clone(&sql),
-        Arc::clone(&credentials) as Arc<dyn ApiCredentialStore>,
-        SpendCaller::ManualRefresh,
-    )
-    .expect("provider service");
+    let service = eager_service(&sql, Arc::clone(&credentials)).expect("provider service");
     assert_eq!(service.accounts().await.expect("pending account").unavailable.len(), 1);
 
     service.disconnect(CONNECTION_ID).await.expect("disconnect pending account");
@@ -363,13 +363,7 @@ async fn installation_clears_pending_credential_reason() {
     store::put_provider_profile(&sql, &profile()).expect("provider profile");
     let credentials = Arc::new(CountingCredentials::default());
     credentials.pending.store(true, Ordering::SeqCst);
-    let service = ProviderService::with_credentials(
-        Arc::clone(&sql),
-        Arc::clone(&sql),
-        Arc::clone(&credentials) as Arc<dyn ApiCredentialStore>,
-        SpendCaller::ManualRefresh,
-    )
-    .expect("provider service");
+    let service = eager_service(&sql, Arc::clone(&credentials)).expect("provider service");
     assert_eq!(service.accounts().await.expect("pending account").unavailable.len(), 1);
 
     let connected = service

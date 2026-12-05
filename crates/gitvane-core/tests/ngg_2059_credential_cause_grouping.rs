@@ -1,9 +1,11 @@
 use providers::transport::SpendCaller;
 use std::sync::Arc;
 
+use gitvane_core::provider_adapter::SystemProviderTransportFactory;
 use gitvane_core::provider_service::ProviderService;
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
+use providers::oauth::secret::OsOAuthCredentialStore;
 use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
@@ -57,16 +59,25 @@ async fn unavailable_reasons(
     for number in 1..=SAVED_ACCOUNTS {
         store::put_provider_profile(&sql, &profile(number)).expect("provider profile");
     }
-    let service = ProviderService::with_credentials(
-        Arc::clone(&sql),
-        Arc::clone(&sql),
-        Arc::new(FailingCredentials { reason }) as Arc<dyn ApiCredentialStore>,
-        SpendCaller::ManualRefresh,
-    )
-    .expect("provider service");
+    let service =
+        eager_service(&sql, Arc::new(FailingCredentials { reason })).expect("provider service");
     let listing = service.accounts().await.expect("account listing");
     assert!(listing.accounts.is_empty());
     listing.unavailable.iter().map(|entry| entry.credential_store_reason).collect()
+}
+
+fn eager_service(
+    sql: &Arc<store::SqlStore>,
+    credentials: Arc<dyn ApiCredentialStore>,
+) -> Result<ProviderService> {
+    ProviderService::with_dependencies(
+        Arc::clone(sql),
+        Arc::clone(sql),
+        credentials,
+        Arc::new(OsOAuthCredentialStore),
+        Arc::new(SystemProviderTransportFactory),
+        SpendCaller::ManualRefresh,
+    )
 }
 
 #[tokio::test]

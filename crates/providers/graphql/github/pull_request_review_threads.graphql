@@ -1,4 +1,5 @@
-query PullRequestReviewThreads($owner: String!, $name: String!, $number: Int!, $cursor: String, $threadSize: Int!, $commentSize: Int!) {
+query PullRequestReviewThreads($owner: String!, $name: String!, $number: Int!, $cursor: String,
+    $threadSize: Int!, $commentSize: Int!) {
   repository(owner: $owner, name: $name) {
     databaseId
     pullRequest(number: $number) {

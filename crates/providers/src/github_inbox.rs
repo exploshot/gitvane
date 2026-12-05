@@ -70,6 +70,7 @@ impl GithubAdapter {
             self.client().execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await?;
         fold_unknown_reviewer_kinds(response.value.pointer_mut(SEARCH_PULL_REQUESTS));
         let marker = change_marker(&response.value, SEARCH_CONNECTION);
+        let bytes = response.value.to_string().len();
         let (data, rate_limit) = response.into_data::<pull_request_inbox_page::ResponseData>()?;
         let viewer_id = data.viewer.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
         if u64::try_from(viewer_id).map_err(|_| wire::rejected("databaseId"))?.to_string()
@@ -86,7 +87,7 @@ impl GithubAdapter {
             &cursor,
         )?;
         let page = PullRequestInboxPage::new(items, next, rate_limit)?;
-        self.inbox_pages.store(key, marker, page.clone()).await?;
+        self.inbox_pages.store(key, marker, bytes, page.clone()).await?;
         Ok(CapabilityOutcome::Available(page))
     }
 }

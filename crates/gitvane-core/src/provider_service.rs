@@ -475,19 +475,10 @@ impl ProviderService {
         sql: Arc<store::SqlStore>,
         caller: SpendCaller,
     ) -> Result<Self, Error> {
-        Self::deferred_with_credentials(database, sql, Arc::new(OsApiCredentialStore), caller)
-    }
-
-    pub fn deferred_with_credentials(
-        database: Arc<store::SqlStore>,
-        sql: Arc<store::SqlStore>,
-        credentials: Arc<dyn ApiCredentialStore>,
-        caller: SpendCaller,
-    ) -> Result<Self, Error> {
         Self::deferred_with_dependencies(
             database,
             sql,
-            credentials,
+            Arc::new(OsApiCredentialStore),
             Arc::new(OsOAuthCredentialStore),
             Arc::new(SystemProviderTransportFactory),
             caller,
@@ -529,32 +520,6 @@ impl ProviderService {
         })
     }
 
-    pub fn with_credentials(
-        database: Arc<store::SqlStore>,
-        sql: Arc<store::SqlStore>,
-        credentials: Arc<dyn ApiCredentialStore>,
-        caller: SpendCaller,
-    ) -> Result<Self, Error> {
-        Self::with_stores(database, sql, credentials, Arc::new(OsOAuthCredentialStore), caller)
-    }
-
-    pub fn with_stores(
-        database: Arc<store::SqlStore>,
-        sql: Arc<store::SqlStore>,
-        credentials: Arc<dyn ApiCredentialStore>,
-        oauth_credentials: Arc<dyn OAuthCredentialStore>,
-        caller: SpendCaller,
-    ) -> Result<Self, Error> {
-        Self::with_dependencies(
-            database,
-            sql,
-            credentials,
-            oauth_credentials,
-            Arc::new(SystemProviderTransportFactory),
-            caller,
-        )
-    }
-
     pub fn with_dependencies(
         database: Arc<store::SqlStore>,
         sql: Arc<store::SqlStore>,
@@ -563,34 +528,24 @@ impl ProviderService {
         transport_factory: Arc<dyn ProviderTransportFactory>,
         caller: SpendCaller,
     ) -> Result<Self, Error> {
-        let fact_refresh = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
-        let sessions = crate::provider_accounts::session_dependencies(
-            Arc::clone(&database),
-            oauth_credentials,
-        )?;
-        let loaded = store::list_provider_profiles(&database)?;
-        let restored = restore_connections(
-            loaded,
-            credentials.as_ref(),
-            &sessions,
-            transport_factory.as_ref(),
-            caller,
-            &HashMap::new(),
-        )?;
-        Ok(Self {
+        let mut service = Self::deferred_with_dependencies(
             database,
             sql,
             credentials,
+            oauth_credentials,
             transport_factory,
-            sessions,
-            state: tokio::sync::Mutex::new(restored),
-            mutation_lock: tokio::sync::Mutex::new(()),
-            restore_lock: tokio::sync::Mutex::new(()),
-            fact_refresh,
-            review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
-            restore_gate: ProviderRestoreGate::default(),
             caller,
-        })
+        )?;
+        let restored = restore_connections(
+            store::list_provider_profiles(&service.database)?,
+            service.credentials.as_ref(),
+            &service.sessions,
+            service.transport_factory.as_ref(),
+            caller,
+            &HashMap::new(),
+        )?;
+        *service.state.get_mut() = restored;
+        Ok(service)
     }
 
     pub async fn accounts(&self) -> Result<ProviderAccountListing, Error> {

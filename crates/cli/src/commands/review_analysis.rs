@@ -6,7 +6,6 @@ use gitvane_core::review_analysis::{
     get_review_analysis_manifest, get_review_analysis_page, get_review_file_diff_for_review,
     rank_pull_request_inbox, resolve_review_pull_request_id,
 };
-use providers::transport::SpendCaller;
 use shared_errors::Error;
 use shared_types::{ReviewAnalysisScope, WorkspaceReview};
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -73,16 +72,6 @@ impl AnalysisCommand {
     }
 }
 
-fn service(
-    sql: &Arc<store::SqlStore>,
-) -> Result<gitvane_core::provider_service::ProviderService, Error> {
-    gitvane_core::provider_service::ProviderService::new(
-        Arc::clone(sql),
-        Arc::clone(sql),
-        SpendCaller::Cli,
-    )
-}
-
 async fn repository_scope(global: &GlobalArgs) -> Result<Arc<RepositoryScope>, Failure> {
     if global.remote.is_some() {
         return Ok(Arc::new(RepositoryScope::default()));
@@ -110,7 +99,7 @@ async fn repository_scope(global: &GlobalArgs) -> Result<Arc<RepositoryScope>, F
 pub async fn run_global(command: AnalysisCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     let app_data_dir = data_dir::app_data_dir()?;
     let sql = Arc::new(store::open_peer_sql_store(&app_data_dir)?);
-    let service = service(&sql)?;
+    let service = super::pr::provider_service(&sql)?;
     service.restore().await?;
     let scope =
         if matches!(&command, AnalysisCommand::Start { .. } | AnalysisCommand::FileDiff { .. }) {

@@ -1,7 +1,10 @@
-query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String, $states: [PullRequestState!]!, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
+query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String,
+    $states: [PullRequestState!]!,
+    $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
   repository(owner: $owner, name: $name) {
     databaseId
-    pullRequests(first: $pageSize, states: $states, orderBy: {field: UPDATED_AT, direction: DESC}, after: $cursor) {
+    pullRequests(first: $pageSize, states: $states,
+        orderBy: {field: UPDATED_AT, direction: DESC}, after: $cursor) {
       nodes {
         fullDatabaseId
         number
@@ -23,7 +26,8 @@ query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String, $sta
         additions
         deletions
         mergeable
-        statusCheckRollup { state contexts { checkRunCountsByState { state count } statusContextCountsByState { state count } } }
+        statusCheckRollup { state contexts {
+          checkRunCountsByState { state count } statusContextCountsByState { state count } } }
         stackEntry { position stack { number } }
         reviewDecision
         updatedAt

@@ -1323,6 +1323,47 @@ pub fn repo_settings_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{REPO_SETTINGS_ROW_PREFIX}{index}-{slug}"))
 }
 pub const SLUG_WORKTREES: &str = "worktrees";
+pub const SLUG_WORKTREE_CURRENT: &str = "worktree-current";
+pub const SLUG_WORKTREE_CHANGES: &str = "worktree-changes";
+pub const SLUG_WORKTREE_CLEAN: &str = "worktree-clean";
+pub const SLUG_WORKTREE_LOCKED: &str = "worktree-locked";
+pub const SLUG_WORKTREE_STALE: &str = "worktree-stale";
+pub const WORKTREES_MODAL_SELECTOR: &str = "worktrees-modal";
+pub const WORKTREES_EMPTY_SELECTOR: &str = "worktrees-empty";
+pub const WORKTREES_CLOSE_ID: &str = "worktrees-close";
+pub const WORKTREES_FIND_ID: &str = "worktrees-find";
+pub const WORKTREES_PRUNE_ID: &str = "worktrees-prune";
+pub const WORKTREES_NEW_ID: &str = "worktrees-new";
+pub const WORKTREES_OUTLINE_ID: &str = "worktrees-outline";
+pub const WORKTREES_LIST_ID: &str = "worktrees-list";
+pub const WORKTREES_CREATE_MODE_NEW_ID: &str = "worktrees-create-mode-new";
+pub const WORKTREES_CREATE_MODE_EXISTING_ID: &str = "worktrees-create-mode-existing";
+pub const WORKTREES_CREATE_BRANCH_ID: &str = "worktrees-create-branch";
+pub const WORKTREES_CREATE_FROM_ID: &str = "worktrees-create-from";
+pub const WORKTREES_CREATE_SUBMIT_ID: &str = "worktrees-create-submit";
+pub const WORKTREES_CREATE_CANCEL_ID: &str = "worktrees-create-cancel";
+pub const WORKTREES_ROW_PREFIX: &str = "worktrees-row-";
+pub const WORKTREE_ACTION_OPEN: &str = "open";
+pub const WORKTREE_ACTION_REVEAL: &str = "reveal";
+pub const WORKTREE_ACTION_REMOVE: &str = "remove";
+pub const WORKTREE_ACTION_FORCE: &str = "force";
+pub const WORKTREE_ACTION_STOP_AGENT: &str = "stop-agent";
+pub const WORKTREES_FILTER_ALL_ID: &str = "worktrees-filter-all";
+pub fn worktrees_filter_id(slug: &str) -> SharedString {
+    SharedString::from(format!("worktrees-filter-{slug}"))
+}
+pub fn worktrees_outline_id(slug: &str) -> SharedString {
+    SharedString::from(format!("worktrees-outline-{slug}"))
+}
+pub fn worktrees_row_id(index: usize) -> SharedString {
+    SharedString::from(format!("{WORKTREES_ROW_PREFIX}{index}"))
+}
+pub fn worktrees_header_id(slug: &str) -> SharedString {
+    SharedString::from(format!("worktrees-header-{slug}"))
+}
+pub fn worktrees_action_id(index: usize, action: &str) -> SharedString {
+    SharedString::from(format!("{WORKTREES_ROW_PREFIX}{index}-{action}"))
+}
 pub const SLUG_STASHES: &str = "stashes";
 pub const SLUG_SUBMODULES: &str = "submodules";
 pub const SLUG_SUBTREES: &str = "subtrees";

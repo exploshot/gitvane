@@ -38,12 +38,7 @@ pub fn remove_remote_subject(name: &str) -> String {
     format!("{ACTION_REMOVE} {name}")
 }
 
-pub const WORKTREE_ADD: &str = "Add worktree";
-pub const WORKTREE_NAME_PLACEHOLDER: &str = "New branch name";
 pub const WORKTREE_REMOVE_REGISTRATION: &str = "Remove registration";
-pub const WORKTREE_CURRENT: &str = "Current worktree";
-pub const WORKTREE_LOCKED: &str = "Locked";
-pub const WORKTREE_PRUNABLE: &str = "Prunable";
 pub const WORKTREE_DETACHED: &str = "Detached";
 pub const WORKTREE_MISSING: &str = "Unavailable: the worktree path no longer exists";
 pub const WORKTREE_DENIED: &str = "Unavailable: permission denied";
@@ -55,7 +50,6 @@ pub const WORKTREE_LOCK: &str = "Lock";
 pub const WORKTREE_UNLOCK: &str = "Unlock";
 pub const WORKTREE_REMOVE_WITH_BRANCH: &str = "Remove with branch";
 pub const WORKTREES_PRUNE: &str = "Prune worktrees";
-pub const WORKTREES_PRUNE_LABEL: &str = "Stale worktree registrations";
 pub const LEASE_BREAK: &str = "Stop agent";
 pub const LEASE_UNCONFIRMED: &str = "Agent lease status could not be confirmed";
 pub const WORKTREE_EMPTY: &str = "This repository has no worktrees";

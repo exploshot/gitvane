@@ -34,14 +34,14 @@ impl RepositoryView {
                 self.show_subview(RepositorySubview::History, cx);
                 self.close_panels();
                 self.management.open(tab);
+                if tab == ManagementTab::Worktrees {
+                    self.worktrees_modal.open();
+                }
                 self.load_management(tab, cx);
             }
             ManagementAction::Close => {
                 self.management.close();
                 self.settings.close();
-            }
-            ManagementAction::AddWorktree => {
-                self.spawn_or_refuse(self.management.add_worktree(&self.path), cx)
             }
             ManagementAction::CreateBranch => match self.management.branch_form_sha() {
                 Some(sha) => self.spawn_or_refuse(self.management.create_branch(sha), cx),
@@ -58,6 +58,9 @@ impl RepositoryView {
                 self.spawn_management_plan(plan, cx);
             }
             ManagementAction::RemoveWorktree(index) => self.management.request_removal(index),
+            ManagementAction::ForceRemoveWorktree(index) => {
+                self.management.request_force_removal(index)
+            }
             ManagementAction::RemoveWorktreeWithBranch(index) => {
                 if let Some(request) = self.management.request_removal_with_branch(index) {
                     self.load_consequence(request, cx);
@@ -372,7 +375,7 @@ impl RepositoryView {
         );
     }
 
-    fn spawn_or_refuse(
+    pub(super) fn spawn_or_refuse(
         &mut self,
         planned: core::result::Result<ManagementPlan, ManagementRefusal>,
         cx: &mut Context<Self>,

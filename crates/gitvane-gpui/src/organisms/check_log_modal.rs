@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Div, Entity, FocusHandle, FontWeight, HighlightStyle, Hsla, KeyDownEvent,
-    ScrollHandle, SharedString, Stateful, StyledText, deferred, div, px, rgb, transparent_black,
+    ScrollHandle, SharedString, Stateful, StyledText, div, px, rgb, transparent_black,
 };
 use gpui_base::v_flex;
 use gpui_component::input::InputState;
@@ -26,13 +26,13 @@ use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
     GROUP_SUFFIX_SEPARATOR, GroupHeader, ReviewCheckState, group_thousands,
 };
-use crate::molecules::empty_state;
+use crate::molecules::{OutlineRow, empty_state, outline_row};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::review_side_pane::check_badge;
-use crate::organisms::{FocusTrap, modal_frame_sized};
+use crate::organisms::{
+    ModalSections, ModalShell, modal_bar, modal_footer, modal_outline, modal_shell,
+};
 use crate::theme;
-
-const MODAL_PRIORITY: usize = 1;
 
 pub struct CheckLogModal<'a> {
     pub log: &'a CheckLog,
@@ -43,39 +43,32 @@ pub struct CheckLogModal<'a> {
 }
 
 pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> AnyElement {
-    let palette = theme::palette();
     let close = Rc::clone(on_action);
     let query_empty = props.log.find().query().is_empty();
-    let panel = v_flex()
-        .debug_selector(|| REVIEW_CHECK_LOG_MODAL_SELECTOR.to_owned())
-        .h(px(theme::CHECK_LOG_MODAL_HEIGHT_PX))
-        .max_h_full()
-        .overflow_hidden()
-        .rounded(px(theme::RADIUS_LG_PX))
-        .border_1()
-        .border_color(rgb(palette.border))
-        .bg(rgb(palette.surface))
-        .child(header(props, on_action))
-        .child(toolbar(props, on_action))
-        .child(body(props, on_action))
-        .child(footer(props.log));
-    deferred(
-        modal_frame_sized(panel, theme::CHECK_LOG_MODAL_WIDTH_PX)
-            .bg(theme::MODAL_SCRIM.rgba())
-            .trap_focus(props.focus)
-            .on_escape(move |_: &KeyDownEvent, _, cx| {
-                close(
-                    if query_empty {
-                        ReviewAction::CloseCheckLog
-                    } else {
-                        ReviewAction::CloseCheckLogFind
-                    },
-                    cx,
-                )
-            }),
+    modal_shell(
+        &ModalShell {
+            selector: REVIEW_CHECK_LOG_MODAL_SELECTOR,
+            width_px: theme::CHECK_LOG_MODAL_WIDTH_PX,
+            height_px: theme::CHECK_LOG_MODAL_HEIGHT_PX,
+            focus: props.focus,
+        },
+        ModalSections {
+            header: header(props, on_action),
+            toolbar: toolbar(props, on_action),
+            body: body(props, on_action),
+            footer: footer(props.log),
+        },
+        move |_: &KeyDownEvent, _, cx| {
+            close(
+                if query_empty {
+                    ReviewAction::CloseCheckLog
+                } else {
+                    ReviewAction::CloseCheckLogFind
+                },
+                cx,
+            )
+        },
     )
-    .with_priority(MODAL_PRIORITY)
-    .into_any_element()
 }
 
 fn state_color(state: Option<ReviewCheckState>) -> u32 {
@@ -96,14 +89,7 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         log.duration().map(|duration| &**duration),
         log.runner().map(|runner| &**runner),
     );
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .py_2()
-        .border_b_1()
-        .border_color(rgb(palette.border))
+    modal_bar()
         .child(div().flex_none().child(status_dot(state_color(props.state))))
         .child(section_title(log.name().clone()).flex_1().min_w_0().truncate())
         .children(props.state.map(|state| div().flex_none().child(check_badge(state))))
@@ -176,21 +162,13 @@ fn find_control(props: &CheckLogModal<'_>) -> Div {
 }
 
 fn toolbar(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
-    let palette = theme::palette();
     let log = props.log;
     let fold_label = if log.all_collapsed() {
         copy::REVIEW_CHECK_LOG_EXPAND_ALL
     } else {
         copy::REVIEW_CHECK_LOG_COLLAPSE_ALL
     };
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .py_2()
-        .border_b_1()
-        .border_color(rgb(palette.border))
+    modal_bar()
         .child(error_navigator(log, on_action))
         .child(find_control(props))
         .child(div().flex_1())
@@ -249,34 +227,19 @@ fn outline(log: &CheckLog, on_action: &ReviewHandler) -> Stateful<Div> {
         } else {
             (palette.success, group.lines.to_string(), palette.text_faint)
         };
-        pressable(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_1()
-                .text_xs()
-                .text_color(rgb(if failing { palette.danger } else { palette.text_muted }))
-                .child(div().flex_none().child(status_dot(dot)))
-                .child(div().flex_1().min_w_0().child(group.name.clone()))
-                .child(div().flex_none().child(mono_text(count, count_color))),
+        outline_row(
+            OutlineRow {
+                dot,
+                label: group.name.clone(),
+                label_color: if failing { palette.danger } else { palette.text_muted },
+                count,
+                count_color,
+            },
             review_check_log_step_id(index),
             press(action_click(on_action, ReviewAction::SelectCheckLogGroup(index))),
         )
     });
-    div()
-        .id(REVIEW_CHECK_LOG_STEPS_ID)
-        .flex()
-        .flex_col()
-        .flex_none()
-        .w(px(theme::CHECK_LOG_OUTLINE_WIDTH_PX))
-        .py_2()
-        .overflow_y_scroll()
-        .border_r_1()
-        .border_color(rgb(palette.border))
-        .bg(rgb(palette.surface))
-        .children(rows)
+    modal_outline(REVIEW_CHECK_LOG_STEPS_ID).children(rows)
 }
 
 fn tone_color(tone: CheckLogTone) -> u32 {
@@ -449,17 +412,7 @@ fn log_view(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
 }
 
 fn footer(log: &CheckLog) -> Div {
-    let palette = theme::palette();
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .px_3()
-        .py_1()
-        .border_t_1()
-        .border_color(rgb(palette.border))
-        .text_size(px(theme::CHECK_LOG_FOOTER_TEXT_PX))
-        .text_color(rgb(palette.text_faint))
+    modal_footer()
         .child(if log.truncated() {
             copy::review_check_log_lines(&group_thousands(log.line_count() as u64))
         } else {

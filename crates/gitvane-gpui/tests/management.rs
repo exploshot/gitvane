@@ -5,7 +5,7 @@ use gitvane_gpui::model::{
     ContextCommand, HealthTableRow, HistoryPurgeModel, Listing, ManagementAction, ManagementBody,
     ManagementModel, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep,
     PurgeTarget, SizeAudit, SubtreeMode, items, mutation_unavailable_reason, purge_job_id,
-    remove_worktree_plan, repository_name,
+    remove_worktree_plan, repository_name, worktree_entries,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_purge::{
@@ -83,40 +83,28 @@ fn health(body: ManagementBody) -> (gitvane_gpui::model::ManagementRow, Vec<Heal
 }
 
 #[test]
-fn worktree_rows_refuse_removal_for_current_and_locked_and_offer_unlock_when_vanished() {
-    let mut model = ManagementModel::default();
-    model.open(ManagementTab::Worktrees);
-    assert!(matches!(model.body(&[]), ManagementBody::Loading));
-    model.set_worktrees(Listing::Listed(vec![
+fn worktree_entries_refuse_removal_for_current_and_locked_and_offer_unlock_when_vanished() {
+    let listed = vec![
         worktree("/work/a", false, false, false),
         worktree("/work/b", true, false, false),
         worktree("/work/c", false, false, true),
         Worktree { is_current: true, ..worktree(REPOSITORY, false, false, false) },
         worktree("/work/e", true, false, true),
-    ]));
-    model.set_leases(Listing::Listed(Vec::new()));
-    let rows = rows(model.body(&[]));
-    assert!(rows.len() >= MINIMUM_WORKTREE_POPULATION);
-    assert_eq!(rows.len(), EXPECTED_WORKTREES);
-    let worktrees: Vec<_> =
-        rows.iter().map(|row| row.worktree.clone().expect("worktree row")).collect();
-    assert_eq!(worktrees[0].remove_label, copy::ACTION_REMOVE);
-    assert_eq!(worktrees[0].remove_refusal, None);
-    assert_eq!(worktrees[1].remove_refusal, Some(copy::WORKTREE_REMOVE_LOCKED));
-    assert_eq!(worktrees[2].remove_label, copy::WORKTREE_REMOVE_REGISTRATION);
-    assert_eq!(worktrees[2].remove_refusal, None);
-    assert!(!worktrees[2].menu);
-    assert_eq!(worktrees[3].remove_refusal, Some(copy::WORKTREE_REMOVE_CURRENT));
-    assert_eq!(worktrees[4].remove_refusal, Some(copy::WORKTREE_REMOVE_LOCKED));
-    assert!(worktrees[4].menu);
-    assert_eq!(
-        rows[2].detail,
-        format!(
-            "feature{sep}{}{sep}/work/c",
-            copy::WORKTREE_ROW_UNAVAILABLE,
-            sep = copy::DETAIL_SEPARATOR
-        )
-    );
+    ];
+    let leases = Listing::Listed(Vec::new());
+    let mut entries = worktree_entries(&listed, Some(&leases), true, &[]);
+    entries.sort_by_key(|entry| entry.index);
+    assert!(entries.len() >= MINIMUM_WORKTREE_POPULATION);
+    assert_eq!(entries.len(), EXPECTED_WORKTREES);
+    assert!(!entries[0].registration_only);
+    assert_eq!(entries[0].remove_refusal, None);
+    assert_eq!(entries[1].remove_refusal, Some(copy::WORKTREE_REMOVE_LOCKED));
+    assert!(entries[2].registration_only);
+    assert_eq!(entries[2].remove_refusal, None);
+    assert!(!entries[2].menu);
+    assert_eq!(entries[3].remove_refusal, Some(copy::WORKTREE_REMOVE_CURRENT));
+    assert_eq!(entries[4].remove_refusal, Some(copy::WORKTREE_REMOVE_LOCKED));
+    assert!(entries[4].menu);
 }
 
 #[test]
@@ -156,29 +144,6 @@ fn removal_needs_confirmation() {
     assert!(model.confirm(&[]).is_none());
     model.request_removal(0);
     assert!(model.confirm(&[]).is_some());
-}
-
-#[test]
-fn add_worktree_validates_name_and_places_sibling() {
-    let mut model = ManagementModel::default();
-    model.open(ManagementTab::Worktrees);
-    let repository = Path::new(REPOSITORY);
-    assert_eq!(model.add_worktree(repository).err(), Some(ManagementRefusal::EmptyName));
-    for invalid in ["a/b", "a\\b", ".hidden"] {
-        fill(&mut model, &[invalid]);
-        assert_eq!(model.add_worktree(repository).err(), Some(ManagementRefusal::InvalidName));
-    }
-    fill(&mut model, &["topic"]);
-    let plan = model.add_worktree(repository).ok();
-    let Some(plan) = plan else { panic!("valid name refused") };
-    match plan.operation {
-        MutationOperation::AddWorktree { worktree_path, branch_name, .. } => {
-            assert_eq!(worktree_path, "/work/repo-topic");
-            assert_eq!(branch_name, "topic");
-        }
-        other => panic!("unexpected {other:?}"),
-    }
-    assert_eq!(model.add_worktree(Path::new("/")).err(), Some(ManagementRefusal::NoParent));
 }
 
 #[test]
@@ -799,15 +764,10 @@ fn closing_the_panel_keeps_the_remotes_for_the_next_open() {
 
 #[test]
 fn closing_the_panel_keeps_the_seeded_listings_for_the_next_open() {
-    let mut worktrees = ManagementModel::default();
-    worktrees.set_worktrees(Listing::Listed(vec![worktree("/work/a", false, false, false)]));
     let mut submodules = submodule_model(SubmodulePresence::Missing);
     let mut subtrees = subtree_model(None, true);
-    let cases = [
-        (&mut worktrees, ManagementTab::Worktrees),
-        (&mut submodules, ManagementTab::Submodules),
-        (&mut subtrees, ManagementTab::Subtrees),
-    ];
+    let cases =
+        [(&mut submodules, ManagementTab::Submodules), (&mut subtrees, ManagementTab::Subtrees)];
     let populated = cases.len();
     let mut kept = 0;
     for (model, tab) in cases {
@@ -832,7 +792,6 @@ fn a_failed_listing_read_shows_its_tab_unavailable_without_blocking_the_others()
         malformed_count: 0,
     })));
     let cases = [
-        (ManagementTab::Worktrees, copy::WORKTREES_UNAVAILABLE),
         (ManagementTab::Submodules, copy::SUBMODULES_UNAVAILABLE),
         (ManagementTab::Subtrees, copy::SUBTREE_EMPTY),
     ];
@@ -840,6 +799,7 @@ fn a_failed_listing_read_shows_its_tab_unavailable_without_blocking_the_others()
         model.open(tab);
         assert!(matches!(model.body(&[]), ManagementBody::Notice(line) if line == notice));
     }
+    assert!(matches!(model.worktree_listing_state(), Some(Listing::Unavailable(_))));
 }
 
 const PURGE_REPOSITORY: &str = "/work/secrets-repo";

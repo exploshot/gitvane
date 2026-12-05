@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Div, MouseButton, MouseDownEvent, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, TooltipExt, action_click, badge, button,
@@ -18,7 +18,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     ConsequenceView, DraftEdit, HealthTableRow, ManagementAction, ManagementBody,
-    ManagementConfirmation, ManagementInput, ManagementRow, ManagementTab, WorktreeRow,
+    ManagementConfirmation, ManagementInput, ManagementRow, ManagementTab,
 };
 use crate::molecules::{
     DropdownAlign, action_cells, action_row, dropdown_host, empty_state, field_row, menu_row,
@@ -112,22 +112,15 @@ fn section_action(
 fn action_rows(tab: ManagementTab, rows: &[ManagementRow], on_action: &ManagementHandler) -> Div {
     let scope = tab.slug();
     v_flex().gap_1().children(rows.iter().enumerate().map(|(index, entry)| {
-        let row = action_row(
+        action_row(
             management_row_id(scope, index),
             &entry.label,
             &entry.detail,
             &entry.actions,
             |label| management_action_id(index, label),
             on_action,
-            matches!(
-                tab,
-                ManagementTab::BranchHealth | ManagementTab::Subtrees | ManagementTab::Worktrees
-            ),
-        );
-        match &entry.worktree {
-            Some(worktree) => worktree_row(row, index, worktree, on_action),
-            None => row,
-        }
+            matches!(tab, ManagementTab::BranchHealth | ManagementTab::Subtrees),
+        )
     }))
 }
 
@@ -212,34 +205,6 @@ fn health_table(
                 .enumerate()
                 .map(|(index, row)| health_table_row(scope, index, row, on_action)),
         )
-}
-
-fn worktree_row(
-    row: Div,
-    position: usize,
-    worktree: &WorktreeRow,
-    on_action: &ManagementHandler,
-) -> Div {
-    let menu = Rc::clone(on_action);
-    let index = worktree.index;
-    let id = management_action_id(position, worktree.remove_label);
-    let remove = text_action(
-        id,
-        worktree.remove_label,
-        press_if(
-            worktree.remove_refusal.is_none(),
-            action_click(on_action, ManagementAction::RemoveWorktree(index)),
-        ),
-    )
-    .when_some(worktree.remove_refusal, |remove, reason| remove.hint(reason));
-    let row = row.child(remove);
-    if worktree.menu {
-        row.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
-            menu(ManagementAction::WorktreeMenu(index, event.position), cx)
-        })
-    } else {
-        row
-    }
 }
 
 fn management_rows(

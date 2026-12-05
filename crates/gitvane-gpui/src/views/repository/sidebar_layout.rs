@@ -3,7 +3,7 @@ use gpui::{AsyncApp, Context, Pixels, Point, WeakEntity};
 use super::operations::push_note;
 use super::{RepositoryView, WriteQueue};
 use crate::copy;
-use crate::model::{ContextTarget, RefSectionKind, SidebarLayout};
+use crate::model::{ARRANGEABLE_SECTIONS, ContextTarget, RefSectionKind, SidebarLayout};
 
 impl RepositoryView {
     pub(super) fn restore_sidebar_layout(&mut self, cx: &mut Context<Self>) {
@@ -47,14 +47,26 @@ impl RepositoryView {
         kind: RefSectionKind,
         cx: &mut Context<Self>,
     ) {
+        self.sync_present_sections();
         if self.sidebar_layout.toggle(kind) {
             self.sidebar_layout_changed(cx);
         }
     }
 
     pub(super) fn open_sections_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.sync_present_sections();
         let target = ContextTarget::Sections(self.sidebar_layout.clone());
         self.open_context_menu(Ok(target), position, cx);
+    }
+
+    fn sync_present_sections(&mut self) {
+        let has_saved_views = self.saved_views.iter().any(|view| !view.rejected);
+        let present = ARRANGEABLE_SECTIONS
+            .iter()
+            .filter(|kind| **kind != RefSectionKind::PullRequests || has_saved_views)
+            .copied()
+            .collect();
+        self.sidebar_layout.present(present);
     }
 
     fn sidebar_layout_changed(&mut self, cx: &mut Context<Self>) {

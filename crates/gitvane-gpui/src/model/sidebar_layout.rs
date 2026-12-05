@@ -50,11 +50,16 @@ fn hidden_key(kind: RefSectionKind) -> String {
 pub struct SidebarLayout {
     order: Vec<RefSectionKind>,
     hidden: HashSet<RefSectionKind>,
+    present: Vec<RefSectionKind>,
 }
 
 impl Default for SidebarLayout {
     fn default() -> Self {
-        Self { order: ARRANGEABLE_SECTIONS.to_vec(), hidden: HashSet::new() }
+        Self {
+            order: ARRANGEABLE_SECTIONS.to_vec(),
+            hidden: HashSet::new(),
+            present: ARRANGEABLE_SECTIONS.to_vec(),
+        }
     }
 }
 
@@ -82,11 +87,9 @@ impl SidebarLayout {
             .filter(|kind| saved_true(hidden_key(**kind)))
             .copied()
             .collect::<HashSet<_>>();
-        if hidden.len() == ARRANGEABLE_SECTIONS.len() {
-            Self { order, hidden: HashSet::new() }
-        } else {
-            Self { order, hidden }
-        }
+        let hidden =
+            if hidden.len() == ARRANGEABLE_SECTIONS.len() { HashSet::new() } else { hidden };
+        Self { order, hidden, ..Self::default() }
     }
 
     pub fn arrange(&self, mut sections: Vec<RefSection>) -> Vec<RefSection> {
@@ -100,7 +103,12 @@ impl SidebarLayout {
     }
 
     pub fn can_toggle(&self, kind: RefSectionKind) -> bool {
-        self.hidden.contains(&kind) || self.hidden.len() + 1 < ARRANGEABLE_SECTIONS.len()
+        self.hidden.contains(&kind)
+            || self.present.iter().any(|other| *other != kind && !self.hidden.contains(other))
+    }
+
+    pub fn present(&mut self, present: Vec<RefSectionKind>) {
+        self.present = present;
     }
 
     pub fn toggle(&mut self, kind: RefSectionKind) -> bool {

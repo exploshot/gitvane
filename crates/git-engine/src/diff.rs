@@ -1486,6 +1486,7 @@ impl DiffAccumulator {
                 oid: (!delta.new_file().id().is_zero()).then(|| delta.new_file().id().to_string()),
                 bytes: delta.new_file().size(),
             }),
+            encoding: None,
             hunks: Vec::new(),
             context: None,
             context_unavailable_reason: None,

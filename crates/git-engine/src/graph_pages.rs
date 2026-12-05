@@ -925,10 +925,11 @@ fn git_log_failure(error: impl std::fmt::Display) -> Error {
 }
 
 fn git_log_rejected(stderr: &[u8]) -> Error {
-    Error::Git {
-        operation: GIT_LOG_OPERATION,
-        detail: String::from_utf8_lossy(stderr).trim().to_owned(),
-    }
+    let detail = String::from_utf8_lossy(stderr).trim().to_owned();
+    crate::command_failure::classify_git_failure(
+        &detail,
+        Error::Git { operation: GIT_LOG_OPERATION, detail: detail.clone() },
+    )
 }
 
 pub fn render_stock_log(

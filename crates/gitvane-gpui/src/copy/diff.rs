@@ -22,10 +22,16 @@ pub const DIFF_RENAMED_FROM: &str = "renamed from";
 pub const HUNK_STAGE: &str = "Stage hunk";
 pub const HUNK_UNSTAGE: &str = "Unstage hunk";
 pub const HUNK_DISCARD: &str = "Discard hunk";
+pub const HUNK_REVERT: &str = "Revert hunk";
 pub const DIFF_FOCUS: &str = "Expand diff";
 pub const DIFF_CLOSE: &str = "Close diff";
 pub const HUNK_PREVIOUS: &str = "Prev hunk";
 pub const HUNK_NEXT: &str = "Next hunk";
+pub const ENCODING_UTF8: &str = "UTF-8";
+pub const ENCODING_UTF8_BOM: &str = "UTF-8 BOM";
+pub const ENCODING_UTF16_LE: &str = "UTF-16 LE";
+pub const ENCODING_UTF16_BE: &str = "UTF-16 BE";
+pub const ENCODING_UNKNOWN: &str = "Unknown encoding";
 
 pub fn hunk_position(position: usize, total: usize) -> String {
     format!("Hunk {position} of {total}")

@@ -7,9 +7,10 @@ use std::sync::Arc;
 use gpui::{Image, ImageFormat, SharedString, SvgRenderer};
 use shared_errors::{Error, Result};
 use shared_types::{
-    DiffBlob, DiffContextRequest, DiffFile, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection,
-    HunkSelection, ImageBlobRead,
+    DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffHunk, DiffLine, DiffLineOrigin,
+    DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
 };
+use workspace_runtime::mutations::MutationOperation;
 
 use super::detail::StatusCode;
 use crate::copy;
@@ -108,6 +109,7 @@ pub enum FileLocation {
 pub struct FileHeader {
     pub title: SharedString,
     pub status: &'static str,
+    pub encoding: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -549,6 +551,16 @@ fn push_gap(
     push_context(rows, position.0, &gap.tail, &emphasis, layout);
 }
 
+fn encoding_label(encoding: DiffEncoding) -> &'static str {
+    match encoding {
+        DiffEncoding::Utf8 => copy::ENCODING_UTF8,
+        DiffEncoding::Utf8Bom => copy::ENCODING_UTF8_BOM,
+        DiffEncoding::Utf16Le => copy::ENCODING_UTF16_LE,
+        DiffEncoding::Utf16Be => copy::ENCODING_UTF16_BE,
+        DiffEncoding::Unknown => copy::ENCODING_UNKNOWN,
+    }
+}
+
 pub fn flatten(
     files: &[DiffFile],
     contexts: &[Option<Vec<ContextGap>>],
@@ -560,6 +572,7 @@ pub fn flatten(
         rows.push(DiffRow::File(FileHeader {
             title: SharedString::from(file_title(entry)),
             status: StatusCode::from(entry.status).label(),
+            encoding: entry.encoding.map(encoding_label),
         }));
         if previewable(entry) && blob_oids(entry).next().is_some() {
             rows.extend((0..theme::DIFF_IMAGE_BLOCK_ROWS).map(|slice| DiffRow::ImageSlice {
@@ -679,6 +692,25 @@ impl DiffModel {
             }),
             _ => Some(selection),
         }
+    }
+
+    pub fn revert_operation(
+        &self,
+        target: &DiffTarget,
+        file: usize,
+        hunk: usize,
+    ) -> Option<MutationOperation> {
+        let entry = self.files.get(file)?;
+        let path = entry.new_path.as_ref().or(entry.old_path.as_ref())?.clone();
+        let range = entry.hunks.get(hunk)?;
+        Some(MutationOperation::RevertHunk {
+            target: target.clone(),
+            path,
+            old_start: range.old_start,
+            old_lines: range.old_lines,
+            new_start: range.new_start,
+            new_lines: range.new_lines,
+        })
     }
 
     pub fn set_anchoring(&mut self, anchoring: Anchoring) {

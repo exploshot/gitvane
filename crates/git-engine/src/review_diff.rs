@@ -139,6 +139,7 @@ impl ReviewDiffFileEvidence {
                 binary: self.binary,
                 old_blob: None,
                 new_blob: None,
+                encoding: None,
                 hunks,
                 context: None,
                 context_unavailable_reason: None,

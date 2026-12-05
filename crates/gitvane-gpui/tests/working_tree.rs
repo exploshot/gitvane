@@ -171,6 +171,7 @@ fn hunk_selection_resolves_only_for_actionable_hunks() {
             binary: false,
             old_blob: None,
             new_blob: None,
+            encoding: None,
             hunks: vec![hunk(Some(selection)), hunk(None)],
         }]),
     );

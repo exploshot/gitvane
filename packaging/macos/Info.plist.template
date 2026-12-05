@@ -22,6 +22,10 @@
 	<string>@REVISION@</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>@MINIMUM_SYSTEM_VERSION@</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>GitVane reads Git repositories and Git configuration stored on network volumes.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>GitVane reads Git repositories and Git configuration stored on removable and external volumes.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

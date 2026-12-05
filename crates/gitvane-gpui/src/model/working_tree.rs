@@ -197,6 +197,15 @@ impl WorkingMutation {
         Self { job, failure, operations: vec![operation], follow: None }
     }
 
+    pub fn revert_hunk(operation: MutationOperation) -> Self {
+        Self {
+            job: copy::JOB_REVERTING_HUNK,
+            failure: copy::HUNK_REVERT_FAILED,
+            operations: vec![operation],
+            follow: None,
+        }
+    }
+
     pub fn commit(operation: MutationOperation) -> Self {
         Self {
             job: copy::JOB_COMMITTING,

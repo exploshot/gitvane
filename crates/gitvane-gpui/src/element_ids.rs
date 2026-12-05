@@ -824,6 +824,7 @@ pub const WORKING_FILTER_ID: &str = "working-filter";
 const HUNK_STAGE_PREFIX: &str = "hunk-stage-";
 const HUNK_UNSTAGE_PREFIX: &str = "hunk-unstage-";
 const HUNK_DISCARD_PREFIX: &str = "hunk-discard-";
+const HUNK_REVERT_PREFIX: &str = "hunk-revert-";
 const DIFF_LINE_PREFIX: &str = "diff-line-";
 const DIFF_CONTEXT_PREFIX: &str = "diff-context-";
 const DIFF_CONTEXT_UP: &str = "up";
@@ -860,6 +861,10 @@ pub fn hunk_stage_id(file: usize, hunk: usize) -> SharedString {
 
 pub fn hunk_unstage_id(file: usize, hunk: usize) -> SharedString {
     SharedString::from(format!("{HUNK_UNSTAGE_PREFIX}{file}-{hunk}"))
+}
+
+pub fn hunk_revert_id(file: usize, hunk: usize) -> SharedString {
+    SharedString::from(format!("{HUNK_REVERT_PREFIX}{file}-{hunk}"))
 }
 
 pub fn hunk_discard_id(file: usize, hunk: usize) -> SharedString {

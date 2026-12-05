@@ -607,9 +607,15 @@ fn process_failure(
     let stderr = diagnostics.render();
     match (exit_code, signal) {
         (Some(code), _) => match u8::try_from(code) {
-            Ok(exit_code) => {
-                Error::GitExit { operation: OPERATION, exit_code, stdout: String::new(), stderr }
-            }
+            Ok(exit_code) => crate::command_failure::classify_git_failure(
+                &stderr,
+                Error::GitExit {
+                    operation: OPERATION,
+                    exit_code,
+                    stdout: String::new(),
+                    stderr: stderr.clone(),
+                },
+            ),
             Err(error) => fault(format!("history metadata exit status {code}: {error}: {stderr}")),
         },
         (None, Some(signal)) => {

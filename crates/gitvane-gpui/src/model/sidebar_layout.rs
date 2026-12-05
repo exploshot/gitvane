@@ -7,6 +7,12 @@ pub struct SectionDrag {
     pub kind: RefSectionKind,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidebarEdit {
+    Toggle(RefSectionKind),
+    Move { dragged: RefSectionKind, target: RefSectionKind },
+}
+
 pub const ARRANGEABLE_SECTIONS: [RefSectionKind; 8] = [
     RefSectionKind::Branches,
     RefSectionKind::Remotes,
@@ -91,9 +97,7 @@ impl SidebarLayout {
     }
 
     pub fn arrange(&self, mut sections: Vec<RefSection>) -> Vec<RefSection> {
-        if sections.iter().any(|section| !self.hidden.contains(&section.kind)) {
-            sections.retain(|section| !self.hidden.contains(&section.kind));
-        }
+        sections.retain(|section| !self.hidden.contains(&section.kind));
         sections.sort_by_key(|section| self.position(section.kind));
         sections
     }
@@ -107,11 +111,21 @@ impl SidebarLayout {
             || self.present.iter().any(|other| *other != kind && !self.hidden.contains(other))
     }
 
-    pub fn present(&mut self, present: Vec<RefSectionKind>) {
-        if !present.iter().any(|kind| !self.hidden.contains(kind)) {
+    pub fn present(&mut self, present: Vec<RefSectionKind>) -> bool {
+        let all_hidden =
+            !present.is_empty() && present.iter().all(|kind| self.hidden.contains(kind));
+        if all_hidden {
             self.hidden.retain(|kind| !present.contains(kind));
         }
         self.present = present;
+        all_hidden
+    }
+
+    pub fn apply(&mut self, edit: SidebarEdit) -> bool {
+        match edit {
+            SidebarEdit::Toggle(kind) => self.toggle(kind),
+            SidebarEdit::Move { dragged, target } => self.move_to(dragged, target),
+        }
     }
 
     pub fn toggle(&mut self, kind: RefSectionKind) -> bool {

@@ -476,7 +476,7 @@ pub use sidebar_focus::{
     SidebarFocus, SidebarKey, SidebarRow, SidebarStep, SidebarStop, SidebarTarget, sidebar_rows,
     sidebar_stops,
 };
-pub use sidebar_layout::{ARRANGEABLE_SECTIONS, SectionDrag, SidebarLayout};
+pub use sidebar_layout::{ARRANGEABLE_SECTIONS, SectionDrag, SidebarEdit, SidebarLayout};
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
     clone_directory_name, cloned_remote_uri,

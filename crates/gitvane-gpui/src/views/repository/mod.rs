@@ -89,7 +89,7 @@ use crate::model::{
     worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, ComposerTab, Unavailable};
-use crate::model::{SidebarFocus, SidebarLayout};
+use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
     DismissHandler, DropdownAlign, FindBarHandlers, FindKey, GapAction, InsightsToggleAction,
@@ -337,7 +337,7 @@ pub struct RepositoryView {
     diff_pane_save: Rc<RefCell<WriteQueue<shared_types::RepositoryPaneLayout>>>,
     pin_save: Rc<RefCell<WriteQueue<Option<String>>>>,
     sidebar_layout: SidebarLayout,
-    sidebar_layout_edited: bool,
+    sidebar_layout_pending: Option<Vec<SidebarEdit>>,
     sidebar_layout_save: Rc<RefCell<WriteQueue<SidebarLayout>>>,
     filter_save: Rc<RefCell<WriteQueue<Option<shared_types::GraphSeedFilter>>>>,
     diff_close_focus: FocusHandle,
@@ -527,7 +527,7 @@ impl RepositoryView {
             diff_pane_save: Rc::default(),
             pin_save: Rc::default(),
             sidebar_layout: SidebarLayout::default(),
-            sidebar_layout_edited: false,
+            sidebar_layout_pending: Some(Vec::new()),
             sidebar_layout_save: Rc::default(),
             filter_save: Rc::default(),
             diff_close_focus: cx.focus_handle().tab_stop(true),

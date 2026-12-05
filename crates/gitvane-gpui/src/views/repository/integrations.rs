@@ -60,6 +60,7 @@ impl RepositoryView {
             let rows = panel.read(cx).saved_view_rows();
             if rows != view.saved_views {
                 view.saved_views = rows;
+                view.sync_present_sections(cx);
                 cx.notify();
             }
         })

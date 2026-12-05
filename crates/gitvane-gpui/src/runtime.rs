@@ -3494,6 +3494,26 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn review_file_diff(
+        &self,
+        path: PathBuf,
+        base_oid: String,
+        head_oid: String,
+        file: String,
+        previous_path: Option<String>,
+    ) -> RuntimeFuture<Option<DiffFile>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(
+                    path,
+                    ReadOperation::ReviewFileDiff { base_oid, head_oid, path: file, previous_path },
+                )
+                .await?
+                .into_review_file_diff()
+        })
+    }
+
     pub fn watch(&self, path: PathBuf) -> RuntimeFuture<HubSubscription> {
         let hub = self.watches.clone();
         run_on(&self.handle, async move {

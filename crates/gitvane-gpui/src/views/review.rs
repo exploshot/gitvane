@@ -27,12 +27,13 @@ use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, escape_control};
 use crate::model::{
     AnalysisState, BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
-    ComposerSurface, ConstellationSession, DiffLayout, DraftComposer, DraftRecoveryAction,
-    MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel,
-    PullRequestCommand, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab,
-    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute,
-    ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre, is_browsable, node_file,
-    ownership_window_start, patch_download_name, sync_outcome, thread_slot,
+    ComposerSurface, ConstellationSession, DiffEffect, DiffLayout, DraftComposer,
+    DraftRecoveryAction, ImageDimensions, MarkChange, OwnershipEffect, OwnershipGapsModel,
+    PreviewRuntimeState, ProviderReviewModel, PullRequestCommand, Rect, ReviewDrafts, ReviewGroups,
+    ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict,
+    SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
+    canvas_centre, is_browsable, node_file, ownership_window_start, patch_download_name,
+    sync_outcome, thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -1342,8 +1343,50 @@ impl ReviewView {
         }
         self.discard_draft_composer(cx);
         self.scroll.set_offset(point(px(0.0), px(0.0)));
-        if let Err(error) = self.model.select(index) {
-            self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
+        match self.model.select(index) {
+            Ok(_) => self.load_local_image_diff(cx),
+            Err(error) => self.report(copy::REVIEW_DIFF_FAILED, &error, cx),
+        }
+    }
+
+    fn load_local_image_diff(&mut self, cx: &mut Context<Self>) {
+        let (Some((base, head, file, previous)), Some(linked)) =
+            (self.model.local_image_diff_request(), self.linked.as_ref())
+        else {
+            return;
+        };
+        let generation = self.model.diff().generation();
+        let loading =
+            self.runtime.review_file_diff(linked.path.clone(), base, head, file, previous);
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW, loading, cx, move |view, outcome, cx| {
+            let effect = view.model.apply_local_image_diff(generation, outcome);
+            if let DiffEffect::Failed(detail) = effect {
+                view.messages.update(cx, |messages, cx| {
+                    messages.push(copy::REVIEW_DIFF_FAILED, Some(detail), cx)
+                });
+            }
+            view.load_images(generation, cx);
+        });
+    }
+
+    fn load_images(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            return;
+        };
+        for oid in self.model.diff().pending_images() {
+            let loading = self.runtime.image_blob(path.clone(), oid.clone());
+            self.spawn_tracked(copy::JOB_LOADING_IMAGE, loading, cx, move |view, outcome, cx| {
+                let renderer = cx.svg_renderer();
+                let effect =
+                    view.model.diff_mut().apply_image(generation, &oid, outcome, |image| {
+                        ImageDimensions::measure(image, renderer)
+                    });
+                if let DiffEffect::Failed(detail) = effect {
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push(copy::IMAGE_LOAD_FAILED, Some(detail), cx)
+                    });
+                }
+            });
         }
     }
 

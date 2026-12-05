@@ -396,14 +396,14 @@ fn line_text(line: &DiffLine) -> &str {
     line.content.trim_end_matches(['\r', '\n'])
 }
 
-fn is_image_path(path: &str) -> bool {
+pub fn is_image_path(path: &str) -> bool {
     path.rsplit_once('.').is_some_and(|(_, extension)| {
         IMAGE_EXTENSIONS.iter().any(|known| known.eq_ignore_ascii_case(extension))
     })
 }
 
 fn previewable(file: &DiffFile) -> bool {
-    file.binary
+    (file.binary || file.hunks.is_empty())
         && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_image_path(path))
 }
 

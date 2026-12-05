@@ -43,8 +43,8 @@ use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
     ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadSlot,
-    ThreadWrite, TimelineRow, anchored_original, card_thread_block, parse_hunk, place, state_pill,
-    wrapping_step,
+    ThreadWrite, TimelineRow, anchored_original, card_thread_block, is_image_path, parse_hunk,
+    place, state_pill, wrapping_step,
 };
 use crate::theme;
 
@@ -1124,6 +1124,34 @@ impl ProviderReviewModel {
         Ok(Some(self.diff.apply(generation, Ok(vec![converted]))))
     }
 
+    pub fn local_image_diff_request(&self) -> Option<(String, String, String, Option<String>)> {
+        let file = self.selected_file()?;
+        let request = self.request.as_ref()?;
+        let image = [Some(&file.path), file.previous_path.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|path| is_image_path(path));
+        image.then_some(())?;
+        Some((
+            request.base_oid.clone()?,
+            request.head_oid.clone(),
+            file.path.clone(),
+            file.previous_path.clone(),
+        ))
+    }
+
+    pub fn apply_local_image_diff(
+        &mut self,
+        generation: u64,
+        outcome: Result<Option<DiffFile>>,
+    ) -> DiffEffect {
+        match outcome {
+            Ok(Some(file)) => self.diff.apply(generation, Ok(vec![file])),
+            Ok(None) => DiffEffect::Stale,
+            Err(error) => self.diff.apply(generation, Err(error)),
+        }
+    }
+
     pub fn next_unreviewed_file(&self) -> Option<usize> {
         let after = self.selected?;
         self.files.iter().enumerate().skip(after + 1).find_map(|(index, file)| {
@@ -1177,7 +1205,7 @@ impl ProviderReviewModel {
 
     pub fn file_notice(&self) -> Option<&'static str> {
         let file = self.selected_file()?;
-        if file.binary == Some(true) {
+        if file.binary == Some(true) || is_image_path(&file.path) {
             None
         } else if file.patch.is_none() {
             Some(copy::REVIEW_PATCH_UNAVAILABLE)
@@ -1189,7 +1217,9 @@ impl ProviderReviewModel {
     pub fn patch_block(&self) -> Option<&'static str> {
         match self.selected_file() {
             None => Some(copy::REVIEW_PATCH_NO_FILE),
-            Some(file) if file.patch.is_none() => Some(copy::REVIEW_PATCH_UNAVAILABLE),
+            Some(file) if file.patch.is_none() && !is_image_path(&file.path) => {
+                Some(copy::REVIEW_PATCH_UNAVAILABLE)
+            }
             Some(_) => None,
         }
     }

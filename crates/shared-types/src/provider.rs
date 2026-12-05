@@ -840,6 +840,8 @@ pub struct ProviderAccountUnavailable {
     pub can_disconnect: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_store_reason: Option<shared_errors::CredentialStoreUnavailableReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_account_id: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

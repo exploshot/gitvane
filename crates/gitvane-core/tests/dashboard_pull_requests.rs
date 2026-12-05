@@ -69,6 +69,7 @@ fn unavailable(connection_id: &str) -> ProviderAccountUnavailable {
         error_code: "credential_store_unavailable".to_owned(),
         can_disconnect: true,
         credential_store_reason: None,
+        provider_account_id: None,
     }
 }
 

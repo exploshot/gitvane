@@ -324,7 +324,7 @@ fn is_current_connection(state: &ProviderConnections, connection: &Arc<Connectio
 fn mark_unavailable(state: &mut ProviderConnections, connection_id: &str, error: &Error) {
     record_restore_mutation(state, connection_id);
     state.connections.remove(connection_id);
-    state.account_ids.remove(connection_id);
+    let provider_account_id = state.account_ids.remove(connection_id);
     state.credential_unavailable.remove(connection_id);
     if let Error::CredentialStoreUnavailable { reason } = error {
         state.credential_unavailable.insert(connection_id.to_owned(), *reason);
@@ -336,6 +336,7 @@ fn mark_unavailable(state: &mut ProviderConnections, connection_id: &str, error:
         error_code: error.code().to_owned(),
         can_disconnect: true,
         credential_store_reason: credential_store_reason(error),
+        provider_account_id,
     });
     state.unavailable.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
 }
@@ -632,7 +633,11 @@ impl ProviderService {
             .await;
         }
         for account in &listing.unavailable {
-            emit_sync_failed(&emit, &account.connection_id, &account.detail, &account.error_code);
+            let (detail, code) = (&account.detail, &account.error_code);
+            match &account.provider_account_id {
+                Some(id) => emit_sync_failed(&emit, id, detail, code),
+                None => emit_sync_failed(&emit, &account.connection_id, detail, code),
+            }
         }
     }
 
@@ -657,6 +662,7 @@ impl ProviderService {
                 error_code: entry.error.code().to_owned(),
                 can_disconnect: false,
                 credential_store_reason: credential_store_reason(&entry.error),
+                provider_account_id: None,
             });
         }
         for profile in loaded.profiles {
@@ -675,6 +681,7 @@ impl ProviderService {
                 error_code: error.code().to_owned(),
                 can_disconnect: true,
                 credential_store_reason: credential_store_reason(&error),
+                provider_account_id: None,
             });
         }
         listing.unavailable.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
@@ -1376,6 +1383,7 @@ impl ProviderService {
                 error_code: error.code().to_owned(),
                 can_disconnect: true,
                 credential_store_reason: credential_store_reason(error),
+                provider_account_id: provider_account_id.clone(),
             });
         }
         drop(state);
@@ -1648,6 +1656,7 @@ fn restore_connections(
                 error_code: entry.error.code().to_owned(),
                 can_disconnect: false,
                 credential_store_reason: credential_store_reason(&entry.error),
+                provider_account_id: None,
             })
             .collect(),
     };
@@ -1671,6 +1680,7 @@ fn restore_connections(
                     error_code: error.code().to_owned(),
                     can_disconnect: true,
                     credential_store_reason: credential_store_reason(&error),
+                    provider_account_id: None,
                 });
             }
         }

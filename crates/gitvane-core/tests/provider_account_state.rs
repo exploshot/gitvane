@@ -26,6 +26,7 @@ fn unavailable(
         error_code: "provider_transport".to_owned(),
         can_disconnect: true,
         credential_store_reason: reason,
+        provider_account_id: None,
     }
 }
 

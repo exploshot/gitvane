@@ -151,7 +151,7 @@ pub fn session_dependencies(
     session_dependencies_with_clock(database, oauth_credentials, clock)
 }
 
-pub fn session_dependencies_with_clock(
+fn session_dependencies_with_clock(
     database: Arc<store::SqlStore>,
     oauth_credentials: Arc<dyn OAuthCredentialStore>,
     clock: Arc<dyn Clock>,
@@ -506,17 +506,15 @@ impl Session {
         store: Arc<store::SqlStore>,
         connection_id: &str,
         supplied: Option<ApiToken>,
-        caller: SpendCaller,
     ) -> Result<Self> {
-        let sessions = session_dependencies(Arc::clone(&store), Arc::new(OsOAuthCredentialStore))?;
         Self::open_with_dependencies(
             store,
             connection_id,
             supplied,
             &OsApiCredentialStore,
-            &sessions,
+            Arc::new(OsOAuthCredentialStore),
+            Arc::new(SystemClock),
             &SystemProviderTransportFactory,
-            caller,
         )
         .await
     }
@@ -526,23 +524,25 @@ impl Session {
         connection_id: &str,
         supplied: Option<ApiToken>,
         credentials: &dyn ApiCredentialStore,
-        sessions: &SessionDependencies,
+        oauth_credentials: Arc<dyn OAuthCredentialStore>,
+        clock: Arc<dyn Clock>,
         transport_factory: &dyn ProviderTransportFactory,
-        caller: SpendCaller,
     ) -> Result<Self> {
         let profile = store::get_provider_profile(&store, connection_id)?.ok_or_else(|| {
             Error::RecordNotFound { table: ACCOUNT_TABLE, detail: ACCOUNT_MISSING.to_owned() }
         })?;
+        let sessions =
+            session_dependencies_with_clock(Arc::clone(&store), oauth_credentials, clock)?;
         let credential = match (profile.oauth.as_ref(), supplied) {
             (_, Some(token)) => AdapterCredential::Supplied(token),
-            (Some(_), None) => AdapterCredential::Stored { credentials, sessions },
+            (Some(_), None) => AdapterCredential::Stored { credentials, sessions: &sessions },
             (None, None) => AdapterCredential::Token(headless_token(&profile, credentials)?),
         };
         let restored = restore_adapter_with_transport(
             &profile,
             credential,
             transport_factory.for_profile(&profile)?,
-            caller,
+            SpendCaller::Cli,
         )?;
         restored.adapter.verify_connection().await?;
         Ok(Self { store, adapter: restored.adapter })

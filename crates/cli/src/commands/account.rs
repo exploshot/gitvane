@@ -615,13 +615,9 @@ pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
                 .transpose()?
                 .map(|secret| providers::contract::auth::ApiToken::from_secret(secret.into_bytes()))
                 .transpose()?;
-            let session = gitvane_core::provider_accounts::Session::open(
-                store,
-                &connection_id,
-                supplied,
-                providers::transport::SpendCaller::Cli,
-            )
-            .await?;
+            let session =
+                gitvane_core::provider_accounts::Session::open(store, &connection_id, supplied)
+                    .await?;
             provider_map_output(
                 &session.map_linked_with_remote_id(&full_path, remote_id.as_deref()).await?,
             )

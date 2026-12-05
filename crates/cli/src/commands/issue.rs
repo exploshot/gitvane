@@ -1057,11 +1057,5 @@ async fn provider_session(
         .transpose()?
         .map(|secret| providers::contract::auth::ApiToken::from_secret(secret.into_bytes()))
         .transpose()?;
-    Ok(gitvane_core::provider_accounts::Session::open(
-        store,
-        connection_id,
-        supplied,
-        providers::transport::SpendCaller::Cli,
-    )
-    .await?)
+    Ok(gitvane_core::provider_accounts::Session::open(store, connection_id, supplied).await?)
 }

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gitvane_core::provider_accounts::{
     admit_provider_issue_repository, disconnect_profile, persist_oauth_profile_with_credential,
-    persist_pat_profile_with_credential, session_dependencies, session_dependencies_with_clock,
+    persist_pat_profile_with_credential, session_dependencies,
 };
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::profile_scope;
@@ -324,18 +324,13 @@ async fn cli_oauth_profile_maps_and_reads_issues_without_a_supplied_token() {
     store::put_provider_profile(&database, &profile(true)).unwrap();
     let saved = Arc::new(saved_oauth(FUTURE));
     let session = gitvane_core::provider_accounts::Session::open_with_dependencies(
-        Arc::clone(&database),
+        database,
         CONNECTION_ID,
         None,
         &NoApiCredentials,
-        &session_dependencies_with_clock(
-            Arc::clone(&database),
-            saved.clone(),
-            Arc::new(FixedClock),
-        )
-        .unwrap(),
+        saved.clone(),
+        Arc::new(FixedClock),
         &OAuthHttpFactory,
-        SpendCaller::Cli,
     )
     .await
     .unwrap();
@@ -444,28 +439,18 @@ async fn expired_cli_oauth_sessions_share_the_gui_account_refresh_lock() {
         CONNECTION_ID,
         None,
         &NoApiCredentials,
-        &session_dependencies_with_clock(
-            Arc::clone(&database),
-            saved.clone(),
-            Arc::new(FixedClock),
-        )
-        .unwrap(),
+        saved.clone(),
+        Arc::new(FixedClock),
         &factory,
-        SpendCaller::Cli,
     );
     let second = gitvane_core::provider_accounts::Session::open_with_dependencies(
         Arc::clone(&database),
         CONNECTION_ID,
         None,
         &NoApiCredentials,
-        &session_dependencies_with_clock(
-            Arc::clone(&database),
-            saved.clone(),
-            Arc::new(FixedClock),
-        )
-        .unwrap(),
+        saved.clone(),
+        Arc::new(FixedClock),
         &factory,
-        SpendCaller::Cli,
     );
     let (first, second) = tokio::join!(first, second);
     assert!(first.is_ok());

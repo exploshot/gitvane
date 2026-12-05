@@ -153,23 +153,12 @@ impl<'a> ApiRoute<'a> {
             [USER_SEGMENT, ..] => USER_SEGMENT,
             [ORGANIZATIONS_SEGMENT, ..] => ORGANIZATIONS_SEGMENT,
             ["repos", _, _, segment, ..] | ["repositories", _, segment, ..] => {
-                match REPOSITORY_ROUTE_SEGMENTS.iter().find(|known| **known == *segment) {
-                    Some(known) => known,
-                    None => REPOSITORY_ROUTE_LABEL,
-                }
+                known_label(&REPOSITORY_ROUTE_SEGMENTS, segment, REPOSITORY_ROUTE_LABEL)
             }
             [GITLAB_PROJECTS_SEGMENT, _, segment, ..] => {
-                match GITLAB_PROJECT_SEGMENTS.iter().find(|known| **known == *segment) {
-                    Some(known) => known,
-                    None => REPOSITORY_ROUTE_LABEL,
-                }
+                known_label(&GITLAB_PROJECT_SEGMENTS, segment, REPOSITORY_ROUTE_LABEL)
             }
-            [segment, ..] => {
-                match GITLAB_TOP_LEVEL_SEGMENTS.iter().find(|known| **known == *segment) {
-                    Some(known) => known,
-                    None => OTHER_ROUTE_LABEL,
-                }
-            }
+            [segment, ..] => known_label(&GITLAB_TOP_LEVEL_SEGMENTS, segment, OTHER_ROUTE_LABEL),
             [] => OTHER_ROUTE_LABEL,
         }
     }
@@ -185,6 +174,17 @@ impl<'a> ApiRoute<'a> {
             }
         }
         if path.is_empty() { String::from("/") } else { path }
+    }
+}
+
+fn known_label(
+    known: &'static [&'static str],
+    segment: &str,
+    fallback: &'static str,
+) -> &'static str {
+    match known.iter().find(|label| **label == segment) {
+        Some(label) => label,
+        None => fallback,
     }
 }
 

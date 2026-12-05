@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
-use gitvane_core::provider_accounts::{Session, session_dependencies};
+use gitvane_core::provider_accounts::Session;
 use gitvane_core::provider_adapter::{ProviderTransportFactory, scope_identity};
 use gitvane_core::provider_commands::profile_scope;
 use gitvane_core::pull_request_sync::classify_error_to_sync_failure;
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
+use providers::contract::time::SystemClock;
 use providers::oauth::secret::OsOAuthCredentialStore;
-use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, SpendCaller};
+use providers::transport::{HttpResponse, HttpTransport, ResponseFuture};
 use reqwest::{Request, StatusCode, header::HeaderMap};
 use shared_errors::{Error, Result};
 use shared_types::provider::{
@@ -156,17 +157,17 @@ async fn mapped_can_write(token_scopes: &'static [&'static str]) -> bool {
     let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
     store::put_provider_profile(&database, &profile()).unwrap();
     let session = Session::open_with_dependencies(
-        Arc::clone(&database),
+        database,
         CONNECTION_ID,
         None,
         &StoredToken,
-        &session_dependencies(Arc::clone(&database), Arc::new(OsOAuthCredentialStore)).unwrap(),
+        Arc::new(OsOAuthCredentialStore),
+        Arc::new(SystemClock),
         &ScopedGitlabFactory {
             token_scopes,
             reassigned_path: false,
             cached_project_status: StatusCode::OK,
         },
-        SpendCaller::Cli,
     )
     .await
     .unwrap();
@@ -217,13 +218,13 @@ async fn repo_less_mapping_by_id_succeeds_when_the_account_has_no_cached_project
         CONNECTION_ID,
         None,
         &StoredToken,
-        &session_dependencies(Arc::clone(&database), Arc::new(OsOAuthCredentialStore)).unwrap(),
+        Arc::new(OsOAuthCredentialStore),
+        Arc::new(SystemClock),
         &ScopedGitlabFactory {
             token_scopes: &["api"],
             reassigned_path: false,
             cached_project_status: StatusCode::OK,
         },
-        SpendCaller::Cli,
     )
     .await
     .unwrap();
@@ -272,13 +273,13 @@ async fn repo_less_mapping_uses_a_reassigned_path_instead_of_the_cached_project_
         CONNECTION_ID,
         None,
         &StoredToken,
-        &session_dependencies(Arc::clone(&database), Arc::new(OsOAuthCredentialStore)).unwrap(),
+        Arc::new(OsOAuthCredentialStore),
+        Arc::new(SystemClock),
         &ScopedGitlabFactory {
             token_scopes: &["api"],
             reassigned_path: true,
             cached_project_status: StatusCode::OK,
         },
-        SpendCaller::Cli,
     )
     .await
     .unwrap();
@@ -336,13 +337,13 @@ async fn mapping_with_unavailable_cached_project(status: StatusCode) {
         CONNECTION_ID,
         None,
         &StoredToken,
-        &session_dependencies(Arc::clone(&database), Arc::new(OsOAuthCredentialStore)).unwrap(),
+        Arc::new(OsOAuthCredentialStore),
+        Arc::new(SystemClock),
         &ScopedGitlabFactory {
             token_scopes: &["api"],
             reassigned_path: true,
             cached_project_status: status,
         },
-        SpendCaller::Cli,
     )
     .await
     .unwrap();

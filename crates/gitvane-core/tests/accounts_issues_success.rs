@@ -373,13 +373,9 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
         &connected.connection_id,
         None,
         credentials.as_ref(),
-        &gitvane_core::provider_accounts::session_dependencies(
-            Arc::clone(&sql),
-            Arc::new(providers::oauth::secret::OsOAuthCredentialStore),
-        )
-        .unwrap(),
+        Arc::new(providers::oauth::secret::OsOAuthCredentialStore),
+        Arc::new(providers::contract::time::SystemClock),
         http.as_ref(),
-        SpendCaller::Cli,
     )
     .await
     .unwrap();

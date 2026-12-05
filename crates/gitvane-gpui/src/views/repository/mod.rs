@@ -1928,10 +1928,6 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn compare_file_selector(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        self.diff_file_list(cx).flex_none().max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
-    }
-
     fn diff_file_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let on_select: ActionHandler<usize> = Self::bind(&cx.entity(), Self::select_compare_file);
         div().id(COMPARE_FILES_ID).overflow_y_scroll().px(px(theme::PANEL_PADDING_X_PX)).child(
@@ -4510,9 +4506,14 @@ impl RepositoryView {
                 })
             }
             _ => {
-                let files =
-                    (history && self.comparing() && self.diff.status() == DiffStatus::Ready)
-                        .then(|| self.compare_file_selector(cx));
+                let files = (history
+                    && self.comparing()
+                    && self.diff.status() == DiffStatus::Ready)
+                    .then(|| {
+                        self.diff_file_list(cx)
+                            .flex_none()
+                            .max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
+                    });
                 let detail_pane = self.dependency_detail_pane(cx);
                 if files.is_none() && detail_pane.is_none() {
                     diff

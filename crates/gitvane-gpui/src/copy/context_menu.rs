@@ -55,7 +55,6 @@ pub fn containing_branches_summary(sha: &str, count: usize) -> String {
 
 pub const MENU_COMPARE_WORKDIR: &str = "Compare commit against working directory";
 pub const MENU_COMPARE_WITH_HEAD: &str = "Compare with current commit";
-pub const MENU_PREVIEW_STASH: &str = "Preview stash";
 pub const MENU_APPLY_PATCH: &str = "Apply patch";
 pub const MENU_PASTE_PATCH: &str = "Paste patch";
 pub const MENU_START_PULL_REQUEST: &str = "Start a pull request";

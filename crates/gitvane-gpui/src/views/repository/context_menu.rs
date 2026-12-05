@@ -248,17 +248,6 @@ impl RepositoryView {
         }
     }
 
-    fn preview_stash(&mut self, oid: String, cx: &mut Context<Self>) {
-        let id = match &self.state {
-            RepositoryState::Ready(data) => data.stash_id_for_oid(&oid),
-            _ => None,
-        };
-        match id {
-            Some(id) => self.select(&id, cx),
-            None => self.refuse_management(copy::REFUSAL_STASH_GONE, cx),
-        }
-    }
-
     fn compare_worktree_with_ref(&mut self, path: String, target: String, cx: &mut Context<Self>) {
         let subject = copy::worktree_wip_subject(&target);
         self.dependencies_mut(DiffSlot::History).clear();
@@ -796,7 +785,6 @@ impl RepositoryView {
             ContextEffect::ToggleSoloRef(name) => self.toggle_solo_ref(&name, cx),
             ContextEffect::CreatePatch(sha) => self.create_commit_patch(sha, cx),
             ContextEffect::CompareWithHead(sha) => self.compare_commit_with_head(sha, cx),
-            ContextEffect::PreviewStash(oid) => self.preview_stash(oid, cx),
             ContextEffect::CompareWithWorkdir(sha) => self.compare_commit_with_workdir(sha, cx),
             ContextEffect::CompareWorktree { path, target } => {
                 self.compare_worktree_with_ref(path, target, cx)

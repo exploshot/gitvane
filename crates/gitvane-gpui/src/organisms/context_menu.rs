@@ -100,7 +100,7 @@ fn rows(props: &ContextMenuView, on_action: &ContextHandler) -> Div {
             context_item_id(item.command.slug()),
             SharedString::from(item.label()),
             item.reason.map(SharedString::from),
-            shortcut.clone(),
+            item.checked.then(|| SharedString::from(copy::MENU_CHECK_MARK)).or(shortcut.clone()),
             item.command.danger(),
             action_click(on_action, ContextAction::Activate(item.command)),
         );

@@ -61,7 +61,6 @@ use crate::jobs::{
     BackgroundJobs, JobOutcome, is_cancelled, is_scheduler_shutdown, is_superseded, track,
 };
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
-use crate::model::SidebarFocus;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette,
@@ -90,6 +89,7 @@ use crate::model::{
     worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, ComposerTab, Unavailable};
+use crate::model::{SidebarFocus, SidebarLayout};
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
     DismissHandler, DropdownAlign, FindBarHandlers, FindKey, GapAction, InsightsToggleAction,
@@ -163,6 +163,7 @@ mod release;
 mod searches;
 mod settings;
 mod sidebar;
+mod sidebar_layout;
 mod stack;
 mod stack_plan;
 mod tracked;
@@ -335,6 +336,8 @@ pub struct RepositoryView {
     diff_pane_touched: bool,
     diff_pane_save: Rc<RefCell<WriteQueue<shared_types::RepositoryPaneLayout>>>,
     pin_save: Rc<RefCell<WriteQueue<Option<String>>>>,
+    sidebar_layout: SidebarLayout,
+    sidebar_layout_save: Rc<RefCell<WriteQueue<SidebarLayout>>>,
     filter_save: Rc<RefCell<WriteQueue<Option<shared_types::GraphSeedFilter>>>>,
     diff_close_focus: FocusHandle,
     diff_pane: DiffPane,
@@ -522,6 +525,8 @@ impl RepositoryView {
             diff_pane_touched: false,
             diff_pane_save: Rc::default(),
             pin_save: Rc::default(),
+            sidebar_layout: SidebarLayout::default(),
+            sidebar_layout_save: Rc::default(),
             filter_save: Rc::default(),
             diff_close_focus: cx.focus_handle().tab_stop(true),
             diff_pane: DiffPane::default(),
@@ -565,6 +570,7 @@ impl RepositoryView {
         view.load_host(cx);
         view.restore_pane_layout(cx);
         view.restore_graph_view(cx);
+        view.restore_sidebar_layout(cx);
         view.reload(cx);
         view.restart_history(cx);
         view.load_recoverable(cx);
@@ -1724,13 +1730,13 @@ impl RepositoryView {
     }
 
     pub(super) fn sidebar_sections(&self, data: &RepositoryData) -> Vec<RefSection> {
-        with_saved_views(
+        self.sidebar_layout.arrange(with_saved_views(
             sidebar_sections(data, &self.filter),
             &self.saved_views,
             &self.repository_pull_requests.view_chips(),
             self.repository_pull_requests.open_count_label(),
             &self.filter,
-        )
+        ))
     }
 
     pub(super) fn toggle_section(&mut self, kind: RefSectionKind, cx: &mut Context<Self>) {
@@ -5133,6 +5139,8 @@ impl RepositoryView {
             stash_drop: handlers.stash_drop,
             fetch_all: handlers.fetch_all,
             open_menu: handlers.open_menu,
+            move_section: handlers.move_section,
+            open_section_menu: handlers.open_section_menu,
             section_action: handlers.section_action,
             branch_drop: handlers.branch_drop,
         };

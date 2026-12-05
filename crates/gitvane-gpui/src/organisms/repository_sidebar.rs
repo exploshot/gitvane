@@ -21,10 +21,11 @@ use crate::model::{
     StashRowAction, sidebar_rows, stash_index, sticky_section,
 };
 use crate::molecules::{
-    BranchDropWiring, ContextRequest, STASH_ROW_GROUP, SectionAction, SidebarHeader,
-    branch_drag_source, empty_state, group_heading, head_chip, ref_folder_row, ref_row,
-    remote_fetch_button, section_header, sidebar_header, sidebar_rail, stash_drop_confirm,
-    stash_row_actions, stash_row_button, subtree_pull_button,
+    BranchDropWiring, ContextRequest, STASH_ROW_GROUP, SectionAction, SectionArrange, SectionMenu,
+    SectionMove, SidebarHeader, arrangeable_section, branch_drag_source, empty_state,
+    group_heading, head_chip, ref_folder_row, ref_row, remote_fetch_button, section_header,
+    sidebar_header, sidebar_rail, stash_drop_confirm, stash_row_actions, stash_row_button,
+    subtree_pull_button,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -207,7 +208,12 @@ fn header(
         move |_, _, cx| toggle(kind, cx),
         action,
     );
-    focus_marked(row, SidebarTarget::Section(kind), frame)
+    let arrange = SectionArrange {
+        kind,
+        on_move: Rc::clone(&actions.move_section),
+        on_menu: Rc::clone(&actions.open_section_menu),
+    };
+    focus_marked(arrangeable_section(row, arrange), SidebarTarget::Section(kind), frame)
 }
 
 fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str, ManagementAction)> {
@@ -288,6 +294,8 @@ pub struct SidebarActions {
     pub stash_drop: StashDropHandler,
     pub fetch_all: ToggleSidebar,
     pub open_menu: OpenHeaderMenu,
+    pub move_section: SectionMove,
+    pub open_section_menu: SectionMenu,
     pub section_action: SectionActionHandler,
     pub branch_drop: BranchDropWiring,
 }

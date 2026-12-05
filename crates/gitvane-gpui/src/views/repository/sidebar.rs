@@ -5,10 +5,11 @@ use gpui::{App, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{
-    DropPlan, ManagementModel, ManagementRefusal, RepositorySettingsTab, SidebarKey, SidebarStep,
-    SidebarStop, SidebarTarget, StashDropStep, SubtreeMode, sidebar_stops, stash_index,
+    DropPlan, ManagementModel, ManagementRefusal, RefSectionKind, RepositorySettingsTab,
+    SidebarKey, SidebarStep, SidebarStop, SidebarTarget, StashDropStep, SubtreeMode, sidebar_stops,
+    stash_index,
 };
-use crate::molecules::BranchDropWiring;
+use crate::molecules::{BranchDropWiring, SectionMenu, SectionMove};
 use crate::organisms::{
     FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler, SidebarCursorHandler,
     SidebarKeyHandler, StashDropHandler, ToggleFolder,
@@ -24,6 +25,8 @@ pub(super) struct SidebarHandlers {
     pub stash_drop: StashDropHandler,
     pub fetch_all: Rc<dyn Fn(&mut App)>,
     pub open_menu: OpenHeaderMenu,
+    pub move_section: SectionMove,
+    pub open_section_menu: SectionMenu,
     pub section_action: SectionActionHandler,
     pub branch_drop: BranchDropWiring,
 }
@@ -73,6 +76,13 @@ impl RepositoryView {
             }),
             fetch_all: Self::view_action(&entity, Self::fetch_all_remotes),
             open_menu: Self::bind(&entity, Self::open_header_menu),
+            move_section: Rc::new({
+                let entity = entity.clone();
+                move |dragged: RefSectionKind, target: RefSectionKind, cx: &mut App| {
+                    entity.update(cx, |view, cx| view.move_section(dragged, target, cx))
+                }
+            }),
+            open_section_menu: Self::bind(&entity, Self::open_sections_menu),
             section_action: Self::bind(&entity, Self::management_action),
             branch_drop: self.branch_drop_wiring(&entity),
         }

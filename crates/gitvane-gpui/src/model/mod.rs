@@ -111,6 +111,7 @@ mod settings;
 mod shell_chrome;
 mod shell_entries;
 mod sidebar_focus;
+mod sidebar_layout;
 mod source_dialog;
 mod source_edit;
 mod stack;
@@ -475,6 +476,7 @@ pub use sidebar_focus::{
     SidebarFocus, SidebarKey, SidebarRow, SidebarStep, SidebarStop, SidebarTarget, sidebar_rows,
     sidebar_stops,
 };
+pub use sidebar_layout::{ARRANGEABLE_SECTIONS, SectionDrag, SidebarLayout};
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
     clone_directory_name, cloned_remote_uri,

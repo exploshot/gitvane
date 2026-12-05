@@ -12,7 +12,8 @@ use crate::copy;
 use crate::element_ids::SPLIT_HANDLE_ID;
 use crate::jobs::track;
 use crate::model::{
-    Listing, ManagementAction, RemoteHostState, RemoteHostView, SplitSide, StashDropStep,
+    Listing, ManagementAction, RefSectionKind, RemoteHostState, RemoteHostView, SplitSide,
+    StashDropStep,
 };
 use crate::molecules::BranchDropWiring;
 use crate::organisms::{SidebarActions, SidebarFrame, repository_sidebar};
@@ -86,6 +87,8 @@ impl RepositoryView {
             stash_drop: Rc::new(|_: StashDropStep, _: &str, _: &mut App| {}),
             fetch_all: Rc::new(|_: &mut App| {}),
             open_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
+            move_section: Rc::new(|_: RefSectionKind, _: RefSectionKind, _: &mut App| {}),
+            open_section_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
             section_action: Rc::new(|_: ManagementAction, _: &mut App| {}),
             branch_drop: BranchDropWiring {
                 can_drop: Rc::new(|_: &str, _: &str, _: &App| false),

@@ -334,7 +334,7 @@ pub use management::{
     BRANCH_INPUT, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, DraftEdit, HealthTableRow,
     InspectorField, ManagementAction, ManagementBatch, ManagementBody, ManagementConfirmation,
     ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow,
-    ManagementTab, PRIMARY_FIELD, SubmoduleInspectorView, SubtreeDraft, SubtreeMode, WorktreeRow,
+    ManagementTab, PRIMARY_FIELD, SubmoduleInspectorView, SubtreeDraft, SubtreeMode,
     branch_busy_blocker, remove_worktree_plan, stash_label, worktree_unavailable_line,
 };
 pub use menu_highlight::{HighlightStep, MenuHighlight};

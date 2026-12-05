@@ -26,7 +26,7 @@ use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
     GROUP_SUFFIX_SEPARATOR, GroupHeader, ReviewCheckState, group_thousands,
 };
-use crate::molecules::empty_state;
+use crate::molecules::{OutlineRow, empty_state, outline_row};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::review_side_pane::check_badge;
 use crate::organisms::{
@@ -227,18 +227,14 @@ fn outline(log: &CheckLog, on_action: &ReviewHandler) -> Stateful<Div> {
         } else {
             (palette.success, group.lines.to_string(), palette.text_faint)
         };
-        pressable(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_1()
-                .text_xs()
-                .text_color(rgb(if failing { palette.danger } else { palette.text_muted }))
-                .child(div().flex_none().child(status_dot(dot)))
-                .child(div().flex_1().min_w_0().child(group.name.clone()))
-                .child(div().flex_none().child(mono_text(count, count_color))),
+        outline_row(
+            OutlineRow {
+                dot,
+                label: group.name.clone(),
+                label_color: if failing { palette.danger } else { palette.text_muted },
+                count,
+                count_color,
+            },
             review_check_log_step_id(index),
             press(action_click(on_action, ReviewAction::SelectCheckLogGroup(index))),
         )

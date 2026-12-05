@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, FocusHandle, KeyDownEvent, ScrollHandle, Stateful, Window,
-    div, px, rgb,
+    AnyElement, App, ClickEvent, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
+    ScrollHandle, Stateful, Window, div, px, rgb,
 };
 use gpui_base::v_flex;
 
@@ -15,18 +15,18 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     WORKTREE_ACTION_FORCE, WORKTREE_ACTION_OPEN, WORKTREE_ACTION_REMOVE, WORKTREE_ACTION_REVEAL,
-    WORKTREES_CLOSE_ID, WORKTREES_CREATE_BRANCH_ID, WORKTREES_CREATE_CANCEL_ID,
-    WORKTREES_CREATE_FROM_ID, WORKTREES_CREATE_MODE_EXISTING_ID, WORKTREES_CREATE_MODE_NEW_ID,
-    WORKTREES_CREATE_SUBMIT_ID, WORKTREES_EMPTY_SELECTOR, WORKTREES_FILTER_ALL_ID,
-    WORKTREES_FIND_ID, WORKTREES_LIST_ID, WORKTREES_MODAL_SELECTOR, WORKTREES_NEW_ID,
-    WORKTREES_OUTLINE_ID, WORKTREES_PRUNE_ID, worktrees_action_id, worktrees_filter_id,
-    worktrees_header_id, worktrees_outline_id, worktrees_row_id,
+    WORKTREE_ACTION_STOP_AGENT, WORKTREES_CLOSE_ID, WORKTREES_CREATE_BRANCH_ID,
+    WORKTREES_CREATE_CANCEL_ID, WORKTREES_CREATE_FROM_ID, WORKTREES_CREATE_MODE_EXISTING_ID,
+    WORKTREES_CREATE_MODE_NEW_ID, WORKTREES_CREATE_SUBMIT_ID, WORKTREES_EMPTY_SELECTOR,
+    WORKTREES_FILTER_ALL_ID, WORKTREES_FIND_ID, WORKTREES_LIST_ID, WORKTREES_MODAL_SELECTOR,
+    WORKTREES_NEW_ID, WORKTREES_OUTLINE_ID, WORKTREES_PRUNE_ID, worktrees_action_id,
+    worktrees_filter_id, worktrees_header_id, worktrees_outline_id, worktrees_row_id,
 };
 use crate::model::{
     ConsequenceView, ManagementAction, ManagementConfirmation, WorktreeEntry, WorktreeGroup,
     WorktreeListRow, WorktreeModalAction, WorktreeModalModel,
 };
-use crate::molecules::empty_state;
+use crate::molecules::{OutlineRow, empty_state, outline_row};
 use crate::organisms::{
     ModalSections, ModalShell, confirmation_card, modal_bar, modal_footer, modal_outline,
     modal_shell,
@@ -41,7 +41,7 @@ pub struct WorktreesModal<'a> {
     pub entries: &'a [WorktreeEntry],
     pub rows: &'a [WorktreeListRow],
     pub model: &'a WorktreeModalModel,
-    pub loaded: bool,
+    pub empty_line: &'static str,
     pub confirmation: Option<ManagementConfirmation>,
     pub consequence: &'a ConsequenceView,
     pub derived_path: Option<String>,
@@ -254,10 +254,9 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
 }
 
 fn body(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
-    if !props.loaded || props.rows.is_empty() {
-        let line = if props.loaded { copy::WORKTREES_EMPTY } else { copy::WORKTREES_LOADING };
+    if props.rows.is_empty() {
         return v_flex().flex_1().min_h_0().p_3().child(empty_state(
-            line,
+            props.empty_line,
             None,
             WORKTREES_EMPTY_SELECTOR,
         ));
@@ -270,20 +269,14 @@ fn outline(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful
     let rows = WorktreeGroup::ALL.into_iter().filter_map(|group| {
         let count = count_in(props.entries, group);
         (count > 0).then(|| {
-            pressable(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py_1()
-                    .text_xs()
-                    .text_color(rgb(palette.text_muted))
-                    .child(div().flex_none().child(status_dot(group.color())))
-                    .child(div().flex_1().min_w_0().child(group.label()))
-                    .child(
-                        div().flex_none().child(mono_text(count.to_string(), palette.text_faint)),
-                    ),
+            outline_row(
+                OutlineRow {
+                    dot: group.color(),
+                    label: group.label().to_owned(),
+                    label_color: palette.text_muted,
+                    count: count.to_string(),
+                    count_color: palette.text_faint,
+                },
                 worktrees_outline_id(group.slug()),
                 press(action_click(on_action, WorktreeModalAction::Jump(group))),
             )
@@ -379,7 +372,11 @@ fn entry_actions(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> Div {
         .child(button(
             ButtonKind::Danger,
             worktrees_action_id(index, WORKTREE_ACTION_REMOVE),
-            copy::WORKTREES_REMOVE,
+            if entry.registration_only {
+                copy::WORKTREE_REMOVE_REGISTRATION
+            } else {
+                copy::WORKTREES_REMOVE
+            },
             press_if(
                 removable,
                 stopping(action_click(
@@ -388,6 +385,17 @@ fn entry_actions(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> Div {
                 )),
             ),
         ))
+        .children(entry.leased.then(|| {
+            button(
+                ButtonKind::Ghost,
+                worktrees_action_id(index, WORKTREE_ACTION_STOP_AGENT),
+                copy::LEASE_BREAK,
+                press(stopping(action_click(
+                    on_action,
+                    WorktreeModalAction::Manage(ManagementAction::BreakLease(index)),
+                ))),
+            )
+        }))
         .children((removable && entry.dirty()).then(|| {
             button(
                 ButtonKind::Danger,
@@ -445,6 +453,22 @@ fn entry_row(
         worktrees_row_id(entry.index),
         press(action_click(on_action, WorktreeModalAction::ToggleSelect(entry.index))),
     )
+    .on_mouse_down(MouseButton::Right, {
+        let menu = Rc::clone(on_action);
+        let index = entry.index;
+        let available = entry.menu;
+        move |event: &MouseDownEvent, _, cx| {
+            if available {
+                menu(
+                    WorktreeModalAction::Manage(ManagementAction::WorktreeMenu(
+                        index,
+                        event.position,
+                    )),
+                    cx,
+                )
+            }
+        }
+    })
     .group(ROW_GROUP)
     .when(selected, |row| row.bg(rgb(palette.surface_sunken)))
     .hover(|row| row.bg(rgb(palette.wash_hover)))

@@ -7,8 +7,8 @@ use gpui::{AnyElement, App, Context, FocusHandle, ScrollHandle, Window, point, p
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{
-    ManagementTab, WorktreeModalAction, WorktreeModalModel, group_position, worktree_entries,
-    worktree_list_rows,
+    Listing, ManagementTab, WorktreeModalAction, WorktreeModalModel, group_position,
+    worktree_entries, worktree_list_rows,
 };
 use crate::organisms::{WorktreesHandler, WorktreesModal, worktrees_modal};
 use crate::theme;
@@ -119,6 +119,15 @@ impl RepositoryView {
         )
     }
 
+    fn worktree_empty_line(&self, entries: &[crate::model::WorktreeEntry]) -> &'static str {
+        match self.management.worktree_listing_state() {
+            None | Some(Listing::Pending) => copy::WORKTREES_LOADING,
+            Some(Listing::Unavailable(_)) => copy::WORKTREES_UNAVAILABLE,
+            Some(Listing::Listed(_)) if entries.is_empty() => copy::WORKTREE_EMPTY,
+            Some(Listing::Listed(_)) => copy::WORKTREES_EMPTY,
+        }
+    }
+
     pub(super) fn worktrees_modal_open(&self) -> bool {
         self.management.tab() == Some(ManagementTab::Worktrees)
             && matches!(self.state, RepositoryState::Ready(_))
@@ -145,7 +154,7 @@ impl RepositoryView {
                 entries: &entries,
                 rows: &rows,
                 model,
-                loaded: self.management.worktree_listing().is_some(),
+                empty_line: self.worktree_empty_line(&entries),
                 confirmation: self.management.confirmation(stashes),
                 consequence: &self.management.consequence_view(),
                 derived_path: model.derived_path(&self.path),

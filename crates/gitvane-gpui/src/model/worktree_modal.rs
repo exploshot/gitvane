@@ -8,8 +8,8 @@ use super::management::{
     live_lease_for, registration_only, single_word, valid_name, worktree_remove_refusal,
 };
 use super::{
-    Listing, ManagementAction, ManagementPlan, ManagementRefusal, WorktreeReadout, WorktreeRowView,
-    describe_worktree,
+    ContextTarget, Listing, ManagementAction, ManagementPlan, ManagementRefusal, WorktreeReadout,
+    WorktreeRowView, describe_worktree,
 };
 use crate::copy;
 use crate::element_ids;
@@ -73,6 +73,8 @@ pub struct WorktreeEntry {
     pub branch: String,
     pub changes: Option<usize>,
     pub registration_only: bool,
+    pub leased: bool,
+    pub menu: bool,
     pub remove_refusal: Option<&'static str>,
 }
 
@@ -105,6 +107,7 @@ pub fn worktree_entries(
                 }
             });
             let description = describe_worktree(worktree);
+            let lease = live_lease_for(leases, worktree);
             let group = if worktree.is_current {
                 WorktreeGroup::Current
             } else if registration_only(worktree) {
@@ -124,11 +127,9 @@ pub fn worktree_entries(
                 branch: description.branch,
                 changes,
                 registration_only: registration_only(worktree),
-                remove_refusal: worktree_remove_refusal(
-                    worktree,
-                    live_lease_for(leases, worktree),
-                    leases_confirmed,
-                ),
+                leased: lease.is_some(),
+                menu: ContextTarget::worktree(index, worktree).is_some(),
+                remove_refusal: worktree_remove_refusal(worktree, lease, leases_confirmed),
             }
         })
         .collect();

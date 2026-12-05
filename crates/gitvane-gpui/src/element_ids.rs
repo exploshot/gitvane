@@ -1338,6 +1338,7 @@ pub const WORKTREE_ACTION_OPEN: &str = "open";
 pub const WORKTREE_ACTION_REVEAL: &str = "reveal";
 pub const WORKTREE_ACTION_REMOVE: &str = "remove";
 pub const WORKTREE_ACTION_FORCE: &str = "force";
+pub const WORKTREE_ACTION_STOP_AGENT: &str = "stop-agent";
 pub const WORKTREES_FILTER_ALL_ID: &str = "worktrees-filter-all";
 pub fn worktrees_filter_id(slug: &str) -> SharedString {
     SharedString::from(format!("worktrees-filter-{slug}"))

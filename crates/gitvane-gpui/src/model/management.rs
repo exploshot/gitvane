@@ -19,7 +19,6 @@ use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 use super::Listing;
 use super::consequence::{ConsequenceRead, ConsequenceView};
 use super::context_menu::ContextTarget;
-use super::describe_worktree;
 use super::form_focus::FieldFocus;
 use super::rebase::short_oid;
 use crate::copy;
@@ -210,7 +209,6 @@ pub struct ManagementRow {
     pub label: String,
     pub detail: String,
     pub actions: Vec<(ManagementAction, &'static str)>,
-    pub worktree: Option<WorktreeRow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,14 +220,6 @@ pub struct HealthTableRow {
     pub behind: String,
     pub debt: String,
     pub actions: Vec<(ManagementAction, &'static str)>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorktreeRow {
-    pub index: usize,
-    pub menu: bool,
-    pub remove_label: &'static str,
-    pub remove_refusal: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1390,6 +1380,10 @@ impl ManagementModel {
         self.worktrees.as_ref()?.listed().map(Vec::as_slice)
     }
 
+    pub fn worktree_listing_state(&self) -> Option<&Listing<Vec<Worktree>>> {
+        self.worktrees.as_ref()
+    }
+
     pub fn worktree_leases(&self) -> Option<&Listing<Vec<AgentWorktreeLease>>> {
         self.leases.as_ref()
     }
@@ -1437,13 +1431,11 @@ impl ManagementModel {
                     label: copy::SUBMODULE_ISSUE.to_owned(),
                     detail: issue.path.clone().into_iter().collect(),
                     actions: Vec::new(),
-                    worktree: None,
                 });
                 let truncated = listing.truncation.iter().map(|_| ManagementRow {
                     label: copy::SUBMODULE_TRUNCATED.to_owned(),
                     detail: String::new(),
                     actions: Vec::new(),
-                    worktree: None,
                 });
                 let rows: Vec<ManagementRow> = entries.chain(issues).chain(truncated).collect();
                 if rows.is_empty() && open.is_none() {
@@ -1497,30 +1489,13 @@ impl ManagementModel {
             .into_iter()
             .flatten()
             .collect(),
-            worktree: None,
         }
     }
 
     pub fn body(&self, stashes: &[StashEntry]) -> ManagementBody {
         match self.tab {
             None => ManagementBody::Notice(copy::MANAGEMENT_PLACEHOLDER),
-            Some(ManagementTab::Worktrees) => match &self.worktrees {
-                None | Some(Listing::Pending) => ManagementBody::Loading,
-                Some(Listing::Unavailable(_)) => {
-                    ManagementBody::Notice(copy::WORKTREES_UNAVAILABLE)
-                }
-                Some(Listing::Listed(worktrees)) => {
-                    let confirmed = self.leases_confirmed();
-                    rows_or(
-                        prune_row(worktrees, confirmed).into_iter().chain(
-                            worktrees.iter().enumerate().map(|(index, worktree)| {
-                                worktree_row(index, worktree, self.leases.as_ref(), confirmed)
-                            }),
-                        ),
-                        copy::WORKTREE_EMPTY,
-                    )
-                }
-            },
+            Some(ManagementTab::Worktrees) => ManagementBody::Rows(Vec::new()),
             Some(ManagementTab::Stashes) => {
                 rows_or(stashes.iter().enumerate().map(stash_row), copy::STASH_EMPTY)
             }
@@ -1688,17 +1663,6 @@ pub(super) fn live_lease_for<'a>(
     })
 }
 
-fn prune_row(worktrees: &[Worktree], leases_confirmed: bool) -> Option<ManagementRow> {
-    (leases_confirmed && worktrees.iter().any(|worktree| worktree.prunable)).then(|| {
-        ManagementRow {
-            label: copy::WORKTREES_PRUNE_LABEL.to_owned(),
-            detail: String::new(),
-            actions: vec![(ManagementAction::PruneWorktrees, copy::WORKTREES_PRUNE)],
-            worktree: None,
-        }
-    })
-}
-
 pub(super) fn registration_only(worktree: &Worktree) -> bool {
     worktree.unavailable_reason.is_some() || worktree.prunable
 }
@@ -1718,49 +1682,6 @@ pub(super) fn worktree_remove_refusal(
         Some(copy::LEASE_UNCONFIRMED)
     } else {
         None
-    }
-}
-
-fn worktree_row(
-    index: usize,
-    worktree: &Worktree,
-    leases: Option<&Listing<Vec<AgentWorktreeLease>>>,
-    confirmed: bool,
-) -> ManagementRow {
-    let description = describe_worktree(worktree);
-    let lease = live_lease_for(leases, worktree);
-    let lease_failed = leases.is_some_and(|listing| listing.failure().is_some());
-    let flags = [
-        worktree.is_current.then(|| copy::WORKTREE_CURRENT.to_owned()),
-        worktree.locked.then(|| copy::WORKTREE_LOCKED.to_owned()),
-        worktree.prunable.then(|| copy::WORKTREE_PRUNABLE.to_owned()),
-        worktree.unavailable_reason.map(|_| copy::WORKTREE_ROW_UNAVAILABLE.to_owned()),
-        lease.map(|lease| copy::lease_detail(&lease.owner, &lease.task_id)),
-        lease_failed.then(|| copy::LEASE_UNCONFIRMED.to_owned()),
-    ];
-    let registration_only = registration_only(worktree);
-    let remove_refusal = worktree_remove_refusal(worktree, lease, confirmed);
-    ManagementRow {
-        label: description.name,
-        detail: join(
-            std::iter::once(description.branch)
-                .chain(flags.into_iter().flatten())
-                .chain(std::iter::once(description.path)),
-        ),
-        actions: lease
-            .map(|_| (ManagementAction::BreakLease(index), copy::LEASE_BREAK))
-            .into_iter()
-            .collect(),
-        worktree: Some(WorktreeRow {
-            index,
-            menu: ContextTarget::worktree(index, worktree).is_some(),
-            remove_label: if registration_only {
-                copy::WORKTREE_REMOVE_REGISTRATION
-            } else {
-                copy::ACTION_REMOVE
-            },
-            remove_refusal,
-        }),
     }
 }
 

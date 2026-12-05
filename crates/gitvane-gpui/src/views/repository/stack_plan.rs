@@ -94,7 +94,6 @@ impl RepositoryView {
                     view.report_operation_error(copy::STACK_PLAN_LOAD_FAILED, &error, cx);
                 }
             }
-            cx.notify();
         });
     }
 
@@ -128,7 +127,6 @@ impl RepositoryView {
                     view.report_operation_error(copy::STACK_PLAN_SAVE_FAILED, &error, cx);
                 }
             }
-            cx.notify();
         });
     }
 
@@ -141,7 +139,6 @@ impl RepositoryView {
                     view.report_operation_error(copy::STACK_PLAN_DISCARD_FAILED, &error, cx);
                 }
             }
-            cx.notify();
         });
     }
 

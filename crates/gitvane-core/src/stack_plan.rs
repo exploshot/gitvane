@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -36,8 +37,8 @@ pub fn create_stack_from_plan_impl(
     let sources: Vec<git_engine::StackPlanSource> = draft.layers.iter().map(plan_source).collect();
     let materialized = git_engine::materialize_stack_plan(&repo_path, &trunk, &sources)?;
     let titles = layer_titles(&draft);
-    let bases = layer_bases(&trunk, &draft.layers);
-    let stack = plan_stack(stack_id, identity.clone(), display_name, &trunk, &bases, &materialized);
+    let placements = materialized.iter().zip(layer_bases(&trunk, &draft.layers));
+    let stack = plan_stack(stack_id, identity.clone(), display_name, &trunk, placements);
     let persisted = persist_plan(
         services,
         &store,
@@ -102,6 +103,16 @@ pub enum StackNameFault {
     Controls,
 }
 
+impl StackNameFault {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Missing => "Enter a stack name",
+            Self::TooLong => "Use a shorter name",
+            Self::Controls => "Remove control characters from the name",
+        }
+    }
+}
+
 pub fn stack_name_fault(display_name: &str) -> Option<StackNameFault> {
     match display_name.trim() {
         "" => Some(StackNameFault::Missing),
@@ -129,6 +140,68 @@ pub fn layer_branch(layer: &store::StackPlanLayer) -> &str {
 
 pub fn layer_bases<'a>(trunk: &'a str, layers: &'a [store::StackPlanLayer]) -> Vec<&'a str> {
     std::iter::once(trunk).chain(layers.iter().map(layer_branch)).take(layers.len()).collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerFault {
+    Missing,
+    Invalid,
+    Duplicate,
+    Exists,
+    Gone,
+    InStack,
+    CommitsMissing,
+}
+
+impl LayerFault {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Missing => "Choose or enter a branch name",
+            Self::Invalid => "This is not a valid branch name",
+            Self::Duplicate => "Another layer in this plan uses this branch",
+            Self::Exists => "A branch with this name already exists",
+            Self::Gone => "This branch no longer exists",
+            Self::InStack => "This branch already belongs to another stack",
+            Self::CommitsMissing => "Pick at least one commit",
+        }
+    }
+}
+
+pub fn layer_faults(
+    layers: &[store::StackPlanLayer],
+    branches: &[&str],
+    owned: &BTreeSet<&str>,
+) -> Vec<Option<LayerFault>> {
+    let fault = |position: usize, layer: &store::StackPlanLayer| {
+        let branch = layer_branch(layer);
+        if branch.is_empty() {
+            return Some(LayerFault::Missing);
+        }
+        let existing = matches!(layer.source, store::StackPlanLayerSource::Existing { .. });
+        let known = branches.contains(&branch);
+        let duplicate = layers
+            .iter()
+            .enumerate()
+            .any(|(other, candidate)| other != position && layer_branch(candidate) == branch);
+        if duplicate {
+            Some(LayerFault::Duplicate)
+        } else if !existing && git_engine::validated_branch_name(branch).is_err() {
+            Some(LayerFault::Invalid)
+        } else if existing && !known {
+            Some(LayerFault::Gone)
+        } else if !existing && known {
+            Some(LayerFault::Exists)
+        } else if owned.contains(branch) {
+            Some(LayerFault::InStack)
+        } else if let store::StackPlanLayerSource::Commits { oids } = &layer.source
+            && oids.is_empty()
+        {
+            Some(LayerFault::CommitsMissing)
+        } else {
+            None
+        }
+    };
+    layers.iter().enumerate().map(|(position, layer)| fault(position, layer)).collect()
 }
 
 fn plan_source(layer: &store::StackPlanLayer) -> git_engine::StackPlanSource {
@@ -179,17 +252,16 @@ fn layer_titles(draft: &store::StackPlanDraft) -> Vec<(String, String)> {
         .collect()
 }
 
-fn plan_stack(
+fn plan_stack<'a>(
     id: StackId,
     repository_identity: String,
     display_name: String,
     trunk_branch: &str,
-    bases: &[&str],
-    materialized: &[git_engine::MaterializedStackBranch],
+    placements: impl Iterator<Item = (&'a git_engine::MaterializedStackBranch, &'a str)>,
 ) -> Stack {
-    let mut nodes = Vec::with_capacity(materialized.len());
-    let mut edges = Vec::with_capacity(materialized.len());
-    for (branch, base) in materialized.iter().zip(bases) {
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    for (branch, base) in placements {
         nodes.push(StackNode {
             branch_name: branch.branch_name.clone(),
             tip_oid: branch.tip_oid.clone(),
@@ -197,7 +269,7 @@ fn plan_stack(
         });
         edges.push(StackEdge {
             child_branch: branch.branch_name.clone(),
-            parent_branch: (*base).to_string(),
+            parent_branch: base.to_string(),
             fork_oid: branch.fork_oid.clone(),
             primary: true,
         });

@@ -15,17 +15,15 @@ use crate::element_ids::{
     STACK_PLAN_PART_COMMITS, STACK_PLAN_PART_DOWN, STACK_PLAN_PART_PICKER, STACK_PLAN_PART_REMOVE,
     STACK_PLAN_PART_TITLE, STACK_PLAN_PART_UP, STACK_PLAN_SELECTOR, stack_plan_layer_id,
 };
-use crate::model::{
-    PlanIssue, PlanLayerView, PlanSourceKind, StackPlanAction as Action, StackPlanView,
-};
+use crate::model::{PlanLayerView, PlanSourceKind, StackPlanAction as Action, StackPlanView};
 use crate::molecules::{labeled_input, radio_row};
 use crate::organisms::discard_confirmation;
 use crate::theme;
 
 pub type PlanHandler = ActionHandler<Action>;
 
-fn issue_line(issue: Option<PlanIssue>) -> Option<Div> {
-    issue.map(|issue| meta_text(issue.line()).text_color(rgb(theme::palette().danger)))
+fn issue_line(issue: Option<&'static str>) -> Option<Div> {
+    issue.map(|line| meta_text(line).text_color(rgb(theme::palette().danger)))
 }
 
 fn source_tabs(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -> Div {

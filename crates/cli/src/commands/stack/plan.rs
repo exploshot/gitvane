@@ -1,4 +1,5 @@
 use super::*;
+use shared_types::RefKind;
 use store::StackPlanDraft;
 
 const PLAN_SHOW_COMMAND: &str = "stack.plan-show";
@@ -25,19 +26,39 @@ async fn show(local: &Local) -> Result<Output, Failure> {
     let identity = plan_identity(local)?;
     let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
+    let listing_store = Arc::clone(&store);
     let draft = blocking(move || store::load_stack_plan_draft(&store, &identity)).await?;
     let text = match draft.as_ref() {
         None => views::stack::plan(None),
         Some(shown) => {
-            let trunk = blocking(move || {
-                git_engine::StackRepository::open(
+            let listing = stack_commands::list_stacks_for_repository_impl(
+                &STACK_SERVICES,
+                &listing_store,
+                identity_path(local)?,
+                repo_path.clone(),
+            )
+            .await?;
+            let owned = listing
+                .stacks
+                .iter()
+                .flat_map(|stack| stack.nodes.iter())
+                .map(|node| node.branch_name.as_str())
+                .collect();
+            let (trunk, refs) = blocking(move || {
+                let trunk = git_engine::StackRepository::open(
                     &repo_path,
                     git_engine::STACK_ANCESTRY_MAX_COMMITS,
                 )?
-                .default_trunk_branch()
+                .default_trunk_branch()?;
+                Ok((trunk, git_engine::list_branch_refs(&repo_path)?))
             })
             .await?;
-            views::stack::plan_show(shown, &trunk)
+            let branches: Vec<&str> = refs
+                .iter()
+                .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+                .map(|branch| branch.name.as_str())
+                .collect();
+            views::stack::plan_show(shown, &trunk, &branches, &owned)
         }
     };
     Output::new(PLAN_SHOW_COMMAND, &StackResult::PlanShow(draft), text)

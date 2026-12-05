@@ -1106,6 +1106,8 @@ fn a_failed_worker_session_open_reports_and_renders_no_panel() {
     wait_for_entry(&mounted, window, copy::WORKER_CONNECT_FAILED);
     let posted = entries_for(&mounted, window, copy::WORKER_CONNECT_FAILED);
     assert_eq!(posted, vec![Some(FAULT_MESSAGE.to_owned())]);
+    mounted.view.update(window, |view, cx| view.open_workers(cx));
+    window.run_until_parked();
     assert_eq!(fixture.session.profile_requests.load(Ordering::SeqCst), 0);
     assert!(support::bounds(window, WORKER_PANEL_SELECTOR.to_owned()).is_none());
     assert!(mounted.view.read_with(window, |view, _| view.host().ready().is_some()));

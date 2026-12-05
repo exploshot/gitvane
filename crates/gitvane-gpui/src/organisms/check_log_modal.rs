@@ -468,6 +468,4 @@ fn footer(log: &CheckLog) -> Div {
         })
         .children(log.fetched_label().map(|label| copy::review_check_log_fetched(&label)))
         .children(log.truncated().then_some(copy::REVIEW_CHECK_LOG_TRUNCATED))
-        .child(div().flex_1())
-        .child(copy::REVIEW_CHECK_LOG_SANITISED)
 }

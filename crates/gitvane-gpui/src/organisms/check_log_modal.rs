@@ -11,8 +11,9 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     ButtonKind, HScroll, IconButtonKind, IconName, LineFlow, action_click, button,
-    counted_input_field, flow_list, flow_width_px, flow_window, icon_button, mono_text, press,
-    press_if, pressable, secondary_button, section_title, status_dot, wrapped_styled,
+    counted_input_field, flow_list, flow_width_px, flow_window, hscroll_bar, icon_button,
+    mono_text, press, press_if, pressable, secondary_button, section_title, status_dot,
+    wrapped_styled,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -340,6 +341,15 @@ fn gutter(width_px: f32, text: Option<SharedString>, color: u32) -> Div {
         .children(text)
 }
 
+fn group_rail() -> Div {
+    div()
+        .flex_none()
+        .w(px(theme::CHECK_LOG_GROUP_INDENT_PX))
+        .h_full()
+        .border_l_1()
+        .border_color(rgb(theme::palette().control_border))
+}
+
 fn log_row(
     props: &CheckLogModal<'_>,
     row: usize,
@@ -361,6 +371,7 @@ fn log_row(
         CheckLogLineKind::Warning => rgb(palette.warning).into(),
         _ => transparent_black(),
     };
+    let member = line.group.is_some() && line.kind != CheckLogLineKind::GroupStart;
     let header = log.group_header(line);
     let failing = header.as_ref().is_some_and(|header| header.failing);
     let text = div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(
@@ -395,6 +406,7 @@ fn log_row(
                 palette.ansi_dim,
             ))
         })
+        .when(member, |frame| frame.child(group_rail()))
         .child(text);
     match line.group {
         Some(group) if line.kind == CheckLogLineKind::GroupStart => pressable(
@@ -425,8 +437,16 @@ fn log_view(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         .map(|(row, line)| log_row(props, row, line, flow, on_action))
         .collect();
     let hscroll = (!log.flow().wrap()).then(|| HScroll { offset: log.flow().hscroll(), max_px });
+    let bar = hscroll.and_then(|scroll| hscroll_bar(props.scroll, &scroll));
     let list = flow_list(REVIEW_CHECK_LOG_LIST_ID, props.scroll, &heights, window, rows, hscroll);
-    v_flex().flex_1().min_w_0().min_h_0().bg(rgb(palette.surface_sunken)).child(list)
+    v_flex()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .bg(rgb(palette.surface_sunken))
+        .child(list)
+        .children(bar)
 }
 
 fn footer(log: &CheckLog) -> Div {

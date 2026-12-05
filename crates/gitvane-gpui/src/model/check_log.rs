@@ -84,7 +84,7 @@ impl CheckLog {
             hits: Vec::new(),
             hit_rows: Vec::new(),
             position: None,
-            flow: TextFlow::default(),
+            flow: TextFlow::wrapping(),
             timestamps: true,
             current_error: None,
             opened: false,
@@ -201,7 +201,11 @@ impl CheckLog {
     pub fn text_width_px(&self, list_px: f32) -> f32 {
         let list_px = if list_px > 0.0 { list_px } else { theme::CHECK_LOG_LIST_FALLBACK_PX };
         let timestamps = if self.timestamps { theme::CHECK_LOG_TIMESTAMP_WIDTH_PX } else { 0.0 };
-        list_px - theme::CHECK_LOG_NUMBER_WIDTH_PX - theme::CHECK_LOG_RULE_WIDTH_PX - timestamps
+        list_px
+            - theme::CHECK_LOG_NUMBER_WIDTH_PX
+            - theme::CHECK_LOG_RULE_WIDTH_PX
+            - theme::CHECK_LOG_GROUP_INDENT_PX
+            - timestamps
     }
 
     pub fn wrap_columns(&self, list_px: f32) -> Option<usize> {

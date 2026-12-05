@@ -47,7 +47,8 @@ pub use diff_line::{
     line_background, line_bar, line_foreground, scrolling_diff_line,
 };
 pub use flow_list::{
-    HScroll, flow_list, flow_top, flow_width_px, flow_window, jump_to_row, keep_top, wrapped_styled,
+    HScroll, flow_list, flow_top, flow_width_px, flow_window, hscroll_bar, jump_to_row, keep_top,
+    wrapped_styled,
 };
 pub use icon::{
     IconAssets, IconName, IconSize, icon, icon_sized, provider_descriptor, provider_icon,

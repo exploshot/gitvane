@@ -3,15 +3,33 @@ use std::ops::Range;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Div, ElementId, HighlightStyle, ScrollHandle, SharedString, Stateful, StyledText,
-    div, point, px,
+    div, point, px, rgb,
 };
 
 use crate::model::{HOffset, RowHeights, WrappedText};
 use crate::theme;
 
+#[derive(Clone, Copy)]
 pub struct HScroll<'a> {
     pub offset: &'a HOffset,
     pub max_px: f32,
+}
+
+pub fn hscroll_bar(handle: &ScrollHandle, scroll: &HScroll<'_>) -> Option<Div> {
+    let viewport = flow_width_px(handle);
+    (scroll.max_px > 0.0 && viewport > 0.0).then(|| {
+        let content = viewport + scroll.max_px;
+        let thumb = (viewport * viewport / content).max(theme::HSCROLL_THUMB_MIN_PX).min(viewport);
+        let left = (viewport - thumb) * scroll.offset.clamped(scroll.max_px) / scroll.max_px;
+        div()
+            .absolute()
+            .bottom_0()
+            .left(px(left))
+            .w(px(thumb))
+            .h(px(theme::HSCROLL_THUMB_PX))
+            .rounded(px(theme::HSCROLL_THUMB_PX / 2.0))
+            .bg(rgb(theme::palette().control_border))
+    })
 }
 
 fn flow_viewport_px(handle: &ScrollHandle, fallback_px: f32) -> f32 {

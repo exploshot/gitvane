@@ -189,6 +189,10 @@ pub struct TextFlow {
 }
 
 impl TextFlow {
+    pub fn wrapping() -> Self {
+        Self { wrap: true, ..Self::default() }
+    }
+
     pub fn wrap(&self) -> bool {
         self.wrap
     }

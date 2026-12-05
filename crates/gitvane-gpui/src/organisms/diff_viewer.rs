@@ -11,8 +11,8 @@ use shared_types::{DiffLineOrigin, DiffSide};
 use crate::atoms::{
     ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow, TokenHover,
     TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top, flow_width_px, flow_window,
-    focus_ring, icon_button, jump_to_row, line_background, muted_text, press, press_if, pressable,
-    scrolled_rows, secondary_button, text_input, virtual_list,
+    focus_ring, hscroll_bar, icon_button, jump_to_row, line_background, muted_text, press,
+    press_if, pressable, scrolled_rows, secondary_button, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -798,6 +798,7 @@ fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement
                     flow_list(DIFF_LIST_ID, props.scroll, heights, window, rows, hscroll)
                         .debug_selector(|| DIFF_LIST_SELECTOR.to_owned()),
                 )
+                .children(hscroll.and_then(|scroll| hscroll_bar(props.scroll, &scroll)))
                 .children(pinned.map(|header| pinned_header(header.clone())))
                 .into_any_element()
         }

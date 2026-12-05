@@ -94,15 +94,17 @@ impl RepositoryView {
 
     fn resolve_plan_trunk(&mut self, cx: &mut Context<Self>) {
         let resolving = self.runtime.read_stack_trunk(self.path.clone());
-        self.spawn_tracked(None::<&'static str>, resolving, cx, |view, outcome, cx| {
-            match outcome {
+        self.spawn_tracked(
+            None::<&'static str>,
+            resolving,
+            cx,
+            |view, outcome, cx| match outcome {
                 Ok(trunk) => view.stack_plan.opened(trunk),
                 Err(error) => {
                     view.report_operation_error(copy::STACK_PLAN_LOAD_FAILED, &error, cx);
                 }
-            }
-            cx.notify();
-        });
+            },
+        );
     }
 
     fn save_plan(&mut self, cx: &mut Context<Self>) {

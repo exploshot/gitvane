@@ -44,8 +44,7 @@ pub fn create_stack_from_plan_impl(
     let sources: Vec<git_engine::StackPlanSource> = draft.layers.iter().map(plan_source).collect();
     let materialized = git_engine::materialize_stack_plan(&repo_path, &trunk, &sources)?;
     let titles = layer_titles(&draft);
-    let placements = materialized.iter().zip(layer_bases(&trunk, &draft.layers));
-    let stack = plan_stack(stack_id, identity.clone(), display_name, &trunk, placements);
+    let stack = plan_stack(stack_id, identity.clone(), display_name, &trunk, &materialized);
     let persisted = persist_plan(
         services,
         &store,
@@ -249,16 +248,17 @@ fn layer_titles(draft: &store::StackPlanDraft) -> Vec<(String, String)> {
         .collect()
 }
 
-fn plan_stack<'a>(
+fn plan_stack(
     id: StackId,
     repository_identity: String,
     display_name: String,
     trunk_branch: &str,
-    placements: impl Iterator<Item = (&'a git_engine::MaterializedStackBranch, &'a str)>,
+    materialized: &[git_engine::MaterializedStackBranch],
 ) -> Stack {
-    let mut nodes = Vec::new();
-    let mut edges = Vec::new();
-    for (branch, base) in placements {
+    let mut nodes = Vec::with_capacity(materialized.len());
+    let mut edges = Vec::with_capacity(materialized.len());
+    let mut parent = trunk_branch;
+    for branch in materialized {
         nodes.push(StackNode {
             branch_name: branch.branch_name.clone(),
             tip_oid: branch.tip_oid.clone(),
@@ -266,10 +266,11 @@ fn plan_stack<'a>(
         });
         edges.push(StackEdge {
             child_branch: branch.branch_name.clone(),
-            parent_branch: base.to_string(),
+            parent_branch: parent.to_string(),
             fork_oid: branch.fork_oid.clone(),
             primary: true,
         });
+        parent = &branch.branch_name;
     }
     Stack {
         id,

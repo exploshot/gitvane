@@ -148,6 +148,7 @@ const PLAN_HEADERS: [&str; 4] = ["ID", "BRANCH", "TITLE", "SOURCE"];
 const PLAN_SHOW_HEADERS: [&str; 5] = ["ID", "BRANCH", "TITLE", "SOURCE", "BASE"];
 const PLAN_SOURCE_EMPTY: &str = "empty";
 const PLAN_VALID: &str = "validation: valid\n";
+const PLAN_LAYER_PREFIX: &str = "layer ";
 const PLAN_VALIDATION_PREFIX: &str = "validation: ";
 
 pub fn plan(draft: Option<&StackPlanDraft>) -> String {
@@ -190,10 +191,10 @@ pub fn plan_show(
         })
         .collect();
     let mut text = render_table(&plan_title(draft), PLAN_SHOW_HEADERS, rows);
-    let layer_lines = layer_faults(&draft.layers, branches, owned)
-        .into_iter()
-        .enumerate()
-        .filter_map(|(number, fault)| fault.map(|f| format!("layer {}: {f}", number + 1)));
+    let layer_lines =
+        layer_faults(&draft.layers, branches, owned).into_iter().enumerate().filter_map(
+            |(number, fault)| fault.map(|f| format!("{PLAN_LAYER_PREFIX}{}: {f}", number + 1)),
+        );
     let lines: Vec<String> = stack_name_fault(&draft.display_name)
         .map(|fault| fault.message().to_owned())
         .into_iter()

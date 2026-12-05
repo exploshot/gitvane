@@ -15,7 +15,7 @@ use shared_types::{
 
 use crate::checkout::reason_text;
 use crate::git_environment::GitEnvironmentPolicy;
-use crate::merge_cleanup::{CleanupWorktreeBlocker, cleanup_worktree_blocker};
+use crate::merge_cleanup::{CleanupWorktreeBlocker, INCLUDE_SUBMODULES, cleanup_worktree_blocker};
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_admitted_linked_worktree, open_repository};
 #[cfg(unix)]
@@ -1188,8 +1188,9 @@ fn worktree_cleanliness(
             unavailable_reason: unavailable_reason.map(|reason| reason_text(reason).to_owned()),
         };
     }
-    let result = open_repository(worktree_path)
-        .and_then(|linked| cleanup_worktree_blocker(&linked, GitEnvironmentPolicy::HonourCaller));
+    let result = open_repository(worktree_path).and_then(|linked| {
+        cleanup_worktree_blocker(&linked, GitEnvironmentPolicy::HonourCaller, INCLUDE_SUBMODULES)
+    });
     match result {
         Ok(Some(CleanupWorktreeBlocker::Dirty)) => WorktreeCleanlinessOutcome {
             cleanliness: BranchWorktreeCleanliness::Dirty,

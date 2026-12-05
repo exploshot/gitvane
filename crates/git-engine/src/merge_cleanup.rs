@@ -61,7 +61,8 @@ const STATUS: &str = "status";
 const PORCELAIN: &str = "--porcelain=v1";
 pub(crate) const UNTRACKED_ALL: &str = "--untracked-files=all";
 pub(crate) const UNTRACKED_NO: &str = "--untracked-files=no";
-const INCLUDE_SUBMODULES: &str = "--ignore-submodules=none";
+pub(crate) const INCLUDE_SUBMODULES: &str = "--ignore-submodules=none";
+const IGNORE_SUBMODULES: &str = "--ignore-submodules=all";
 const STATUS_CONFIG: &str = "status.showUntrackedFiles=all";
 const CONFIG: &str = "-c";
 const HOOK_NAME: &str = "reference-transaction";
@@ -891,6 +892,7 @@ pub(crate) fn linked_worktree_has_changes(
     linked: &Repository,
     environment: GitEnvironmentPolicy,
     untracked: &'static str,
+    submodules: &'static str,
 ) -> Result<bool, Error> {
     let output = command(linked, environment)?
         .arg(CONFIG)
@@ -898,7 +900,7 @@ pub(crate) fn linked_worktree_has_changes(
         .arg(STATUS)
         .arg(PORCELAIN)
         .arg(untracked)
-        .arg(INCLUDE_SUBMODULES)
+        .arg(submodules)
         .output()
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
     if !output.status.success() {
@@ -918,8 +920,9 @@ pub(crate) enum CleanupWorktreeBlocker {
 pub(crate) fn cleanup_worktree_blocker(
     linked: &Repository,
     environment: GitEnvironmentPolicy,
+    submodules: &'static str,
 ) -> Result<Option<CleanupWorktreeBlocker>, Error> {
-    if linked_worktree_has_changes(linked, environment, UNTRACKED_ALL)? {
+    if linked_worktree_has_changes(linked, environment, UNTRACKED_ALL, submodules)? {
         return Ok(Some(CleanupWorktreeBlocker::Dirty));
     }
     let count = worktree_ignored_path_count(linked)?;
@@ -945,8 +948,9 @@ fn check_cleanup_worktree(
     path: &str,
     environment: GitEnvironmentPolicy,
     allow_ignored: bool,
+    submodules: &'static str,
 ) -> Result<(), Error> {
-    match cleanup_worktree_blocker(linked, environment)? {
+    match cleanup_worktree_blocker(linked, environment, submodules)? {
         Some(CleanupWorktreeBlocker::Ignored { .. }) if allow_ignored => Ok(()),
         Some(blocker) => Err(refuse_worktree_cleanup_blocker(path, blocker)),
         None => Ok(()),
@@ -3314,7 +3318,13 @@ fn cleanup_branch_inner(
             if linked.state() != RepositoryState::Clean {
                 return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
             }
-            check_cleanup_worktree(&linked, &worktree.path, environment, allow_ignored)?;
+            check_cleanup_worktree(
+                &linked,
+                &worktree.path,
+                environment,
+                allow_ignored,
+                INCLUDE_SUBMODULES,
+            )?;
             if bound.is_some() {
                 return Err(refused(&candidate.branch_name, MULTIPLE_WORKTREES));
             }
@@ -3362,7 +3372,7 @@ fn cleanup_branch_inner(
             if linked.state() != RepositoryState::Clean {
                 return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
             }
-            check_cleanup_worktree(&linked, path, environment, allow_ignored)?;
+            check_cleanup_worktree(&linked, path, environment, allow_ignored, IGNORE_SUBMODULES)?;
             linked.set_head_detached(tip).map_err(|error| git_err(OPERATION, error))
         })();
         if let Err(error) = preparation {
@@ -3444,7 +3454,7 @@ fn cleanup_branch_inner(
                 )?;
             }
             linked.set_workdir(&recovery, false).map_err(|error| git_err(OPERATION, error))?;
-            check_cleanup_worktree(&linked, path, environment, allow_ignored)?;
+            check_cleanup_worktree(&linked, path, environment, allow_ignored, IGNORE_SUBMODULES)?;
             match std::fs::symlink_metadata(path) {
                 Ok(_) => return Err(refused(&candidate.branch_name, OPERATION_ACTIVE)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

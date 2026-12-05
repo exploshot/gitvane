@@ -33,6 +33,10 @@ const RECOVERY_DIRECTORY: &str = "recovery";
 const FINDER_METADATA: &str = ".DS_Store";
 const RECORDED_FINDER_BYTES: &[u8] = b"recorded finder metadata";
 const REWRITTEN_FINDER_BYTES: &[u8] = b"finder rewrote this metadata file after the snapshot";
+const SUBMODULE_BRANCH: &str = "submodule-topic";
+const SUBMODULE_PATH: &str = "vendor-sub";
+const GIT_IDENTITY: [&str; 4] = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+const ALLOW_FILE_PROTOCOL: [&str; 2] = ["-c", "protocol.file.allow=always"];
 const FOREIGN_FILE: &str = "foreign-file";
 const FOREIGN_BYTES: &[u8] = b"user data";
 const RECOVERY_COMMAND_LABEL: &str = "Recovery command";
@@ -660,4 +664,39 @@ fn worktree_prune_blocked_recovery_names_the_entry_without_repeating_itself() {
     assert!(!text.contains(RECOVERY_COMMAND_LABEL), "{text}");
     assert_eq!(std::fs::read(&foreign).unwrap(), FOREIGN_BYTES);
     assert!(stale.journal.is_file());
+}
+
+fn git_in(directory: &Path, arguments: &[&str]) {
+    let output = Command::new("git")
+        .args(ALLOW_FILE_PROTOCOL)
+        .args(GIT_IDENTITY)
+        .arg("-C")
+        .arg(directory)
+        .args(arguments)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn branch_hygiene_cleanup_removes_a_worktree_with_a_relative_submodule_gitdir() {
+    let fixture = common::repository();
+    let remote = common::repository();
+    git_in(&fixture.path, &["submodule", "add", remote.path.to_str().unwrap(), SUBMODULE_PATH]);
+    git_in(&fixture.path, &["commit", "-m", "record submodule"]);
+    create_contained_branch(&fixture, SUBMODULE_BRANCH);
+    let worktree = add_worktree(&fixture, SUBMODULE_BRANCH);
+    git_in(&worktree, &["submodule", "update", "--init"]);
+    let submodule_gitfile =
+        std::fs::read_to_string(worktree.join(SUBMODULE_PATH).join(".git")).unwrap();
+    assert!(submodule_gitfile.starts_with("gitdir: ../"), "{submodule_gitfile}");
+    let population = fixture.repo.worktrees().unwrap().len();
+    assert!(population >= 1);
+    let reply =
+        json(&fixture, &fixture.path, &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s"]);
+    assert_eq!(reply["status"], "success");
+    assert!(reply["result"]["failures"].as_array().is_none_or(Vec::is_empty), "{reply}");
+    assert!(!worktree.exists());
+    assert!(fixture.repo.find_branch(SUBMODULE_BRANCH, BranchType::Local).is_err());
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), population - 1);
 }

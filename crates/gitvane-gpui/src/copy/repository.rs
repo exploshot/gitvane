@@ -126,7 +126,7 @@ pub fn compare_subject(old: &str, new: &str) -> String {
 }
 pub const CODE_SEARCH_PLACEHOLDER: &str = "String or regex";
 pub const CODE_SEARCH_PATH_PLACEHOLDER: &str = "Path filter";
-pub const CODE_SEARCH_CLOSE: &str = "Close code search";
+pub const CODE_SEARCH_CLEAR: &str = "Clear search";
 pub const CODE_SEARCH_RUN: &str = "Search";
 pub const CODE_SEARCH_MODE_STRING: &str = "String (-S)";
 pub const CODE_SEARCH_MODE_REGEX: &str = "Changed lines (-G)";

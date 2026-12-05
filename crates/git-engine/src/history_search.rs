@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use git2::{Diff, DiffFindOptions, DiffOptions, ErrorCode, Oid, Patch};
+use git2::{Diff, DiffFindOptions, DiffOptions, ErrorCode, ObjectType, Oid, Patch};
 use regex::bytes::{Regex, RegexBuilder};
 use shared_errors::Error;
 use shared_types::{
@@ -14,6 +14,8 @@ const OPERATION: &str = "history_search";
 const MAX_PATTERN_BYTES: usize = 4096;
 pub const MAX_HISTORY_SEARCH_COMMITS: u32 = 10_000;
 pub const MAX_HISTORY_SEARCH_HITS: usize = 500;
+const MIN_OID_PREFIX_CHARS: usize = 4;
+const MAX_OID_CHARS: usize = 40;
 const MAX_DELTAS: usize = 1024;
 const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_HISTORY_SEARCH_SUMMARY_CHARS: usize = 200;
@@ -53,6 +55,11 @@ pub fn search_history(
         Err(error) => return Err(git_err(OPERATION, error)),
     }
     let mut hits = Vec::new();
+    if path.is_none()
+        && let Some(commit) = commit_by_oid_prefix(&repo, &request.pattern)?
+    {
+        hits.push(search_hit(&commit)?);
+    }
     let mut examined = 0;
     let mut truncated = false;
     for next in walk {
@@ -90,26 +97,47 @@ pub fn search_history(
         diff.find_similar(Some(&mut find_options)).map_err(|error| git_err(OPERATION, error))?;
         if commit_matches(&repo, &diff, request, path.as_deref(), pattern.as_ref(), &|| {
             progress(examined)
-        })? {
-            hits.push(HistorySearchHit {
-                sha: oid.to_string(),
-                summary: String::from_utf8_lossy(
-                    commit.message_bytes().split(|byte| *byte == b'\n').next().ok_or_else(
-                        || Error::Repo {
-                            operation: OPERATION,
-                            path: None,
-                            detail: "commit message has no first line".to_owned(),
-                        },
-                    )?,
-                )
-                .chars()
-                .take(MAX_HISTORY_SEARCH_SUMMARY_CHARS)
-                .collect(),
-            });
+        })? && hits.first().is_none_or(|first| first.sha != oid.to_string())
+        {
+            hits.push(search_hit(&commit)?);
         }
     }
     progress(examined)?;
     Ok(HistorySearchOutcome { hits, examined, truncated })
+}
+
+fn search_hit(commit: &git2::Commit<'_>) -> Result<HistorySearchHit, Error> {
+    let first_line =
+        commit.message_bytes().split(|byte| *byte == b'\n').next().ok_or_else(|| Error::Repo {
+            operation: OPERATION,
+            path: None,
+            detail: "commit message has no first line".to_owned(),
+        })?;
+    Ok(HistorySearchHit {
+        sha: commit.id().to_string(),
+        summary: String::from_utf8_lossy(first_line)
+            .chars()
+            .take(MAX_HISTORY_SEARCH_SUMMARY_CHARS)
+            .collect(),
+    })
+}
+
+fn commit_by_oid_prefix<'repo>(
+    repo: &'repo git2::Repository,
+    pattern: &str,
+) -> Result<Option<git2::Commit<'repo>>, Error> {
+    let is_oid_prefix = (MIN_OID_PREFIX_CHARS..=MAX_OID_CHARS).contains(&pattern.len())
+        && pattern.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if !is_oid_prefix {
+        return Ok(None);
+    }
+    match repo.find_object_by_prefix(pattern, Some(ObjectType::Commit)) {
+        Ok(object) => Ok(object.into_commit().ok()),
+        Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::Ambiguous) => {
+            Ok(None)
+        }
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
 }
 
 fn commit_matches(

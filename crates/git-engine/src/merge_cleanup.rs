@@ -6,7 +6,9 @@ use shared_errors::Error;
 use shared_types::{BranchHygieneVerdict, MergeCleanup};
 
 use crate::command_failure::full_failure_detail;
-use crate::git_environment::{GitEnvironmentPolicy, configured_hooks_path};
+use crate::git_environment::{
+    GitEnvironmentPolicy, configured_hooks_path, select_repository_location_without_selection,
+};
 use crate::merge::command;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 #[cfg(unix)]
@@ -63,6 +65,17 @@ pub(crate) const UNTRACKED_ALL: &str = "--untracked-files=all";
 pub(crate) const UNTRACKED_NO: &str = "--untracked-files=no";
 pub(crate) const INCLUDE_SUBMODULES: &str = "--ignore-submodules=none";
 const IGNORE_SUBMODULES: &str = "--ignore-submodules=all";
+const GIT_PROGRAM: &str = "git";
+const GIT_DIR_FLAG: &str = "--git-dir";
+const WORK_TREE_FLAG: &str = "--work-tree";
+const GITLINK_MODE: u32 = 0o160000;
+const GITDIR_FILE_PREFIX: &str = "gitdir: ";
+const GITDIR_FILE_INVALID: &str = "initialized submodule has an unreadable gitdir file";
+const CHECKOUT_REQUIRED: &str = "linked worktree has no checkout directory";
+const SUBMODULE_GIT_ENTRY: &str = ".git";
+const REV_PARSE_HEAD: [&str; 2] = ["rev-parse", "HEAD"];
+const UNPUSHED_WORK: [&str; 5] = ["rev-list", "-n1", "--all", "--not", "--remotes"];
+const SUBMODULE_STATUS: [&str; 4] = ["status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
 const STATUS_CONFIG: &str = "status.showUntrackedFiles=all";
 const CONFIG: &str = "-c";
 const HOOK_NAME: &str = "reference-transaction";
@@ -925,7 +938,7 @@ pub(crate) fn cleanup_worktree_blocker(
     if linked_worktree_has_changes(linked, environment, UNTRACKED_ALL, submodules)? {
         return Ok(Some(CleanupWorktreeBlocker::Dirty));
     }
-    let count = worktree_ignored_path_count(linked)?;
+    let count = worktree_ignored_path_count(linked, submodules == IGNORE_SUBMODULES)?;
     if count > 0 {
         return Ok(Some(CleanupWorktreeBlocker::Ignored { count }));
     }
@@ -951,10 +964,101 @@ fn check_cleanup_worktree(
     submodules: &'static str,
 ) -> Result<(), Error> {
     match cleanup_worktree_blocker(linked, environment, submodules)? {
-        Some(CleanupWorktreeBlocker::Ignored { .. }) if allow_ignored => Ok(()),
-        Some(blocker) => Err(refuse_worktree_cleanup_blocker(path, blocker)),
-        None => Ok(()),
+        Some(CleanupWorktreeBlocker::Ignored { .. }) if allow_ignored => {}
+        Some(blocker) => return Err(refuse_worktree_cleanup_blocker(path, blocker)),
+        None => {}
     }
+    check_submodule_work(linked, path, environment)
+}
+
+fn normalized_join(base: &std::path::Path, relative: &str) -> std::path::PathBuf {
+    let mut joined = std::path::PathBuf::new();
+    for component in base.join(relative).components() {
+        match component {
+            std::path::Component::ParentDir => {
+                joined.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => joined.push(other),
+        }
+    }
+    joined
+}
+
+fn submodule_git_dir(
+    work_tree: &std::path::Path,
+    original_work_tree: &std::path::Path,
+) -> Result<Option<std::path::PathBuf>, Error> {
+    let dot_git = work_tree.join(SUBMODULE_GIT_ENTRY);
+    match std::fs::symlink_metadata(&dot_git) {
+        Ok(metadata) if metadata.is_dir() => return Ok(Some(dot_git)),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
+    }
+    let content = std::fs::read_to_string(&dot_git)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    let relative = content
+        .strip_prefix(GITDIR_FILE_PREFIX)
+        .ok_or_else(|| Error::Git { operation: OPERATION, detail: GITDIR_FILE_INVALID.to_owned() })?
+        .trim_end();
+    Ok(Some(normalized_join(original_work_tree, relative)))
+}
+
+fn submodule_output(
+    git_dir: &std::path::Path,
+    work_tree: &std::path::Path,
+    environment: GitEnvironmentPolicy,
+    arguments: &[&str],
+) -> Result<Vec<u8>, Error> {
+    let mut command = Command::new(GIT_PROGRAM);
+    select_repository_location_without_selection(&mut command, environment);
+    let output = command
+        .arg(GIT_DIR_FLAG)
+        .arg(git_dir)
+        .arg(WORK_TREE_FLAG)
+        .arg(work_tree)
+        .args(arguments)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    if !output.status.success() {
+        return Err(Error::Git {
+            operation: OPERATION,
+            detail: full_failure_detail(&output.stdout, &output.stderr),
+        });
+    }
+    Ok(output.stdout)
+}
+
+fn check_submodule_work(
+    linked: &Repository,
+    original_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let checkout = linked
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: CHECKOUT_REQUIRED.to_owned() })?;
+    let index = linked.index().map_err(|error| git_err(OPERATION, error))?;
+    for entry in index.iter().filter(|entry| entry.mode == GITLINK_MODE) {
+        let relative = std::str::from_utf8(&entry.path)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        let work_tree = checkout.join(relative);
+        let original = std::path::Path::new(original_path).join(relative);
+        let Some(git_dir) = submodule_git_dir(&work_tree, &original)? else {
+            continue;
+        };
+        let status = submodule_output(&git_dir, &work_tree, environment, &SUBMODULE_STATUS)?;
+        let head = submodule_output(&git_dir, &work_tree, environment, &REV_PARSE_HEAD)?;
+        let unpushed = submodule_output(&git_dir, &work_tree, environment, &UNPUSHED_WORK)?;
+        if !status.is_empty()
+            || head.trim_ascii() != entry.id.to_string().as_bytes()
+            || !unpushed.is_empty()
+        {
+            return Err(Error::WorktreeRemoveDirty { worktree_path: original_path.to_owned() });
+        }
+    }
+    Ok(())
 }
 
 fn partial_failure(path: &str, branch_name: &str, detail: String) -> Error {

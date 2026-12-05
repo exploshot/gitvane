@@ -678,25 +678,46 @@ fn git_in(directory: &Path, arguments: &[&str]) {
     assert!(output.status.success(), "{output:?}");
 }
 
-#[test]
-fn branch_hygiene_cleanup_removes_a_worktree_with_a_relative_submodule_gitdir() {
-    let fixture = common::repository();
+fn submodule_worktree(fixture: &common::Fixture) -> PathBuf {
     let remote = common::repository();
     git_in(&fixture.path, &["submodule", "add", remote.path.to_str().unwrap(), SUBMODULE_PATH]);
     git_in(&fixture.path, &["commit", "-m", "record submodule"]);
-    create_contained_branch(&fixture, SUBMODULE_BRANCH);
-    let worktree = add_worktree(&fixture, SUBMODULE_BRANCH);
+    create_contained_branch(fixture, SUBMODULE_BRANCH);
+    let worktree = add_worktree(fixture, SUBMODULE_BRANCH);
     git_in(&worktree, &["submodule", "update", "--init"]);
-    let submodule_gitfile =
-        std::fs::read_to_string(worktree.join(SUBMODULE_PATH).join(".git")).unwrap();
-    assert!(submodule_gitfile.starts_with("gitdir: ../"), "{submodule_gitfile}");
+    let gitfile = std::fs::read_to_string(worktree.join(SUBMODULE_PATH).join(".git")).unwrap();
+    assert!(gitfile.starts_with("gitdir: ../"), "{gitfile}");
+    worktree
+}
+
+fn hygiene_cleanup(fixture: &common::Fixture) -> Value {
+    json(fixture, &fixture.path, &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s"])
+}
+
+#[test]
+fn branch_hygiene_cleanup_removes_a_worktree_with_a_relative_submodule_gitdir() {
+    let fixture = common::repository();
+    let worktree = submodule_worktree(&fixture);
     let population = fixture.repo.worktrees().unwrap().len();
     assert!(population >= 1);
-    let reply =
-        json(&fixture, &fixture.path, &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s"]);
+    let reply = hygiene_cleanup(&fixture);
     assert_eq!(reply["status"], "success");
     assert!(reply["result"]["failures"].as_array().is_none_or(Vec::is_empty), "{reply}");
     assert!(!worktree.exists());
     assert!(fixture.repo.find_branch(SUBMODULE_BRANCH, BranchType::Local).is_err());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), population - 1);
+}
+
+#[test]
+fn branch_hygiene_cleanup_keeps_a_worktree_whose_submodule_holds_an_unpushed_commit() {
+    let fixture = common::repository();
+    let worktree = submodule_worktree(&fixture);
+    git_in(&worktree.join(SUBMODULE_PATH), &["commit", "--allow-empty", "-m", "unpushed"]);
+    let population = fixture.repo.worktrees().unwrap().len();
+    let reply = hygiene_cleanup(&fixture);
+    let removed = reply["result"]["removed"].as_array().unwrap();
+    assert!(removed.iter().all(|change| change["branchName"] != SUBMODULE_BRANCH), "{reply}");
+    assert!(worktree.exists());
+    assert!(fixture.repo.find_branch(SUBMODULE_BRANCH, BranchType::Local).is_ok());
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), population);
 }

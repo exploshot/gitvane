@@ -568,7 +568,7 @@ pub fn inspect_agent_worktree_pinned(
     {
         return Err(changed(run_id));
     }
-    let ignored = worktree_ignored_path_count(&linked).map_err(|_| changed(run_id))?;
+    let ignored = worktree_ignored_path_count(&linked, false).map_err(|_| changed(run_id))?;
     let dirty = !state.status.entries.is_empty() || ignored > 0;
     root.check(run_id)?;
     #[cfg(unix)]

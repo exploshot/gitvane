@@ -259,13 +259,16 @@ pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error>
     })
 }
 
-pub(crate) fn worktree_ignored_path_count(repo: &Repository) -> Result<usize, Error> {
+pub(crate) fn worktree_ignored_path_count(
+    repo: &Repository,
+    exclude_submodules: bool,
+) -> Result<usize, Error> {
     let mut options = StatusOptions::new();
     options
         .include_untracked(true)
         .include_ignored(true)
         .recurse_ignored_dirs(true)
-        .exclude_submodules(true);
+        .exclude_submodules(exclude_submodules);
     let statuses =
         repo.statuses(Some(&mut options)).map_err(|error| git_err(STATUSES_OPERATION, error))?;
     Ok(statuses.iter().filter(|entry| entry.status().contains(Status::IGNORED)).count())

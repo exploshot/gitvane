@@ -42,8 +42,8 @@ use crate::molecules::{
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
     DiffViewer, FocusAction, HunkStepAction, LayoutAction, NodeCanvas, PendingEdit, RangeAction,
-    RangeGesture, RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
-    ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
+    RangeGesture, RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl,
+    ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
     discard_confirmation, node_canvas, review_submit_dialog, review_workspace, scrim_modal,
     step_hunk,
 };
@@ -2298,6 +2298,10 @@ impl Render for ReviewView {
             })
         };
         let composer: Option<ComposerBuilder> = self.drafts.diff_composer().map(|composer| {
+        let on_mark: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_reviewed(cx)))
+        };
             let on_action = on_action.clone();
             let title = composer.title().to_owned();
             let body = composer.body().to_owned();
@@ -2376,6 +2380,12 @@ impl Render for ReviewView {
             .collect();
         let form = self.model.form();
         let dialog_composer = self.drafts.dialog_composer();
+                review_mark: self.model.selected().map(|_| ReviewMarkControl {
+                    on: self.model.selected_reviewed() == Some(true),
+                    available: self.model.selected_reviewed().is_some(),
+                    saving: self.saving_marks,
+                    on_toggle: &on_mark,
+                }),
         let dialog_props = match (&self.thread_compose, dialog_composer, form.verdict()) {
             (Some(compose), _, _) => Some(ReviewSubmitDialog {
                 title: compose.title(),
@@ -2555,8 +2565,6 @@ impl Render for ReviewView {
                     .map(|constellation| constellation.hidden_stacks()),
                 tree_scroll: &self.tree_scroll,
                 marks_available: self.model.marks_available(),
-                selected_reviewed: self.model.selected_reviewed(),
-                marks_saving: self.saving_marks,
                 reviewed_count: self.model.reviewed_count(),
                 notice: self.model.file_notice(),
                 preview_block: self

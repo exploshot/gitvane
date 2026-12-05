@@ -2065,7 +2065,6 @@ pub const REVIEW_DETAILS_MERGEABILITY_ID: &str = "review-details-mergeability";
 pub const REVIEW_DETAILS_FETCHED_ID: &str = "review-details-fetched";
 pub const REVIEW_TREE_LIST_ID: &str = "review-tree-list";
 pub const REVIEW_MARK_TOGGLE_ID: &str = "review-mark-toggle";
-pub const REVIEW_MARK_BAR_SELECTOR: &str = "review-mark-bar";
 pub const REVIEW_SIDE_BODY_ID: &str = "review-side-body";
 pub const REVIEW_CHECK_LOG_LIST_ID: &str = "review-check-log-list";
 pub const REVIEW_CHECK_LOG_CLOSE_ID: &str = "review-check-log-close";

@@ -4360,6 +4360,7 @@ impl RepositoryView {
                 on_open: &on_open_agent_tab,
             }),
             on_thread: None,
+            review_mark: None,
         };
         let diff = diff_viewer(&viewer, &on_layout)
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {

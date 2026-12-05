@@ -12,7 +12,8 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
+use store::DURABLE_ENGINE_FILE_NAME;
 
 macro_rules! lease_fd_env {
     () => {
@@ -37,11 +38,33 @@ const RETIRED_PREFIX: &str = ".retired-";
 const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const CURRENT_NAME: &str = "current";
+const SCHEMA_FILE_NAME: &str = "schema";
+const HIDDEN_ENTRY_PREFIX: u8 = b'.';
+const SCHEMA_RECORD_INVALID: &str = "release schema record is invalid";
+const RELEASES_UNREADABLE: &str = "release directory cannot be listed";
+const UNRECORDED_SCHEMA: &str = "unrecorded";
+const NO_INSTALLED_RELEASE: &str = "none";
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const LEASE_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(120);
 pub const LAUNCHER_LEASE_MIN_FD: i32 = 63;
 pub const LAUNCHER_LEASE_FD_ENV: &str = lease_fd_env!();
 const LEASE_BUDGET_ENV: &str = lease_budget_env!();
+
+struct InstalledRelease {
+    path: PathBuf,
+    schema: Option<u32>,
+    installed: SystemTime,
+}
+
+impl InstalledRelease {
+    fn describe(&self) -> String {
+        let schema = match self.schema {
+            Some(schema) => schema.to_string(),
+            None => UNRECORDED_SCHEMA.to_owned(),
+        };
+        format!("{} (schema {schema})", self.path.display())
+    }
+}
 
 pub struct ReleaseLease(File);
 
@@ -223,6 +246,66 @@ pub fn resolve_running_executable(reported: &Path) -> Result<PathBuf> {
     }
 }
 
+fn recorded_schema(release: &Path, executable: &Path) -> Result<Option<u32>> {
+    match std::fs::read_to_string(release.join(SCHEMA_FILE_NAME)) {
+        Ok(text) => text
+            .trim()
+            .parse()
+            .map(Some)
+            .map_err(|_| launcher_unavailable(executable, SCHEMA_RECORD_INVALID)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(launcher_unavailable(executable, SCHEMA_RECORD_INVALID)),
+    }
+}
+
+fn installed_releases(releases: &Path, executable: &Path) -> Result<Vec<InstalledRelease>> {
+    let unreadable = || launcher_unavailable(executable, RELEASES_UNREADABLE);
+    let mut installed = Vec::new();
+    for entry in std::fs::read_dir(releases).map_err(|_| unreadable())? {
+        let entry = entry.map_err(|_| unreadable())?;
+        let metadata = entry.metadata().map_err(|_| unreadable())?;
+        let path = entry.path();
+        if entry.file_name().as_bytes().first() == Some(&HIDDEN_ENTRY_PREFIX)
+            || !metadata.is_dir()
+            || !path.join(CLI_NAME).is_file()
+        {
+            continue;
+        }
+        installed.push(InstalledRelease {
+            schema: recorded_schema(&path, executable)?,
+            installed: metadata.modified().map_err(|_| unreadable())?,
+            path,
+        });
+    }
+    installed.sort_by_key(|release| std::cmp::Reverse(release.installed));
+    Ok(installed)
+}
+
+fn compatible_release(executable: &Path, releases: &Path, current: PathBuf) -> Result<PathBuf> {
+    let database_path = workspace_runtime::app_data::app_data_dir()?.join(DURABLE_ENGINE_FILE_NAME);
+    let Some(database) = store::engine::stored_engine_format(&database_path)? else {
+        return Ok(current);
+    };
+    let serves = |schema: Option<u32>| schema.is_some_and(|schema| schema >= database);
+    if serves(recorded_schema(&current, executable)?) {
+        return Ok(current);
+    }
+    let installed = installed_releases(releases, executable)?;
+    if let Some(release) = installed.iter().find(|release| serves(release.schema)) {
+        return Ok(release.path.clone());
+    }
+    let newest = match installed.first() {
+        Some(release) => release.describe(),
+        None => NO_INSTALLED_RELEASE.to_owned(),
+    };
+    Err(Error::Validation {
+        reason: format!(
+            "no installed gv release supports database schema {database}; \
+             newest installed release: {newest}"
+        ),
+    })
+}
+
 pub fn launch_current(executable: &Path) -> Result<()> {
     if executable.file_name() != Some(OsStr::new(LAUNCHER_NAME))
         || !executable.parent().is_some_and(has_install_lock)
@@ -252,6 +335,7 @@ fn launch_locked_current(executable: &Path, releases: &Path, deadline: Instant) 
     if resolved == root || !resolved.starts_with(root) {
         return Err(unavailable());
     }
+    let release = compatible_release(executable, releases, release)?;
     let directory = hold_directory(&release, deadline, &unavailable)?;
     let inherited =
         unsafe { libc::fcntl(directory.as_raw_fd(), libc::F_DUPFD, LAUNCHER_LEASE_MIN_FD) };

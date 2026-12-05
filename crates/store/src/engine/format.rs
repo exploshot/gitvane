@@ -111,23 +111,27 @@ pub(super) fn containing_directory(path: &Path) -> io::Result<PathBuf> {
 }
 
 pub(super) fn refuse_newer_format(path: &Path, target: u32) -> Result<(), Error> {
+    match stored_engine_format(path)? {
+        Some(found) if found > target => {
+            Err(Error::Migration { version_found: found, version_expected: target })
+        }
+        Some(_) | None => Ok(()),
+    }
+}
+
+pub fn stored_engine_format(path: &Path) -> Result<Option<u32>, Error> {
     if !holds_records(path)? {
-        return Ok(());
+        return Ok(None);
     }
     let probe = match Database::builder()
         .set_concurrency_mode(ConcurrencyMode::MultiWriter)
         .open_read_only(path)
     {
         Ok(probe) => probe,
-        Err(DatabaseError::RepairAborted) => return Ok(()),
+        Err(DatabaseError::RepairAborted) => return Ok(None),
         Err(error) => return Err(open_error(error)),
     };
-    match stored_format(&probe)? {
-        Some(found) if found > target => {
-            Err(Error::Migration { version_found: found, version_expected: target })
-        }
-        Some(_) | None => Ok(()),
-    }
+    stored_format(&probe)
 }
 
 fn holds_records(path: &Path) -> Result<bool, Error> {

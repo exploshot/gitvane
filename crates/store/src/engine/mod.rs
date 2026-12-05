@@ -38,7 +38,10 @@ pub use self::registry::{PROBE_INDEX, PROBE_INDEXED_SOURCE, PROBE_RELAXED, PROBE
 pub use self::{
     committer::{CommitLimits, DEFAULT_COMMIT_LIMITS, MAX_BATCH_DELAY, PendingCommit},
     compaction::{EngineCompaction, compact_exclusive},
-    format::{ENGINE_FORMAT, MigrationBackup, MigrationStep, backup_path, backup_staging_path},
+    format::{
+        ENGINE_FORMAT, MigrationBackup, MigrationStep, backup_path, backup_staging_path,
+        stored_engine_format,
+    },
     inspect::{EngineInspection, KeyspaceReport, RecordSample, VerifyFinding},
     keyspace::{
         DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix, MAX_RECORD_BYTES,

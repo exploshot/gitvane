@@ -1,13 +1,14 @@
 use std::time::SystemTime;
 
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::repository_insights::OwnershipGaps;
+use workspace_runtime::ownership_gaps::OWNERSHIP_SYNTAX_UNKNOWN;
 
 use super::repository::LoadGate;
 use super::times::{SECONDS_PER_DAY, epoch_seconds};
-use workspace_runtime::ownership_gaps::OWNERSHIP_SYNTAX_UNKNOWN;
-
 use crate::copy;
+use crate::jobs::is_superseded;
+use crate::messages::failure_detail;
 
 const OWNERSHIP_WINDOW_DAYS: i64 = 90;
 const CODEOWNERS_FILE_NAME: &str = "CODEOWNERS";
@@ -59,7 +60,6 @@ pub enum OwnershipEffect {
     Settled,
     Building,
     Unavailable(String),
-    Failed(Error),
 }
 
 #[derive(Debug, Default)]
@@ -119,15 +119,13 @@ impl OwnershipGapsModel {
         self.rows = OwnershipRows::Hidden;
         let effect = self.settle(outcome);
         self.running = matches!(effect, OwnershipEffect::Building);
-        if matches!(effect, OwnershipEffect::Failed(_)) {
-            self.loaded = None;
-        }
         effect
     }
 
     fn settle(&mut self, outcome: Result<OwnershipGaps>) -> OwnershipEffect {
         match outcome {
-            Err(error) => OwnershipEffect::Failed(error),
+            Err(error) if is_superseded(&error) => OwnershipEffect::Settled,
+            Err(error) => OwnershipEffect::Unavailable(failure_detail(&error)),
             Ok(OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced) => {
                 OwnershipEffect::Building
             }

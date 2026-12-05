@@ -132,13 +132,9 @@ fn commit_by_oid_prefix<'repo>(
         return Ok(None);
     }
     match repo.find_object_by_prefix(pattern, Some(ObjectType::Commit)) {
-        Ok(object) => object
-            .into_commit()
-            .map(Some)
-            .map_err(|_| Error::RevisionNotCommit { revision: pattern.to_owned() }),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
-        Err(error) if error.code() == ErrorCode::Ambiguous => {
-            Err(Error::RevisionAmbiguous { revision: pattern.to_owned() })
+        Ok(object) => Ok(object.into_commit().ok()),
+        Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::Ambiguous) => {
+            Ok(None)
         }
         Err(error) => Err(git_err(OPERATION, error)),
     }

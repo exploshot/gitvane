@@ -13,7 +13,7 @@ use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState, 
 use super::text_field::{field_frame, sync_value};
 use crate::atoms::{IconButtonKind, IconName, icon, icon_button, press};
 use crate::copy;
-use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, SEARCH_FIELD_CLEAR_ID};
+use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, SEARCH_FIELD_CLEAR_ID_PREFIX};
 use crate::theme;
 
 pub fn input_field(state: &Entity<InputState>) -> Div {
@@ -43,7 +43,7 @@ impl RenderOnce for ClearField {
         let filled = state.read(cx).text().len_bytes() > 0;
         div().children(filled.then(|| {
             icon_button(
-                SEARCH_FIELD_CLEAR_ID,
+                format!("{SEARCH_FIELD_CLEAR_ID_PREFIX}{}", state.entity_id().as_u64()),
                 IconName::X,
                 copy::SEARCH_FIELD_CLEAR,
                 IconButtonKind::Compact,

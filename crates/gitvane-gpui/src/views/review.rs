@@ -639,6 +639,7 @@ impl ReviewView {
         };
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             self.files_settled = true;
+            self.load_dependencies(cx);
             return;
         };
         let (pages, mut arrivals) = mpsc::unbounded_channel();

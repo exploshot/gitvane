@@ -774,11 +774,20 @@ impl DependencyInsightsModel {
         outcome: Result<DependencyDiffSummary>,
     ) -> DependencySettled {
         match outcome {
-            Ok(summary) if self.apply(generation, summary) => {
-                DependencySettled::Applied(self.take_failure_report())
+            Ok(summary) => {
+                if self.apply(generation, summary) {
+                    DependencySettled::Applied(self.take_failure_report())
+                } else {
+                    DependencySettled::Quiet
+                }
             }
-            Err(error) if self.fail(generation) => DependencySettled::Failed(error),
-            _ => DependencySettled::Quiet,
+            Err(error) => {
+                if self.fail(generation) {
+                    DependencySettled::Failed(error)
+                } else {
+                    DependencySettled::Quiet
+                }
+            }
         }
     }
 

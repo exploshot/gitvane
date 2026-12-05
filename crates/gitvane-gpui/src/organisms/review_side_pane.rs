@@ -329,7 +329,8 @@ fn check_row(
         .children(check.outdated.then(|| badge(copy::REVIEW_CHECK_OUTDATED, BadgeTone::Warning)))
         .children(check.workflow.clone().map(meta_text))
         .children(check.duration.label().map(meta_text));
-    let head = match (&check.job_id, failed) {
+    let skipped = check.state == ReviewCheckState::Skipped;
+    let head = match (&check.job_id, failed || skipped) {
         (Some(job_id), false) => pressable(
             head,
             review_check_id(index),

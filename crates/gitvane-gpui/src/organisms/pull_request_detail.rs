@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, deferred, div, px, rgb};
+use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, avatar, badge, caps_title,
@@ -20,8 +20,8 @@ use crate::model::{
 };
 use crate::molecules::{assignee_stack, control_button, empty_state, pull_request_action_bar};
 use crate::organisms::{
-    RepositoryPullRequestsHandler, ci_insights_panel, discard_confirmation, modal_frame,
-    pr_preview_panel, preview_comparison_panel,
+    RepositoryPullRequestsHandler, ci_insights_panel, discard_confirmation, pr_preview_panel,
+    preview_comparison_panel, scrim_modal,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -289,7 +289,7 @@ fn action_confirmation(
             cancel(RepositoryPullRequestsAction::Bar(PullRequestBarAction::Cancel), cx)
         }),
     );
-    deferred(modal_frame(panel)).with_priority(1).into_any_element()
+    scrim_modal(panel)
 }
 
 pub fn pull_request_detail_empty() -> AnyElement {

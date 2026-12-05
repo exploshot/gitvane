@@ -122,7 +122,9 @@ fn card_panel(
     view: &CommitRowView,
     handlers: &CommitGraphHandlers,
 ) -> Option<Deferred> {
-    let card = props.card.filter(|card| card.sha == view.sha && props.branch_card.is_none())?;
+    let card = props.card.filter(|card| {
+        card.sha == view.sha && props.branch_card.is_none() && props.issue_card.is_none()
+    })?;
     let dismiss = Rc::clone(handlers.on_card_dismiss);
     let panel = commit_hovercard(CommitHovercard {
         card,

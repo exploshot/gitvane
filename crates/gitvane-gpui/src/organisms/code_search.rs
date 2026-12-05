@@ -9,7 +9,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    CODE_SEARCH_CLOSE_ID, CODE_SEARCH_HITS_ID, CODE_SEARCH_MODE_REGEX_ID,
+    CODE_SEARCH_BAR_SELECTOR, CODE_SEARCH_CLEAR_ID, CODE_SEARCH_HITS_ID, CODE_SEARCH_MODE_REGEX_ID,
     CODE_SEARCH_MODE_STRING_ID, CODE_SEARCH_PANEL_SELECTOR, CODE_SEARCH_RUN_ID,
     CODE_SEARCH_STATUS_SELECTOR,
 };
@@ -19,17 +19,17 @@ use crate::theme;
 
 pub type CodeSearchMode = Rc<dyn Fn(HistorySearchMode, &mut App)>;
 pub type CodeSearchRun = Rc<dyn Fn(&mut App)>;
-pub type CodeSearchClose = Rc<dyn Fn(&mut App)>;
+pub type CodeSearchClear = Rc<dyn Fn(&mut App)>;
 pub type CodeSearchReveal = Rc<dyn Fn(&str, &mut App)>;
 
 pub struct CodeSearchHandlers {
     pub mode: CodeSearchMode,
     pub run: CodeSearchRun,
-    pub close: CodeSearchClose,
+    pub clear: CodeSearchClear,
     pub reveal: CodeSearchReveal,
 }
 
-pub fn code_search_panel(
+pub fn code_search_bar(
     input: Div,
     path_input: Div,
     history_ready: bool,
@@ -37,7 +37,50 @@ pub fn code_search_panel(
     handlers: &CodeSearchHandlers,
 ) -> Div {
     let run = Rc::clone(&handlers.run);
-    let close = Rc::clone(&handlers.close);
+    let clear = Rc::clone(&handlers.clear);
+    div()
+        .debug_selector(|| CODE_SEARCH_BAR_SELECTOR.to_owned())
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap_2()
+        .child(div().flex_1().min_w_0().child(input))
+        .child(div().flex_1().min_w_0().child(path_input))
+        .child({
+            let on_mode = Rc::clone(&handlers.mode);
+            mode_pill(
+                CODE_SEARCH_MODE_STRING_ID,
+                copy::CODE_SEARCH_MODE_STRING,
+                model.mode() == HistorySearchMode::Occurrences,
+                move |_, _, cx| on_mode(HistorySearchMode::Occurrences, cx),
+            )
+        })
+        .child({
+            let on_mode = Rc::clone(&handlers.mode);
+            mode_pill(
+                CODE_SEARCH_MODE_REGEX_ID,
+                copy::CODE_SEARCH_MODE_REGEX,
+                model.mode() == HistorySearchMode::ChangedLines,
+                move |_, _, cx| on_mode(HistorySearchMode::ChangedLines, cx),
+            )
+        })
+        .child(button(
+            ButtonKind::Secondary,
+            CODE_SEARCH_RUN_ID,
+            copy::CODE_SEARCH_RUN,
+            press_if(model.can_search(history_ready), move |_, _, cx| run(cx)),
+        ))
+        .child(icon_button(
+            CODE_SEARCH_CLEAR_ID,
+            IconName::X,
+            copy::CODE_SEARCH_CLEAR,
+            IconButtonKind::Compact,
+            press(move |_, _, cx| clear(cx)),
+        ))
+}
+
+pub fn code_search_panel(model: &CodeSearchModel, handlers: &CodeSearchHandlers) -> Div {
     let hits = model.hits().iter().map(|hit| {
         let reveal = Rc::clone(&handlers.reveal);
         let sha = hit.sha.clone();
@@ -52,45 +95,6 @@ pub fn code_search_panel(
         .p_2()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_1().child(input))
-                .child(div().flex_1().child(path_input))
-                .child({
-                    let on_mode = Rc::clone(&handlers.mode);
-                    mode_pill(
-                        CODE_SEARCH_MODE_STRING_ID,
-                        copy::CODE_SEARCH_MODE_STRING,
-                        model.mode() == HistorySearchMode::Occurrences,
-                        move |_, _, cx| on_mode(HistorySearchMode::Occurrences, cx),
-                    )
-                })
-                .child({
-                    let on_mode = Rc::clone(&handlers.mode);
-                    mode_pill(
-                        CODE_SEARCH_MODE_REGEX_ID,
-                        copy::CODE_SEARCH_MODE_REGEX,
-                        model.mode() == HistorySearchMode::ChangedLines,
-                        move |_, _, cx| on_mode(HistorySearchMode::ChangedLines, cx),
-                    )
-                })
-                .child(button(
-                    ButtonKind::Secondary,
-                    CODE_SEARCH_RUN_ID,
-                    copy::CODE_SEARCH_RUN,
-                    press_if(model.can_search(history_ready), move |_, _, cx| run(cx)),
-                ))
-                .child(icon_button(
-                    CODE_SEARCH_CLOSE_ID,
-                    IconName::X,
-                    copy::CODE_SEARCH_CLOSE,
-                    IconButtonKind::Compact,
-                    press(move |_, _, cx| close(cx)),
-                )),
-        )
         .child(
             div()
                 .debug_selector(|| CODE_SEARCH_STATUS_SELECTOR.to_owned())

@@ -108,9 +108,9 @@ use crate::organisms::{
     SelectRef, SidebarActions, SidebarFrame, SidebarNavigation, SourceActions, SourceEditor,
     ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
-    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
-    commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
-    modal_frame, repository_loading_body, repository_recovery, repository_sidebar,
+    WorkingTree, WorktreeOpen, code_search_bar, code_search_panel, commit_composer, commit_detail,
+    commit_graph, commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer,
+    inspector_panel, modal_frame, repository_loading_body, repository_recovery, repository_sidebar,
     repository_toolbar_actions, source_editor, step_hunk, submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
@@ -3876,6 +3876,7 @@ impl RepositoryView {
         &self,
         code_toggle: Stateful<Div>,
         find_panel: Option<Div>,
+        code_bar: Option<Div>,
         cx: &mut Context<Self>,
     ) -> Div {
         let compare_form = menu_row(
@@ -3907,9 +3908,10 @@ impl RepositoryView {
             )
             .into_any_element()
         });
-        let actions = find_panel
-            .map(IntoElement::into_any_element)
+        let actions = [find_panel, code_bar]
             .into_iter()
+            .flatten()
+            .map(IntoElement::into_any_element)
             .chain([
                 labelled_action(code_toggle, copy::CODE_SEARCH_LABEL).into_any_element(),
                 labelled_action(menu, copy::HISTORY_ACTIONS_LABEL).into_any_element(),
@@ -3978,10 +3980,19 @@ impl RepositoryView {
             return;
         };
         let loading = self.runtime.history_search(self.path.clone(), request);
-        self.spawn_tracked(copy::JOB_CODE_SEARCH, loading, cx, move |view, outcome, cx| {
-            if let CodeSearchEffect::Failed(detail) = view.code_search.apply(generation, outcome) {
+        self.spawn_tracked(copy::JOB_CODE_SEARCH, loading, cx, move |view, outcome, cx| match view
+            .code_search
+            .apply(generation, outcome)
+        {
+            CodeSearchEffect::Failed(detail) => {
                 push_note(&view.messages, copy::CODE_SEARCH_FAILED, Some(detail), cx);
             }
+            CodeSearchEffect::Applied => {
+                if let Some(sha) = view.code_search.oid_hit().map(str::to_owned) {
+                    view.reveal_commit(&sha, cx);
+                }
+            }
+            CodeSearchEffect::Stale => {}
         });
         cx.notify();
     }
@@ -4897,11 +4908,11 @@ impl RepositoryView {
             cx.listener(move |this, event: &KeyDownEvent, _, cx| run_search(this, event, cx)),
         );
         let code_handlers = CodeSearchHandlers {
-            close: {
+            clear: {
                 let entity = entity.clone();
                 Rc::new(move |cx: &mut App| {
                     entity.update(cx, |view, cx| {
-                        view.code_search.close();
+                        view.code_search.clear();
                         cx.notify();
                     })
                 })
@@ -4924,8 +4935,8 @@ impl RepositoryView {
             },
         };
         let code_ready = self.code_search_ready();
-        let code_panel = self.code_search.is_open().then(|| {
-            code_search_panel(
+        let code_bar = self.code_search.is_open().then(|| {
+            code_search_bar(
                 div().child(code_input),
                 div().child(path_input),
                 code_ready,
@@ -4933,6 +4944,10 @@ impl RepositoryView {
                 &code_handlers,
             )
         });
+        let code_panel = self
+            .code_search
+            .is_open()
+            .then(|| code_search_panel(&self.code_search, &code_handlers));
         let compare_run: CompareRun = Self::view_action(&entity, Self::run_compare_form);
         let compare_panel = self.compare_form.is_open().then(|| {
             compare_form_panel(
@@ -5058,7 +5073,7 @@ impl RepositoryView {
             .children(code_panel)
             .children(compare_panel)
             .child(rows);
-        let bar = self.centre_bar(toggle, find_panel, cx);
+        let bar = self.centre_bar(toggle, find_panel, code_bar, cx);
         let on_file: FileAction = Self::bind(&entity, Self::select_file);
         let on_file_context: RowContext = {
             let entity = entity.clone();

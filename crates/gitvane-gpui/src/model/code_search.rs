@@ -102,6 +102,21 @@ impl CodeSearchModel {
         }
     }
 
+    pub fn clear(&mut self) {
+        self.pattern.clear();
+        self.path.clear();
+        self.hits.clear();
+        self.status = CodeSearchStatus::Idle;
+        self.gate.begin();
+    }
+
+    pub fn oid_hit(&self) -> Option<&str> {
+        let pattern = self.pattern.trim().to_ascii_lowercase();
+        let first = self.hits.first()?;
+        (pattern.len() >= theme::CODE_SEARCH_MIN_OID_CHARS && first.sha.starts_with(&pattern))
+            .then_some(first.sha.as_str())
+    }
+
     pub fn can_search(&self, history_ready: bool) -> bool {
         history_ready
             && !self.pattern.trim().is_empty()

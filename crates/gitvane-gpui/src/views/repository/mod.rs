@@ -2529,8 +2529,7 @@ impl RepositoryView {
                 .into_iter()
                 .map(|(path, read)| (path, WorktreeFailure::of_read(read)))
                 .collect(),
-            Err(error) if is_scheduler_shutdown(&error) => return,
-            Err(error) if is_superseded(&error) => {
+            Err(error) if is_superseded(&error) && !is_scheduler_shutdown(&error) => {
                 let requeued =
                     batch.into_iter().filter(|path| self.worktree_health.is_target(path)).collect();
                 self.retry_worktree_statuses(requeued, cx);

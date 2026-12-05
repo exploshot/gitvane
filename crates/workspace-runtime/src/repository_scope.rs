@@ -698,19 +698,18 @@ impl RepositoryScope {
             .filter(|worktree| !worktree.prunable)
             .map(|worktree| PathBuf::from(worktree.path))
             .collect();
-        self.grant_listed_linked_worktrees(source, common, &registered, paths)
+        if let Some(path) = paths.iter().find(|path| !registered.contains(**path)) {
+            return Err(refuse_repository(path));
+        }
+        self.grant_listed_linked_worktrees(source, common, paths)
     }
 
     pub fn grant_listed_linked_worktrees(
         &self,
         source: &Path,
         common: &Path,
-        registered: &HashSet<PathBuf>,
         paths: &[&Path],
     ) -> shared_errors::Result<()> {
-        if paths.is_empty() {
-            return Ok(());
-        }
         let source_text = source.to_str().ok_or_else(|| refuse_repository(source))?;
         let source_common =
             git_engine::repository_identity(source_text).map_err(|_| refuse_repository(source))?;
@@ -720,9 +719,6 @@ impl RepositoryScope {
         let mut identities = HashSet::new();
         let mut prepared = Vec::with_capacity(paths.len());
         for path in paths {
-            if !registered.contains(*path) {
-                return Err(refuse_repository(path));
-            }
             let identity = RepositoryIdentity::from_directory(path)
                 .map_err(|error| refuse_identity_error(path, error))?;
             if self.lookup(&identity)?.is_some() || !identities.insert(identity.clone()) {

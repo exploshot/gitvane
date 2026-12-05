@@ -244,7 +244,7 @@ fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
 }
 
-pub(crate) fn page_cursor(cursor: Option<String>) -> Result<PageCursor, Error> {
+pub fn page_cursor(cursor: Option<String>) -> Result<PageCursor, Error> {
     match cursor {
         None => Ok(PageCursor::First),
         Some(cursor) => PageCursor::from_next(&cursor),
@@ -1053,6 +1053,26 @@ pub async fn get_provider_review_overview_impl(
     })
 }
 
+pub async fn open_provider_review_impl(
+    source: &impl ProviderCommandSource,
+    repository: &ProviderRepository,
+    number: u64,
+    expected_head: &str,
+) -> Result<
+    (Arc<dyn ProviderCommandConnection>, identity::RepositoryIdentity, domain::ChangeRequest),
+    Error,
+> {
+    let (connection, repository) = resolve_provider_review_read_target(source, repository).await?;
+    let request = connection.request(&repository, number).await?;
+    if request.number != number {
+        return Err(invalid(REVIEW_PAGE_NUMBER_INVALID));
+    }
+    if request.head_oid != expected_head {
+        return Err(invalid("The review head changed. Refresh before loading more."));
+    }
+    Ok((connection, repository, request))
+}
+
 pub async fn load_provider_review_page_impl(
     source: &impl ProviderCommandSource,
     repository: ProviderRepository,
@@ -1061,14 +1081,8 @@ pub async fn load_provider_review_page_impl(
     section: ProviderReviewSection,
     cursor: String,
 ) -> Result<ProviderReviewPage, Error> {
-    let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
-    let request = connection.request(&repository, number).await?;
-    if request.number != number {
-        return Err(invalid(REVIEW_PAGE_NUMBER_INVALID));
-    }
-    if request.head_oid != expected_head {
-        return Err(invalid("The review head changed. Refresh before loading more."));
-    }
+    let (connection, repository, request) =
+        open_provider_review_impl(source, &repository, number, &expected_head).await?;
     let cursor = page_cursor(Some(cursor))?;
     let page = match section {
         ProviderReviewSection::Files => {

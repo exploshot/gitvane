@@ -75,6 +75,9 @@ use shared_types::{
 };
 use tokio::sync::{mpsc, watch};
 
+const LOCAL_REVIEW_FILES_FALLBACK: &str =
+    "local review files unavailable, paging provider files instead";
+
 #[derive(Clone, Copy)]
 enum Advance {
     File(usize),
@@ -322,7 +325,6 @@ impl ReviewView {
                             view.select(0, cx);
                             view.absorb_files(cx);
                             view.reconcile_constellation_head(cx);
-                            view.load_remaining_files(generation, cx);
                             view.load_comments(generation, cx);
                             view.load_events(generation, cx);
                             view.load_review_marks(false, cx);
@@ -637,9 +639,23 @@ impl ReviewView {
     }
 
     fn load_remaining_files(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if self.model.pending_files_cursor().is_none() {
+            self.files_settled = true;
+            self.load_dependencies(cx);
+            return;
+        }
+        if self.linked.is_some() {
+            self.model.mark_files_capped();
+            self.files_settled = true;
+            self.load_dependencies(cx);
+            return;
+        }
+        self.page_provider_files(generation, cx);
+    }
+
+    fn page_provider_files(&mut self, generation: u64, cx: &mut Context<Self>) {
         let (Some(cursor), Some(head)) = (self.model.pending_files_cursor(), self.current_head())
         else {
-            self.files_settled = self.model.pending_files_cursor().is_none();
             return;
         };
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
@@ -792,6 +808,13 @@ impl ReviewView {
                 match outcome.and_then(|files| view.model.append_local_files(generation, files)) {
                     Ok(true) => view.absorb_appended_files(from, cx),
                     Ok(false) => {}
+                    Err(error)
+                        if view.model.admits(generation)
+                            && view.model.pending_files_cursor().is_some() =>
+                    {
+                        tracing::warn!(%error, "{LOCAL_REVIEW_FILES_FALLBACK}");
+                        view.page_provider_files(generation, cx)
+                    }
                     Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
                 }
             },
@@ -835,6 +858,7 @@ impl ReviewView {
                         view.report(copy::REVIEW_REPOSITORY_LOAD_FAILED, &error, cx);
                     }
                 }
+                view.load_remaining_files(generation, cx);
                 view.settle_linked_repository(cx);
             },
         );

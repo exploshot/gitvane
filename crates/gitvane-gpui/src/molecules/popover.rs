@@ -69,6 +69,7 @@ pub fn hovercard_host(
     on_hover: HoverHandler,
     on_dismiss: Option<DismissHandler>,
 ) -> Deferred {
+    let on_hover = Rc::new(on_hover);
     deferred(
         anchored().anchor(Anchor::TopLeft).position(pointer).child(
             div()
@@ -78,7 +79,14 @@ pub fn hovercard_host(
                 .pl(px(theme::HOVERCARD_OFFSET_X_PX))
                 .pr(px(theme::COMMIT_CARD_GAP_PX))
                 .pb(px(theme::COMMIT_CARD_GAP_PX))
-                .on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
+                .on_hover(move |hovered, window, cx| {
+                    if *hovered {
+                        let on_hover = Rc::clone(&on_hover);
+                        window.defer(cx, move |window, cx| on_hover(&true, window, cx));
+                    } else {
+                        on_hover(hovered, window, cx);
+                    }
+                })
                 .when_some(on_dismiss, |bridge, dismiss| {
                     bridge.on_mouse_down_out(move |_, _, cx| dismiss(cx))
                 })

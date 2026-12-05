@@ -104,24 +104,23 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         .py_2()
         .border_b_1()
         .border_color(rgb(palette.border))
-        .child(status_dot(state_color(props.state)))
-        .child(section_title(log.name().clone()))
-        .children(props.state.map(check_badge))
-        .children((!facts.is_empty()).then(|| mono_text(facts, palette.text_muted)))
-        .child(div().flex_1())
-        .child(button(
+        .child(div().flex_none().child(status_dot(state_color(props.state))))
+        .child(section_title(log.name().clone()).flex_1().min_w_0().truncate())
+        .children(props.state.map(|state| div().flex_none().child(check_badge(state))))
+        .children((!facts.is_empty()).then(|| mono_text(facts, palette.text_muted).flex_none()))
+        .child(div().flex_none().child(button(
             ButtonKind::Secondary,
             REVIEW_CHECK_LOG_BROWSER_ID,
             copy::REPO_PR_OPEN_BROWSER,
             press_if(log.url().is_some(), action_click(on_action, ReviewAction::OpenCheckLogUrl)),
-        ))
-        .child(icon_button(
+        )))
+        .child(div().flex_none().child(icon_button(
             REVIEW_CHECK_LOG_CLOSE_ID,
             IconName::X,
             copy::REVIEW_CHECK_LOG_CLOSE,
             IconButtonKind::Chrome,
             press(action_click(on_action, ReviewAction::CloseCheckLog)),
-        ))
+        )))
 }
 
 fn toggle(

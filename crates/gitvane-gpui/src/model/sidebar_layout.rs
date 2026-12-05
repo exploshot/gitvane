@@ -87,13 +87,13 @@ impl SidebarLayout {
             .filter(|kind| saved_true(hidden_key(**kind)))
             .copied()
             .collect::<HashSet<_>>();
-        let hidden =
-            if hidden.len() == ARRANGEABLE_SECTIONS.len() { HashSet::new() } else { hidden };
         Self { order, hidden, ..Self::default() }
     }
 
     pub fn arrange(&self, mut sections: Vec<RefSection>) -> Vec<RefSection> {
-        sections.retain(|section| !self.hidden.contains(&section.kind));
+        if sections.iter().any(|section| !self.hidden.contains(&section.kind)) {
+            sections.retain(|section| !self.hidden.contains(&section.kind));
+        }
         sections.sort_by_key(|section| self.position(section.kind));
         sections
     }
@@ -108,6 +108,9 @@ impl SidebarLayout {
     }
 
     pub fn present(&mut self, present: Vec<RefSectionKind>) {
+        if !present.iter().any(|kind| !self.hidden.contains(kind)) {
+            self.hidden.retain(|kind| !present.contains(kind));
+        }
         self.present = present;
     }
 

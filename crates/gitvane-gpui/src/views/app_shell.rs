@@ -1904,6 +1904,12 @@ impl AppShell {
                     self.select_page(ShellPage::Workspace, cx);
                 }
             }
+            PaletteAction::LaunchWorker => {
+                if let Some(view) = self.repository_view() {
+                    view.update(cx, |view, cx| view.open_workers(cx));
+                    self.select_page(ShellPage::Workspace, cx);
+                }
+            }
             PaletteAction::Surface(surface) => {
                 if let Some(view) = self.repository_view() {
                     view.update(cx, |view, cx| view.open_surface(surface, cx));

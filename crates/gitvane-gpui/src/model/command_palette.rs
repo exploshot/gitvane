@@ -53,6 +53,7 @@ pub enum PaletteAction {
     Dashboard,
     Repository,
     BranchForm,
+    LaunchWorker,
     Surface(RepositorySurface),
 }
 
@@ -72,7 +73,7 @@ const fn action(
     ActionSpec { action, key, label, needs_repository }
 }
 
-const ACTIONS: [ActionSpec; 11] = [
+const ACTIONS: [ActionSpec; 12] = [
     action(PaletteAction::Settings, "action-settings", copy::PALETTE_ACTION_SETTINGS, false),
     action(PaletteAction::Dashboard, "action-dashboard", copy::PALETTE_ACTION_DASHBOARD, false),
     action(PaletteAction::Repository, "action-repository", copy::PALETTE_ACTION_REPOSITORY, true),
@@ -105,6 +106,12 @@ const ACTIONS: [ActionSpec; 11] = [
         PaletteAction::Surface(RepositorySurface::HistoryPurge),
         "action-history-purge",
         copy::PALETTE_ACTION_HISTORY_PURGE,
+        true,
+    ),
+    action(
+        PaletteAction::LaunchWorker,
+        "action-launch-worker",
+        copy::PALETTE_ACTION_LAUNCH_WORKER,
         true,
     ),
     action(

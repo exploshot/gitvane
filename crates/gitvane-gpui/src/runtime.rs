@@ -33,7 +33,7 @@ use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_job_log_impl, get_provider_reference_impl,
     get_provider_review_overview_impl, list_provider_issues_impl,
     load_provider_review_comments_impl, load_provider_review_events_impl,
-    load_provider_review_page_impl, provider_issue_browser_url_impl,
+    open_provider_review_impl, page_cursor, provider_issue_browser_url_impl,
     run_provider_pull_request_action_impl, submit_provider_review_impl,
     write_provider_review_comment_impl,
 };
@@ -82,8 +82,8 @@ use shared_types::provider::{
     ProviderAccount, ProviderChangedFile, ProviderCommentPage, ProviderIssuePage,
     ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
     ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest,
-    ProviderPullRequestTimeline, ProviderRepository, ProviderReviewDetail, ProviderReviewPage,
-    ProviderReviewReceipt, ProviderReviewSection, ProviderReviewSubmit,
+    ProviderPullRequestTimeline, ProviderRepository, ProviderReviewDetail, ProviderReviewReceipt,
+    ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -188,7 +188,6 @@ const CORPUS_EVENTS_CLOSED: &str = "the dependency corpus event receiver closed"
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
-const REVIEW_PAGE_SECTION_MISMATCH: &str = "the provider answered a different review section";
 const REVIEW_PAGE_CURSOR_STALLED: &str = "the provider repeated its file page cursor";
 const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
 const REVIEW_ANALYSIS_PAGE_ABSENT: &str = "a stored review analysis page is absent";
@@ -1214,22 +1213,17 @@ impl RepositoryRuntime {
             } else {
                 usize::MAX
             };
+            let (connection, identity, _) = open_provider_review_impl(
+                environment.provider().as_ref(),
+                &repository,
+                number,
+                &expected_head,
+            )
+            .await?;
             let mut cursor = first_cursor;
             while remaining > 0 {
-                let page = load_provider_review_page_impl(
-                    environment.provider().as_ref(),
-                    repository.clone(),
-                    number,
-                    expected_head.clone(),
-                    ProviderReviewSection::Files,
-                    cursor.clone(),
-                )
-                .await?;
-                let ProviderReviewPage::Files(page) = page else {
-                    return Err(Error::Validation {
-                        reason: REVIEW_PAGE_SECTION_MISMATCH.to_owned(),
-                    });
-                };
+                let page =
+                    connection.files(&identity, number, page_cursor(Some(cursor.clone()))?).await?;
                 let mut items = page.items;
                 items.truncate(remaining);
                 remaining -= items.len();

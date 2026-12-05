@@ -322,7 +322,6 @@ impl ReviewView {
                             view.select(0, cx);
                             view.absorb_files(cx);
                             view.reconcile_constellation_head(cx);
-                            view.load_remaining_files(generation, cx);
                             view.load_comments(generation, cx);
                             view.load_events(generation, cx);
                             view.load_review_marks(false, cx);
@@ -642,6 +641,12 @@ impl ReviewView {
             self.files_settled = self.model.pending_files_cursor().is_none();
             return;
         };
+        if self.linked.is_some() {
+            self.model.mark_files_capped();
+            self.files_settled = true;
+            self.load_dependencies(cx);
+            return;
+        }
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             self.files_settled = true;
             self.load_dependencies(cx);
@@ -835,6 +840,7 @@ impl ReviewView {
                         view.report(copy::REVIEW_REPOSITORY_LOAD_FAILED, &error, cx);
                     }
                 }
+                view.load_remaining_files(generation, cx);
                 view.settle_linked_repository(cx);
             },
         );

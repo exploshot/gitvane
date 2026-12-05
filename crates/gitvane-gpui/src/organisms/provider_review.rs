@@ -15,16 +15,15 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    NODE_CANVAS_MORE_STACKS_ID, REVIEW_BACK_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID,
-    REVIEW_COPY_OID_MENU_ID, REVIEW_DESCRIPTION_EMPTY_SELECTOR, REVIEW_DESCRIPTION_ID,
-    REVIEW_DESCRIPTION_OVERFLOW_ID, REVIEW_DESCRIPTION_TOGGLE_ID, REVIEW_DETAILS_FETCHED_ID,
-    REVIEW_DETAILS_MERGEABILITY_ID, REVIEW_DETAILS_SELECTOR, REVIEW_FILES_EMPTY_SELECTOR,
-    REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_MODE_CONSTELLATION_ID,
-    REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR,
-    REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIOUS_FILE_ID,
-    REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
-    REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
-    review_directory_id, review_file_id,
+    REVIEW_BACK_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID, REVIEW_COPY_OID_MENU_ID,
+    REVIEW_DESCRIPTION_EMPTY_SELECTOR, REVIEW_DESCRIPTION_ID, REVIEW_DESCRIPTION_OVERFLOW_ID,
+    REVIEW_DESCRIPTION_TOGGLE_ID, REVIEW_DETAILS_FETCHED_ID, REVIEW_DETAILS_MERGEABILITY_ID,
+    REVIEW_DETAILS_SELECTOR, REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR,
+    REVIEW_LOADING_SELECTOR, REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID,
+    REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY,
+    REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR,
+    REVIEW_SELECT_FILE_SELECTOR, REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR,
+    REVIEW_UNAVAILABLE_SELECTOR, review_directory_id, review_file_id,
 };
 use crate::model::{
     BranchSide, DraftRecoveryAction, FileStats, LineCounts, PillView, ReviewAvailability,
@@ -93,7 +92,6 @@ pub enum ReviewAction {
     SelectVerdict(ReviewVerdict),
     DeleteDraftComment(usize),
     RecoverDraft(DraftRecoveryAction),
-    ShowMoreStacks,
     ToggleDescription,
     DescriptionOverflow(bool),
     ToggleNode,
@@ -141,7 +139,6 @@ pub struct ReviewWorkspace<'a> {
     pub step_selected: Option<usize>,
     pub step_count: usize,
     pub mode_status: Option<SharedString>,
-    pub hidden_stacks: Option<usize>,
     pub tree_scroll: &'a ScrollHandle,
     pub marks_available: bool,
     pub reviewed_count: usize,
@@ -804,17 +801,10 @@ pub fn review_workspace(
         _ if props.availability == ReviewAvailability::Unavailable => unavailable_body(),
         _ => panes(props, diff, gutters, on_action),
     };
-    let more = props.hidden_stacks.filter(|hidden| *hidden > 0).map(|hidden| {
-        text_action(
-            NODE_CANVAS_MORE_STACKS_ID,
-            copy::constellation_show_more_stacks(hidden),
-            press(action_click(on_action, ReviewAction::ShowMoreStacks)),
-        )
-    });
     review_frame(
         header(props, on_action),
         props.loading || props.availability == ReviewAvailability::Loading,
         body,
-        status_bar(status_text(props)).children(more),
+        status_bar(status_text(props)),
     )
 }

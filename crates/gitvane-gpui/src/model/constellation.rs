@@ -31,7 +31,6 @@ pub const FRAME_HEADER_PX: f32 = 28.0;
 pub const FRAME_PAD_PX: f32 = 10.0;
 pub const OPEN_UNFOLDED_MAX_UNITS: usize = 40;
 pub const NEAR_DIFF_LINES: usize = 16;
-pub const STACK_PAGE_SIZE: usize = 40;
 pub const CARD_FAR: (f32, f32) = (240.0, 72.0);
 pub const CARD_MID: (f32, f32) = (300.0, 128.0);
 pub const CARD_NEAR_WIDTH_PX: f32 = 560.0;
@@ -161,7 +160,6 @@ pub struct Constellation {
     card_rows: HashMap<usize, CardRows>,
     sizes: HashMap<usize, Point2>,
     drawable: HashSet<String>,
-    visible_stacks: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,7 +326,7 @@ impl Constellation {
     pub fn build(pages: &[ReviewAnalysisPage]) -> Option<Self> {
         let mut ordered: Vec<&ReviewAnalysisPage> = pages.iter().collect();
         ordered.sort_by_key(|page| page.ordinal);
-        let mut constellation = Self { visible_stacks: STACK_PAGE_SIZE, ..Self::default() };
+        let mut constellation = Self::default();
         for page in ordered {
             constellation.append(page);
         }
@@ -343,7 +341,7 @@ impl Constellation {
         let first = self.walk.units.len();
         self.walk.extend(page);
         self.expanded.push(self.walk.units.len() <= OPEN_UNFOLDED_MAX_UNITS);
-        self.walk.stacks.len() <= self.visible_stacks && self.walk.units.len() > first
+        self.walk.units.len() > first
     }
 
     pub fn nodes(&self) -> &[WalkUnit] {
@@ -374,18 +372,6 @@ impl Constellation {
         if let Some(open) = self.stack_of(unit).and_then(|stack| self.expanded.get_mut(stack)) {
             *open = !*open;
         }
-    }
-
-    pub fn hidden_stacks(&self) -> usize {
-        self.walk.stacks.len().saturating_sub(self.visible_stacks)
-    }
-
-    pub fn shown_stacks(&self) -> usize {
-        self.walk.stacks.len().min(self.visible_stacks)
-    }
-
-    pub fn show_more_stacks(&mut self) {
-        self.visible_stacks += STACK_PAGE_SIZE;
     }
 
     pub fn detailed(&self, unit: usize, level: DetailLevel, selected: Option<usize>) -> bool {
@@ -493,7 +479,6 @@ impl Constellation {
         if let Some(open) = self.expanded.get_mut(stack) {
             *open = true;
         }
-        self.visible_stacks = self.visible_stacks.max(stack + 1);
     }
 
     fn stack_layout(
@@ -526,7 +511,7 @@ impl Constellation {
 
     fn shelves(&self, level: DetailLevel, selected: Option<usize>, limit: f32) -> Vec<Shelf> {
         let mut shelves: Vec<Shelf> = Vec::new();
-        for index in 0..self.walk.stacks.len().min(self.visible_stacks) {
+        for index in 0..self.walk.stacks.len() {
             let layout = self.stack_layout(index, level, selected);
             if layout.shown.is_empty() {
                 continue;
@@ -1158,13 +1143,6 @@ impl ConstellationSession {
             self.viewport.center_on(Rect::new(rect.x, top, rect.width, row));
             self.clamp();
         }
-    }
-
-    pub fn show_more_stacks(&mut self) {
-        if let AnalysisState::Ready(constellation) = &mut self.state {
-            constellation.show_more_stacks();
-        }
-        self.rebuild();
     }
 
     pub fn jump_to(&mut self, world: Point2) {

@@ -1231,7 +1231,6 @@ impl ReviewView {
                     .filter(|unit| self.model.marks().progress(&unit.nodes).complete())
                     .count(),
                 constellation.order().len(),
-                constellation.shown_stacks(),
                 constellation.stacks().len(),
             ),
         };
@@ -2216,7 +2215,6 @@ impl ReviewView {
             ReviewAction::SelectVerdict(verdict) => self.model.set_footer_verdict(verdict),
             ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
             ReviewAction::RecoverDraft(action) => self.recover_draft(action, cx),
-            ReviewAction::ShowMoreStacks => self.constellation.show_more_stacks(),
             ReviewAction::ToggleNode => {
                 if let Some(unit) = self.constellation.selected() {
                     self.canvas_action(CanvasAction::ToggleHunk(unit), cx);
@@ -2628,11 +2626,6 @@ impl Render for ReviewView {
                 step_selected,
                 step_count,
                 mode_status,
-                hidden_stacks: self
-                    .constellation
-                    .constellation()
-                    .filter(|_| self.mode == ReviewMode::Constellation)
-                    .map(|constellation| constellation.hidden_stacks()),
                 tree_scroll: &self.tree_scroll,
                 marks_available: self.model.marks_available(),
                 reviewed_count: self.model.reviewed_count(),

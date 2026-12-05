@@ -858,7 +858,7 @@ impl DiffModel {
         self.flow.reset_scroll();
         self.images.clear();
         self.chosen.clear();
-        self.range = None;
+        self.range.clear();
         self.contexts.clear();
         self.gate.begin()
     }
@@ -880,7 +880,7 @@ impl DiffModel {
                 self.files = files;
                 self.refresh_marked();
                 self.chosen.clear();
-                self.range = None;
+                self.range.clear();
                 self.status = DiffStatus::Ready;
                 DiffEffect::Applied
             }

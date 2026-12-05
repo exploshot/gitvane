@@ -5289,7 +5289,7 @@ impl RepositoryView {
                     .child(bar)
                     .child(body)
                     .child(handle)
-                    .child(diff.flex_shrink().min_h_0().h(px(height)))
+                    .child(diff.flex_shrink(1.0).min_h_0().h(px(height)))
             }
         }
     }

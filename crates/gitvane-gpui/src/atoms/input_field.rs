@@ -40,7 +40,7 @@ struct ClearField {
 impl RenderOnce for ClearField {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = self.state;
-        let filled = state.read(cx).text().len_bytes() > 0;
+        let filled = !state.read(cx).text().to_string().is_empty();
         div().children(filled.then(|| {
             icon_button(
                 format!("{SEARCH_FIELD_CLEAR_ID_PREFIX}{}", state.entity_id().as_u64()),

@@ -1105,9 +1105,6 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         relations: graph.relations.clone(),
         relations_truncated: graph.relations_truncated,
     };
-    for draft in drafts.iter_mut() {
-        materialize_file_anchors(draft, diff, base_reader, head_reader, &inventory.scope)?;
-    }
     let generation = begin(&analysis)?;
     let file_stacks = analysis
         .stacks
@@ -1147,6 +1144,7 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             let draft = drafts
                 .get_mut(*index)
                 .ok_or_else(|| invalid("review stack file draft is unavailable"))?;
+            materialize_file_anchors(draft, diff, base_reader, head_reader, &inventory.scope)?;
             let members = sections_by_file
                 .get(*index)
                 .ok_or_else(|| invalid("review file section nodes are unavailable"))?;

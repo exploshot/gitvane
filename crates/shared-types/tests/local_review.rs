@@ -285,6 +285,7 @@ fn diff_outcomes_round_trip_and_preserve_authoritative_record() {
             binary: false,
             old_blob: None,
             new_blob: None,
+            encoding: None,
             hunks: vec![],
         }],
     };

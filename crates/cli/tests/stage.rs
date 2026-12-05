@@ -1367,6 +1367,7 @@ fn hunk_snapshot(selection_id: &str, header: &str, addition: &str) -> DiffFile {
         binary: false,
         old_blob: None,
         new_blob: None,
+        encoding: None,
         hunks: vec![DiffHunk {
             selection: Some(HunkSelection {
                 id: selection_id.to_owned(),

@@ -62,6 +62,7 @@ fn changed_file() -> DiffFile {
         binary: false,
         old_blob: None,
         new_blob: None,
+        encoding: None,
         hunks: vec![DiffHunk {
             selection: None,
             header: "@@ -11,4 +11,4 @@".to_owned(),

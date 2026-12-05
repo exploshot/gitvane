@@ -160,6 +160,7 @@ fn file_row(file: &FileHeader) -> Div {
         .text_sm()
         .child(div().truncate().child(file.title.clone()))
         .child(muted_text(file.status))
+        .children(file.encoding.map(|label| div().ml_auto().child(muted_text(label))))
 }
 
 fn pinned_header(text: SharedString) -> Div {

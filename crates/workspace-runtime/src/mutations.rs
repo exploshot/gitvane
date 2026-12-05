@@ -13,7 +13,7 @@ use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchFastForwardOutcome, BranchFastForwardRequest,
     BranchRemovalOutcome, BranchRemovalRequest, BranchRemovalUndo, BranchRenameRequest,
     BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest, CherryPickOutcome, CommitOutcome,
-    CommitRequest, HunkSelection, JobId,
+    CommitRequest, DiffTarget, HunkSelection, JobId,
 };
 use shared_types::{BranchIntegrationOutcome, BranchIntegrationRequest};
 use shared_types::{
@@ -46,6 +46,7 @@ const LOCAL_REVIEW_THREAD_COUNT_OVERFLOW: &str =
 const PURGE_PROGRESS_OVERFLOW: &str = "history purge progress exceeds supported job counters";
 const MERGE_MODES_CONFLICT: &str = "no_ff and ff_only cannot both be set";
 const MERGE_AWAITS_RESOLUTION: &str = "merge awaits resolution";
+const REVERT_TARGET_UNSUPPORTED: &str = "a hunk can be reverted only from a commit diff";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
@@ -73,6 +74,14 @@ pub enum MutationOperation {
     },
     ApplyPatch {
         request: PatchApplyRequest,
+    },
+    RevertHunk {
+        target: DiffTarget,
+        path: String,
+        old_start: u32,
+        old_lines: u32,
+        new_start: u32,
+        new_lines: u32,
     },
     ExecuteRebase {
         plan: RebasePlan,
@@ -469,6 +478,7 @@ impl MutationOperation {
             | Self::DiscardHunk { .. }
             | Self::RestorePaths { .. }
             | Self::ApplyPatch { .. }
+            | Self::RevertHunk { .. }
             | Self::ResolveConflicts { .. }
             | Self::StageFile { .. }
             | Self::UnstageFile { .. }
@@ -500,6 +510,7 @@ impl MutationOperation {
             Self::DiscardHunk { .. } => "discard_hunk",
             Self::RestorePaths { .. } => "restore_paths",
             Self::ApplyPatch { .. } => "apply_patch",
+            Self::RevertHunk { .. } => "revert_hunk",
             Self::ExecuteRebase { .. } => "execute_rebase_plan",
             Self::RunNativeRebase { .. } => "run_native_rebase",
             Self::ContinueNativeRebase { .. } => "continue_native_rebase",
@@ -699,7 +710,10 @@ impl MutationResult {
                 | (Self::WriteProjectConfig(_), MutationOperation::WriteProjectConfig { .. })
                 | (Self::DiscardHunk(_), MutationOperation::DiscardHunk { .. })
                 | (Self::RestorePaths(_), MutationOperation::RestorePaths { .. })
-                | (Self::ApplyPatch(_), MutationOperation::ApplyPatch { .. })
+                | (
+                    Self::ApplyPatch(_),
+                    MutationOperation::ApplyPatch { .. } | MutationOperation::RevertHunk { .. },
+                )
                 | (Self::ExecuteRebase(_), MutationOperation::ExecuteRebase { .. })
                 | (Self::RunNativeRebase(_), MutationOperation::RunNativeRebase { .. })
                 | (Self::ContinueNativeRebase(_), MutationOperation::ContinueNativeRebase { .. })
@@ -999,6 +1013,20 @@ fn dispatch_mutation(
         MutationOperation::ApplyPatch { request } => {
             git_engine::apply_patch(path, request).map(MutationResult::ApplyPatch)
         }
+        MutationOperation::RevertHunk {
+            target,
+            path: file,
+            old_start,
+            old_lines,
+            new_start,
+            new_lines,
+        } => revert_hunk(
+            path,
+            &target,
+            &file,
+            git_engine::HunkRange { old_start, old_lines, new_start, new_lines },
+        )
+        .map(MutationResult::ApplyPatch),
         MutationOperation::ExecuteRebase { plan } => git_engine::execute_rebase_plan(
             path,
             plan,
@@ -1593,6 +1621,23 @@ pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
         )?,
     };
     Ok(merge_outcome(outcome))
+}
+
+fn revert_hunk(
+    path: &str,
+    target: &DiffTarget,
+    file: &str,
+    range: git_engine::HunkRange,
+) -> Result<PatchApplyOutcome, Error> {
+    match target {
+        DiffTarget::TreeToTree { old_sha, new_sha } => {
+            git_engine::revert_hunk(path, Some(old_sha), new_sha, file, range)
+        }
+        DiffTarget::EmptyTreeToTree { new_sha } => {
+            git_engine::revert_hunk(path, None, new_sha, file, range)
+        }
+        _ => Err(Error::Validation { reason: REVERT_TARGET_UNSUPPORTED.to_owned() }),
+    }
 }
 
 fn merge_outcome(value: git_engine::MergeLocalPullRequestOutcome) -> MergeLocalPullRequestOutcome {

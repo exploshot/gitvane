@@ -35,6 +35,7 @@ fn ready(layout: DiffLayout) -> DiffModel {
         binary: false,
         old_blob: None,
         new_blob: None,
+        encoding: None,
         hunks: (0..HUNK_COUNT as u32).map(hunk).collect(),
     };
     let mut model = DiffModel::default();

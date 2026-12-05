@@ -20,6 +20,7 @@ use shared_types::{
     RepositoryUnavailableReason, StashEntry, WorkingFileRead, WorkingFileSave, Worktree,
     WorktreeStateRead, WorktreeUnavailableReason,
 };
+use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::history_reveal::RevealOutcome;
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -48,7 +49,8 @@ use crate::element_ids::{
     REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
     SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
     SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
-    compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id, view_menu_item_id,
+    compare_file_id, hunk_discard_id, hunk_revert_id, hunk_stage_id, hunk_unstage_id,
+    view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -3552,8 +3554,46 @@ impl RepositoryView {
         }
     }
 
+    fn revision_target(&self) -> Option<DiffTarget> {
+        let sha = self.graph_selected.as_ref().filter(|_| self.shown_stash.is_none())?;
+        let (node, _) = self.graph.detail(sha)?;
+        Some(commit_diff_target(sha, &node.parents))
+    }
+
+    fn revert_hunk(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
+        let operation = self
+            .revision_target()
+            .and_then(|target| self.diff.revert_operation(&target, file, hunk));
+        match operation {
+            Some(operation) => self.run_mutation(WorkingMutation::revert_hunk(operation), None, cx),
+            None => self.report_hunk_not_actionable(cx),
+        }
+    }
+
+    fn revert_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
+        let entity = cx.entity();
+        (!self.comparing() && self.revision_target().is_some()).then(|| {
+            Rc::new(move |file: usize, hunk: usize, _chosen: usize| {
+                let entity = entity.clone();
+                Some(
+                    hunk_actions(
+                        hunk_revert_id(file, hunk),
+                        copy::HUNK_REVERT,
+                        move |_, _, cx| {
+                            entity.update(cx, |view, cx| view.revert_hunk(file, hunk, cx))
+                        },
+                        None,
+                    )
+                    .into_any_element(),
+                )
+            }) as HunkAction
+        })
+    }
+
     fn hunk_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
-        let side = self.working_side?;
+        let Some(side) = self.working_side else {
+            return self.revert_action(cx);
+        };
         let entity = cx.entity();
         Some(Rc::new(move |file: usize, hunk: usize, chosen: usize| {
             let primary_entity = entity.clone();

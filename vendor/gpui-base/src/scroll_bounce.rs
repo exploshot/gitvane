@@ -5,7 +5,7 @@ use crate::{OngoingScrollExt as _, ScrollbarHandle};
 use gpui::{
     AnyElement, App, Bounds, ContentMask, DispatchPhase, Element, ElementId, Global,
     GlobalElementId, Hitbox, HitboxBehavior, HitboxId, InspectorElementId, IntoElement, LayoutId,
-    OngoingScroll, Pixels, ScrollDelta, ScrollEvent, TouchPhase, Window, point, px,
+    OngoingScroll, Pixels, Point, ScrollDelta, ScrollEvent, TouchPhase, Window, point, px,
 };
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
@@ -146,6 +146,7 @@ pub struct ScrollBounce {
     child: AnyElement,
     enabled: bool,
     scroll_wheel: bool,
+    yield_exhausted: bool,
     motion: ScrollBounceMotion,
     on_scroll: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 }
@@ -162,6 +163,7 @@ impl ScrollBounce {
             child: child.into_any_element(),
             enabled: Self::enabled_by_default(),
             scroll_wheel: true,
+            yield_exhausted: false,
             motion: ScrollBounceMotion::default(),
             on_scroll: None,
         }
@@ -192,6 +194,13 @@ impl ScrollBounce {
     /// at finger release, before momentum, as touch does.
     pub fn scroll_wheel(mut self, enabled: bool) -> Self {
         self.scroll_wheel = enabled;
+        self
+    }
+
+    /// Claim the wheel only while the child can scroll in the delta's
+    /// direction, so a wheel it cannot consume reaches the areas around it.
+    pub fn yield_exhausted(mut self, yield_exhausted: bool) -> Self {
+        self.yield_exhausted = yield_exhausted;
         self
     }
 
@@ -274,6 +283,18 @@ fn owns_scroll(hitbox: HitboxId, cx: &App) -> bool {
 /// this bound and must agree on it.
 fn max_scroll_extent(handle: &dyn ScrollbarHandle) -> Pixels {
     (handle.content_size().height - handle.viewport_bounds().size.height).max(px(0.))
+}
+
+fn can_consume(handle: &dyn ScrollbarHandle, delta: Point<Pixels>) -> bool {
+    let content = handle.content_size();
+    let viewport = handle.viewport_bounds().size;
+    let offset = handle.offset();
+    let (delta, offset, max) = if delta.x.abs() > delta.y.abs() {
+        (delta.x, offset.x, content.width - viewport.width)
+    } else {
+        (delta.y, offset.y, content.height - viewport.height)
+    };
+    (delta > px(0.) && offset < px(0.)) || (delta < px(0.) && offset > -max)
 }
 
 #[doc(hidden)]
@@ -385,10 +406,19 @@ impl Element for ScrollBounce {
         if self.scroll_wheel {
             let hitbox = prepaint.hitbox.id;
             let handle = self.handle.clone();
-            window.on_mouse_event(move |_: &ScrollEvent, phase, window, cx| {
+            let yield_exhausted = self.yield_exhausted;
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                let consumable = if yield_exhausted {
+                    can_consume(
+                        handle.as_ref(),
+                        event.delta.pixel_delta(window.line_height()),
+                    )
+                } else {
+                    max_scroll_extent(handle.as_ref()) > px(0.)
+                };
                 if phase == DispatchPhase::Capture
                     && hitbox.should_handle_scroll(window)
-                    && max_scroll_extent(handle.as_ref()) > px(0.)
+                    && consumable
                 {
                     claim_scroll(hitbox, cx);
                 }

@@ -205,12 +205,14 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
         .bg(rgb(theme::palette().surface))
         .child(v_flex().min_w_full().children(rows))
         .overflow_scrollbar()
-        .id((CONSTELLATION_CODE_PREFIX, props.index));
+        .id((CONSTELLATION_CODE_PREFIX, props.index))
+        .yield_exhausted();
     v_flex()
         .flex_1()
         .min_h_0()
-        .on_scroll(|event: &ScrollEvent, _, cx| {
-            if !event.modifiers.secondary(cx) {
+        .on_scroll(|event: &ScrollEvent, window, cx| {
+            let delta = event.delta.pixel_delta(window.line_height());
+            if !event.modifiers.secondary(cx) && delta.x.abs() > delta.y.abs() {
                 cx.stop_propagation();
             }
         })

@@ -69,6 +69,7 @@ pub struct Scrollable<E: InteractiveElement + Styled + ParentElement + Element> 
     element: E,
     axis: ScrollbarAxis,
     scroll_bounce: Option<bool>,
+    yield_exhausted: bool,
 }
 
 impl<E> Scrollable<E>
@@ -82,6 +83,7 @@ where
             element,
             axis: axis.into(),
             scroll_bounce: None,
+            yield_exhausted: false,
         }
     }
 
@@ -91,6 +93,12 @@ where
     /// otherwise share a single scroll position.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
+        self
+    }
+
+    /// Hand a wheel the area cannot scroll further to the areas around it.
+    pub fn yield_exhausted(mut self) -> Self {
+        self.yield_exhausted = true;
         self
     }
 
@@ -211,6 +219,7 @@ where
                     &scroll_handle,
                     scroll_area,
                 )
+                .yield_exhausted(self.yield_exhausted)
                 .when_some(self.scroll_bounce, |bounce, on| bounce.enabled(on)),
             )
             // A plain mouse wheel has only a vertical axis, which the locked

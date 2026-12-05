@@ -206,7 +206,7 @@ async fn pending_credential_is_typed_and_connected_session_survives_pr_head_chan
     store::put_provider_profile(&sql, &profile()).expect("provider profile");
     let credentials = Arc::new(CountingCredentials::default());
     credentials.pending.store(true, Ordering::SeqCst);
-    let service = eager_service(&sql, Arc::clone(&credentials)).expect("provider service");
+    let service = eager_service(&sql, credentials.clone()).expect("provider service");
     let unavailable = service.accounts().await.expect("account listing");
     assert_eq!(unavailable.unavailable.len(), 1);
     assert!(matches!(
@@ -305,7 +305,7 @@ async fn review_file_diff_preserves_pending_credential_reason_for_saved_account(
     let pending_credentials = Arc::new(CountingCredentials::default());
     pending_credentials.pending.store(true, Ordering::SeqCst);
     let pending_service =
-        eager_service(&sql, Arc::clone(&pending_credentials)).expect("pending provider service");
+        eager_service(&sql, pending_credentials.clone()).expect("pending provider service");
     assert_eq!(pending_service.accounts().await.expect("pending accounts").unavailable.len(), 1);
     let scope = ReviewAnalysisScope {
         provider_kind: ProviderKind::GitHub,
@@ -345,7 +345,7 @@ async fn disconnect_clears_pending_credential_reason() {
     store::put_provider_profile(&sql, &profile()).expect("provider profile");
     let credentials = Arc::new(CountingCredentials::default());
     credentials.pending.store(true, Ordering::SeqCst);
-    let service = eager_service(&sql, Arc::clone(&credentials)).expect("provider service");
+    let service = eager_service(&sql, credentials.clone()).expect("provider service");
     assert_eq!(service.accounts().await.expect("pending account").unavailable.len(), 1);
 
     service.disconnect(CONNECTION_ID).await.expect("disconnect pending account");
@@ -363,7 +363,7 @@ async fn installation_clears_pending_credential_reason() {
     store::put_provider_profile(&sql, &profile()).expect("provider profile");
     let credentials = Arc::new(CountingCredentials::default());
     credentials.pending.store(true, Ordering::SeqCst);
-    let service = eager_service(&sql, Arc::clone(&credentials)).expect("provider service");
+    let service = eager_service(&sql, credentials.clone()).expect("provider service");
     assert_eq!(service.accounts().await.expect("pending account").unavailable.len(), 1);
 
     let connected = service

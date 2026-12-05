@@ -170,7 +170,7 @@ async fn restore_once_restores_profiles_a_single_time_until_retry_is_allowed() {
     let profile = profile();
     store::put_provider_profile(&database, &profile).expect("profile stored");
     let credentials = Arc::new(CountingCredentials(AtomicUsize::new(0)));
-    let service = deferred_service(&database, Arc::clone(&credentials)).expect("provider service");
+    let service = deferred_service(&database, credentials.clone()).expect("provider service");
     assert_eq!(credentials.0.load(Ordering::SeqCst), 0);
 
     let ProviderRestoreOutcome::Restored(listing) =

@@ -6,6 +6,7 @@ import filecmp
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -25,6 +26,9 @@ RETIRED_PREFIX = '.retired-'
 RETIREMENT_BACKUP_PREFIX = '.gv-retirement-backup-'
 ACTIVE_LEGACY_EXECUTABLE = 'running legacy gv must exit before upgrade'
 LEGACY_LAUNCHER_PREFIX = b'#!/usr/bin/env python3\n'
+SCHEMA_FILE = 'schema'
+SCHEMA_PROBE_SECONDS = 10
+SCHEMA_OUTPUT = re.compile(r' schema (\d+)\s*$')
 
 
 class RetirementCleanupError(ValueError):
@@ -50,6 +54,21 @@ def release_digest(directory: Path) -> str:
     return digest.hexdigest()
 
 
+def binary_schema(directory: Path) -> int | None:
+    try:
+        result = subprocess.run([str(directory / CLI_BINARY), '--version'], capture_output=True,
+                                text=True, check=False, timeout=SCHEMA_PROBE_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = SCHEMA_OUTPUT.search(result.stdout) if result.returncode == 0 else None
+    return int(found.group(1)) if found else None
+
+
+def record_schema(release: Path, schema: int | None) -> None:
+    if schema is not None:
+        (release / SCHEMA_FILE).write_text(f'{schema}\n')
+
+
 def add_release(source: Path, releases: Path) -> str:
     digest = release_digest(source)
     target = releases / digest
@@ -57,6 +76,8 @@ def add_release(source: Path, releases: Path) -> str:
         validate_pair(target)
         if release_digest(target) != digest:
             raise ValueError(f'{target} does not match its release digest')
+        if not (target / SCHEMA_FILE).exists():
+            record_schema(target, binary_schema(source))
         return digest
     staged = Path(tempfile.mkdtemp(prefix=STAGED_PREFIX, dir=releases))
     try:
@@ -65,6 +86,7 @@ def add_release(source: Path, releases: Path) -> str:
         validate_pair(staged)
         if release_digest(staged) != digest:
             raise ValueError(f'{staged} does not match its source')
+        record_schema(staged, binary_schema(source))
         os.replace(staged, target)
     finally:
         if staged.exists():

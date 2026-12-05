@@ -75,6 +75,9 @@ use shared_types::{
 };
 use tokio::sync::{mpsc, watch};
 
+const LOCAL_REVIEW_FILES_FALLBACK: &str =
+    "local review files unavailable, paging provider files instead";
+
 #[derive(Clone, Copy)]
 enum Advance {
     File(usize),
@@ -805,7 +808,11 @@ impl ReviewView {
                 match outcome.and_then(|files| view.model.append_local_files(generation, files)) {
                     Ok(true) => view.absorb_appended_files(from, cx),
                     Ok(false) => {}
-                    Err(_) if view.model.pending_files_cursor().is_some() => {
+                    Err(error)
+                        if view.model.admits(generation)
+                            && view.model.pending_files_cursor().is_some() =>
+                    {
+                        tracing::warn!(%error, "{LOCAL_REVIEW_FILES_FALLBACK}");
                         view.page_provider_files(generation, cx)
                     }
                     Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),

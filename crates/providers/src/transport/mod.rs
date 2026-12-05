@@ -149,7 +149,7 @@ impl<'a> ApiRoute<'a> {
             [ORGANIZATIONS_SEGMENT, ..] => ORGANIZATIONS_SEGMENT,
             ["repos", _, _, segment, ..] | ["repositories", _, segment, ..] => {
                 match REPOSITORY_ROUTE_SEGMENTS.iter().find(|known| **known == *segment) {
-                    Some(known) => *known,
+                    Some(known) => known,
                     None => REPOSITORY_ROUTE_LABEL,
                 }
             }

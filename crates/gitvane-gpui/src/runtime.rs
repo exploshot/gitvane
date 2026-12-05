@@ -1856,7 +1856,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
         run_on(&self.handle, async move {
-            issues?.link(repository_text(&path)?, &connection_id, &prefix).await
+            issues?.link(path_text(&path)?, &connection_id, &prefix).await
         })
     }
 

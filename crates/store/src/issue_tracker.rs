@@ -13,6 +13,7 @@ use crate::engine::{
     RecordKey, RecordVersion, Snapshot, TRACKER_BINDINGS, TRACKER_CONNECTIONS, WriteSet,
 };
 use crate::error::store_err;
+use crate::schema::remote_endpoint_key;
 use crate::sql::payload_bytes_of;
 
 pub const TRACKER_ENCODING_VERSION: u8 = 1;
@@ -57,13 +58,17 @@ pub(crate) fn validate_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+fn local_path_valid(path: &Path) -> bool {
+    path.is_absolute()
+        && !path.components().any(|c| matches!(c, Component::CurDir | Component::ParentDir))
+}
+
 fn validate_binding(binding: &RepositoryTrackerBinding) -> Result<()> {
     validate_id(&binding.connection_id)?;
     let path = Path::new(&binding.repository_path);
     if binding.repository_path.len() > PATH_LIMIT
         || binding.repository_path.chars().any(char::is_control)
-        || !path.is_absolute()
-        || path.components().any(|c| matches!(c, Component::CurDir | Component::ParentDir))
+        || !(remote_endpoint_key(path)?.is_some() || local_path_valid(path))
         || binding.prefixes.is_empty()
         || binding.prefixes.len() > MAX_REPOSITORY_ISSUE_PREFIXES
     {
@@ -255,21 +260,36 @@ pub fn remove_tracker_connection(store: &SqlStore, id: &str) -> Result<()> {
     })
 }
 
-struct PinnedRepository {
+struct DirectoryPin {
     identity: RepositoryIdentity,
     path: PathBuf,
     #[cfg(unix)]
     _directory: std::fs::File,
 }
+
+struct PinnedRepository {
+    key: String,
+    path: String,
+    pin: Option<DirectoryPin>,
+}
 impl PinnedRepository {
     fn open(path: &Path) -> Result<Self> {
+        if let Some(key) = remote_endpoint_key(path)? {
+            return Ok(Self { path: key.clone(), key, pin: None });
+        }
         let path = std::fs::canonicalize(path)
             .map_err(store_err("canonicalize", TRACKER_BINDINGS.name()))?;
         #[cfg(unix)]
         {
             let (identity, directory) =
                 RepositoryIdentity::open_directory(&path).map_err(|_| invalid(INVALID_BINDING))?;
-            Ok(Self { identity, path, _directory: directory })
+            let path_text =
+                path.to_str().map(str::to_owned).ok_or_else(|| invalid(INVALID_BINDING))?;
+            Ok(Self {
+                key: identity.as_str().to_owned(),
+                path: path_text,
+                pin: Some(DirectoryPin { identity, path, _directory: directory }),
+            })
         }
         #[cfg(not(unix))]
         {
@@ -278,15 +298,15 @@ impl PinnedRepository {
         }
     }
     fn checkpoint(&self) -> Result<()> {
-        let current = RepositoryIdentity::from_directory(&self.path)
+        let Some(pin) = &self.pin else {
+            return Ok(());
+        };
+        let current = RepositoryIdentity::from_directory(&pin.path)
             .map_err(|_| invalid(REPOSITORY_CHANGED))?;
-        if current != self.identity {
+        if current != pin.identity {
             return Err(invalid(REPOSITORY_CHANGED));
         }
         Ok(())
-    }
-    fn path_string(&self) -> Result<String> {
-        self.path.to_str().map(str::to_owned).ok_or_else(|| invalid(INVALID_BINDING))
     }
 }
 
@@ -295,10 +315,10 @@ pub fn get_repository_tracker_bindings(
     repository_path: &Path,
 ) -> Result<Vec<RepositoryTrackerBinding>> {
     let repository = PinnedRepository::open(repository_path)?;
-    let path = repository.path_string()?;
+    let path = repository.path.clone();
     let snapshot = store.durable_handle().snapshot()?;
     connection_count(&snapshot)?;
-    let bindings = stored_bindings(&snapshot, &binding_prefix_key(repository.identity.as_str()))?;
+    let bindings = stored_bindings(&snapshot, &binding_prefix_key(&repository.key))?;
     let mut found = Vec::new();
     let mut prefixes = BTreeSet::new();
     for row in bindings {
@@ -327,10 +347,9 @@ pub fn put_repository_tracker_binding(
     validate_binding(binding)?;
     let repository = PinnedRepository::open(Path::new(&binding.repository_path))?;
     let mut binding = binding.clone();
-    binding.repository_path = repository.path_string()?;
-    let key = binding_key(repository.identity.as_str(), &binding.connection_id)?;
-    let record =
-        BindingRecord { repository_identity: repository.identity.as_str().to_owned(), binding };
+    binding.repository_path = repository.path.clone();
+    let key = binding_key(&repository.key, &binding.connection_id)?;
+    let record = BindingRecord { repository_identity: repository.key.clone(), binding };
     let bytes = encode(&record)?;
     let record_key = binding_record_key(&record.repository_identity, &record.binding.connection_id);
     let prefix = binding_prefix_key(&record.repository_identity);
@@ -385,8 +404,8 @@ pub fn remove_repository_tracker_binding(
     connection_id: &str,
 ) -> Result<()> {
     let repository = PinnedRepository::open(repository_path)?;
-    let key = binding_key(repository.identity.as_str(), connection_id)?;
-    let record_key = binding_record_key(repository.identity.as_str(), connection_id);
+    let key = binding_key(&repository.key, connection_id)?;
+    let record_key = binding_record_key(&repository.key, connection_id);
     let _preview_update = crate::tracker_preview_version::begin_data_update(store, connection_id)?;
     let durable = store.durable_handle();
     store.write_blocking(payload_bytes_of(&key)?, move || {

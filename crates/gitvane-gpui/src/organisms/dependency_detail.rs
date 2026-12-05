@@ -125,7 +125,7 @@ pub fn dependency_detail_pane(
                 ))
                 .child(close_button(on_action)),
         );
-    let actions = div().flex().items_center().gap_2().children(
+    let actions = div().flex().flex_wrap().items_center().gap_2().children(
         [
             (DEPENDENCY_REFRESH_ID, copy::DEPENDENCY_REFRESH, true, DependencyAction::Refresh),
             (DEPENDENCY_SCAN_ID, copy::DEPENDENCY_SCAN, view.online, DependencyAction::Scan),

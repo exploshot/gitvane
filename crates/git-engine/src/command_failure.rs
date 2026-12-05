@@ -1,3 +1,5 @@
+const UNABLE_TO_ACCESS: &str = "unable to access '";
+const ACCESS_REFUSED_SUFFIX: &str = "': Operation not permitted";
 pub(crate) const MAX_ERROR_CHARS: usize = 4096;
 
 const ESCAPE: char = '\u{1b}';
@@ -10,6 +12,23 @@ const INVISIBLE_FORMATTING: [std::ops::RangeInclusive<char>; 3] =
     ['\u{200b}'..='\u{200f}', '\u{202a}'..='\u{202e}', '\u{2060}'..='\u{2069}'];
 const BYTE_ORDER_MARK: char = '\u{feff}';
 pub(crate) const HOOK_OUTPUT_LIMIT_BYTES: u64 = 2048;
+
+pub(crate) fn classify_git_failure(
+    stderr: &str,
+    otherwise: shared_errors::Error,
+) -> shared_errors::Error {
+    let refused_path = stderr
+        .split_once(UNABLE_TO_ACCESS)
+        .and_then(|(_, rest)| rest.split_once(ACCESS_REFUSED_SUFFIX))
+        .map(|(path, _)| path)
+        .filter(|path| !path.is_empty());
+    match refused_path {
+        Some(path) => shared_errors::Error::GitConfigurationUnreadable {
+            path: std::path::PathBuf::from(path),
+        },
+        None => otherwise,
+    }
+}
 
 pub(crate) fn printable(text: &str) -> String {
     let mut characters = text.chars();

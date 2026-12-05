@@ -99,12 +99,16 @@ pub fn delete_tag(
     let exit_code = u8::try_from(status)
         .map_err(|err| Error::Git { operation: DELETE_TAG, detail: err.to_string() })?;
     if !output.status.success() {
-        return Err(Error::GitExit {
-            operation: DELETE_TAG,
-            exit_code,
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        return Err(crate::command_failure::classify_git_failure(
+            &stderr,
+            Error::GitExit {
+                operation: DELETE_TAG,
+                exit_code,
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: stderr.clone(),
+            },
+        ));
     }
     Ok(())
 }

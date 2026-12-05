@@ -708,6 +708,13 @@ impl RepositoryView {
                 cx.notify();
                 return;
             }
+            LoadEffect::Unreadable(detail) => {
+                push_note(&self.messages, copy::REPOSITORY_UNAVAILABLE, Some(detail), cx);
+                self.mark_unavailable(RepositoryUnavailableReason::PermissionDenied, cx);
+                self.sync_operation_job(cx);
+                cx.notify();
+                return;
+            }
             LoadEffect::Superseded(_) if matches!(self.state, RepositoryState::Ready(_)) => return,
             LoadEffect::Failed(detail) | LoadEffect::Superseded(detail) => {
                 push_note(&self.messages, copy::REPOSITORY_LOAD_FAILED, Some(detail.clone()), cx);

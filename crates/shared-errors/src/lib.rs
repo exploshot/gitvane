@@ -495,6 +495,9 @@ pub enum Error {
     #[error("git operation '{operation}' exited with status {exit_code}: {stderr}")]
     GitExit { operation: &'static str, exit_code: u8, stdout: String, stderr: String },
 
+    #[error("git configuration unreadable: {}; grant GitVane access in Privacy & Security", path.display())]
+    GitConfigurationUnreadable { path: PathBuf },
+
     #[error("structural merge helper at {path:?} is unavailable: {reason}")]
     StructuralHelperUnavailable { path: PathBuf, reason: &'static str },
 

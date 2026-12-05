@@ -636,17 +636,25 @@ impl ReviewView {
     }
 
     fn load_remaining_files(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let (Some(cursor), Some(head)) = (self.model.pending_files_cursor(), self.current_head())
-        else {
-            self.files_settled = self.model.pending_files_cursor().is_none();
+        if self.model.pending_files_cursor().is_none() {
+            self.files_settled = true;
+            self.load_dependencies(cx);
             return;
-        };
+        }
         if self.linked.is_some() {
             self.model.mark_files_capped();
             self.files_settled = true;
             self.load_dependencies(cx);
             return;
         }
+        self.page_provider_files(generation, cx);
+    }
+
+    fn page_provider_files(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let (Some(cursor), Some(head)) = (self.model.pending_files_cursor(), self.current_head())
+        else {
+            return;
+        };
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             self.files_settled = true;
             self.load_dependencies(cx);
@@ -797,6 +805,9 @@ impl ReviewView {
                 match outcome.and_then(|files| view.model.append_local_files(generation, files)) {
                     Ok(true) => view.absorb_appended_files(from, cx),
                     Ok(false) => {}
+                    Err(_) if view.model.pending_files_cursor().is_some() => {
+                        view.page_provider_files(generation, cx)
+                    }
                     Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
                 }
             },

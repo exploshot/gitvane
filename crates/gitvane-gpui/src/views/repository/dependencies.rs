@@ -18,7 +18,7 @@ use crate::messages::MessageSeverity;
 use crate::model::{
     DependencyAction, DependencyConfigDialog, DependencyInsightsModel, TokenPointer, epoch_day,
 };
-use crate::molecules::{dependency_hovercard, hovercard_host};
+use crate::molecules::{DetailsAction, dependency_hovercard, hovercard_host};
 use crate::organisms::{
     FocusTrap, dependency_config_dialog, dependency_detail_pane, modal_frame_sized,
 };
@@ -189,11 +189,13 @@ impl RepositoryView {
                 cx.notify();
             })
         };
-        let on_details = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            opener.update(cx, |this, cx| this.open_dependency_detail(&name, cx))
-        };
-        let panel = dependency_hovercard(card, self.dependency_card.pinned(), on_close, on_details)
-            .into_any_element();
+        let on_details: DetailsAction =
+            Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                opener.update(cx, |this, cx| this.open_dependency_detail(&name, cx))
+            });
+        let panel =
+            dependency_hovercard(card, self.dependency_card.pinned(), on_close, Some(on_details))
+                .into_any_element();
         Some(hovercard_host(
             panel,
             theme::COMMIT_CARD_WIDTH_PX,

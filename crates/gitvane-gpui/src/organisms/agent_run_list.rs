@@ -59,7 +59,7 @@ fn group_section(
         AGENT_RUN_GROUP_PREFIX,
         group as usize,
         group.title(),
-        runs.len().to_string(),
+        Some(runs.len().to_string().into()),
         !folded,
         action_click(on_action, AgentRunAction::ToggleGroup(group)),
         None,

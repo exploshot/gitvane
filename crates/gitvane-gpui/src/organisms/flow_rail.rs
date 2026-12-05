@@ -95,7 +95,7 @@ fn section(
         FLOW_RAIL_SECTION_PREFIX,
         kind as usize,
         title,
-        count.to_string(),
+        Some(count.to_string().into()),
         model.panes().section_open(kind),
         action_click(on_action, FlowAction::ToggleSection(kind)),
         action,

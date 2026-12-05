@@ -203,7 +203,7 @@ fn header(
         prefix,
         index,
         section.kind.title(),
-        section.count_label(),
+        section.count_label().map(Into::into),
         expanded,
         move |_, _, cx| toggle(kind, cx),
         action,

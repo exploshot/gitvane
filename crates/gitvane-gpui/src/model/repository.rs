@@ -127,15 +127,15 @@ impl RefSection {
         self.groups.iter().map(|group| group.rows.len()).sum()
     }
 
-    pub fn count_label(&self) -> String {
+    pub fn count_label(&self) -> Option<String> {
         if self.unavailable {
-            copy::SECTION_COUNT_UNAVAILABLE.to_owned()
+            Some(copy::SECTION_COUNT_UNAVAILABLE.to_owned())
         } else if self.loading {
-            copy::SECTION_COUNT_LOADING.to_owned()
+            Some(copy::SECTION_COUNT_LOADING.to_owned())
         } else {
             match &self.count {
-                Some(count) => count.clone(),
-                None => self.row_count().to_string(),
+                Some(count) => Some(count.clone()).filter(|count| !count.is_empty()),
+                None => Some(self.row_count().to_string()),
             }
         }
     }

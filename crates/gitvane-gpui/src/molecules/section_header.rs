@@ -46,7 +46,7 @@ pub fn section_header(
     prefix: &'static str,
     index: usize,
     title: &str,
-    count: impl Into<SharedString>,
+    count: Option<SharedString>,
     expanded: bool,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     action: Option<SectionAction>,
@@ -71,7 +71,7 @@ pub fn section_header(
                 .text_color(rgb(theme::palette().text_muted))
                 .child(SharedString::from(title.to_uppercase())),
         )
-        .child(count_badge(count))
+        .children(count.map(count_badge))
         .children(action.map(|action| {
             icon_button(
                 section_action_selector(prefix, index),

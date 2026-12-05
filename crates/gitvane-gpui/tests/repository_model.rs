@@ -483,7 +483,7 @@ fn a_failed_tag_read_leaves_the_load_ready_with_tags_marked_unavailable() {
     assert_eq!(tags.len(), 1);
     assert_eq!(tags[0].row_count(), 0);
     assert!(tags[0].unavailable);
-    assert_eq!(tags[0].count_label(), copy::SECTION_COUNT_UNAVAILABLE);
+    assert_eq!(tags[0].count_label().as_deref(), Some(copy::SECTION_COUNT_UNAVAILABLE));
     assert!(tags[0].groups.iter().all(|group| group.heading.is_none()));
     assert!(!labels(&loaded, "", RefSectionKind::Branches).is_empty());
 }
@@ -526,7 +526,10 @@ fn a_failed_listing_read_marks_only_its_section_unavailable() {
             if kind == failed {
                 assert_eq!(section[0].row_count(), 0);
                 assert!(section[0].unavailable);
-                assert_eq!(section[0].count_label(), copy::SECTION_COUNT_UNAVAILABLE);
+                assert_eq!(
+                    section[0].count_label().as_deref(),
+                    Some(copy::SECTION_COUNT_UNAVAILABLE)
+                );
             } else {
                 assert!(!section[0].unavailable);
                 assert_eq!(section[0].row_count(), count);

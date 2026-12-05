@@ -148,6 +148,7 @@ use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::{PreviewReview, PreviewService};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
+use workspace_runtime::review_inventory::LocalReviewFile;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 use workspace_runtime::workdir_files::{
     WorkdirFileAction, open_in_system, open_workdir_file, reveal_in_system, reveal_workdir_file,
@@ -3511,6 +3512,21 @@ impl RepositoryRuntime {
                 )
                 .await?
                 .into_review_file_diff()
+        })
+    }
+
+    pub fn review_files(
+        &self,
+        path: PathBuf,
+        base_oid: String,
+        head_oid: String,
+    ) -> RuntimeFuture<Vec<LocalReviewFile>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::ReviewFiles { base_oid, head_oid })
+                .await?
+                .into_review_files()
         })
     }
 

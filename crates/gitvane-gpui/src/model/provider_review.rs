@@ -25,6 +25,7 @@ use shared_types::provider::{
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{DiffFile, DiffFileStatus, DiffLine, ReviewAnalysisScope, WorkspaceReview};
 use workspace_runtime::file_hotspots::FileHotspot;
+use workspace_runtime::review_inventory::LocalReviewFile;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -381,6 +382,8 @@ pub struct ProviderReviewModel {
     footer_verdict: ReviewVerdict,
     files: Vec<ProviderChangedFile>,
     files_cursor: Option<String>,
+    files_capped: bool,
+    local_from: Option<usize>,
     marks: ReviewMarks,
     hotspots: HashMap<String, u32>,
     selected: Option<usize>,
@@ -436,6 +439,8 @@ impl ProviderReviewModel {
             footer_verdict: ReviewVerdict::Comment,
             files: Vec::new(),
             files_cursor: None,
+            files_capped: false,
+            local_from: None,
             marks: ReviewMarks::default(),
             hotspots: HashMap::new(),
             selected: None,
@@ -864,6 +869,41 @@ impl ProviderReviewModel {
         Ok(true)
     }
 
+    pub fn mark_files_capped(&mut self) {
+        self.files_capped = true;
+    }
+
+    pub fn files_capped(&self) -> bool {
+        self.files_capped
+    }
+
+    pub fn take_local_inventory(&mut self) -> Option<(String, String)> {
+        let request = self.request.as_ref()?;
+        let range = (request.base_oid.clone()?, request.head_oid.clone());
+        std::mem::take(&mut self.files_capped).then_some(range)
+    }
+
+    pub fn append_local_files(
+        &mut self,
+        generation: u64,
+        local: Vec<LocalReviewFile>,
+    ) -> Result<bool> {
+        if !self.gate.admits(generation) {
+            return Ok(false);
+        }
+        let known: HashSet<&str> = self.files.iter().map(|file| file.path.as_str()).collect();
+        let files = local
+            .into_iter()
+            .filter(|file| !known.contains(file.path.as_str()))
+            .map(provider_file_of)
+            .collect::<Result<Vec<_>>>()?;
+        self.local_from = Some(self.files.len());
+        self.entries.extend(build_entries(&files)?);
+        self.files.extend(files);
+        self.rebuild_rows()?;
+        Ok(true)
+    }
+
     pub fn line_totals(&self) -> LineCounts {
         self.entries.iter().fold(LineCounts { additions: 0, deletions: 0 }, |total, entry| {
             match entry.stats {
@@ -1092,6 +1132,8 @@ impl ProviderReviewModel {
             .iter()
             .any(|diagnostic| diagnostic.kind == ProviderReviewDiagnosticKind::Files);
         self.files_cursor = detail.files.next_cursor.clone();
+        self.files_capped = false;
+        self.local_from = None;
         self.files = detail.files.items;
         self.offered = detail.actions;
         self.request = Some(detail.request);
@@ -1124,14 +1166,15 @@ impl ProviderReviewModel {
         Ok(Some(self.diff.apply(generation, Ok(vec![converted]))))
     }
 
-    pub fn local_image_diff_request(&self) -> Option<(String, String, String, Option<String>)> {
+    pub fn local_diff_request(&self) -> Option<(String, String, String, Option<String>)> {
         let file = self.selected_file()?;
         let request = self.request.as_ref()?;
+        let past_cap = self.local_from.zip(self.selected).is_some_and(|(from, at)| at >= from);
         let image = [Some(&file.path), file.previous_path.as_ref()]
             .into_iter()
             .flatten()
             .any(|path| is_image_path(path));
-        image.then_some(())?;
+        (past_cap || image).then_some(())?;
         Some((
             request.base_oid.clone()?,
             request.head_oid.clone(),
@@ -1140,16 +1183,18 @@ impl ProviderReviewModel {
         ))
     }
 
-    pub fn apply_local_image_diff(
+    pub fn apply_local_diff(
         &mut self,
         generation: u64,
         outcome: Result<Option<DiffFile>>,
-    ) -> DiffEffect {
-        match outcome {
-            Ok(Some(file)) => self.diff.apply(generation, Ok(vec![file])),
-            Ok(None) => DiffEffect::Stale,
-            Err(error) => self.diff.apply(generation, Err(error)),
+    ) -> Result<DiffEffect> {
+        if self.diff.generation() != generation {
+            return Ok(DiffEffect::Stale);
         }
+        let file = outcome?.ok_or_else(|| Error::Validation {
+            reason: copy::REVIEW_LOCAL_DIFF_MISSING.to_owned(),
+        })?;
+        Ok(self.diff.apply(generation, Ok(vec![file])))
     }
 
     pub fn next_unreviewed_file(&self) -> Option<usize> {
@@ -1203,9 +1248,9 @@ impl ProviderReviewModel {
         Ok(())
     }
 
-    pub fn file_notice(&self) -> Option<&'static str> {
+    pub fn file_notice(&self, linked: bool) -> Option<&'static str> {
         let file = self.selected_file()?;
-        if file.binary == Some(true) || is_image_path(&file.path) {
+        if file.binary == Some(true) || (linked && self.local_diff_request().is_some()) {
             None
         } else if file.patch.is_none() {
             Some(copy::REVIEW_PATCH_UNAVAILABLE)
@@ -1217,9 +1262,7 @@ impl ProviderReviewModel {
     pub fn patch_block(&self) -> Option<&'static str> {
         match self.selected_file() {
             None => Some(copy::REVIEW_PATCH_NO_FILE),
-            Some(file) if file.patch.is_none() && !is_image_path(&file.path) => {
-                Some(copy::REVIEW_PATCH_UNAVAILABLE)
-            }
+            Some(file) if file.patch.is_none() => Some(copy::REVIEW_PATCH_UNAVAILABLE),
             Some(_) => None,
         }
     }
@@ -1639,6 +1682,33 @@ fn status_of(kind: &str) -> Result<DiffFileStatus> {
         KIND_COPIED => Ok(DiffFileStatus::Copied),
         other => Err(Error::Validation { reason: copy::review_kind_unknown(other) }),
     }
+}
+
+fn kind_of(status: DiffFileStatus) -> &'static str {
+    match status {
+        DiffFileStatus::Added => KIND_ADDED,
+        DiffFileStatus::Modified => KIND_MODIFIED,
+        DiffFileStatus::TypeChanged => KIND_TYPE_CHANGED,
+        DiffFileStatus::Deleted => KIND_REMOVED,
+        DiffFileStatus::Renamed => KIND_RENAMED,
+        DiffFileStatus::Copied => KIND_COPIED,
+    }
+}
+
+fn provider_file_of(file: LocalReviewFile) -> Result<ProviderChangedFile> {
+    let count = |value: usize| {
+        u64::try_from(value)
+            .map_err(|_| Error::Validation { reason: copy::REVIEW_COUNT_INVALID.to_owned() })
+    };
+    Ok(ProviderChangedFile {
+        additions: Some(count(file.additions)?),
+        deletions: Some(count(file.deletions)?),
+        kind: kind_of(file.status).to_owned(),
+        path: file.path,
+        previous_path: file.previous_path,
+        binary: None,
+        patch: None,
+    })
 }
 
 fn stats_of(file: &ProviderChangedFile) -> Result<FileStats> {

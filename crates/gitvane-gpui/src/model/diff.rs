@@ -7,8 +7,8 @@ use std::sync::Arc;
 use gpui::{Image, ImageFormat, SharedString, SvgRenderer};
 use shared_errors::{Error, Result};
 use shared_types::{
-    DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffHunk, DiffLine, DiffLineOrigin,
-    DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
+    DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffFileStatus, DiffHunk, DiffLine,
+    DiffLineOrigin, DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -403,7 +403,8 @@ pub fn is_image_path(path: &str) -> bool {
 }
 
 fn previewable(file: &DiffFile) -> bool {
-    (file.binary || file.hunks.is_empty())
+    let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
+    (file.binary || (moved && file.hunks.is_empty()))
         && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_image_path(path))
 }
 

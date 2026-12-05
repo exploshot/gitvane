@@ -204,6 +204,9 @@ pub const REVIEW_PREVIEW_INSTALL_FAILED: &str = "Could not install the preview r
 pub const REVIEW_PREVIEW_TAB_FAILED: &str = "Could not find the linked repository tab";
 pub const REVIEW_PATCH_DOWNLOAD: &str = "Download patch";
 pub const REVIEW_PATCH_UNLINKED: &str = "Link a local repository to download patches";
+pub const REVIEW_IMAGE_UNLINKED: &str = "Link a local repository to preview changed images";
+pub const REVIEW_LOCAL_DIFF_MISSING: &str =
+    "The linked repository has no local diff for this file; showing the provider diff";
 pub const REVIEW_PATCH_NO_FILE: &str = "Select a file to download its patch";
 pub const REVIEW_PATCH_FALLBACK_NAME: &str = "file.patch";
 pub const REVIEW_PATCH_SUFFIX: &str = ".patch";

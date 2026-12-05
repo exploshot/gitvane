@@ -28,12 +28,12 @@ use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, escape_
 use crate::model::{
     AnalysisState, BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
     ComposerSurface, ConstellationSession, DiffEffect, DiffLayout, DraftComposer,
-    DraftRecoveryAction, ImageDimensions, MarkChange, OwnershipEffect, OwnershipGapsModel,
-    PreviewRuntimeState, ProviderReviewModel, PullRequestCommand, Rect, ReviewDrafts, ReviewGroups,
-    ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict,
-    SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
-    canvas_centre, is_browsable, node_file, ownership_window_start, patch_download_name,
-    sync_outcome, thread_slot,
+    DraftRecoveryAction, MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState,
+    ProviderReviewModel, PullRequestCommand, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
+    ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
+    SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre,
+    is_browsable, node_file, ownership_window_start, patch_download_name, sync_outcome,
+    thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -53,6 +53,7 @@ use crate::pull_requests::ProviderRequestMode;
 use crate::runtime::review_hotspots::LinkedRepository;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
+use crate::views::diff_images::load_diff_images;
 use crate::views::{
     drive_hover_card, pull_request_command_work, spawn_ci_insights, spawn_pull_request_command,
 };
@@ -71,6 +72,12 @@ use tokio::sync::{mpsc, watch};
 enum Advance {
     File(usize),
     Card(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ReviewNotice {
+    FilesCapped,
+    ImageUnlinked,
 }
 
 #[derive(PartialEq)]
@@ -115,6 +122,7 @@ pub struct ReviewView {
     escape_watch: Option<Subscription>,
     loading: bool,
     linked: Option<LinkedRepository>,
+    noticed: HashSet<ReviewNotice>,
     credential_pending: bool,
     overflow_open: bool,
     mode: ReviewMode,
@@ -173,6 +181,7 @@ impl ReviewView {
             escape_watch: None,
             loading: false,
             linked: None,
+            noticed: HashSet::new(),
             credential_pending: false,
             overflow_open: false,
             mode: ReviewMode::Files,
@@ -699,16 +708,77 @@ impl ReviewView {
         }
     }
 
-    fn report_files_capped(&self, job: u64, cx: &mut Context<Self>) {
+    fn report_files_capped(&mut self, job: u64, cx: &mut Context<Self>) {
         let capped = self.model.files_progress().map(|(loaded, _)| (loaded, Some(loaded)));
         self.report_files_progress(job, capped, cx);
+        self.model.mark_files_capped();
+        self.complete_capped_files(cx);
+    }
+
+    fn repository_unlinked(&self) -> bool {
+        self.linked.is_none() && self.stack != ReviewStackNav::Pending
+    }
+
+    fn notice_once(&mut self, notice: ReviewNotice, line: String, cx: &mut Context<Self>) {
+        if self.noticed.insert(notice) {
+            self.report_diagnostics(copy::REVIEW_DIAGNOSTICS, &[line], cx);
+        }
+    }
+
+    fn complete_capped_files(&mut self, cx: &mut Context<Self>) {
+        let local = self
+            .linked
+            .as_ref()
+            .map(|linked| linked.path.clone())
+            .and_then(|path| self.model.take_local_inventory().map(|range| (path, range)));
+        match local {
+            Some((path, (base, head))) => self.load_local_files(path, base, head, cx),
+            None if self.model.files_capped()
+                && (self.linked.is_some() || self.repository_unlinked()) =>
+            {
+                self.notice_files_capped(cx)
+            }
+            None => {}
+        }
+    }
+
+    fn notice_files_capped(&mut self, cx: &mut Context<Self>) {
         let loaded = self.model.file_count() as u64;
         let missing = match self.model.changed_file_total() {
             Some(total) if total <= loaded => return,
             total => total.map(|total| total - loaded),
         };
         let line = copy::review_files_capped(missing, GITHUB_REVIEW_FILES_PAGE_CEILING);
-        self.report_diagnostics(copy::REVIEW_DIAGNOSTICS, &[line], cx);
+        self.notice_once(ReviewNotice::FilesCapped, line, cx);
+    }
+
+    fn load_local_files(
+        &mut self,
+        path: PathBuf,
+        base: String,
+        head: String,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.model.generation();
+        let loading = self.runtime.review_files(path, base, head);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_FILES,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                let from = view.model.file_count();
+                match outcome.and_then(|files| view.model.append_local_files(generation, files)) {
+                    Ok(true) => view.absorb_appended_files(from, cx),
+                    Ok(false) => {}
+                    Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
+                }
+            },
+        );
+    }
+
+    fn settle_linked_repository(&mut self, cx: &mut Context<Self>) {
+        self.complete_capped_files(cx);
+        self.load_local_diff(cx);
     }
 
     fn load_linked_repository(&mut self, cx: &mut Context<Self>) {
@@ -742,6 +812,7 @@ impl ReviewView {
                         view.report(copy::REVIEW_REPOSITORY_LOAD_FAILED, &error, cx);
                     }
                 }
+                view.settle_linked_repository(cx);
             },
         );
     }
@@ -1344,50 +1415,50 @@ impl ReviewView {
         self.discard_draft_composer(cx);
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         match self.model.select(index) {
-            Ok(_) => self.load_local_image_diff(cx),
+            Ok(_) => self.load_local_diff(cx),
             Err(error) => self.report(copy::REVIEW_DIFF_FAILED, &error, cx),
         }
     }
 
-    fn load_local_image_diff(&mut self, cx: &mut Context<Self>) {
-        let (Some((base, head, file, previous)), Some(linked)) =
-            (self.model.local_image_diff_request(), self.linked.as_ref())
-        else {
+    fn load_local_diff(&mut self, cx: &mut Context<Self>) {
+        let Some((base, head, file, previous)) = self.model.local_diff_request() else {
+            return;
+        };
+        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            if self.repository_unlinked() {
+                let line = copy::REVIEW_IMAGE_UNLINKED.to_owned();
+                self.notice_once(ReviewNotice::ImageUnlinked, line, cx);
+            }
             return;
         };
         let generation = self.model.diff().generation();
-        let loading =
-            self.runtime.review_file_diff(linked.path.clone(), base, head, file, previous);
+        let loading = self.runtime.review_file_diff(path.clone(), base, head, file, previous);
         self.spawn_tracked(copy::JOB_LOADING_REVIEW, loading, cx, move |view, outcome, cx| {
-            let effect = view.model.apply_local_image_diff(generation, outcome);
-            if let DiffEffect::Failed(detail) = effect {
-                view.messages.update(cx, |messages, cx| {
-                    messages.push(copy::REVIEW_DIFF_FAILED, Some(detail), cx)
-                });
-            }
-            view.load_images(generation, cx);
-        });
-    }
-
-    fn load_images(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
-            return;
-        };
-        for oid in self.model.diff().pending_images() {
-            let loading = self.runtime.image_blob(path.clone(), oid.clone());
-            self.spawn_tracked(copy::JOB_LOADING_IMAGE, loading, cx, move |view, outcome, cx| {
-                let renderer = cx.svg_renderer();
-                let effect =
-                    view.model.diff_mut().apply_image(generation, &oid, outcome, |image| {
-                        ImageDimensions::measure(image, renderer)
-                    });
-                if let DiffEffect::Failed(detail) = effect {
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push(copy::IMAGE_LOAD_FAILED, Some(detail), cx)
-                    });
+            match view.model.apply_local_diff(generation, outcome) {
+                Ok(DiffEffect::Applied) => {
+                    let loads = view
+                        .model
+                        .diff()
+                        .pending_images()
+                        .into_iter()
+                        .map(|oid| (oid.clone(), view.runtime.image_blob(path.clone(), oid)))
+                        .collect();
+                    load_diff_images(
+                        &view.jobs,
+                        &view.messages,
+                        generation,
+                        loads,
+                        |view: &mut Self| view.model.diff_mut(),
+                        cx,
+                    );
                 }
-            });
-        }
+                Ok(DiffEffect::Failed(detail)) => view.messages.update(cx, |messages, cx| {
+                    messages.push(copy::REVIEW_DIFF_FAILED, Some(detail), cx)
+                }),
+                Ok(_) => {}
+                Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
+            }
+        });
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -2679,7 +2750,7 @@ impl Render for ReviewView {
                 tree_scroll: &self.tree_scroll,
                 marks_available: self.model.marks_available(),
                 reviewed_count: self.model.reviewed_count(),
-                notice: self.model.file_notice(),
+                notice: self.model.file_notice(self.linked.is_some()),
                 preview_block: self
                     .linked
                     .is_none()

@@ -29,7 +29,7 @@ use crate::graph::{FileFacts, RelationGraph, SectionFacts};
 use crate::ordering::{
     OrderedNode, kind_order, order_group, priority_for, ranking_for, score_node,
 };
-use crate::phase::PhaseTimer;
+use crate::phase::{PhaseTimer, PhaseTotal};
 use crate::tokens::{LanguageFamily, language_family, rust_module_scopes, tokenize_hunk};
 use shared_errors::{Error, Result, ReviewOrderRuleSource};
 use shared_types::account_registry::MAX_ACCOUNTS;
@@ -61,6 +61,9 @@ const FILE_BUILD_PHASE: &str = "analyze-file-build";
 const RELATION_GRAPH_PHASE: &str = "analyze-relation-graph";
 const STACK_GROUPING_PHASE: &str = "analyze-stack-grouping";
 const NODE_ORDERING_PHASE: &str = "analyze-node-ordering";
+const STACK_ORDERING_PHASE: &str = "analyze-stack-ordering";
+const PAGE_MATERIALIZATION_PHASE: &str = "analyze-page-materialization";
+const PUBLICATION_PHASE: &str = "analyze-publication";
 const ANALYSIS_VALIDATION_PHASE: &str = "analyze-validation";
 const HOTSPOT_UNAVAILABLE_SUMMARY: &str = "Hotspot history unavailable:";
 const STACK_ID_PREFIX: &str = "stack";
@@ -1025,22 +1028,14 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         progress,
     } = context;
     let sections_by_file = section_nodes_by_file(graph)?;
-    let mut file_ranks: BTreeMap<usize, (u32, OrderedNode)> = BTreeMap::new();
+    let mut stack_ordering = PhaseTotal::new();
+    let mut page_materialization = PhaseTotal::new();
+    let mut publication = PhaseTotal::new();
+    let partitioned_at = Instant::now();
     let mut stacks = Vec::with_capacity(groups.len());
     let mut trees = Vec::with_capacity(groups.len());
     for (position, group) in groups.iter().enumerate() {
-        let ordered = order_group(graph, &group.members, &scored.scores, hotspot_scores)?;
-        let ids = node_ids_for(graph, &group.members)?;
-        let branches = ordering::branches_for(graph, &ordered, &ids)?;
-        let mut file_ids = Vec::with_capacity(ordered.len());
-        for (rank, node) in ordered.into_iter().enumerate() {
-            let id = ids
-                .get(&node.index)
-                .ok_or_else(|| invalid("review stack file id is unavailable"))?
-                .clone();
-            file_ids.push(id);
-            file_ranks.insert(node.index, (order_rank(rank)?, node));
-        }
+        let file_ids = node_ids_for(graph, &group.members)?.into_values().collect();
         let shared_prefix = match &group.cohesion {
             ReviewStackCohesion::PathAffinity { shared_prefix } => Some(shared_prefix.as_str()),
             ReviewStackCohesion::RelationComponent { .. } | ReviewStackCohesion::Unrelated => None,
@@ -1072,8 +1067,9 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             file_ids,
             cohesion: group.cohesion.clone(),
         });
-        trees.push(ReviewStackTree { stack_id, tree: ReviewTree { branches } });
+        trees.push(ReviewStackTree { stack_id, tree: ReviewTree { branches: Vec::new() } });
     }
+    stack_ordering.add(partitioned_at)?;
 
     let file_count = drafts.len();
     let stack_count = stacks.len();
@@ -1102,10 +1098,14 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         file_tree: trees,
         order_rule_version: REVIEW_ORDER_RULE_TABLE_VERSION,
         order_rule_digest: table.digest(),
-        relations: graph.relations.clone(),
+        relations: Vec::new(),
         relations_truncated: graph.relations_truncated,
     };
+    let begun_at = Instant::now();
     let generation = begin(&analysis)?;
+    publication.add(begun_at)?;
+    analysis.relations = graph.relations.clone();
+    let partitioning_at = Instant::now();
     let file_stacks = analysis
         .stacks
         .iter()
@@ -1130,15 +1130,34 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             .ok_or_else(|| invalid("review relation stack is unavailable"))?
             .push(relation.clone());
     }
+    page_materialization.add(partitioning_at)?;
     for (position, group) in groups.iter().enumerate() {
+        let ordering_at = Instant::now();
+        let ordered = order_group(graph, &group.members, &scored.scores, hotspot_scores)?;
+        let ids = node_ids_for(graph, &group.members)?;
+        let branches = ordering::branches_for(graph, &ordered, &ids)?;
+        let mut file_ids = Vec::with_capacity(ordered.len());
+        let mut file_ranks: BTreeMap<usize, (u32, OrderedNode)> = BTreeMap::new();
+        for (rank, node) in ordered.into_iter().enumerate() {
+            let id = ids
+                .get(&node.index)
+                .ok_or_else(|| invalid("review stack file id is unavailable"))?
+                .clone();
+            file_ids.push(id);
+            file_ranks.insert(node.index, (order_rank(rank)?, node));
+        }
         let stack = analysis
             .stacks
-            .get(position)
+            .get_mut(position)
             .ok_or_else(|| invalid("review stack partition is unavailable"))?;
+        stack.file_ids = file_ids;
         let tree = analysis
             .file_tree
-            .get(position)
+            .get_mut(position)
             .ok_or_else(|| invalid("review stack tree is unavailable"))?;
+        tree.tree.branches = branches;
+        stack_ordering.add(ordering_at)?;
+        let materializing_at = Instant::now();
         let mut stack_files = Vec::with_capacity(group.members.len());
         for index in &group.members {
             let draft = drafts
@@ -1191,8 +1210,7 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             } else {
                 None
             };
-        progress(file_count, file_count, Some(position + 1), Some(stack_count))?;
-        publish(ReviewAnalysisPage {
+        let page = ReviewAnalysisPage {
             generation: generation.clone(),
             ordinal,
             next_ordinal,
@@ -1200,9 +1218,17 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             files: stack_files.clone(),
             file_tree: tree.clone(),
             relations,
-        })?;
+        };
+        page_materialization.add(materializing_at)?;
+        let publishing_at = Instant::now();
+        progress(file_count, file_count, Some(position + 1), Some(stack_count))?;
+        publish(page)?;
+        publication.add(publishing_at)?;
         analysis.files.extend(stack_files);
     }
+    stack_ordering.finish(STACK_ORDERING_PHASE, groups.len());
+    page_materialization.finish(PAGE_MATERIALIZATION_PHASE, file_count);
+    publication.finish(PUBLICATION_PHASE, stack_count);
     analysis.files.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(analysis)
 }

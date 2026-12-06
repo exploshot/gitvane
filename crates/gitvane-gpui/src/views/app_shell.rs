@@ -28,11 +28,11 @@ use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
     ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
     RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice, RepositoryDisplay,
-    RepositoryShortcut, RepositorySurface, RepositoryTarget, ReviewKey, ReviewMode, ReviewTarget,
-    RunDraft, SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation,
-    ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey,
-    TabModel, TabRect, TabStatus, palette_entries, repository_display, shell_entries,
-    unavailable_line, unavailable_reason,
+    RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewTarget, RunDraft,
+    SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
+    SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey, TabModel,
+    TabRect, TabStatus, palette_entries, repository_display, shell_entries, unavailable_line,
+    unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -2295,7 +2295,7 @@ impl Render for AppShell {
                 this.run_action(PaletteAction::Repository, cx)
             }))
             .on_action(cx.listener(|this, _: &ShowPullRequests, _, cx| {
-                this.run_action(PaletteAction::Surface(RepositorySurface::PullRequests), cx)
+                this.select_page(ShellPage::PullRequests, cx)
             }))
             .on_action(
                 cx.listener(|this, _: &ShowAgents, _, cx| this.select_page(ShellPage::Agents, cx)),

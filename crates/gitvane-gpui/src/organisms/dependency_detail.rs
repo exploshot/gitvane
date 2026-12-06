@@ -122,7 +122,7 @@ pub fn dependency_delta_pane(
         .child(div().ml_auto().child(close_button(on_action)));
     pane_frame(DEPENDENCY_DELTA_SCOPE, &view.name, view.version.as_deref())
         .child(heading)
-        .children(view.blocks.iter().filter_map(|(title, entries)| lines(*title, entries)))
+        .children(view.blocks.iter().filter_map(|(title, entries)| lines(title, entries)))
 }
 
 pub fn dependency_detail_pane(

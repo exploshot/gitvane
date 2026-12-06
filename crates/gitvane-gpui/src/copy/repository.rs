@@ -110,7 +110,14 @@ pub const COMPARE_NEW_PLACEHOLDER: &str = "New SHA or ref";
 pub const HISTORY_FIND_PLACEHOLDER: &str = "Find commit";
 pub const FIND_PREVIOUS: &str = "Previous match";
 pub const FIND_NEXT: &str = "Next match";
-pub const FIND_CLOSE: &str = "Close find";
+pub const FIND_CLOSE: &str = "Clear find";
+
+pub fn history_commit_count(count: usize) -> String {
+    match count {
+        1 => "1 commit".to_owned(),
+        _ => format!("{count} commits"),
+    }
+}
 
 pub fn find_counter(position: Option<usize>, total: usize) -> String {
     match position {

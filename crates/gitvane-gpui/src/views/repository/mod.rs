@@ -30,9 +30,9 @@ use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
     SearchInput, SurfaceVariant, TextInput, flow_width_px, icon_button, icon_sized, jump_to_row,
-    keep_top, muted_text, press, press_if, reveal_row, scrolled_rows, scrolled_top,
-    secondary_button, split_gutter, split_pane_handle, surface, text_action, text_input,
-    toolbar_divider, viewport_rows,
+    keep_top, meta_text, muted_text, press, press_if, reveal_row, scrolled_rows, scrolled_top,
+    secondary_button, section_title, split_gutter, split_pane_handle, surface, text_action,
+    text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -94,7 +94,7 @@ use crate::molecules::{
     OverflowItem, OverflowMenu, RowContext, Segment, Switcher, SwitcherChoice, SwitcherPanel,
     centre_bar, centre_tab, choice_row, dropdown_host, file_selector, find_bar, find_key,
     hunk_actions, labelled_action, menu_row, mode_pill, overflow_menu, segmented_control,
-    switcher_button, switcher_dropdown, switcher_item_id,
+    switcher_button, switcher_dropdown, switcher_item_id, tab_track,
 };
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchReveal,
@@ -119,7 +119,7 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::diff_images::load_diff_images;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 use worktree_inspection::{InspectedWorktree, WorkingTarget};
 
 const REVEAL_RETRY_LIMIT: u32 = 3;
@@ -1517,7 +1517,7 @@ impl RepositoryView {
                 .into_any_element()
             })
             .collect();
-        centre_bar(tabs, Vec::new())
+        centre_bar(vec![tab_track(tabs).into_any_element()], Vec::new())
     }
 
     fn stash_command(&mut self, command: StashCommand, cx: &mut Context<Self>) {
@@ -1588,13 +1588,12 @@ impl RepositoryView {
     fn open_find(&mut self, cx: &mut Context<Self>) {
         self.close_panels();
         self.show_subview(RepositorySubview::History, cx);
-        self.find.open();
         self.focus_search(GRAPH_FIND_ID, cx);
         cx.notify();
     }
 
-    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.find.close();
+    fn clear_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find.clear();
         self.code_search.close();
         self.search_focus_pending = None;
         window.focus(&self.rows_focus, cx);
@@ -3549,7 +3548,6 @@ impl RepositoryView {
             return;
         }
         match shortcut {
-            RepositoryShortcut::ToggleFind if self.find.is_open() => self.close_find(window, cx),
             RepositoryShortcut::ToggleFind => self.open_find(cx),
             RepositoryShortcut::ToggleBlame => self.toggle_blame(cx),
             RepositoryShortcut::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
@@ -3932,7 +3930,7 @@ impl RepositoryView {
             .children(composer_available.then_some(docked))
     }
 
-    fn centre_bar(&self, find_panel: Option<Div>, cx: &mut Context<Self>) -> Div {
+    fn centre_bar(&self, find_panel: Div, cx: &mut Context<Self>) -> Div {
         let compare_form = menu_row(
             HISTORY_COMPARE_FORM_MENU_ID,
             copy::COMPARE_FORM_ACTION,
@@ -3962,13 +3960,19 @@ impl RepositoryView {
             )
             .into_any_element()
         });
-        let actions = find_panel
+        let title = h_flex()
+            .flex_none()
+            .items_baseline()
+            .gap_2()
+            .child(section_title(copy::VIEW_HISTORY))
+            .child(meta_text(copy::history_commit_count(self.graph.len())))
+            .into_any_element();
+        let actions = [find_panel.into_any_element()]
             .into_iter()
-            .map(IntoElement::into_any_element)
             .chain([labelled_action(menu, copy::HISTORY_ACTIONS_LABEL).into_any_element()])
             .chain(compare)
             .collect();
-        centre_bar(Vec::new(), actions)
+        centre_bar(vec![title], actions)
     }
 
     fn set_layout(&mut self, layout: DiffLayout, cx: &mut Context<Self>) {
@@ -4879,7 +4883,7 @@ impl RepositoryView {
                 |this, event: &KeyDownEvent, window, cx| match find_key(&event.keystroke) {
                     Some(FindKey::Close) => {
                         cx.stop_propagation();
-                        this.close_find(window, cx)
+                        this.clear_find(window, cx)
                     }
                     Some(FindKey::Step(forward)) => {
                         cx.stop_propagation();
@@ -4892,7 +4896,7 @@ impl RepositoryView {
                     None => {}
                 },
             ));
-        let find_panel = self.find.is_open().then(|| {
+        let find_panel = {
             find_bar(
                 find_input,
                 mode_pill(
@@ -4914,11 +4918,11 @@ impl RepositoryView {
                         cx.listener(|this, _: &ClickEvent, _, cx| this.step_find(true, cx)),
                     ),
                     close: Box::new(
-                        cx.listener(|this, _: &ClickEvent, window, cx| this.close_find(window, cx)),
+                        cx.listener(|this, _: &ClickEvent, window, cx| this.clear_find(window, cx)),
                     ),
                 },
             )
-        });
+        };
         let on_commit: CommitSelect = {
             let entity = entity.clone();
             Rc::new(
@@ -4978,7 +4982,9 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.reveal_commit(sha, cx))
             })
         };
-        let code_panel = (self.find.is_open() && self.code_search.is_scoped())
+        let code_panel = self
+            .code_search
+            .is_scoped()
             .then(|| code_search_panel(&self.code_search, &code_reveal));
         let compare_run: CompareRun = Self::view_action(&entity, Self::run_compare_form);
         let compare_panel = self.compare_form.is_open().then(|| {

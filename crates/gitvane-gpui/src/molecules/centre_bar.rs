@@ -57,7 +57,7 @@ pub fn tab_track(tabs: Vec<AnyElement>) -> Div {
         .children(tabs)
 }
 
-pub fn centre_bar(tabs: Vec<AnyElement>, actions: Vec<AnyElement>) -> Div {
+pub fn centre_bar(lead: Vec<AnyElement>, actions: Vec<AnyElement>) -> Div {
     let palette = theme::palette();
     div()
         .debug_selector(|| CENTRE_BAR_SELECTOR.to_owned())
@@ -69,7 +69,7 @@ pub fn centre_bar(tabs: Vec<AnyElement>, actions: Vec<AnyElement>) -> Div {
         .p(px(theme::CENTRE_BAR_PADDING_PX))
         .border_b_1()
         .border_color(rgb(palette.border))
-        .children((!tabs.is_empty()).then(|| tab_track(tabs)))
+        .children(lead)
         .child(
             div()
                 .flex()

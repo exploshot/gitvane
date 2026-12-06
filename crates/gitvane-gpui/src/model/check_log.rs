@@ -339,7 +339,7 @@ impl CheckLog {
     }
 
     pub fn close_find(&mut self) {
-        self.find.close();
+        self.find.clear();
         self.searched = None;
         self.hits.clear();
         self.hit_rows.clear();

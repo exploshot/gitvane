@@ -1,20 +1,11 @@
 #[derive(Debug, Default)]
 pub struct FindState {
-    open: bool,
     query: String,
     current: Option<String>,
 }
 
 impl FindState {
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    pub fn open(&mut self) {
-        self.open = true;
-    }
-
-    pub fn close(&mut self) {
+    pub fn clear(&mut self) {
         *self = Self::default();
     }
 

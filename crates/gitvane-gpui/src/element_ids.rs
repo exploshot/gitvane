@@ -2069,6 +2069,7 @@ pub const REVIEW_CHECK_RERUN_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     selector: REVIEW_CHECK_RERUN_CONFIRM_SELECTOR,
 };
 pub const REVIEW_CREDENTIAL_ID: &str = "review-credential";
+pub const REVIEW_ISSUES_SELECTOR: &str = "review-issues";
 pub const REVIEW_COPY_OID_MENU_ID: &str = "review-copy-oid-menu";
 pub const REVIEW_COPY_LINK_ID: &str = "review-copy-link";
 pub const REVIEW_FILES_EMPTY_SELECTOR: &str = "review-files-empty";

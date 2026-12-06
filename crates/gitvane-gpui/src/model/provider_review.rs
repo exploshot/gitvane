@@ -8,6 +8,7 @@ use chrono::{DateTime, FixedOffset, Utc};
 use gitvane_core::ci_finished::{
     CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
 };
+use gitvane_core::issue_references::{ReferenceBinding, parse_issue_references};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gpui::SharedString;
 use providers::avatar::AvatarOrigin;
@@ -54,6 +55,7 @@ fn thread_write_unavailable() -> Error {
 }
 
 const CHECK_BAR_MIN_PERCENT: f32 = 4.0;
+const REVIEW_ISSUE_KEY_LIMIT: usize = 5;
 const DIRECTORY_SEPARATOR: char = '/';
 const KIND_ADDED: &str = "added";
 const KIND_MODIFIED: &str = "modified";
@@ -749,6 +751,28 @@ impl ProviderReviewModel {
         self.diff.expand_thread(index);
         self.diff.set_revealed(anchor);
         Ok(self.diff.thread_row(index))
+    }
+
+    pub fn issue_keys(&self) -> Vec<SharedString> {
+        let binding =
+            ReferenceBinding { prefixes: &[], provider_path: Some(self.target.full_path.as_str()) };
+        let body = self.request.as_ref().map_or("", |request| request.body.as_str());
+        let mut keys: Vec<SharedString> = Vec::new();
+        for text in [self.target.title.as_str(), body] {
+            let bound = parse_issue_references(text)
+                .into_iter()
+                .filter(|reference| reference.is_bound(&binding));
+            for reference in bound {
+                let Some(key) = text.get(reference.range) else {
+                    continue;
+                };
+                if !keys.iter().any(|known| known.as_ref() == key) {
+                    keys.push(SharedString::from(key.to_owned()));
+                }
+            }
+        }
+        keys.truncate(REVIEW_ISSUE_KEY_LIMIT);
+        keys
     }
 
     pub fn target(&self) -> &ReviewTarget {

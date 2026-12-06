@@ -15,11 +15,11 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
-    ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
-    ISSUES_REFRESH_ID, ISSUES_ROWS_ID, ISSUES_SCOPE_ID, ISSUES_SORT_ID, ISSUES_SOURCE_ID,
-    JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, issue_action_id,
-    issue_row_id, issues_state_id, jira_transition_id,
+    ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_SELECTOR,
+    ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR,
+    ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID, ISSUES_SCOPE_ID, ISSUES_SORT_ID,
+    ISSUES_SOURCE_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID,
+    issue_action_id, issue_row_id, issues_state_id, jira_transition_id,
 };
 use crate::model::{
     CardView, IssueEntry, IssueRow, IssueSort, IssueStateFilter, IssueView, IssuesAction,
@@ -196,14 +196,17 @@ fn jira_section(
         ))
 }
 
-fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
+fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Stateful<Div> {
     let IssueDetail { index, view, issue, transitions, jira } = detail;
     let palette = theme::palette();
     let mut card = CardView::tracker(view, issue);
     card.sections.retain(|(label, _)| !PILL_FIELDS.contains(label));
     v_flex()
+        .id(ISSUE_DETAIL_SCROLL_ID)
         .debug_selector(|| ISSUE_DETAIL_SELECTOR.to_owned())
         .flex_none()
+        .min_h_0()
+        .overflow_y_scroll()
         .w(px(theme::ISSUE_DETAIL_WIDTH_PX))
         .gap_2()
         .pl_2()

@@ -1259,6 +1259,7 @@ pub const ISSUES_LIST_ID: &str = "issues-list";
 pub const ISSUES_ROWS_ID: &str = "issues-rows";
 pub const ISSUE_DETAIL_SELECTOR: &str = "issue-detail";
 pub const ISSUE_DETAIL_CLOSE_ID: &str = "issue-detail-close";
+pub const ISSUE_DETAIL_SCROLL_ID: &str = "issue-detail-scroll";
 pub const ISSUE_DETAIL_OPEN_ID: &str = "issue-detail-open";
 pub const ISSUE_DETAIL_START_ID: &str = "issue-detail-start";
 pub const ISSUES_HEADINGS_SELECTOR: &str = "issues-headings";

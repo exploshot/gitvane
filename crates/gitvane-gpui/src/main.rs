@@ -151,6 +151,8 @@ fn main() {
     let runtime = DashboardRuntime::from_session(handle.clone(), session);
     runtime.activate();
     let lifecycle = runtime.clone();
+    #[cfg(feature = "qa-bridge")]
+    let qa_data_dir = data_dir.clone();
     let gate = Rc::new(QuitGate::default());
     let lifecycle_gate = Rc::clone(&gate);
     application().with_assets(IconAssets).run(move |cx: &mut App| {
@@ -265,7 +267,13 @@ fn main() {
             })
         });
         match opened {
-            Ok(_) => cx.activate(true),
+            Ok(_window) => {
+                #[cfg(feature = "qa-bridge")]
+                if let Err(error) = gitvane_gpui::qa_bridge::start(_window, &qa_data_dir, cx) {
+                    tracing::warn!(%error, "qa bridge did not start");
+                }
+                cx.activate(true)
+            }
             Err(error) => fail(STAGE_WINDOW, error),
         }
     });

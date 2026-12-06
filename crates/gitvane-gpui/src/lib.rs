@@ -14,6 +14,8 @@ pub mod organisms;
 pub mod picker;
 pub mod preview_host;
 pub mod pull_requests;
+#[cfg(feature = "qa-bridge")]
+pub mod qa_bridge;
 pub mod quit;
 pub mod remote;
 pub mod runtime;

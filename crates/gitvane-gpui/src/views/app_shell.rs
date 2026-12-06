@@ -2434,3 +2434,44 @@ impl Render for AppShell {
             .children(window_resize_edges(window))
     }
 }
+
+#[cfg(feature = "qa-bridge")]
+impl AppShell {
+    pub fn qa_snapshot(&self, window_focused: bool) -> crate::qa_bridge::protocol::Snapshot {
+        use crate::qa_bridge::protocol::{Modal, Snapshot};
+        let modal = [
+            (self.palette_input.is_some(), Modal::CommandPalette),
+            (self.source_dialog.is_some(), Modal::SourceDialog),
+            (self.account_menu_open, Modal::AccountMenu),
+            (self.tab_menu_open, Modal::TabMenu),
+            (self.source_menu_open, Modal::SourceMenu),
+        ]
+        .into_iter()
+        .find_map(|(open, modal)| open.then_some(modal));
+        Snapshot {
+            page: self.navigation.page().into(),
+            active_tab: self.tabs.active_index(),
+            tabs: self
+                .tabs
+                .tabs()
+                .iter()
+                .map(|tab| tab.path().map(|path| path.display().to_string()))
+                .collect(),
+            repository_path: self.shown_repository().map(|(_, path)| path.display().to_string()),
+            modal,
+            window_focused,
+        }
+    }
+
+    pub fn qa_select_tab(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let known = index < self.tabs.len();
+        if known {
+            self.select_tab(index, cx);
+        }
+        known
+    }
+
+    pub fn qa_open_page(&mut self, page: ShellPage, cx: &mut Context<Self>) {
+        self.select_page(page, cx);
+    }
+}

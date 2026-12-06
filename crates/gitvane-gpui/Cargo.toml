@@ -11,6 +11,7 @@ path = "src/lib.rs"
 
 [features]
 runtime-shaders = ["gpui_platform/runtime_shaders"]
+qa-bridge = ["gpui/test-support", "dep:serde"]
 
 [[bin]]
 name = "gitvane-gpui"
@@ -152,6 +153,10 @@ path = "tests/messages_tracing.rs"
 name = "watch_refresh"
 path = "tests/watch_refresh.rs"
 
+[[test]]
+name = "qa_bridge_protocol"
+path = "tests/qa_bridge_protocol.rs"
+
 [dependencies]
 chrono = { workspace = true }
 git-engine = { workspace = true }
@@ -164,6 +169,7 @@ gpui_platform = { workspace = true }
 providers = { workspace = true }
 providers-remote = { workspace = true }
 review-analysis = { workspace = true }
+serde = { workspace = true, optional = true }
 serde_json = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }

@@ -8,6 +8,7 @@ use chrono::{DateTime, FixedOffset, Utc};
 use gitvane_core::ci_finished::{
     CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
 };
+use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gpui::SharedString;
 use providers::avatar::AvatarOrigin;
@@ -44,8 +45,8 @@ use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
     ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadSlot,
-    ThreadWrite, TimelineRow, anchored_original, card_thread_block, is_image_path, parse_hunk,
-    place, state_pill, wrapping_step,
+    ThreadWrite, TimelineRow, anchored_original, card_thread_block, is_image_path, issue_key_texts,
+    parse_hunk, place, state_pill, wrapping_step,
 };
 use crate::theme;
 
@@ -54,6 +55,7 @@ fn thread_write_unavailable() -> Error {
 }
 
 const CHECK_BAR_MIN_PERCENT: f32 = 4.0;
+const REVIEW_ISSUE_KEY_LIMIT: usize = 5;
 const DIRECTORY_SEPARATOR: char = '/';
 const KIND_ADDED: &str = "added";
 const KIND_MODIFIED: &str = "modified";
@@ -377,6 +379,7 @@ pub struct ProviderReviewModel {
     failed: bool,
     files_unavailable: bool,
     request: Option<ProviderChangeRequest>,
+    issue_keys: Vec<SharedString>,
     offered: Vec<ProviderReviewAction>,
     form: ReviewForm,
     files: Vec<ProviderChangedFile>,
@@ -433,6 +436,7 @@ impl ProviderReviewModel {
             failed: false,
             files_unavailable: false,
             request: None,
+            issue_keys: Vec::new(),
             offered: Vec::new(),
             form: ReviewForm::default(),
             files: Vec::new(),
@@ -749,6 +753,25 @@ impl ProviderReviewModel {
         self.diff.expand_thread(index);
         self.diff.set_revealed(anchor);
         Ok(self.diff.thread_row(index))
+    }
+
+    pub fn issue_keys(&self) -> &[SharedString] {
+        &self.issue_keys
+    }
+
+    fn collect_issue_keys(&self, body: &str) -> Vec<SharedString> {
+        let binding =
+            ReferenceBinding { prefixes: &[], provider_path: Some(self.target.full_path.as_str()) };
+        let mut keys: Vec<SharedString> = Vec::new();
+        for text in [self.target.title.as_str(), body] {
+            for key in issue_key_texts(text, binding) {
+                if !keys.iter().any(|known| known.as_str() == key) {
+                    keys.push(SharedString::from(key.to_owned()));
+                }
+            }
+        }
+        keys.truncate(REVIEW_ISSUE_KEY_LIMIT);
+        keys
     }
 
     pub fn target(&self) -> &ReviewTarget {
@@ -1127,6 +1150,7 @@ impl ProviderReviewModel {
         self.local_from = None;
         self.files = detail.files.items;
         self.offered = detail.actions;
+        self.issue_keys = self.collect_issue_keys(&detail.request.body);
         self.request = Some(detail.request);
         self.timeline.clear();
         self.timeline_commit_count = None;

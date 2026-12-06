@@ -32,14 +32,14 @@ use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, escape_control};
 use crate::model::{
     AnalysisState, BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
-    ComposerSurface, ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect,
-    DiffLayout, DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange,
-    OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel,
-    PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
-    ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
-    SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre,
-    is_browsable, node_file, ownership_window_start, patch_download_name, sync_outcome,
-    thread_slot,
+    ComparisonView, ComposerSurface, ConstellationSession, DependencyInsightsModel,
+    DependencySettled, DiffEffect, DiffLayout, DraftComposer, DraftRecoveryAction, LineAnchor,
+    LineRange, MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState,
+    ProviderReviewModel, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts,
+    ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget,
+    ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose,
+    ThreadComposeKind, ThreadWrite, canvas_centre, is_browsable, node_file, ownership_window_start,
+    patch_download_name, sync_outcome, thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -61,8 +61,8 @@ use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 use crate::views::diff_images::load_diff_images;
 use crate::views::{
-    dependency_card_host, dependency_token_hover, drive_hover_card, pull_request_command_work,
-    spawn_ci_insights, spawn_pull_request_command,
+    RepositoryView, dependency_card_host, dependency_token_hover, drive_hover_card,
+    pull_request_command_work, spawn_ci_insights, spawn_pull_request_command,
 };
 use providers::contract::capability::CapabilityOutcome;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
@@ -162,6 +162,8 @@ pub struct ReviewView {
     preview_runtime: PreviewRuntimeState,
     preview_card: CommitCard,
     install_confirm: bool,
+    repository: Option<WeakEntity<RepositoryView>>,
+    repository_watch: Option<Subscription>,
     dependencies: DependencyInsightsModel,
     dependency_card: CommitCard,
     files_settled: bool,
@@ -227,6 +229,8 @@ impl ReviewView {
             preview_runtime: PreviewRuntimeState::default(),
             preview_card: CommitCard::default(),
             install_confirm: false,
+            repository: None,
+            repository_watch: None,
             dependencies: DependencyInsightsModel::default(),
             dependency_card: CommitCard::default(),
             files_settled: false,
@@ -2093,6 +2097,16 @@ impl ReviewView {
         self.open_url_or_report(Some(url), copy::REVIEW_CHECK_OPEN_FAILED, cx);
     }
 
+    pub fn attach_repository(
+        &mut self,
+        repository: Entity<RepositoryView>,
+        cx: &mut Context<Self>,
+    ) {
+        self.repository_watch = Some(cx.observe(&repository, |_, _, cx| cx.notify()));
+        self.repository = Some(repository.downgrade());
+        cx.notify();
+    }
+
     fn preview(&mut self, cx: &mut Context<Self>) {
         if let Some(linked) = &self.linked {
             let common = linked.common.clone();
@@ -2792,6 +2806,11 @@ impl Render for ReviewView {
                 &on_action,
             )
         });
+        let comparison =
+            self.repository.as_ref().and_then(WeakEntity::upgrade).and_then(|repository| {
+                let view = repository.read(cx).review_comparison(self.model.target().number)?;
+                Some((view, RepositoryView::comparison_handler(&repository)))
+            });
         let pending_rows = self.drafts.rows();
         let pending_controls = self.drafts.controls(self.current_head().as_deref());
         let canvas_size = self.canvas_bounds.get();
@@ -2918,6 +2937,7 @@ impl Render for ReviewView {
                     .then_some(copy::REVIEW_PATCH_UNLINKED)
                     .or(self.model.patch_block()),
                 credential_pending: self.credential_pending,
+                issues: self.model.issue_keys(),
                 link_available: self.repository_unlinked(),
                 analysis_busy: self.constellation.loading(),
                 verdicts: &verdicts,
@@ -2946,6 +2966,7 @@ impl Render for ReviewView {
                     analysis_state: self.constellation.state(),
                     stack: &self.stack,
                     ownership: self.ownership.rows(),
+                    comparison: comparison.as_ref().map(|(view, handler)| (view, handler)),
                 },
             },
             diff,

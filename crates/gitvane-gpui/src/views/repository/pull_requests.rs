@@ -4,8 +4,8 @@ use std::time::SystemTime;
 use gitvane_core::pull_request_sync::SyncProgress;
 use gitvane_core::repository_pull_requests::FIRST_PAGE;
 use gpui::{
-    App, AsyncApp, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, WeakEntity, Window,
+    App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
 };
 use shared_errors::Result;
 use shared_types::provider::ProviderRepository;
@@ -22,10 +22,11 @@ use crate::jobs::retry_superseded;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AccountViews, CardMove, EscapeStep, HighlightStep, PrDensity, PrFacet, PreviewAction,
-    PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
-    PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositorySettingsTab, RepositorySubview, escape_step, near_end, sync_outcome,
+    AccountViews, CardMove, ComparisonView, EscapeStep, HighlightStep, PrDensity, PrFacet,
+    PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand,
+    PullRequestKey, PullRequestStateFilter, RepositoryPullRequestsAction,
+    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
+    sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, pr_query_box};
 use crate::organisms::{
@@ -890,6 +891,14 @@ impl RepositoryView {
     }
 
     fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {
-        Self::bind(&cx.entity(), Self::pull_requests_action)
+        Self::comparison_handler(&cx.entity())
+    }
+
+    pub fn comparison_handler(entity: &Entity<Self>) -> RepositoryPullRequestsHandler {
+        Self::bind(entity, Self::pull_requests_action)
+    }
+
+    pub fn review_comparison(&self, number: u64) -> Option<ComparisonView> {
+        self.repository_pull_requests.comparison_view_for(number)
     }
 }

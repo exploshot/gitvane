@@ -12,10 +12,10 @@ use crate::element_ids::{
     COMMIT_CARD_ROOT_SELECTOR, COMMIT_CARD_STATUS_SELECTOR, commit_card_copy_selector,
     commit_card_ref_selector,
 };
-use crate::model::CommitCardView;
+use crate::model::{CommitCardView, issue_ranges};
 use crate::molecules::{
     HashAction, IssueHover, IssueOpen, copy_button, hash_copy_button, hovercard_frame,
-    hovercard_header, issue_ranges,
+    hovercard_header,
 };
 use crate::theme;
 use gpui_base::v_flex;

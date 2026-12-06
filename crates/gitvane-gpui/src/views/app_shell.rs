@@ -623,7 +623,7 @@ impl AppShell {
         let messages = self.messages.clone();
         let label = SharedString::from(target.footer_label());
         let view = cx.new(|cx| ReviewView::new(runtime, target, messages, jobs, cx));
-        cx.subscribe(&view, move |this, _, event: &ReviewEvent, cx| match event {
+        cx.subscribe(&view, move |this, review, event: &ReviewEvent, cx| match event {
             ReviewEvent::Closed => {
                 this.close_tab_for(&key, cx);
                 match this.review_origins.remove(&key) {
@@ -638,7 +638,7 @@ impl AppShell {
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
             ReviewEvent::OpenPreview { common, number } => {
-                this.preview_review(common.clone(), *number, cx)
+                this.preview_review(common.clone(), *number, review.clone(), cx)
             }
             ReviewEvent::PullRequestsResynced(repository) => {
                 this.reload_pull_request_lists(repository, cx)
@@ -652,7 +652,13 @@ impl AppShell {
         self.tab_changed(cx);
     }
 
-    fn preview_review(&mut self, common: PathBuf, number: u64, cx: &mut Context<Self>) {
+    fn preview_review(
+        &mut self,
+        common: PathBuf,
+        number: u64,
+        review: Entity<ReviewView>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(runtime) = self.repository_runtime.clone() else {
             return;
         };
@@ -666,7 +672,7 @@ impl AppShell {
                 track(&jobs, &messages, copy::JOB_RESOLVING_PREVIEW_TAB, resolving, cx).await;
             if let Some(shell) = this.upgrade() {
                 shell.update(cx, |shell, cx| match outcome {
-                    Ok(tab) => shell.open_preview_tab(tab, number, cx),
+                    Ok(tab) => shell.open_preview_tab(tab, number, &review, cx),
                     Err(error) => shell.report(copy::REVIEW_PREVIEW_TAB_FAILED, error, cx),
                 });
             }
@@ -674,7 +680,13 @@ impl AppShell {
         .detach();
     }
 
-    fn open_preview_tab(&mut self, tab: Option<PathBuf>, number: u64, cx: &mut Context<Self>) {
+    fn open_preview_tab(
+        &mut self,
+        tab: Option<PathBuf>,
+        number: u64,
+        review: &Entity<ReviewView>,
+        cx: &mut Context<Self>,
+    ) {
         let found = tab.and_then(|path| self.tabs.index_of_path(&path).map(|index| (path, index)));
         let Some((path, index)) = found else {
             return self.messages.update(cx, |messages, cx| {
@@ -692,6 +704,7 @@ impl AppShell {
         }
         if let Some(view) = self.tabs.get(index).and_then(OpenRepository::view).cloned() {
             view.update(cx, |view, cx| view.open_preview(number, cx));
+            review.update(cx, |review, cx| review.attach_repository(view, cx));
         }
     }
 

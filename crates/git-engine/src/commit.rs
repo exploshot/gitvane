@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::command_failure::{MAX_ERROR_CHARS, bounded_failure_detail, printable};
-use crate::git_environment::{GitEnvironmentPolicy, select_repository_location};
+use crate::git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error};
 use crate::repository::{git_err, open_repository};
 
 const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
@@ -152,10 +152,10 @@ fn caller_config_identity(
     let mut command = Command::new(GIT);
     command.args([DIRECTORY_FLAG, repo_path, GIT_CONFIG, GIT_CONFIG_GET, key]);
     select_repository_location(&mut command, repo, GitEnvironmentPolicy::HonourCaller)?;
-    let output = command.stdin(Stdio::null()).output().map_err(|error| Error::Git {
-        operation: "resolve_commit_identity",
-        detail: error.to_string(),
-    })?;
+    let output = command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| spawn_error("resolve_commit_identity", &error))?;
     if output.status.code() == Some(CONFIG_MISSING_EXIT_CODE)
         && output.stdout.is_empty()
         && output.stderr.is_empty()

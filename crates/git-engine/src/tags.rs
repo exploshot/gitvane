@@ -5,7 +5,7 @@ use shared_errors::Error;
 use shared_types::{Signature, TagCreateOutcome, TagCreateRequest};
 
 use crate::commit::signature_fields_are_valid;
-use crate::git_environment::{GitEnvironmentPolicy, select_repository_location};
+use crate::git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error};
 use crate::repository::{git_err, open_repository};
 use crate::tag_sort::TagSort;
 use crate::validation::validated_oid;
@@ -91,7 +91,7 @@ pub fn delete_tag(
     let output = git_command(repo_path, &repo, environment)?
         .args([GIT_TAG, GIT_DELETE, tag_name])
         .output()
-        .map_err(|err| Error::Git { operation: DELETE_TAG, detail: err.to_string() })?;
+        .map_err(|err| spawn_error(DELETE_TAG, &err))?;
     let status = output.status.code().ok_or_else(|| Error::Git {
         operation: DELETE_TAG,
         detail: DELETE_EXIT_UNAVAILABLE.to_owned(),
@@ -214,7 +214,7 @@ fn configured_tag_signing(
     let output = git_command(repo_path, repo, environment)?
         .args([GIT_CONFIG, GIT_GET, GIT_BOOL, TAG_GPG_SIGN])
         .output()
-        .map_err(|err| Error::Git { operation: CREATE_TAG, detail: err.to_string() })?;
+        .map_err(|err| spawn_error(CREATE_TAG, &err))?;
     if output.status.code() == Some(GIT_CONFIG_MISSING_EXIT_CODE)
         && output.stdout.is_empty()
         && output.stderr.is_empty()
@@ -247,7 +247,7 @@ fn create_tag_with_git(
         .args([GIT_END_OPTIONS, tag_name])
         .arg(target_object.id().to_string())
         .output()
-        .map_err(|err| Error::Git { operation: CREATE_TAG, detail: err.to_string() })?;
+        .map_err(|err| spawn_error(CREATE_TAG, &err))?;
     if !output.status.success() {
         ensure_tag_absent(repo, tag_name)?;
     }

@@ -8,6 +8,7 @@ use shared_types::{BranchHygieneVerdict, MergeCleanup};
 use crate::command_failure::full_failure_detail;
 use crate::git_environment::{
     GitEnvironmentPolicy, configured_hooks_path, select_repository_location_without_selection,
+    spawn_error,
 };
 use crate::merge::command;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
@@ -932,7 +933,7 @@ pub(crate) fn linked_worktree_has_changes(
         .arg(untracked)
         .arg(submodules.flag())
         .output()
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        .map_err(|error| spawn_error(OPERATION, &error))?;
     if !output.status.success() {
         return Err(Error::Git {
             operation: OPERATION,
@@ -1038,7 +1039,7 @@ fn submodule_output(
         .args(arguments)
         .stdin(std::process::Stdio::null())
         .output()
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        .map_err(|error| spawn_error(OPERATION, &error))?;
     if !output.status.success() {
         return Err(Error::Git {
             operation: OPERATION,
@@ -3166,7 +3167,7 @@ fn recreate_branch(
         .arg(tip.to_string())
         .arg(Oid::ZERO_SHA1.to_string())
         .output()
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        .map_err(|error| spawn_error(OPERATION, &error))?;
     if output.status.success() {
         Ok(())
     } else {
@@ -3757,7 +3758,7 @@ fn cleanup_branch_inner(
         .arg(&branch_ref)
         .arg(&candidate.tip_oid)
         .output()
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+        .map_err(|error| spawn_error(OPERATION, &error))
         .and_then(|output| {
             if output.status.success() {
                 Ok(())

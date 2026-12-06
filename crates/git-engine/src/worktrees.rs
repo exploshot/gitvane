@@ -29,7 +29,9 @@ use crate::{
     agent_worktrees::agent_checkout_path,
     checkout::{create_branch_at_revision, delete_branch_after_worktree_removal},
     consequences::MAX_CONSEQUENCE_ENTRIES,
-    git_environment::{GitEnvironmentPolicy, select_repository_location_without_selection},
+    git_environment::{
+        GitEnvironmentPolicy, select_repository_location_without_selection, spawn_error,
+    },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{
         git_err, open_admitted_linked_worktree, open_repository, repository_directory_error,
@@ -1065,7 +1067,7 @@ fn run_worktree_git_command(
     command.arg(GIT_DIRECTORY_FLAG).arg(path).args(args).stdin(Stdio::null());
     select_repository_location_without_selection(&mut command, environment);
     command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, path);
-    let output = command.output().map_err(add_error)?;
+    let output = command.output().map_err(|error| spawn_error(ADD_OPERATION, &error))?;
     git_command_output(output)
 }
 

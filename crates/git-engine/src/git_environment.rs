@@ -272,7 +272,7 @@ pub(crate) fn caller_fetch_values(
     Ok(value.split('\n').map(str::to_owned).collect())
 }
 
-fn spawn_error(operation: &'static str, error: &std::io::Error) -> Error {
+pub(crate) fn spawn_error(operation: &'static str, error: &std::io::Error) -> Error {
     match error.kind() {
         std::io::ErrorKind::NotFound => {
             Error::Git { operation, detail: GIT_EXECUTABLE_MISSING.to_owned() }

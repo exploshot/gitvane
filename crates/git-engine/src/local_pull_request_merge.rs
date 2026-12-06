@@ -570,7 +570,7 @@ fn git_output_with_config(
     command.args(args).stdin(Stdio::null());
     select_repository_location(&mut command, repository, environment)?;
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
-    command.output().map_err(|error| git_process_error(error.to_string()))
+    command.output().map_err(|error| spawn_error(COMMIT_LOCAL_MERGE_OPERATION, &error))
 }
 
 fn git_success(
@@ -597,7 +597,7 @@ fn git_output_error(output: &Output) -> Error {
 }
 
 fn git_process_error(detail: String) -> Error {
-    Error::Git { operation: "commit_local_merge", detail }
+    Error::Git { operation: COMMIT_LOCAL_MERGE_OPERATION, detail }
 }
 
 fn gate_refusal(gate: &LocalMergeGate) -> Result<Option<LocalMergeRefusal>, Error> {

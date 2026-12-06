@@ -7,7 +7,9 @@ use shared_errors::Error;
 use shared_types::{AnchorResolution, DiffLineOrigin, DiffSide, HeadTransition, ReviewAnchor};
 
 use crate::{
-    git_environment::{GitEnvironmentPolicy, select_repository_location_with_optional_worktree},
+    git_environment::{
+        GitEnvironmentPolicy, select_repository_location_with_optional_worktree, spawn_error,
+    },
     remote_guard::sanitized_rejected_ref_name,
     repository::{git_err, open_repository},
     validation::canonical_oid,
@@ -81,7 +83,7 @@ fn update_local_pull_request_ref(
         .arg(old_oid.to_string())
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| Error::Git { operation, detail: error.to_string() })?;
+        .map_err(|error| spawn_error(operation, &error))?;
     if output.status.success() {
         return Ok(RefUpdateOutcome::Updated);
     }

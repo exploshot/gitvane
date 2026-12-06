@@ -25,6 +25,7 @@ use crate::commit_graph::{
     CommitFrontier, capture_commit_graph_refs_for_log, capture_commit_graph_refs_for_log_resume,
     commit_node, order_commit_window,
 };
+use crate::git_environment::spawn_error;
 use crate::repository::{git_err, open_captured_repository, open_repository};
 use crate::{CommitGraphRefSnapshot, capture_commit_graph_refs_filtered};
 use text_graph::{TextGraph, TextGraphCommit, TextGraphState};
@@ -807,7 +808,7 @@ fn log_commit_order_window_at(
     if positive_refs.is_empty() && !hidden_refs.is_empty() {
         return Ok(Vec::new());
     }
-    let output = command.output().map_err(git_log_failure)?;
+    let output = command.output().map_err(|error| spawn_error(GIT_LOG_OPERATION, &error))?;
     if !output.status.success() {
         return Err(git_log_rejected(&output.stderr));
     }
@@ -1491,7 +1492,7 @@ impl GitLogStream {
             .stdout(Stdio::piped())
             .stderr(stderr.try_clone().map_err(git_log_failure)?)
             .spawn()
-            .map_err(git_log_failure)?;
+            .map_err(|error| spawn_error(GIT_LOG_OPERATION, &error))?;
         let Some(stdout) = child.stdout.take() else {
             stop_git_log(&mut child)?;
             return Err(invalid("log rendering has no output"));

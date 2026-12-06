@@ -18,7 +18,7 @@ use shared_errors::{DispatchPhase, Error, PushRejection};
 
 use crate::{
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent},
-    git_environment::caller_fetch_values,
+    git_environment::{caller_fetch_values, spawn_error},
     pre_push_hook,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remote_guard::{
@@ -205,10 +205,12 @@ fn mutate_remote(
     let mut command = Command::new(GIT_PROGRAM);
     command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
     crate::git_environment::select_repository_location(&mut command, &repo, environment)?;
-    let output =
-        command.arg(REMOTE_COMMAND).args(arguments).stdin(Stdio::null()).output().map_err(
-            |error| Error::Git { operation: REMOTE_MUTATION_OPERATION, detail: error.to_string() },
-        )?;
+    let output = command
+        .arg(REMOTE_COMMAND)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| spawn_error(REMOTE_MUTATION_OPERATION, &error))?;
     let status = output.status.code().ok_or_else(|| Error::Git {
         operation: REMOTE_MUTATION_OPERATION,
         detail: MUTATION_EXIT_UNAVAILABLE.to_owned(),

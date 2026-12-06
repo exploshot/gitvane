@@ -12,7 +12,7 @@ use crate::{
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
-    git_environment::{GitEnvironmentPolicy, select_repository_location},
+    git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error},
     repository::{git_err, open_repository},
     validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,
@@ -102,7 +102,7 @@ pub fn reset_branch(
         .arg(expression)
         .stdin(Stdio::null())
         .output()
-        .map_err(|err| Error::Git { operation: RESET, detail: err.to_string() })
+        .map_err(|err| spawn_error(RESET, &err))
         .and_then(|output| require_reset_success(&output));
     if let Err(err) = reset {
         if let Some(expected) = expected {

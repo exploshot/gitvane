@@ -10,7 +10,7 @@ use crate::{
     commit_graph::commit_node,
     conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths},
     diff::tree_diff,
-    git_environment::{GitEnvironmentPolicy, select_repository_location},
+    git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error},
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
     reset::{bounded_diff_paths, resolve_commit},
@@ -92,7 +92,7 @@ fn run_revert(
     let output = command
         .arg(target.id().to_string())
         .output()
-        .map_err(|err| Error::Git { operation: REVERT, detail: err.to_string() })?;
+        .map_err(|err| spawn_error(REVERT, &err))?;
     if !output.status.success() {
         let mut index = repo.index().map_err(|err| git_err(REVERT, err))?;
         index.read(true).map_err(|err| git_err(REVERT, err))?;
@@ -173,7 +173,7 @@ fn require_identity(
             .arg(GIT_VAR)
             .arg(identity)
             .output()
-            .map_err(|err| Error::Git { operation: REVERT, detail: err.to_string() })?;
+            .map_err(|err| spawn_error(REVERT, &err))?;
         if !output.status.success() {
             return Err(refused(commit_oid, MISSING_IDENTITY));
         }
@@ -201,7 +201,7 @@ fn run_revert_control(
         .arg(GIT_REVERT)
         .arg(action)
         .output()
-        .map_err(|err| Error::Git { operation: REVERT, detail: err.to_string() })?;
+        .map_err(|err| spawn_error(REVERT, &err))?;
     if output.status.success() {
         return Ok(());
     }

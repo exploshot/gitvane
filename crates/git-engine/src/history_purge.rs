@@ -22,7 +22,9 @@ use shared_types::history_purge::{
 };
 
 use crate::{
-    git_environment::{GitEnvironmentPolicy, select_repository_location_with_optional_worktree},
+    git_environment::{
+        GitEnvironmentPolicy, select_repository_location_with_optional_worktree, spawn_error,
+    },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository_directory, open_repository_from_worktree},
     validation::CANONICAL_OID_HEX_LEN,
@@ -1699,7 +1701,7 @@ fn run_git(
     let mut command = Command::new(GIT);
     command.args(args);
     select_repository_location_with_optional_worktree(&mut command, repo, environment)?;
-    let output = command.output().map_err(|error| refused(error.to_string()))?;
+    let output = command.output().map_err(|error| spawn_error(OPERATION, &error))?;
     if !output.status.success() {
         return Err(refused(String::from_utf8_lossy(&output.stderr).to_string()));
     }

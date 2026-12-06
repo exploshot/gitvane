@@ -54,7 +54,7 @@ fn bar(padding_y: f32) -> Div {
         .px(px(theme::DEPENDENCY_BAR_PADDING_X_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().panel_border))
-        .bg(rgb(theme::palette().panel))
+        .bg(rgb(theme::palette().panel_background))
 }
 
 fn toolbar(search: Div, sidebar_open: bool, on_action: &ActionHandler<DependencyAction>) -> Div {
@@ -158,7 +158,7 @@ fn footer(view: &DependencyInventoryView) -> Div {
         .px(px(theme::DEPENDENCY_BAR_PADDING_X_PX))
         .border_t_1()
         .border_color(rgb(palette.panel_border))
-        .bg(rgb(palette.panel))
+        .bg(rgb(palette.panel_background))
         .text_size(px(theme::DEPENDENCY_VERSION_TEXT_PX))
         .text_color(rgb(palette.text_faint))
         .child(copy::dependency_footer_count(shown, view.packages))
@@ -167,7 +167,11 @@ fn footer(view: &DependencyInventoryView) -> Div {
 
 fn column<E: Styled>(element: E) -> E {
     let palette = theme::palette();
-    element.flex_none().h_full().border_color(rgb(palette.panel_border)).bg(rgb(palette.panel))
+    element
+        .flex_none()
+        .h_full()
+        .border_color(rgb(palette.panel_border))
+        .bg(rgb(palette.panel_background))
 }
 
 pub fn dependency_inventory_panel(

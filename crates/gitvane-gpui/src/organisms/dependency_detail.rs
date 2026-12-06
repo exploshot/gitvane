@@ -18,7 +18,6 @@ use crate::model::{
 };
 use crate::molecules::{dependency_entry, dependency_status_pills};
 use crate::theme;
-use gpui_base::v_flex;
 
 const DEPENDENCY_DELTA_SCOPE: &str = "delta";
 const DEPENDENCY_PACKAGE_SCOPE: &str = "package";

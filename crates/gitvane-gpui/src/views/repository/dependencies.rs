@@ -146,7 +146,7 @@ impl RepositoryView {
                 .w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX))
                 .border_l_1()
                 .border_color(rgb(palette.panel_border))
-                .bg(rgb(palette.panel)),
+                .bg(rgb(palette.panel_background)),
         )
     }
 

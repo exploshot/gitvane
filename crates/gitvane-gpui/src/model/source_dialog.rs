@@ -71,6 +71,9 @@ impl SourceKind {
     }
 }
 
+const TARGET_SLUG_LOCAL: &str = "local";
+const TARGET_SLUG_REMOTE: &str = "remote";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloneTarget {
     Local,
@@ -89,8 +92,8 @@ impl CloneTarget {
 
     pub fn slug(self) -> &'static str {
         match self {
-            Self::Local => "local",
-            Self::Remote => "remote",
+            Self::Local => TARGET_SLUG_LOCAL,
+            Self::Remote => TARGET_SLUG_REMOTE,
         }
     }
 }
@@ -170,6 +173,7 @@ pub enum SourceDialogAction {
     ParentDirectory,
     SelectTarget(CloneTarget),
     ConnectRemote,
+    SelectSession(usize),
 }
 
 #[derive(Debug, Clone)]
@@ -177,6 +181,7 @@ pub struct SourceForm {
     kind: SourceKind,
     step: RemoteStep,
     target: CloneTarget,
+    remote_endpoints: Vec<String>,
     remote_endpoint: Option<String>,
     texts: [String; FIELD_COUNT],
     hosts: Option<Vec<SshConfigHost>>,
@@ -267,6 +272,7 @@ impl SourceForm {
             kind,
             step,
             target: CloneTarget::Local,
+            remote_endpoints: Vec::new(),
             remote_endpoint: None,
             texts: Default::default(),
             hosts: None,
@@ -305,8 +311,26 @@ impl SourceForm {
         self.target = target;
     }
 
-    pub fn set_remote_endpoint(&mut self, endpoint: Option<String>) {
-        self.remote_endpoint = endpoint;
+    pub fn remote_endpoints(&self) -> &[String] {
+        &self.remote_endpoints
+    }
+
+    pub fn set_remote_endpoints(&mut self, mut endpoints: Vec<String>, preferred: Option<&str>) {
+        endpoints.sort();
+        let keep = |candidate: Option<&str>| {
+            candidate.filter(|endpoint| endpoints.iter().any(|known| known == endpoint))
+        };
+        self.remote_endpoint = keep(preferred)
+            .or_else(|| keep(self.remote_endpoint.as_deref()))
+            .or_else(|| endpoints.first().map(String::as_str))
+            .map(str::to_owned);
+        self.remote_endpoints = endpoints;
+    }
+
+    pub fn select_session(&mut self, index: usize) {
+        if let Some(endpoint) = self.remote_endpoints.get(index) {
+            self.remote_endpoint = Some(endpoint.clone());
+        }
     }
 
     pub fn fields(&self) -> &'static [SourceField] {

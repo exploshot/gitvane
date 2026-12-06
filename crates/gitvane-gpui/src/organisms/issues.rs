@@ -10,8 +10,8 @@ use shared_types::{JiraTransition, TrackerIssuePreview};
 use super::commit_graph::CardHover;
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
-    markdown_text, muted_text, press, press_if, scrolled_rows, secondary_button, section_title,
-    text_action, virtual_list,
+    markdown_text, muted_text, press, press_if, refresh_button, scrolled_rows, secondary_button,
+    section_title, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -287,12 +287,9 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
                         .child(section_title(copy::ISSUES_HEADING))
                         .children(count.map(|total| muted_text(copy::issues_shown(total)))),
                 )
-                .child(icon_button(
+                .child(refresh_button(
                     ISSUES_REFRESH_ID,
-                    IconName::RefreshCw,
-                    copy::ISSUES_REFRESH,
-                    IconButtonKind::Compact,
-                    press(action_click(on_action, IssuesAction::Refresh)),
+                    action_click(on_action, IssuesAction::Refresh),
                 )),
         )
         .child(

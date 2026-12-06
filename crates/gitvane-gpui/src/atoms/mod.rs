@@ -39,7 +39,7 @@ pub use badge::{
 };
 pub use button::{
     ButtonKind, back_action, button, chevron_action, control_button, control_button_bare,
-    secondary_button, text_action,
+    refresh_button, secondary_button, text_action,
 };
 pub use count_badge::{CountStyle, count_badge, count_pill};
 pub use diff_line::{

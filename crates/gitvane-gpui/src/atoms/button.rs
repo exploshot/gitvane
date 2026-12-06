@@ -74,6 +74,13 @@ pub fn secondary_button(
     button(ButtonKind::Secondary, id, label, press(on_click))
 }
 
+pub fn refresh_button(
+    id: impl Into<ElementId>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    secondary_button(id, crate::copy::REFRESH, on_click)
+}
+
 pub fn text_action(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

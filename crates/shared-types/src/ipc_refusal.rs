@@ -1598,7 +1598,8 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::BranchIntegration { reason } => {
             Some(IpcRefusal::BranchIntegration { reason: reason.into() })
         }
-        shared_errors::Error::RepositoryLeaseBusy { .. } => {
+        shared_errors::Error::RepositoryLeaseBusy { .. }
+        | shared_errors::Error::RepositoryScopeBusy => {
             Some(IpcRefusal::Busy { reason: IpcBusyRefusal::RepositoryLease })
         }
         shared_errors::Error::OwnedRemoteDataBusy => {

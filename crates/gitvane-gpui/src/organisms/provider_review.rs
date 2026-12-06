@@ -208,7 +208,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
     let items = [
         (REVIEW_COPY_OID_MENU_ID, copy::REVIEW_COPY_OID, ready(props), ReviewAction::CopyOid),
         (REVIEW_COPY_LINK_ID, copy::REVIEW_COPY_LINK, has_link, ReviewAction::CopyLink),
-        (REVIEW_OPEN_PROVIDER_ID, copy::REVIEW_OPEN_BROWSER, has_link, ReviewAction::OpenProvider),
+        (REVIEW_OPEN_PROVIDER_ID, copy::REPO_PR_OPEN_BROWSER, has_link, ReviewAction::OpenProvider),
         (REVIEW_REFRESH_ID, copy::REVIEW_REFRESH, !props.loading, ReviewAction::Refresh),
     ];
     let panel = props.overflow_open.then(|| {
@@ -405,7 +405,7 @@ pub(super) fn review_header(
                 .items_center()
                 .gap_3()
                 .h(px(theme::REVIEW_HEADER_TITLE_HEIGHT_PX))
-                .child(back_action(REVIEW_BACK_ID, copy::REVIEW_BACK, press(on_back)))
+                .child(back_action(REVIEW_BACK_ID, copy::REPO_PR_OPEN, press(on_back)))
                 .child(heading(title).text_base().flex_1().min_w_0().truncate())
                 .child(pills)
                 .child(actions),

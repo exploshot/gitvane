@@ -1899,7 +1899,10 @@ impl ApiClient {
                     return Ok(Attempted::clean(response, delivery));
                 }
                 Ok(RetryDecision::GiveUp { reason }) => {
-                    let mut detail = if failure == ConnectionFailure::EmptyResponse {
+                    let mut detail = if matches!(
+                        failure,
+                        ConnectionFailure::EmptyResponse | ConnectionFailure::MalformedResponse
+                    ) {
                         format!("{}; {}", failure.detail(), reason.detail())
                     } else {
                         reason.detail().to_string()

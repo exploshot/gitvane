@@ -61,6 +61,7 @@ pub enum ConnectionFailure {
     UnsupportedVersion,
     ServerUnavailable,
     EmptyResponse,
+    MalformedResponse,
     Protocol,
     Unclassified,
 }
@@ -102,6 +103,7 @@ impl ConnectionFailure {
             Self::UnsupportedVersion => "the provider version does not support this endpoint",
             Self::ServerUnavailable => "the provider reported a server-side failure",
             Self::EmptyResponse => "the provider returned an empty response",
+            Self::MalformedResponse => "the provider returned a body that is not valid JSON",
             Self::Protocol => "the provider response did not match the expected contract",
             Self::Unclassified => {
                 "the provider transport failure could not be classified; its delivery is unknown"
@@ -110,7 +112,7 @@ impl ConnectionFailure {
     }
 
     pub fn halves_page(self) -> bool {
-        matches!(self, Self::Timeout | Self::ServerUnavailable)
+        matches!(self, Self::Timeout | Self::ServerUnavailable | Self::MalformedResponse)
     }
 
     pub fn retryable(self) -> bool {
@@ -120,6 +122,7 @@ impl ConnectionFailure {
                 | Self::RateLimited
                 | Self::ServerUnavailable
                 | Self::EmptyResponse
+                | Self::MalformedResponse
                 | Self::Routing
                 | Self::Unclassified
         )
@@ -320,6 +323,12 @@ pub fn classify_conditional_response(
     }
     if expectation == BodyExpectation::Json && status == StatusCode::OK && body.is_empty() {
         return Some(ConnectionFailure::EmptyResponse);
+    }
+    if expectation == BodyExpectation::Json
+        && status == StatusCode::OK
+        && serde_json::from_slice::<serde::de::IgnoredAny>(body).is_err()
+    {
+        return Some(ConnectionFailure::MalformedResponse);
     }
     classify_response(status, headers, body)
 }

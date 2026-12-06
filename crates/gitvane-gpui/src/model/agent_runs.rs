@@ -39,7 +39,7 @@ impl AgentsMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Runs => copy::AGENT_RUNS_MODE_WORKBENCH,
+            Self::Runs => copy::FLOWS_RAIL_RUNS_TITLE,
             Self::Map => copy::AGENT_SURFACE_MAP,
             Self::Metrics => copy::AGENT_SURFACE_METRICS,
             Self::Flows => copy::AGENT_RUNS_MODE_FLOWS,

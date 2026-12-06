@@ -177,7 +177,6 @@ pub fn dependency_config_scoped(package: &str) -> String {
 pub const DEPENDENCY_CONFIG_UNMERGEABLE: &str =
     "An existing config file cannot be merged safely; edit it by hand";
 pub const DEPENDENCY_CONFIG_INVALID: &str = "The policy values cannot be written as config";
-pub const DEPENDENCY_CONFIG_LOADING: &str = "Preparing preview";
 pub const DEPENDENCY_CONFIG_CANCEL: &str = "Cancel";
 pub const DEPENDENCY_CONFIG_WRITE: &str = "Write files";
 pub const DEPENDENCY_CONFIG_TOOL_CARGO: &str = "Cargo";

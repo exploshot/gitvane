@@ -73,7 +73,7 @@ pub use ref_chip::{ChipColors, ref_chip, ref_glyph, tone_colors};
 pub use reveal::{hover_reveal, reveal_spring};
 pub use review_cards::{callout, order_circle, side_card};
 pub use row_state::{hover_wash, selected_row, selected_wash};
-pub use skeleton::skeleton_line;
+pub use skeleton::{skeleton_block, skeleton_line};
 pub use slider::{SliderRange, slider_state, slider_value, sync_slider, value_slider};
 pub use spark_bars::spark_bars;
 pub use split_handle::{split_gutter, split_handle, split_pane_handle};

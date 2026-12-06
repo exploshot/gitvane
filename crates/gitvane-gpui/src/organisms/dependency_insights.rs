@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, action_click, icon_button, muted_text, press,
-    secondary_button, virtual_list,
+    secondary_button, skeleton_block, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -75,7 +75,7 @@ fn empty(line: &'static str, detail: &'static str) -> Div {
 
 fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAction>) -> Div {
     match &props.view.body {
-        DependencyInventoryBody::Loading => div().child(muted_text(copy::DEPENDENCY_LOADING)),
+        DependencyInventoryBody::Loading => skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS),
         DependencyInventoryBody::Unavailable(line) => {
             empty(line, copy::DEPENDENCY_UNAVAILABLE_DETAIL)
         }

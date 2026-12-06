@@ -5,7 +5,7 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, dialog_actions,
     dialog_panel, muted_text, press, press_if, pressable, secondary_button, section_title,
-    tab_pill,
+    skeleton_block, tab_pill,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -83,7 +83,7 @@ fn body(dialog: &DependencyConfigDialog) -> Stateful<Div> {
         || empty_state(copy::DEPENDENCY_CONFIG_EMPTY, None, DEPENDENCIES_CONFIG_EMPTY_SELECTOR);
     match dialog.sections().get(dialog.tab()) {
         None if dialog.loaded() => body.child(empty()),
-        None => body.child(muted_text(copy::DEPENDENCY_CONFIG_LOADING)),
+        None => body.child(skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS)),
         Some(section) => match &section.unavailable {
             Some(reason) => body.child(muted_text(SharedString::from(unavailable_copy(reason)))),
             None if section.files.is_empty() => body.child(empty()),

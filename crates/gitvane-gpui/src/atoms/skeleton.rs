@@ -11,3 +11,7 @@ pub fn skeleton_line(width_fraction: f32) -> Div {
         .rounded_sm()
         .bg(rgb(theme::palette().border))
 }
+
+pub fn skeleton_block(widths: &[f32]) -> Div {
+    div().flex().flex_col().gap_2().children(widths.iter().copied().map(skeleton_line))
+}

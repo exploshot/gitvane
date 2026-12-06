@@ -8,7 +8,7 @@ use shared_types::agent_tooling::{
 use super::consequence_confirmation;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, meta_text, muted_text,
-    press_if, toggle,
+    press_if, skeleton_block, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -21,6 +21,7 @@ use crate::model::{APPROVAL_SCOPES, AgentChannelsModel, ChannelAction};
 use crate::molecules::{
     Segment, inspector_field_row, option_row, segmented_control, selectable_tab, titled_section,
 };
+use crate::theme;
 
 type Handler = ActionHandler<ChannelAction>;
 
@@ -160,7 +161,7 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
         .gap_3();
     let tooling = model.tooling.ready();
     if tooling.is_none() && !model.tooling.failed() {
-        return panel.child(muted_text(copy::JOB_LOADING_AGENT_TOOLING)).into_any_element();
+        return panel.child(skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS)).into_any_element();
     }
     let confirmation = model.confirmation().map(|(text, consequence)| {
         consequence_confirmation(

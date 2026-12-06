@@ -92,6 +92,17 @@ impl CardView {
                 })
                 .collect::<Vec<_>>()
         };
+        let details = issue.details.as_ref();
+        let comments = details
+            .and_then(|details| details.comments.as_ref())
+            .into_iter()
+            .flatten()
+            .map(|comment| copy::issue_comment_line(comment.author.as_deref(), &comment.body));
+        let pull_requests = details
+            .and_then(|details| details.linked_pull_requests.as_ref())
+            .into_iter()
+            .flatten()
+            .map(|linked| copy::issue_linked_line(&linked.relationship, &linked.id, &linked.title));
         Self {
             heading: copy::provider_card_link(&view.id, &view.summary),
             description: view.description.clone(),
@@ -120,6 +131,8 @@ impl CardView {
                         })
                         .collect(),
                 ),
+                (copy::ISSUE_LINKED_PULL_REQUESTS, plain(pull_requests)),
+                (copy::ISSUE_COMMENTS, plain(comments)),
             ],
             web_url: None,
         }

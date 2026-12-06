@@ -9,7 +9,8 @@ use gitvane_core::issue_intake::{
 };
 use shared_errors::Result;
 use shared_types::provider::{
-    ProviderIssue, ProviderIssuePage, ProviderKind, ProviderRepository, ProviderRequestState,
+    ProviderIssue, ProviderIssuePage, ProviderIssueState, ProviderKind, ProviderRepository,
+    ProviderRequestState,
 };
 use shared_types::{
     BranchCreateRequest, JiraTransition, TrackerAssignee, TrackerConnection, TrackerField,
@@ -109,15 +110,25 @@ pub enum IssueStateFilter {
     #[default]
     Open,
     InProgress,
+    Closed,
 }
 
 impl IssueStateFilter {
-    pub const ORDERED: [Self; 2] = [Self::Open, Self::InProgress];
+    const TRACKER: [Self; 2] = [Self::Open, Self::InProgress];
+    const PROVIDER: [Self; 3] = [Self::Open, Self::InProgress, Self::Closed];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Open => copy::ISSUES_FILTER_OPEN,
             Self::InProgress => copy::ISSUES_FILTER_IN_PROGRESS,
+            Self::Closed => copy::ISSUES_FILTER_CLOSED,
+        }
+    }
+
+    fn provider_state(self) -> ProviderIssueState {
+        match self {
+            Self::Closed => ProviderIssueState::Closed,
+            Self::Open | Self::InProgress => ProviderIssueState::Open,
         }
     }
 
@@ -125,6 +136,7 @@ impl IssueStateFilter {
         match self {
             Self::Open => category == TrackerStateCategory::Open,
             Self::InProgress => category == TrackerStateCategory::InProgress,
+            Self::Closed => category == TrackerStateCategory::Closed,
         }
     }
 }
@@ -201,7 +213,6 @@ pub struct IssueView {
     pub description: Option<String>,
     pub branches: Vec<String>,
     pub jira: bool,
-    pub describing: bool,
 }
 
 impl IssueView {
@@ -212,7 +223,6 @@ impl IssueView {
             description: issue.description_excerpt.clone(),
             branches: Vec::new(),
             jira: false,
-            describing: false,
         }
     }
 }
@@ -237,7 +247,6 @@ pub enum IssuesBody {
     Loading,
     Withheld,
     Unavailable,
-    ProviderUnavailable,
     NoIssues,
     Filtered(usize),
     Unconnected,
@@ -576,7 +585,35 @@ impl IssuesModel {
 
     pub fn cycle_source(&mut self) {
         self.source = IssueOrigin::next(self.source);
+        if self.state == IssueStateFilter::Closed && !self.source.is_some_and(IssueOrigin::provider)
+        {
+            self.state = IssueStateFilter::Open;
+            self.provider_refresh = true;
+        }
         self.clear_cancelled();
+    }
+
+    pub fn offered_states(&self) -> &'static [IssueStateFilter] {
+        if self.source.is_some_and(IssueOrigin::provider) {
+            &IssueStateFilter::PROVIDER
+        } else {
+            &IssueStateFilter::TRACKER
+        }
+    }
+
+    pub fn provider_state(&self) -> ProviderIssueState {
+        self.state.provider_state()
+    }
+
+    pub fn apply_provider_detail(&mut self, issue: &ProviderIssue) {
+        let ProviderListing::Linked(linked) = &mut self.provider else {
+            return;
+        };
+        let Some(entry) = linked.entries.iter_mut().find(|entry| entry.number == issue.number)
+        else {
+            return;
+        };
+        entry.preview = ProviderEntry::new(&linked.repository, issue).preview;
     }
 
     fn unlatch(&mut self) {
@@ -739,6 +776,9 @@ impl IssuesModel {
     }
 
     pub fn set_state(&mut self, state: IssueStateFilter) {
+        let crossing =
+            (state == IssueStateFilter::Closed) != (self.state == IssueStateFilter::Closed);
+        self.provider_refresh |= crossing;
         self.state = state;
         self.clear_cancelled();
     }
@@ -872,7 +912,7 @@ impl IssuesModel {
         }
         match &self.provider {
             ProviderListing::Linked(_) => self.empty(),
-            _ if self.provider_paging.failed => IssuesBody::ProviderUnavailable,
+            _ if self.provider_paging.failed => IssuesBody::Withheld,
             _ if self.provider_paging.cancelled => self.empty(),
             _ => IssuesBody::Unconnected,
         }
@@ -993,10 +1033,6 @@ impl IssuesModel {
         admitted
     }
 
-    fn describing(&self) -> bool {
-        matches!(self.description, Description::Loading)
-    }
-
     fn description_of(&self, issue: &TrackerIssuePreview) -> Option<String> {
         match (&self.description, &self.selected) {
             (Description::Loaded(text), Some(target)) if is_target(issue, target) => {
@@ -1053,7 +1089,6 @@ impl IssuesModel {
             description: self.description_of(issue),
             branches: mentioning_branches(branches, &issue.issue_id),
             jira: self.origin_of(issue) == Some(IssueOrigin::Jira),
-            describing: self.describing(),
             ..IssueView::previewed(issue)
         })
     }

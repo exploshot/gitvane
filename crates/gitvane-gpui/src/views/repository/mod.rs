@@ -366,6 +366,7 @@ pub struct RepositoryView {
     issues: IssuesModel,
     issues_list_focus: FocusHandle,
     issues_scroll: ScrollHandle,
+    issues_activation: Option<Subscription>,
     pull_requests_scroll: ScrollHandle,
     saved_views: Vec<SavedRow>,
     settings: RepositorySettingsModel,
@@ -557,6 +558,7 @@ impl RepositoryView {
             issues: IssuesModel::default(),
             issues_list_focus: cx.focus_handle(),
             issues_scroll: ScrollHandle::new(),
+            issues_activation: None,
             pull_requests_scroll: ScrollHandle::new(),
             saved_views: Vec::new(),
             settings: RepositorySettingsModel::default(),
@@ -5412,6 +5414,7 @@ impl Render for RepositoryView {
         }
         self.sync_searches(window, cx);
         self.sync_source_editor(window, cx);
+        self.observe_issue_activation(window, cx);
         if matches!(self.state, RepositoryState::Ready(_)) {
             self.graph.set_wip(self.graph_worktrees());
             self.graph_columns.set_lane_count(self.graph.lane_count());

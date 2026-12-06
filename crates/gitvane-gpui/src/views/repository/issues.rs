@@ -4,14 +4,14 @@ use std::time::SystemTime;
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gpui::prelude::*;
-use gpui::{Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, div};
+use gpui::{Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, Window, div};
 use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, RefKind, TrackerIssueOutcome};
 use workspace_runtime::mutations::MutationOperation;
 
 use super::issue_pill::refusal_line;
-use super::{RepositoryEvent, RepositoryState, RepositoryView};
+use super::{RepositoryEvent, RepositoryState, RepositorySubview, RepositoryView};
 use crate::atoms::{reveal_row, scrolled_rows, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
@@ -51,7 +51,12 @@ impl RepositoryView {
         match action {
             IssuesAction::Refresh => self.refresh_issues(cx),
             IssuesAction::OpenAccounts => cx.emit(RepositoryEvent::OpenAccountSettings),
-            IssuesAction::SetState(state) => self.issues.set_state(state),
+            IssuesAction::SetState(state) => {
+                self.issues.set_state(state);
+                if let Some((generation, cursor)) = self.issues.begin_provider() {
+                    self.load_provider_issues(generation, cursor, cx);
+                }
+            }
             IssuesAction::CycleSort => self.issues.cycle_sort(),
             IssuesAction::CycleSource => {
                 self.issues.cycle_source();
@@ -68,6 +73,7 @@ impl RepositoryView {
                 if let Some((generation, target)) = self.issues.select(index) {
                     self.load_issue_description(generation, target, cx);
                 }
+                self.load_provider_issue_detail(index, cx);
             }
             IssuesAction::CloseDetail => self.issues.deselect(),
             IssuesAction::LoadTransitions => self.start_jira(
@@ -183,6 +189,18 @@ impl RepositoryView {
         }
     }
 
+    fn observe_issue_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.issues_activation.is_some() {
+            return;
+        }
+        self.issues_activation = Some(cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && this.subview == RepositorySubview::Issues {
+                this.refresh_issues(cx);
+                cx.notify();
+            }
+        }));
+    }
+
     pub(super) fn refresh_issues(&mut self, cx: &mut Context<Self>) {
         self.issue_pill.refresh();
         self.sync_issue_branches();
@@ -244,8 +262,10 @@ impl RepositoryView {
         let appended = cursor.is_some();
         let runtime = self.runtime.clone();
         let source = repository.clone();
-        let reading =
-            retry_superseded(move || runtime.provider_issue_page(source.clone(), cursor.clone()));
+        let state = self.issues.provider_state();
+        let reading = retry_superseded(move || {
+            runtime.provider_issue_page(source.clone(), cursor.clone(), state)
+        });
         self.spawn_tracked(
             copy::JOB_LOADING_PROVIDER_ISSUES,
             reading,
@@ -323,6 +343,30 @@ impl RepositoryView {
         if let Some(detail) = failure_detail(&fresh, &connections) {
             self.warn(copy::ISSUES_LIST_FAILURE, Some(detail), cx);
         }
+    }
+
+    fn load_provider_issue_detail(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some((repository, number)) = self.issues.provider_target(index) else {
+            return;
+        };
+        let runtime = self.runtime.clone();
+        let reading =
+            retry_superseded(move || runtime.provider_issue_detail(repository.clone(), number));
+        self.spawn_tracked(
+            copy::JOB_LOADING_PROVIDER_ISSUE_DETAIL,
+            reading,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(issue) => {
+                    view.issues.apply_provider_detail(&issue);
+                    cx.notify();
+                }
+                Err(error) if is_user_cancelled(&error) => {}
+                Err(error) => {
+                    view.report_read_error(copy::ISSUES_PROVIDER_DETAIL_FAILED, &error, cx)
+                }
+            },
+        );
     }
 
     fn load_issue_description(
@@ -442,6 +486,7 @@ impl RepositoryView {
             body: &body,
             previews: &visible,
             now: epoch_seconds(SystemTime::now()),
+            states: self.issues.offered_states(),
             state: self.issues.state(),
             sort: self.issues.sort(),
             source: self.issues.source_label(),

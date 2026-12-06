@@ -31,6 +31,7 @@ pub const ISSUES_SCOPE_ASSIGNED: &str = "Assigned to me";
 pub const ISSUES_SCOPE_MENTIONED: &str = "Mentioned";
 pub const ISSUES_FILTER_OPEN: &str = "Open";
 pub const ISSUES_FILTER_IN_PROGRESS: &str = "In progress";
+pub const ISSUES_FILTER_CLOSED: &str = "Closed";
 pub const ISSUES_SORT_UPDATED: &str = "Sort: updated";
 pub const ISSUES_SORT_TITLE: &str = "Sort: title";
 pub const ISSUES_SORT_LABEL: &str = "Sort: id";
@@ -38,6 +39,8 @@ pub const ISSUES_SORT_LABEL: &str = "Sort: id";
 pub const JOB_LOADING_ISSUES: &str = "Loading issues";
 pub const JOB_OPENING_ISSUE: &str = "Opening issue";
 pub const JOB_LOADING_PROVIDER_ISSUES: &str = "Loading provider issues";
+pub const JOB_LOADING_PROVIDER_ISSUE_DETAIL: &str = "Loading provider issue details";
+pub const ISSUES_PROVIDER_DETAIL_FAILED: &str = "Could not load the provider issue details";
 pub const JOB_OPENING_PROVIDER_ISSUE: &str = "Opening provider issue";
 pub const JOB_LINKING_ISSUES: &str = "Linking issue tracker";
 pub const JOB_STARTING_ISSUE_WORK: &str = "Creating issue branch";
@@ -45,10 +48,6 @@ pub const ISSUES_LOAD_FAILED: &str = "Could not load tracker issues";
 pub const ISSUE_OPEN_FAILED: &str = "Could not open the issue";
 pub const ISSUES_PROVIDER_LOAD_FAILED: &str = "Could not load provider issues";
 pub const ISSUES_UNAVAILABLE: &str = "Issues are unavailable";
-pub const ISSUES_PROVIDER_UNAVAILABLE: &str = "Provider issues are unavailable";
-pub const ISSUES_PROVIDER_UNAVAILABLE_DETAIL: &str =
-    "The message centre lists what went wrong. Retry to load them again.";
-pub const ISSUES_RETRY: &str = "Retry";
 pub const ISSUES_PROVIDER_CURSOR_REPEATED: &str =
     "The provider repeated a page cursor; some issues could not be loaded";
 pub const ISSUE_PROVIDER_URL_REFUSED: &str = "The provider returned an unsafe issue address";
@@ -91,6 +90,8 @@ pub const ISSUE_FIELD_ASSIGNEES: &str = "Assignees";
 pub const ISSUE_LABELS: &str = "Labels";
 pub const ISSUE_BRANCHES: &str = "Branches";
 pub const ISSUE_LINKED_ISSUES: &str = "Linked issues";
+pub const ISSUE_LINKED_PULL_REQUESTS: &str = "Linked pull requests";
+pub const ISSUE_COMMENTS: &str = "Comments";
 pub const JIRA_ACTIONS: &str = "Jira actions";
 pub const JIRA_PREPARE_FLOW: &str = "Prepare agent flow";
 pub const JIRA_LOAD_TRANSITIONS: &str = "Load transitions";
@@ -136,6 +137,13 @@ pub const PROVIDER_CARD_AUTHOR: &str = "Author";
 pub const PROVIDER_CARD_BRANCHES: &str = "Branches";
 pub const PROVIDER_CARD_CHECKS: &str = "Checks";
 pub const PROVIDER_CARD_NO_REVIEW: &str = "No review decision";
+
+pub fn issue_comment_line(author: Option<&str>, body: &str) -> String {
+    match author {
+        Some(author) => format!("{author}{}{body}", super::DETAIL_SEPARATOR),
+        None => body.to_owned(),
+    }
+}
 
 pub fn issue_linked_line(link_type: &str, id: &str, summary: &str) -> String {
     format!("{link_type} {id}{}{summary}", super::DETAIL_SEPARATOR)

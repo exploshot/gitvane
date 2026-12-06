@@ -220,7 +220,7 @@ fn management_rows(
             management_notice_selector(scope),
         )),
         ManagementBody::Notice(line) => {
-            div().child(empty_state(line, None, management_notice_selector(scope)))
+            div().child(empty_state(*line, None, management_notice_selector(scope)))
         }
         ManagementBody::Rows(rows) => action_rows(tab, rows, on_action),
         ManagementBody::Health { controls, rows } => health_table(tab, controls, rows, on_action),

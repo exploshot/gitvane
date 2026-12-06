@@ -222,7 +222,7 @@ fn commit_row(
         )
         .child(author_cell(
             div().flex_none().w(px(theme::SUBMODULE_ROW_AUTHOR_WIDTH_PX)),
-            &initials(&node.author.name),
+            &initials(&node.author.name).into(),
             None,
             &node.author.name,
         ))

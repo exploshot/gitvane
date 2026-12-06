@@ -171,7 +171,7 @@ fn section(
             tab.group_title(),
             None,
             None,
-            [empty_state(line, None, REPO_SETTINGS_NOTICE_SELECTOR).into_any_element()],
+            [empty_state(*line, None, REPO_SETTINGS_NOTICE_SELECTOR).into_any_element()],
         ),
         RepositorySettingsBody::Rows(rows) => settings_group(
             tab.group_title(),

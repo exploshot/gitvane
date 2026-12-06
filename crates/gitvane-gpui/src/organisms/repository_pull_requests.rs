@@ -282,7 +282,7 @@ fn body_content(
 ) -> Div {
     match body {
         RepositoryPullRequestsBody::Notice { line, detail } => div()
-            .child(empty_state(line, None, REPO_PR_NOTICE_SELECTOR))
+            .child(empty_state(*line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
         RepositoryPullRequestsBody::Local(rows) => {
             local_list(rows, view.local_form, &view.branches, on_action)

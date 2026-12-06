@@ -1517,7 +1517,7 @@ impl ManagementModel {
                     actions: Vec::new(),
                 });
                 let rows: Vec<ManagementRow> = entries.chain(issues).chain(truncated).collect();
-                if rows.is_empty() && open.is_none() {
+                if rows.is_empty() {
                     ManagementBody::Notice(copy::SUBMODULE_EMPTY)
                 } else {
                     ManagementBody::Rows(rows)

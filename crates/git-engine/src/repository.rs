@@ -915,6 +915,28 @@ enum AdmissionFile {
 
 const MAX_ADMISSION_FILE_BYTES: u64 = 4096;
 const COMMONDIR_FILE_NAME: &str = "commondir";
+const WORKTREES_DIRECTORY_NAME: &str = "worktrees";
+const WORKTREE_BACK_POINTER_FILE_NAME: &str = "gitdir";
+
+pub fn linked_worktree_registration_intact(common: &Path, workdir: &Path) -> Result<bool, Error> {
+    let AdmissionFile::Link(administrative) = workdir_git_file(workdir)? else {
+        return Ok(false);
+    };
+    if administrative.parent() != Some(common.join(WORKTREES_DIRECTORY_NAME).as_path()) {
+        return Ok(false);
+    }
+    let AdmissionFile::Bytes(bytes) =
+        admission_file(&administrative.join(WORKTREE_BACK_POINTER_FILE_NAME))?
+    else {
+        return Ok(false);
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else { return Ok(false) };
+    let pointer = workdir.join(GIT_DIRECTORY_ENTRY);
+    Ok(matches!(
+        (Path::new(text.trim_end()).canonicalize(), pointer.canonicalize()),
+        (Ok(recorded), Ok(actual)) if recorded == actual
+    ))
+}
 
 impl RepositoryMetadata {
     pub fn unchanged_on_disk(&self, workdir: &Path) -> Result<bool, Error> {

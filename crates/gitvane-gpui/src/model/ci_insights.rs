@@ -161,9 +161,7 @@ fn slow_section(
         .map(|pair| CiSlowRow {
             label: pair.name.to_owned(),
             short_oid: short_oid(pair.shown_head),
-            attempt: pair
-                .shown_attempt
-                .map(|attempt| format!("{}{attempt}", copy::CI_ATTEMPT_PREFIX)),
+            attempt: pair.shown_attempt.map(copy::attempt_label),
             current: pair.current.map(|seconds| fraction(seconds, peak)),
             previous: pair.previous.map(|seconds| fraction(seconds, peak)),
             duration: ci_seconds(pair.shown_seconds),

@@ -52,6 +52,10 @@ pub const REVIEW_CHECK_OPEN_LOG: &str = "Open log";
 pub const REVIEW_CHECK_JUMP_TO_ERROR: &str = "Jump to error";
 pub const REVIEW_CHECK_OTHER_CHECKS: &str = "Other checks";
 pub const REVIEW_FACT_SEPARATOR: &str = " \u{b7} ";
+pub fn attempt_label(attempt: u32) -> String {
+    format!("attempt {attempt}")
+}
+
 pub fn review_check_run_header(
     number: &str,
     ago: Option<&str>,
@@ -61,7 +65,7 @@ pub fn review_check_run_header(
     [
         Some(format!("Run #{number}")),
         ago.map(str::to_owned),
-        attempt.map(|attempt| format!("attempt {attempt}")),
+        attempt.map(attempt_label),
         total.map(str::to_owned),
     ]
     .into_iter()

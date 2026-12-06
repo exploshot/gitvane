@@ -89,10 +89,8 @@ fn run_revert(
     if mainline != NON_MERGE_MAINLINE {
         command.arg(GIT_MAINLINE).arg(mainline.to_string());
     }
-    let output = command
-        .arg(target.id().to_string())
-        .output()
-        .map_err(|err| spawn_error(REVERT, &err))?;
+    let output =
+        command.arg(target.id().to_string()).output().map_err(|err| spawn_error(REVERT, &err))?;
     if !output.status.success() {
         let mut index = repo.index().map_err(|err| git_err(REVERT, err))?;
         index.read(true).map_err(|err| git_err(REVERT, err))?;

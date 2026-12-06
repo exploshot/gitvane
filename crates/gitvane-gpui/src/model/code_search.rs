@@ -39,7 +39,6 @@ pub enum CodeSearchEffect {
 #[derive(Debug)]
 pub struct CodeSearchModel {
     scoped: bool,
-    pattern: String,
     status: CodeSearchStatus,
     hits: Vec<HistorySearchHit>,
     gate: LoadGate,
@@ -49,7 +48,6 @@ impl Default for CodeSearchModel {
     fn default() -> Self {
         Self {
             scoped: false,
-            pattern: String::new(),
             status: CodeSearchStatus::Idle,
             hits: Vec::new(),
             gate: LoadGate::default(),
@@ -64,39 +62,31 @@ impl CodeSearchModel {
 
     pub fn toggle_scope(&mut self) {
         self.scoped = !self.scoped;
-        self.reset_results();
+        self.clear();
     }
 
     pub fn close(&mut self) {
         self.scoped = false;
-        self.reset_results();
+        self.clear();
     }
 
-    pub fn edit(&mut self, pattern: String) {
-        if pattern.len() <= theme::CODE_SEARCH_MAX_PATTERN_BYTES {
-            self.pattern = pattern;
-            if self.pattern.is_empty() {
-                self.reset_results();
-            }
-        }
-    }
-
-    fn reset_results(&mut self) {
+    pub fn clear(&mut self) {
         self.hits.clear();
         self.status = CodeSearchStatus::Idle;
         self.gate.begin();
     }
 
-    pub fn oid_hit(&self) -> Option<&str> {
-        let pattern = self.pattern.trim().to_ascii_lowercase();
+    pub fn oid_hit(&self, pattern: &str) -> Option<&str> {
+        let pattern = pattern.trim().to_ascii_lowercase();
         let first = self.hits.first()?;
         (pattern.len() >= MIN_OID_PREFIX_CHARS && first.sha.starts_with(&pattern))
             .then_some(first.sha.as_str())
     }
 
-    pub fn can_search(&self, history_ready: bool) -> bool {
+    pub fn can_search(&self, history_ready: bool, pattern: &str) -> bool {
         history_ready
-            && !self.pattern.trim().is_empty()
+            && !pattern.trim().is_empty()
+            && pattern.len() <= theme::CODE_SEARCH_MAX_PATTERN_BYTES
             && self.status != CodeSearchStatus::Searching
     }
 
@@ -108,15 +98,19 @@ impl CodeSearchModel {
         &self.hits
     }
 
-    pub fn begin(&mut self, history_ready: bool) -> Option<(u64, HistorySearchRequest)> {
-        if !self.can_search(history_ready) {
+    pub fn begin(
+        &mut self,
+        history_ready: bool,
+        pattern: &str,
+    ) -> Option<(u64, HistorySearchRequest)> {
+        if !self.can_search(history_ready, pattern) {
             return None;
         }
         self.status = CodeSearchStatus::Searching;
         self.hits.clear();
         let request = HistorySearchRequest {
             mode: HistorySearchMode::Occurrences,
-            pattern: self.pattern.trim().to_owned(),
+            pattern: pattern.trim().to_owned(),
             path: None,
         };
         Some((self.gate.begin(), request))

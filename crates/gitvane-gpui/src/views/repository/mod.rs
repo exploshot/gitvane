@@ -4026,7 +4026,14 @@ impl RepositoryView {
     }
 
     fn run_code_search(&mut self, cx: &mut Context<Self>) {
-        let Some((generation, request)) = self.code_search.begin(self.code_search_ready()) else {
+        let pattern = self.find.query().to_owned();
+        if pattern.len() > theme::CODE_SEARCH_MAX_PATTERN_BYTES {
+            push_note(&self.messages, copy::CODE_SEARCH_TOO_LONG, None, cx);
+            return;
+        }
+        let Some((generation, request)) =
+            self.code_search.begin(self.code_search_ready(), &pattern)
+        else {
             return;
         };
         let loading = self.runtime.history_search(self.path.clone(), request);
@@ -4038,7 +4045,7 @@ impl RepositoryView {
                 push_note(&view.messages, copy::CODE_SEARCH_FAILED, Some(detail), cx);
             }
             CodeSearchEffect::Applied => {
-                if let Some(sha) = view.code_search.oid_hit().map(str::to_owned) {
+                if let Some(sha) = view.code_search.oid_hit(&pattern).map(str::to_owned) {
                     view.reveal_commit(&sha, cx);
                 }
             }
@@ -4861,7 +4868,8 @@ impl RepositoryView {
             .debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned())
             .child(self.search_field(SIDEBAR_FILTER_ID));
         let found = self.graph.find_hits(self.find.query());
-        let find_counter: SharedString = if self.find.query().is_empty() {
+        let code_scoped = self.code_search.is_scoped();
+        let find_counter: SharedString = if self.find.query().is_empty() || code_scoped {
             SharedString::default()
         } else {
             copy::find_counter(self.find_position(&found), found.len()).into()
@@ -4897,7 +4905,7 @@ impl RepositoryView {
                     }),
                 ),
                 find_counter,
-                !found.is_empty(),
+                !found.is_empty() && !code_scoped,
                 FindBarHandlers {
                     previous: Box::new(
                         cx.listener(|this, _: &ClickEvent, _, cx| this.step_find(false, cx)),

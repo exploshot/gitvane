@@ -22,7 +22,7 @@ pub(super) struct SearchSpec {
     write: Write,
 }
 
-pub(super) const SEARCHES: [SearchSpec; 20] = [
+pub(super) const SEARCHES: [SearchSpec; 18] = [
     SearchSpec {
         id: COMPARE_OLD_INPUT_ID,
         placeholder: Some(copy::COMPARE_OLD_PLACEHOLDER),
@@ -49,9 +49,11 @@ pub(super) const SEARCHES: [SearchSpec; 20] = [
         placeholder: Some(copy::HISTORY_FIND_PLACEHOLDER),
         read: |view| view.find.query(),
         write: |view, text, _, cx| {
-            view.code_search.edit(text.clone());
             view.find.set_query(text);
-            if !view.code_search.is_scoped() {
+            if view.code_search.is_scoped() {
+                view.code_search.clear();
+                cx.notify();
+            } else {
                 view.step_find(true, cx);
             }
         },

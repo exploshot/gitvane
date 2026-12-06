@@ -93,7 +93,17 @@ struct Tab {
     close: ChromeAction,
 }
 
+fn tab_width_px(scroll: &TabScroll, count: usize) -> f32 {
+    let strip = f32::from(scroll.handle.bounds().size.width);
+    if strip <= 0.0 || count == 0 {
+        return f32::MAX;
+    }
+    let gaps = theme::TAB_GAP_PX * count.saturating_sub(1) as f32;
+    ((strip - gaps) / count as f32).max(theme::TAB_MIN_WIDTH_PX)
+}
+
 fn tabs(props: &TabStrip) -> Vec<Tab> {
+    let width_px = tab_width_px(&props.scroll, props.entries.len());
     props
         .entries
         .iter()
@@ -106,6 +116,7 @@ fn tabs(props: &TabStrip) -> Vec<Tab> {
                     current: entry.selected,
                     repository: None,
                     offset_px: 0.0,
+                    width_px,
                 },
                 action: ChromeAction::Select(entry.page),
                 close: ChromeAction::Select(entry.page),
@@ -121,6 +132,7 @@ fn tabs(props: &TabStrip) -> Vec<Tab> {
                     current: entry.selected,
                     repository: Some(TabRepository { index, status: repository.status.clone() }),
                     offset_px: repository.offset_px,
+                    width_px,
                 },
                 action: ChromeAction::SelectTab(index),
                 close: ChromeAction::CloseTab(index),

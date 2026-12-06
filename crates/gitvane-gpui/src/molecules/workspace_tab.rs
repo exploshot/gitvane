@@ -30,6 +30,7 @@ pub struct WorkspaceTab {
     pub current: bool,
     pub repository: Option<TabRepository>,
     pub offset_px: f32,
+    pub width_px: f32,
 }
 
 fn status_badge(selector: String, label: &'static str, tone: BadgeTone) -> Div {
@@ -98,20 +99,27 @@ pub fn workspace_tab(
     };
     let unavailable = matches!(status, Some(TabStatus::Unavailable));
     let close_label = format!("{}{}", copy::TAB_CLOSE_PREFIX, props.label);
+    let show_label = props.width_px >= theme::TAB_LABEL_COLLAPSE_WIDTH_PX;
+    let show_pills = props.width_px >= theme::TAB_PILLS_COLLAPSE_WIDTH_PX;
     let color = if props.current { palette.text } else { palette.text_secondary };
     let member = pressable(
         div()
             .flex()
             .flex_1()
-            .min_w(px(theme::TAB_LABEL_MIN_WIDTH_PX))
+            .min_w_0()
             .items_center()
+            .when(!show_label, |member| member.justify_center())
             .gap(px(theme::TAB_STATUS_GAP_PX))
             .h_full()
             .px_2()
             .text_size(px(theme::TAB_TEXT_PX))
             .text_color(rgb(color))
             .child(icon(props.icon, color))
-            .child(div().min_w_0().truncate().child(props.label)),
+            .when(show_label, |member| {
+                member
+                    .min_w(px(theme::TAB_LABEL_MIN_WIDTH_PX))
+                    .child(div().min_w_0().truncate().child(props.label))
+            }),
         id,
         press(on_select),
     )
@@ -146,28 +154,29 @@ pub fn workspace_tab(
         .when_some(props.repository, |tab, repository| {
             let close_id = tab_close_id(repository.index);
             let close_selector = close_id.to_string();
-            tab.child(status_pills(repository.index, repository.status)).child(
-                pressable(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(theme::TAB_CLOSE_PX))
-                        .mr_1()
-                        .rounded(px(theme::CHROME_RADIUS_PX))
-                        .opacity(if props.current {
-                            theme::REVEAL_VISIBLE_OPACITY
-                        } else {
-                            theme::REVEAL_HIDDEN_OPACITY
-                        })
-                        .child(icon(IconName::X, color)),
-                    close_id,
-                    press(on_close),
+            tab.when(show_pills, |tab| tab.child(status_pills(repository.index, repository.status)))
+                .child(
+                    pressable(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(theme::TAB_CLOSE_PX))
+                            .mr_1()
+                            .rounded(px(theme::CHROME_RADIUS_PX))
+                            .opacity(if props.current {
+                                theme::REVEAL_VISIBLE_OPACITY
+                            } else {
+                                theme::REVEAL_HIDDEN_OPACITY
+                            })
+                            .child(icon(IconName::X, color)),
+                        close_id,
+                        press(on_close),
+                    )
+                    .group_hover(GROUP, |hover| hover.opacity(theme::REVEAL_VISIBLE_OPACITY))
+                    .hint(close_label)
+                    .debug_selector(move || close_selector.clone()),
                 )
-                .group_hover(GROUP, |hover| hover.opacity(theme::REVEAL_VISIBLE_OPACITY))
-                .hint(close_label)
-                .debug_selector(move || close_selector.clone()),
-            )
         })
 }

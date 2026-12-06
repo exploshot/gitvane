@@ -30,22 +30,21 @@ use crate::messages::{
     failure_detail,
 };
 use crate::model::{
-    AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, FilterChipTarget,
-    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, PullRequestBarAction,
-    PullRequestBarEffect, PullRequestBarState, PullRequestCardState, PullRequestCommand,
-    PullRequestHeaderMenu, PullRequestKey, PullRequestNotice, PullRequestRowView,
-    PullRequestSummaryState, QuestionAction, QueueItem, Rect, RepositoryAction,
-    RepositoryPullRequestsAction, ReviewTarget, SavedAction, SavedPullRequests, SourceState,
-    SplitDrag, SplitLayout, SplitSide, check_items, cursor_target, escape_step, filter_chips,
-    is_browsable, pull_request_notices, sync_failure_detail,
+    AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, MultiplanAction,
+    MultiplanChoice, MultiplanLoad, MultiplanTab, PullRequestBarAction, PullRequestBarEffect,
+    PullRequestBarState, PullRequestCardState, PullRequestCommand, PullRequestHeaderMenu,
+    PullRequestKey, PullRequestNotice, PullRequestRowView, PullRequestSummaryState, QuestionAction,
+    QueueItem, Rect, RepositoryAction, RepositoryPullRequestsAction, ReviewTarget, SavedAction,
+    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
+    escape_step, filter_chips, is_browsable, pull_request_notices, sync_failure_detail,
 };
 use crate::organisms::{
-    BrowserGroup, CanvasHandler, DismissHandler, MultiplanDetailHandlers, MultiplanHandlers,
-    PanelHandlers, PullRequestCentreHandlers, PullRequestDetail, PullRequestNavHandlers,
-    PullRequestNavView, RepositoryPullRequestsHandler, SavedHandler, filter_popover,
-    multiplan_detail, multiplan_view, pull_request_centre, pull_request_detail,
-    pull_request_detail_empty, pull_request_detail_loading, pull_request_detail_pane,
-    pull_request_loading_card, pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
+    BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, PanelHandlers,
+    PullRequestCentreHandlers, PullRequestDetail, PullRequestNavHandlers, PullRequestNavView,
+    RepositoryPullRequestsHandler, SavedHandler, filter_popover, multiplan_detail, multiplan_view,
+    pull_request_centre, pull_request_detail, pull_request_detail_empty,
+    pull_request_detail_loading, pull_request_detail_pane, pull_request_loading_card,
+    pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
 };
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
 use crate::runtime::RuntimeFuture;
@@ -274,19 +273,7 @@ impl PullRequestPanel {
         }
     }
 
-    fn toggle_header_menu(&mut self, menu: PullRequestHeaderMenu, cx: &mut Context<Self>) {
-        self.header_menu = (self.header_menu != Some(menu)).then_some(menu);
-        self.saved_action(SavedAction::CloseFilters, cx);
-        cx.notify();
-    }
-
-    fn close_header_menu(&mut self, cx: &mut Context<Self>) {
-        self.header_menu = None;
-        cx.notify();
-    }
-
     fn set_filter(&mut self, filter: DashboardPullRequestFilter, cx: &mut Context<Self>) {
-        self.header_menu = None;
         self.filter = filter;
         self.multiplan.selected = false;
         self.rebuild();
@@ -804,16 +791,6 @@ impl Render for PullRequestPanel {
             cx,
             |view, query| view.multiplan.set_query(query),
         );
-        let on_filter =
-            |filter: DashboardPullRequestFilter| on_value(cx.entity(), filter, Self::set_filter);
-        let on_menu =
-            |menu: PullRequestHeaderMenu| on_value(cx.entity(), menu, Self::toggle_header_menu);
-        let on_dismiss_menu = || -> DismissHandler {
-            Box::new(cx.listener(|this, _: &MouseDownEvent, _, cx| this.close_header_menu(cx)))
-        };
-        let on_chip = |target: FilterChipTarget| {
-            on_value(cx.entity(), SavedAction::RemoveChip(target), Self::saved_action)
-        };
         let on_action: SavedHandler = forward(cx.entity(), Self::saved_action);
         let on_panel = |action: fn(&mut Self, &mut Context<Self>)| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| action(this, cx)))
@@ -876,20 +853,13 @@ impl Render for PullRequestPanel {
             )
         });
         let handlers = PullRequestCentreHandlers {
-            on_filter: &on_filter,
+            on_action: &on_action,
             on_sync: on_panel(Self::sweep),
             on_plan_stack: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.close_header_menu(cx);
+                this.header_menu = None;
                 cx.emit(PlanStackRequested)
             })),
-            on_menu: &on_menu,
-            on_dismiss_menu: &on_dismiss_menu,
             menu: self.header_menu,
-            on_filters: on_value(cx.entity(), SavedAction::ToggleFilters, Self::saved_action),
-            on_dismiss_filters: Box::new(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.saved_action(SavedAction::CloseFilters, cx)
-            })),
-            on_chip: &on_chip,
             filters_panel: filter_popover(
                 &self.saved,
                 self.inbox_filter.query.is_some(),

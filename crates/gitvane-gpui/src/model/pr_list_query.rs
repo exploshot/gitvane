@@ -518,15 +518,6 @@ pub fn open_only_query() -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QueryChip {
-    pub span: Range<usize>,
-    pub original: String,
-    pub label: String,
-    pub negated: bool,
-    pub invalid: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenFix {
     pub span: Range<usize>,
     pub original: String,
@@ -703,19 +694,6 @@ impl PrListQuery {
     pub fn hint(&self, input: &str) -> Option<QueryHint> {
         let term = self.terms.iter().find(|term| term.validity != Validity::Valid)?;
         term.hint(input)
-    }
-
-    pub fn chips(&self) -> Vec<QueryChip> {
-        self.terms
-            .iter()
-            .map(|term| QueryChip {
-                span: term.span.clone(),
-                original: term.text.clone(),
-                label: escape_control(&term.text.chars().take(MAX_TOKEN_CHARS).collect::<String>()),
-                negated: term.negated,
-                invalid: term.validity != Validity::Valid,
-            })
-            .collect()
     }
 
     pub fn narrows_beyond_state(&self) -> bool {
@@ -985,6 +963,8 @@ pub enum PrFacet {
     Assignee,
     Ci,
     Sort,
+    Scope,
+    Overflow,
 }
 
 impl PrFacet {
@@ -999,6 +979,7 @@ impl PrFacet {
             Self::Assignee => &[ASSIGNEE_FACET],
             Self::Ci => &[CI_FACET],
             Self::Sort => &[SORT_FACET],
+            Self::Scope | Self::Overflow => &[],
         }
     }
 
@@ -1010,11 +991,17 @@ impl PrFacet {
             Self::Assignee => copy::PR_FACET_ASSIGNEE,
             Self::Ci => copy::PR_FACET_CI,
             Self::Sort => copy::PR_FACET_SORT,
+            Self::Scope => copy::PR_HEADER_SCOPE_TITLE,
+            Self::Overflow => copy::PR_HEADER_MORE,
         }
     }
 
     pub fn filterable(self) -> bool {
         matches!(self, Self::Author | Self::Assignee | Self::Label)
+    }
+
+    pub fn filter_tab(self) -> bool {
+        !matches!(self, Self::Sort | Self::Scope | Self::Overflow)
     }
 
     pub fn single_select(self) -> bool {

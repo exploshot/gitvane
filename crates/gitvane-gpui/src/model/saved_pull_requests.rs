@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use gitvane_core::dashboard_pull_requests::dashboard_default_filter;
+use gitvane_core::dashboard_pull_requests::{DashboardPullRequestFilter, dashboard_default_filter};
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::pr_query::{PrQuery, PrQueryState};
@@ -12,6 +12,7 @@ use shared_types::saved_pr_view_ipc::{
     SavedPrViewRejectionReason,
 };
 
+use super::PullRequestHeaderMenu;
 use super::{form_focus::FieldFocus, invalid};
 use crate::copy;
 
@@ -75,6 +76,9 @@ pub enum SavedAction {
     ApplyFilter,
     RemoveChip(FilterChipTarget),
     SaveFilterAsView,
+    SetScope(DashboardPullRequestFilter),
+    ToggleHeaderMenu(PullRequestHeaderMenu),
+    CloseHeaderMenu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

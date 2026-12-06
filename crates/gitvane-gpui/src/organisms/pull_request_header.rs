@@ -1,58 +1,147 @@
-use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, MouseDownEvent, SharedString, Window, div};
+use std::rc::Rc;
 
-use crate::atoms::{ButtonKind, ClickHandler, button, count_badge, section_title};
-use crate::copy;
-use crate::element_ids::PR_HEADER_OVERFLOW_ID;
-use crate::molecules::{
-    DropdownAlign, OverflowItem, OverflowMenu, Segment, dropdown_host, overflow_menu,
-    segmented_control,
+use gpui::prelude::*;
+use gpui::{AnyElement, App, ClickEvent, Div, MouseDownEvent, SharedString, Window, div};
+
+use crate::atoms::{
+    ActionHandler, ButtonKind, action_click, button, count_badge, press, section_title, text_action,
 };
+use crate::copy;
+use crate::element_ids::{PR_HEADER_OVERFLOW_ID, PR_HEADER_SCOPE_ID};
+use crate::molecules::{
+    DropdownAlign, OverflowItem, OverflowMenu, Segment, SwitcherChoice, SwitcherPanel, choice_row,
+    dropdown_host, overflow_menu, segmented_control, switcher_panel,
+};
+use crate::theme;
 use gpui_base::{h_flex, v_flex};
 
-pub type DismissHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+pub struct MenuActions<A> {
+    pub open: A,
+    pub close: A,
+}
 
-pub struct HeaderDropdown {
+pub struct ScopeRow<A> {
+    pub id: SharedString,
+    pub title: SharedString,
+    pub meta: Option<SharedString>,
+    pub leading: Option<AnyElement>,
+    pub active: bool,
+    pub select: A,
+    pub remove: Option<(SharedString, A)>,
+}
+
+pub struct HeaderScope<A> {
+    pub label: SharedString,
+    pub rows: Vec<ScopeRow<A>>,
+    pub open: bool,
+    pub actions: MenuActions<A>,
+}
+
+pub struct HeaderDropdown<A> {
     pub id: &'static str,
     pub label: SharedString,
     pub badge: Option<usize>,
     pub align: DropdownAlign,
     pub width_px: f32,
     pub panel: Option<AnyElement>,
-    pub on_toggle: ClickHandler,
-    pub on_dismiss: DismissHandler,
+    pub actions: MenuActions<A>,
 }
 
-pub struct HeaderOverflow {
+pub struct HeaderOverflow<A> {
     pub items: Vec<OverflowItem>,
     pub open: bool,
-    pub on_toggle: ClickHandler,
-    pub on_dismiss: DismissHandler,
+    pub actions: MenuActions<A>,
 }
 
-pub struct PullRequestHeader {
+pub struct PullRequestHeader<A> {
     pub title: &'static str,
     pub count: Option<usize>,
     pub search: AnyElement,
     pub sync: AnyElement,
-    pub overflow: HeaderOverflow,
-    pub scope: HeaderDropdown,
+    pub overflow: HeaderOverflow<A>,
+    pub scope: HeaderScope<A>,
     pub states: Option<Vec<Segment>>,
-    pub filters: HeaderDropdown,
-    pub sort: Option<HeaderDropdown>,
+    pub filters: HeaderDropdown<A>,
+    pub sort: Option<HeaderDropdown<A>>,
 }
 
-fn dropdown(spec: HeaderDropdown) -> Div {
-    let HeaderDropdown { id, label, badge, align, width_px, panel, on_toggle, on_dismiss } = spec;
+fn toggle<A: Clone + 'static>(
+    open: bool,
+    actions: &MenuActions<A>,
+    on_action: &ActionHandler<A>,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    action_click(on_action, if open { actions.close.clone() } else { actions.open.clone() })
+}
+
+fn dismiss<A: Clone + 'static>(
+    actions: MenuActions<A>,
+    on_action: &ActionHandler<A>,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    let handler = Rc::clone(on_action);
+    move |_, _, cx| handler(actions.close.clone(), cx)
+}
+
+fn dropdown<A: Clone + 'static>(spec: HeaderDropdown<A>, on_action: &ActionHandler<A>) -> Div {
+    let HeaderDropdown { id, label, badge, align, width_px, panel, actions } = spec;
     let trigger = h_flex()
         .gap_1()
-        .child(button(ButtonKind::Secondary, id, label, Some(on_toggle)))
+        .child(button(
+            ButtonKind::Secondary,
+            id,
+            label,
+            Some(Box::new(toggle(panel.is_some(), &actions, on_action))),
+        ))
         .children(badge.filter(|count| *count > 0).map(|count| count_badge(count.to_string())));
-    dropdown_host(id, trigger, panel, width_px, align, on_dismiss)
+    dropdown_host(id, trigger, panel, width_px, align, dismiss(actions, on_action))
 }
 
-fn overflow(spec: HeaderOverflow) -> Option<Div> {
-    let HeaderOverflow { items, open, on_toggle, on_dismiss } = spec;
+fn scope_row<A: Clone + 'static>(row: ScopeRow<A>, on_action: &ActionHandler<A>) -> AnyElement {
+    let ScopeRow { id, title, meta, leading, active, select, remove } = row;
+    let choice = choice_row(SwitcherChoice {
+        id,
+        leading,
+        tooltip: title.clone(),
+        title,
+        detail: None,
+        meta,
+        highlighted: active,
+        on_click: Box::new(action_click(on_action, select)),
+    });
+    let remove = remove.map(|(id, action)| {
+        text_action(id, copy::PR_VIEW_REMOVE, press(action_click(on_action, action)))
+    });
+    h_flex().child(div().flex_1().child(choice)).children(remove).into_any_element()
+}
+
+fn scope<A: Clone + 'static>(spec: HeaderScope<A>, on_action: &ActionHandler<A>) -> Div {
+    let HeaderScope { label, rows, open, actions } = spec;
+    dropdown(
+        HeaderDropdown {
+            id: PR_HEADER_SCOPE_ID,
+            label,
+            badge: None,
+            align: DropdownAlign::Start,
+            width_px: theme::MENU_WIDTH_PX,
+            panel: open.then(|| {
+                switcher_panel(SwitcherPanel {
+                    title: copy::PR_HEADER_SCOPE_TITLE,
+                    search: None,
+                    rows: rows.into_iter().map(|row| scope_row(row, on_action)).collect(),
+                    empty: copy::PR_FACET_EMPTY,
+                    footer: Vec::new(),
+                })
+            }),
+            actions,
+        },
+        on_action,
+    )
+}
+
+fn overflow<A: Clone + 'static>(
+    spec: HeaderOverflow<A>,
+    on_action: &ActionHandler<A>,
+) -> Option<Div> {
+    let HeaderOverflow { items, open, actions } = spec;
     overflow_menu(
         OverflowMenu {
             trigger_id: PR_HEADER_OVERFLOW_ID,
@@ -61,19 +150,22 @@ fn overflow(spec: HeaderOverflow) -> Option<Div> {
             open,
             focus: None,
         },
-        on_toggle,
-        on_dismiss,
+        Box::new(toggle(open, &actions, on_action)),
+        dismiss(actions, on_action),
     )
 }
 
-pub fn pull_request_header(header: PullRequestHeader) -> Div {
+pub fn pull_request_header<A: Clone + 'static>(
+    header: PullRequestHeader<A>,
+    on_action: &ActionHandler<A>,
+) -> Div {
     let PullRequestHeader {
         title,
         count,
         search,
         sync,
         overflow: more,
-        scope,
+        scope: scope_spec,
         states,
         filters,
         sort,
@@ -91,15 +183,15 @@ pub fn pull_request_header(header: PullRequestHeader) -> Div {
                 )
                 .child(div().flex_1().min_w_0().child(search))
                 .child(sync)
-                .children(overflow(more)),
+                .children(overflow(more, on_action)),
         )
         .child(
             h_flex()
                 .gap_2()
-                .child(dropdown(scope))
+                .child(scope(scope_spec, on_action))
                 .children(states.map(segmented_control))
-                .child(dropdown(filters))
+                .child(dropdown(filters, on_action))
                 .child(div().flex_1())
-                .children(sort.map(dropdown)),
+                .children(sort.map(|sort| dropdown(sort, on_action))),
         )
 }

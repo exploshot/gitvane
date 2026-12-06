@@ -373,8 +373,8 @@ pub use ownership_gaps::{
 };
 pub use pr_list_query::{
     Adornment, CiBucket, FacetKey, FacetOption, HintProblem, PrFacet, PrListQuery, PrListSort,
-    QueryChip, QueryHint, QueryTerm, ReviewBucket, RowFacts, Suggestion, TermKey, TokenFix,
-    Validity, open_only_query, suggestions,
+    QueryHint, QueryTerm, ReviewBucket, RowFacts, Suggestion, TermKey, TokenFix, Validity,
+    open_only_query, suggestions,
 };
 pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
 pub use preview_comparison::{ComparisonAction, ComparisonView};

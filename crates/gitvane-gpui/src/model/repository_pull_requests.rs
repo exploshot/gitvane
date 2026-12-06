@@ -33,8 +33,8 @@ use super::pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
 };
 use super::pull_requests::{
-    PillView, PullRequestBarAction, PullRequestHeaderMenu, PullRequestRowView, TeamScope,
-    ViewerSignals, author_picture, author_text, change_pill, row_detail, row_head, updated_ago,
+    PillView, PullRequestBarAction, PullRequestRowView, TeamScope, ViewerSignals, author_picture,
+    author_text, change_pill, row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -351,7 +351,6 @@ pub enum RepositoryPullRequestsAction {
     SetQuery(String),
     SelectView(String, ViewScope),
     SetFacetMenu(Option<PrFacet>),
-    SetHeaderMenu(Option<PullRequestHeaderMenu>),
     ToggleFacet(FacetKey, String),
     Preview(PreviewSide, PreviewAction),
     Comparison(ComparisonAction),
@@ -428,7 +427,6 @@ pub struct RepositoryPullRequestsModel {
     query_cursor: usize,
     caret_request: Option<usize>,
     facet_open: Option<PrFacet>,
-    header_menu: Option<PullRequestHeaderMenu>,
     facet_filter: String,
     facet_options: Vec<FacetOption>,
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
@@ -582,14 +580,6 @@ impl RepositoryPullRequestsModel {
             Some(items) if !items.is_empty() => self.suggestions = items,
             _ => self.close_suggestions(),
         }
-    }
-
-    pub fn header_menu(&self) -> Option<PullRequestHeaderMenu> {
-        self.header_menu
-    }
-
-    pub fn set_header_menu(&mut self, menu: Option<PullRequestHeaderMenu>) {
-        self.header_menu = menu;
     }
 
     pub fn facet_open(&self) -> Option<PrFacet> {

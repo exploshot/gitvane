@@ -189,7 +189,8 @@ pub use pull_request_detail::{
     pull_request_detail_pane,
 };
 pub use pull_request_header::{
-    DismissHandler, HeaderDropdown, HeaderOverflow, PullRequestHeader, pull_request_header,
+    HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, PullRequestHeader, ScopeRow,
+    pull_request_header,
 };
 pub use pull_request_nav::{PullRequestNavHandlers, PullRequestNavView, pull_request_nav};
 pub use pull_request_preview_panel::pr_preview_panel;

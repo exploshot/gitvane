@@ -44,8 +44,12 @@ impl RepositoryView {
         action: RepositoryPullRequestsAction,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(action, RepositoryPullRequestsAction::SetHeaderMenu(_)) {
-            self.repository_pull_requests.set_header_menu(None);
+        if !matches!(
+            action,
+            RepositoryPullRequestsAction::SetFacetMenu(_)
+                | RepositoryPullRequestsAction::ToggleFacet(..)
+        ) {
+            self.repository_pull_requests.set_facet_menu(None);
         }
         match action {
             RepositoryPullRequestsAction::Sync => {
@@ -132,10 +136,6 @@ impl RepositoryView {
             RepositoryPullRequestsAction::SetQuery(query) => self.set_pull_request_query(query, cx),
             RepositoryPullRequestsAction::CloseSuggestions => {
                 self.repository_pull_requests.close_suggestions();
-            }
-            RepositoryPullRequestsAction::SetHeaderMenu(menu) => {
-                self.repository_pull_requests.set_facet_menu(None);
-                self.repository_pull_requests.set_header_menu(menu);
             }
             RepositoryPullRequestsAction::SetFacetMenu(facet) => {
                 self.repository_pull_requests.set_facet_menu(facet);

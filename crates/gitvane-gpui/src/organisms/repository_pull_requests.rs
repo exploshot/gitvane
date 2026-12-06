@@ -327,25 +327,7 @@ pub fn repository_pull_requests_panel(
     header: Div,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    let titled = matches!(
-        view.body,
-        Some(RepositoryPullRequestsBody::Notice { .. } | RepositoryPullRequestsBody::Local(_))
-    );
-    let top = if titled {
-        let sync_label = if view.syncing { copy::PR_SYNCING } else { copy::REPO_PR_SYNC };
-        h_flex().justify_between().child(section_title(copy::REPO_PR_OPEN)).child(
-            h_flex().gap_2().child(sync_control(
-                None,
-                view.now_seconds,
-                sync_label,
-                view.syncing,
-                on_action,
-            )),
-        )
-    } else {
-        header
-    };
-    panel_frame(REPO_PR_PANEL_SELECTOR).child(top).child(match view.body {
+    panel_frame(REPO_PR_PANEL_SELECTOR).child(header).child(match view.body {
         Some(body) => body_content(body, view, on_action),
         None => unloaded(),
     })

@@ -4,39 +4,32 @@ use gpui::{AnyElement, Div, Entity, ScrollHandle, SharedString, div, rgb};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, button, input_field, muted_text, press_if, secondary_button,
+    ButtonKind, ClickHandler, action_click, button, input_field, muted_text, press_if,
+    secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
-    PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HEADER_SCOPE_ID, PR_HIDDEN_COUNT_SELECTOR,
+    PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HEADER_SAVE_VIEW_ID, PR_HIDDEN_COUNT_SELECTOR,
     PR_MULTIPLAN_SCROLL_ID, PR_PLAN_STACK_ID, PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID,
     pull_request_filter_chip_id, pull_request_filter_id,
 };
 use crate::model::{
-    FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestHeaderMenu,
-    PullRequestRowView, filter_label,
+    PullRequestCardState, PullRequestCardView, PullRequestHeaderMenu, PullRequestRowView,
+    SavedAction, filter_label,
 };
-use crate::molecules::{
-    ChipFlags, DropdownAlign, OverflowItem, SwitcherChoice, SwitcherPanel, choice_row, empty_state,
-    filter_chip, switcher_panel,
-};
+use crate::molecules::{DropdownAlign, OverflowItem, empty_state, filter_chip};
 use crate::organisms::{
-    BrowserGroup, DismissHandler, HeaderDropdown, HeaderOverflow, PullRequestHeader,
-    pull_request_browser, pull_request_header,
+    BrowserGroup, HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, PullRequestHeader,
+    SavedHandler, ScopeRow, pull_request_browser, pull_request_header,
 };
 use crate::theme;
 use gpui_base::v_flex;
 
 pub struct PullRequestCentreHandlers<'a> {
-    pub on_filter: &'a dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
+    pub on_action: &'a SavedHandler,
     pub on_sync: ClickHandler,
     pub on_plan_stack: ClickHandler,
-    pub on_filters: ClickHandler,
-    pub on_dismiss_filters: DismissHandler,
-    pub on_menu: &'a dyn Fn(PullRequestHeaderMenu) -> ClickHandler,
-    pub on_dismiss_menu: &'a dyn Fn() -> DismissHandler,
     pub menu: Option<PullRequestHeaderMenu>,
-    pub on_chip: &'a dyn Fn(FilterChipTarget) -> ClickHandler,
     pub filters_panel: Option<AnyElement>,
     pub on_row: &'a dyn Fn(&PullRequestRowView) -> ClickHandler,
     pub query: &'a str,
@@ -46,38 +39,23 @@ pub struct PullRequestCentreHandlers<'a> {
     pub multiplan_body: Option<AnyElement>,
 }
 
-struct HeaderParts<'a> {
-    on_filter: &'a dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
-    on_sync: ClickHandler,
-    on_plan_stack: ClickHandler,
-    on_filters: ClickHandler,
-    on_dismiss_filters: DismissHandler,
-    filters_panel: Option<AnyElement>,
-    on_menu: &'a dyn Fn(PullRequestHeaderMenu) -> ClickHandler,
-    on_dismiss_menu: &'a dyn Fn() -> DismissHandler,
-    menu: Option<PullRequestHeaderMenu>,
-    search: &'a Entity<InputState>,
-}
-
 struct ListInputs<'a> {
     query: &'a str,
     selected: Option<&'a str>,
     scroll: &'a ScrollHandle,
 }
 
-fn chips(view: &PullRequestCardView, on_chip: &dyn Fn(FilterChipTarget) -> ClickHandler) -> Div {
+fn chips(view: &PullRequestCardView, on_action: &SavedHandler) -> Div {
     div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap_2()
         .children(view.chips.iter().enumerate().map(|(index, chip)| {
-            let handler = on_chip(chip.target);
             filter_chip(
                 pull_request_filter_chip_id(index),
                 &chip.label,
-                ChipFlags::default(),
-                move |event, window, cx| handler(event, window, cx),
+                action_click(on_action, SavedAction::RemoveChip(chip.target)),
             )
         }))
         .children(view.hidden.filter(|count| *count > 0).map(|count| {
@@ -90,7 +68,7 @@ fn chips(view: &PullRequestCardView, on_chip: &dyn Fn(FilterChipTarget) -> Click
 fn list(
     view: &PullRequestCardView,
     inputs: &ListInputs<'_>,
-    on_filter: &dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
+    on_action: &SavedHandler,
     on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
 ) -> AnyElement {
     let groups: Vec<BrowserGroup<'_>> = view
@@ -114,7 +92,7 @@ fn list(
             .child(secondary_button(
                 PR_SHOW_ALL_ID,
                 copy::PR_SHOW_ALL,
-                on_filter(DashboardPullRequestFilter::All),
+                action_click(on_action, SavedAction::SetScope(DashboardPullRequestFilter::All)),
             ))
             .into_any_element();
     }
@@ -125,113 +103,108 @@ fn list(
 fn ready(
     view: &PullRequestCardView,
     inputs: &ListInputs<'_>,
-    on_filter: &dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
-    on_chip: &dyn Fn(FilterChipTarget) -> ClickHandler,
+    on_action: &SavedHandler,
     on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
 ) -> Div {
     v_flex()
         .flex_1()
         .min_h_0()
         .gap_3()
-        .children((!view.chips.is_empty()).then(|| chips(view, on_chip)))
+        .children((!view.chips.is_empty()).then(|| chips(view, on_action)))
         .children(view.team_lines.iter().map(muted_text))
-        .child(list(view, inputs, on_filter, on_row))
+        .child(list(view, inputs, on_action, on_row))
 }
 
-fn scope_panel(
-    view: Option<&PullRequestCardView>,
-    on_filter: &dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
-) -> SwitcherPanel {
-    SwitcherPanel {
-        title: copy::PR_HEADER_SCOPE_TITLE,
-        search: None,
-        rows: DashboardPullRequestFilter::ORDERED
-            .into_iter()
-            .map(|filter| {
-                let label = SharedString::from(filter_label(filter));
-                choice_row(SwitcherChoice {
-                    id: pull_request_filter_id(filter),
-                    leading: None,
-                    title: label.clone(),
-                    detail: None,
-                    tooltip: label,
-                    meta: view.map(|view| SharedString::from(view.counts.of(filter).to_string())),
-                    highlighted: view.is_some_and(|view| view.filter == filter),
-                    on_click: on_filter(filter),
-                })
-            })
-            .collect(),
-        empty: copy::PR_FACET_EMPTY,
-        footer: Vec::new(),
-    }
+fn scope_rows(view: Option<&PullRequestCardView>) -> Vec<ScopeRow<SavedAction>> {
+    DashboardPullRequestFilter::ORDERED
+        .into_iter()
+        .map(|filter| ScopeRow {
+            id: pull_request_filter_id(filter),
+            title: SharedString::from(filter_label(filter)),
+            meta: view.map(|view| SharedString::from(view.counts.of(filter).to_string())),
+            leading: None,
+            active: view.is_some_and(|view| view.filter == filter),
+            select: SavedAction::SetScope(filter),
+            remove: None,
+        })
+        .collect()
+}
+
+fn menu_actions(menu: PullRequestHeaderMenu) -> MenuActions<SavedAction> {
+    MenuActions { open: SavedAction::ToggleHeaderMenu(menu), close: SavedAction::CloseHeaderMenu }
+}
+
+struct HeaderInputs<'a> {
+    on_action: &'a SavedHandler,
+    on_sync: ClickHandler,
+    on_plan_stack: ClickHandler,
+    filters_panel: Option<AnyElement>,
+    menu: Option<PullRequestHeaderMenu>,
+    search: &'a Entity<InputState>,
 }
 
 fn header(
     card: Option<&PullRequestCardView>,
     syncing: bool,
     active: usize,
-    parts: HeaderParts<'_>,
+    inputs: HeaderInputs<'_>,
 ) -> Div {
-    let HeaderParts {
-        on_filter,
-        on_sync,
-        on_plan_stack,
-        on_filters,
-        on_dismiss_filters,
-        filters_panel,
-        on_menu,
-        on_dismiss_menu,
-        menu,
-        search,
-    } = parts;
-    pull_request_header(PullRequestHeader {
-        title: copy::PR_CARD_TITLE,
-        count: card.map(|view| view.counts.of(view.filter)),
-        search: div().id(PR_SEARCH_ID).child(input_field(search)).into_any_element(),
-        sync: button(
-            ButtonKind::Secondary,
-            PR_SYNC_ACTION_ID,
-            if syncing { copy::PR_SYNCING } else { copy::PR_REFRESH },
-            press_if(!syncing, move |event, window, cx| on_sync(event, window, cx)),
-        )
-        .into_any_element(),
-        overflow: HeaderOverflow {
-            items: vec![OverflowItem {
-                id: SharedString::from(PR_PLAN_STACK_ID),
-                label: SharedString::from(copy::STACK_ACTION_PLAN),
-                selected: None,
-                on_click: on_plan_stack,
-            }],
-            open: menu == Some(PullRequestHeaderMenu::Overflow),
-            on_toggle: on_menu(PullRequestHeaderMenu::Overflow),
-            on_dismiss: on_dismiss_menu(),
+    let HeaderInputs { on_action, on_sync, on_plan_stack, filters_panel, menu, search } = inputs;
+    pull_request_header(
+        PullRequestHeader {
+            title: copy::PR_CARD_TITLE,
+            count: card.map(|view| view.counts.of(view.filter)),
+            search: div().id(PR_SEARCH_ID).child(input_field(search)).into_any_element(),
+            sync: button(
+                ButtonKind::Secondary,
+                PR_SYNC_ACTION_ID,
+                if syncing { copy::PR_SYNCING } else { copy::PR_REFRESH },
+                press_if(!syncing, move |event, window, cx| on_sync(event, window, cx)),
+            )
+            .into_any_element(),
+            overflow: HeaderOverflow {
+                items: vec![
+                    OverflowItem {
+                        id: SharedString::from(PR_PLAN_STACK_ID),
+                        label: SharedString::from(copy::STACK_ACTION_PLAN),
+                        selected: None,
+                        on_click: on_plan_stack,
+                    },
+                    OverflowItem {
+                        id: SharedString::from(PR_HEADER_SAVE_VIEW_ID),
+                        label: SharedString::from(copy::PR_VIEW_SAVE),
+                        selected: None,
+                        on_click: Box::new(action_click(on_action, SavedAction::SaveFilterAsView)),
+                    },
+                ],
+                open: menu == Some(PullRequestHeaderMenu::Overflow),
+                actions: menu_actions(PullRequestHeaderMenu::Overflow),
+            },
+            scope: HeaderScope {
+                label: SharedString::from(
+                    card.map_or(copy::PR_CARD_TITLE, |view| filter_label(view.filter)),
+                ),
+                rows: scope_rows(card),
+                open: menu == Some(PullRequestHeaderMenu::Scope),
+                actions: menu_actions(PullRequestHeaderMenu::Scope),
+            },
+            states: None,
+            filters: HeaderDropdown {
+                id: PR_FILTERS_ID,
+                label: SharedString::from(copy::PR_NAV_FILTERS),
+                badge: Some(active),
+                align: DropdownAlign::Start,
+                width_px: theme::PR_FILTER_POPOVER_WIDTH_PX,
+                panel: filters_panel,
+                actions: MenuActions {
+                    open: SavedAction::ToggleFilters,
+                    close: SavedAction::CloseFilters,
+                },
+            },
+            sort: None,
         },
-        scope: HeaderDropdown {
-            id: PR_HEADER_SCOPE_ID,
-            label: SharedString::from(
-                card.map_or(copy::PR_CARD_TITLE, |view| filter_label(view.filter)),
-            ),
-            badge: None,
-            align: DropdownAlign::Start,
-            width_px: theme::MENU_WIDTH_PX,
-            panel: (menu == Some(PullRequestHeaderMenu::Scope))
-                .then(|| scope_panel(card, on_filter)),
-            on_toggle: on_menu(PullRequestHeaderMenu::Scope),
-            on_dismiss: on_dismiss_menu(),
-        },
-        states: None,
-        filters: HeaderDropdown {
-            id: PR_FILTERS_ID,
-            label: SharedString::from(copy::PR_NAV_FILTERS),
-            badge: Some(active),
-            align: DropdownAlign::Start,
-            width_px: theme::PR_FILTER_POPOVER_WIDTH_PX,
-            panel: filters_panel,
-            on_toggle: on_filters,
-            on_dismiss: on_dismiss_filters,
-        },
-        sort: None,
-    })
+        on_action,
+    )
 }
 
 pub fn pull_request_centre(
@@ -240,15 +213,10 @@ pub fn pull_request_centre(
     handlers: PullRequestCentreHandlers<'_>,
 ) -> Option<Div> {
     let PullRequestCentreHandlers {
-        on_filter,
+        on_action,
         on_sync,
         on_plan_stack,
-        on_filters,
-        on_dismiss_filters,
-        on_menu,
-        on_dismiss_menu,
         menu,
-        on_chip,
         filters_panel,
         on_row,
         query,
@@ -266,7 +234,7 @@ pub fn pull_request_centre(
         PullRequestCardState::Loading | PullRequestCardState::Unavailable => (div(), 0),
         PullRequestCardState::Ready(view) => {
             let inputs = ListInputs { query, selected, scroll };
-            (ready(view, &inputs, on_filter, on_chip, on_row), view.chips.len())
+            (ready(view, &inputs, on_action, on_row), view.chips.len())
         }
     };
     let frame = v_flex()
@@ -292,18 +260,7 @@ pub fn pull_request_centre(
                 card,
                 syncing,
                 active,
-                HeaderParts {
-                    on_filter,
-                    on_sync,
-                    on_plan_stack,
-                    on_filters,
-                    on_dismiss_filters,
-                    filters_panel,
-                    on_menu,
-                    on_dismiss_menu,
-                    menu,
-                    search,
-                },
+                HeaderInputs { on_action, on_sync, on_plan_stack, filters_panel, menu, search },
             ))
             .child(body),
     })

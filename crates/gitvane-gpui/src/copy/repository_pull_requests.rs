@@ -241,8 +241,11 @@ pub const PR_VIEW_FAILING_CI_QUERY: &str = "ci:failure";
 pub const PR_VIEW_ALL_NAME: &str = "All";
 pub const PR_VIEW_ALL_QUERY: &str = "";
 pub const PR_VIEW_SAVE: &str = "Save view";
-pub fn pr_counted_label(label: &str, count: &str) -> String {
-    format!("{label} {count}")
+pub fn pr_counted_label(label: &str, count: Option<&str>) -> String {
+    match count {
+        Some(count) => format!("{label} {count}"),
+        None => label.to_owned(),
+    }
 }
 pub const PR_HEADER_MORE: &str = "More";
 pub const PR_HEADER_SCOPE_TITLE: &str = "View";

@@ -289,6 +289,7 @@ pub const PR_NAV_SPLIT_HANDLE_ID: &str = "pull-request-nav-split-handle";
 pub const PR_NAV_SELECTOR: &str = "pull-request-nav";
 pub const PR_SYNC_ACTION_ID: &str = "pull-request-sync";
 pub const PR_FILTERS_ID: &str = "pull-request-filters";
+pub const PR_HEADER_SAVE_VIEW_ID: &str = "pull-request-header-save-view";
 pub const PR_HEADER_OVERFLOW_ID: &str = "pull-request-header-overflow";
 pub const PR_HEADER_SCOPE_ID: &str = "pull-request-header-scope";
 pub const PR_HEADER_SORT_ID: &str = "pull-request-header-sort";

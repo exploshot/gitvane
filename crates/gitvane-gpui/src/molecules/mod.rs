@@ -165,7 +165,7 @@ pub use empty_state::{
 };
 pub use facet_dropdown::{FacetOptionItem, facet_option_row};
 pub use file_selector::{RowContext, file_selector};
-pub use filter_chip::{ChipFlags, filter_chip};
+pub use filter_chip::filter_chip;
 pub use filter_row::filter_tabs;
 pub use find_bar::{FindBarHandlers, FindKey, find_bar, find_key};
 pub use flow_node_card::{FlowNodeCard, flow_node_card};

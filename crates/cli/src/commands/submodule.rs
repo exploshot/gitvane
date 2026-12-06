@@ -1,3 +1,4 @@
+use crate::commands::log::{DEFAULT_LIMIT, parse_limit};
 use crate::commands::transport::TokenArgs;
 use crate::reply::{Failure, Output, expect_read, expect_variant, result_mismatch};
 use crate::target::Target;
@@ -5,6 +6,8 @@ use crate::views;
 use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::Error;
+use shared_types::{SubmoduleCheckout, SubmoduleHead};
+use std::collections::HashMap;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
@@ -14,11 +17,15 @@ const INSPECT_COMMAND: &str = "submodule.inspect";
 const INIT_COMMAND: &str = "submodule.init";
 const SYNC_URL_COMMAND: &str = "submodule.sync-url";
 const UPDATE_COMMAND: &str = "submodule.update";
+const LOG_COMMAND: &str = "submodule.log";
+const CHECKOUT_COMMAND: &str = "submodule.checkout";
 const REMOVE_COMMAND: &str = "submodule.remove";
 const INIT_COMPLETE: &str = "Initialized submodule";
 const SYNC_URL_COMPLETE: &str = "Synchronized submodule URL";
 const UPDATE_COMPLETE: &str = "Updated submodule";
 const REMOVE_COMPLETE: &str = "Removed submodule";
+const CHECKOUT_COMPLETE: &str = "Checked out submodule commit in";
+const HEAD_UNAVAILABLE: &str = "submodule has no checked-out head";
 const TOKEN_MCP_UNSUPPORTED: &str = "token flags are unavailable for MCP submodule updates";
 
 #[derive(Clone, Serialize)]
@@ -34,6 +41,7 @@ enum SubmoduleMutationOutcome {
     Initialized,
     UrlSynchronized,
     UpdatedToRecordedCommit,
+    CommitCheckedOut,
     Removed,
 }
 
@@ -43,6 +51,7 @@ enum SubmoduleMutationOperation {
     InitSubmodule,
     SyncSubmoduleUrl,
     UpdateSubmoduleToRecordedCommit,
+    CheckoutSubmoduleCommit,
     RemoveSubmodule,
 }
 
@@ -77,6 +86,20 @@ pub enum SubmoduleCommand {
         path: String,
         #[command(flatten)]
         token: TokenArgs,
+    },
+    #[command(about = "List a submodule's commit history")]
+    Log {
+        #[arg(help = "Submodule path", value_parser = crate::parse_text)]
+        path: String,
+        #[arg(long, value_name = "N", value_parser = parse_limit)]
+        limit: Option<u32>,
+    },
+    #[command(about = "Check out a commit in a submodule")]
+    Checkout {
+        #[arg(help = "Submodule path", value_parser = crate::parse_text)]
+        path: String,
+        #[arg(help = "Commit object id", value_parser = crate::parse_text)]
+        commit: String,
     },
     #[command(about = "Remove a submodule")]
     Remove {
@@ -124,6 +147,35 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
             } else {
                 update(target, path, &token).await
             }
+        }
+        SubmoduleCommand::Log { path, limit } => {
+            let submodule_path = target.subproject_path_argument(&path)?;
+            let inspected = target
+                .read(ReadOperation::SubmoduleInspection { submodule_path: submodule_path.clone() })
+                .await?;
+            expect_read!(&inspected, SubmoduleInspection(inspection), LOG_COMMAND);
+            let SubmoduleCheckout::Available {
+                head:
+                    SubmoduleHead::Detached { oid: head } | SubmoduleHead::Branch { oid: head, .. },
+                ..
+            } = &inspection.checkout
+            else {
+                return Err(Error::Validation { reason: HEAD_UNAVAILABLE.to_owned() }.into());
+            };
+            let operation = ReadOperation::SubmoduleHistory {
+                submodule_path,
+                head: head.clone(),
+                limit: limit.unwrap_or(DEFAULT_LIMIT),
+            };
+            let result = target.read(operation).await?;
+            expect_read!(&result, LogPage { page, .. }, LOG_COMMAND);
+            Output::new(LOG_COMMAND, &result, views::log(page, &HashMap::new(), None))
+        }
+        SubmoduleCommand::Checkout { path, commit } => {
+            mutate(target, path, CHECKOUT_COMMAND, CHECKOUT_COMPLETE, mcp, |submodule_path| {
+                MutationOperation::CheckoutSubmoduleCommit { submodule_path, commit_oid: commit }
+            })
+            .await
         }
         SubmoduleCommand::Remove { path } => {
             mutate(target, path, REMOVE_COMMAND, REMOVE_COMPLETE, mcp, |submodule_path| {
@@ -179,6 +231,10 @@ async fn mutate(
         (MutationResult::UpdateSubmoduleToRecordedCommit(_), UPDATE_COMMAND) => (
             SubmoduleMutationOperation::UpdateSubmoduleToRecordedCommit,
             SubmoduleMutationOutcome::UpdatedToRecordedCommit,
+        ),
+        (MutationResult::CheckoutSubmoduleCommit(_), CHECKOUT_COMMAND) => (
+            SubmoduleMutationOperation::CheckoutSubmoduleCommit,
+            SubmoduleMutationOutcome::CommitCheckedOut,
         ),
         (MutationResult::RemoveSubmodule(_), REMOVE_COMMAND) => {
             (SubmoduleMutationOperation::RemoveSubmodule, SubmoduleMutationOutcome::Removed)

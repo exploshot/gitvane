@@ -66,6 +66,7 @@ use providers::advisory::FirstRequestAnnouncer;
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
+use providers::github_account_emails::AccountEmails;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, JobCancellationCause, Result};
@@ -1087,6 +1088,23 @@ impl RepositoryRuntime {
             let connection =
                 providers.environment.provider().connection(&repository.connection_id).await?;
             Ok(Some((repository, connection.account.kind)))
+        })
+    }
+
+    pub fn linked_account_emails(&self, path: PathBuf) -> RuntimeFuture<Option<AccountEmails>> {
+        let providers = self.providers.clone();
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            let Some(providers) = providers else {
+                return Ok(None);
+            };
+            let Some(repository) = resolve_linked_repository(&providers.environment, path).await?
+            else {
+                return Ok(None);
+            };
+            let connection =
+                providers.environment.provider().connection(&repository.connection_id).await?;
+            connection.adapter.github_account_emails().await.map(Some)
         })
     }
 

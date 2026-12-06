@@ -182,14 +182,37 @@ impl RepositoryView {
                             AvatarOrigin::for_connection(kind, &repository.web_url)
                         })
                         .filter(AvatarOrigin::is_github);
+                    let github = origin.is_some();
                     if view.graph.set_picture_origin(generation, origin) {
                         cx.notify();
+                        if github {
+                            view.resolve_account_emails(generation, cx);
+                        }
                     }
                 }
                 Err(error) => {
                     if view.graph.set_picture_origin(generation, None) {
                         view.report_operation_error(copy::PROVIDER_LINK_FAILURE, &error, cx);
                     }
+                }
+            }
+        });
+    }
+
+    fn resolve_account_emails(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let resolving = retry_superseded(move || runtime.linked_account_emails(path.clone()));
+        self.spawn_tracked(copy::ACCOUNT_EMAILS_JOB, resolving, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(Some(account)) => {
+                    if view.graph.set_email_logins(generation, account.emails, &account.login) {
+                        cx.notify();
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    view.report_operation_error(copy::ACCOUNT_EMAILS_FAILURE, &error, cx);
                 }
             }
         });

@@ -24,7 +24,7 @@ use crate::model::{
 };
 use crate::theme;
 
-use super::person_picture::noreply_picture;
+use super::person_picture::email_picture;
 use providers::avatar::AvatarOrigin;
 
 const SECONDS_PER_MINUTE: i32 = 60;
@@ -194,6 +194,7 @@ pub struct GraphModel {
     initials: RefCell<HashMap<String, SharedString>>,
     picture_origin: Option<AvatarOrigin>,
     picture_gate: LoadGate,
+    email_logins: HashMap<String, String>,
     pictures: RefCell<HashMap<String, Option<AvatarSource>>>,
     pinned_ref: Option<String>,
     pinned_sha: Option<String>,
@@ -946,6 +947,24 @@ impl GraphModel {
             return false;
         }
         self.picture_origin = origin;
+        self.email_logins.clear();
+        self.pictures.borrow_mut().clear();
+        true
+    }
+
+    pub fn set_email_logins(
+        &mut self,
+        generation: u64,
+        emails: impl IntoIterator<Item = String>,
+        login: &str,
+    ) -> bool {
+        if !self.picture_gate.admits(generation) {
+            return false;
+        }
+        self.email_logins = emails
+            .into_iter()
+            .map(|email| (email.to_ascii_lowercase(), login.to_owned()))
+            .collect();
         self.pictures.borrow_mut().clear();
         true
     }
@@ -956,7 +975,7 @@ impl GraphModel {
         if let Some(picture) = known.get(email) {
             return picture.clone();
         }
-        let picture = noreply_picture(origin, email);
+        let picture = email_picture(origin, &self.email_logins, email);
         known.insert(email.to_owned(), picture.clone());
         picture
     }

@@ -5,7 +5,7 @@ use gitvane_core::pull_request_sync::SyncProgress;
 use gitvane_core::repository_pull_requests::FIRST_PAGE;
 use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, Focusable, InteractiveElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement, Styled, WeakEntity, Window,
+    MouseButton, MouseDownEvent, WeakEntity, Window,
 };
 use shared_errors::Result;
 use shared_types::provider::ProviderRepository;

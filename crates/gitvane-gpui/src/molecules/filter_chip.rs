@@ -1,4 +1,3 @@
-use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, Stateful, Window};
 
 use crate::atoms::{ButtonKind, button, press};

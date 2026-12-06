@@ -34,7 +34,7 @@ use crate::model::{
     MultiplanChoice, MultiplanLoad, MultiplanTab, PullRequestBarAction, PullRequestBarEffect,
     PullRequestBarState, PullRequestCardState, PullRequestCommand, PullRequestHeaderMenu,
     PullRequestKey, PullRequestNotice, PullRequestRowView, PullRequestSummaryState, QuestionAction,
-    QueueItem, Rect, RepositoryAction, RepositoryPullRequestsAction, ReviewTarget, SavedAction,
+    QueueItem, Rect, RepositoryAction, RepositoryPullRequestsAction, ReviewTarget,
     SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
     escape_step, filter_chips, is_browsable, pull_request_notices, sync_failure_detail,
 };

@@ -186,7 +186,8 @@ fn jira_section(
                     &[],
                 ))
                 .children((!transitions.is_empty()).then(|| {
-                    secondary_button(
+                    button(
+                        ButtonKind::Secondary,
                         JIRA_APPLY_TRANSITION_ID,
                         copy::JIRA_APPLY_TRANSITION,
                         press_if(!busy, action_click(on_action, IssuesAction::ApplyTransition)),

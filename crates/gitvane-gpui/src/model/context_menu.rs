@@ -40,7 +40,6 @@ const COMPARE_STAGES: &[&str] = &[copy::PROMPT_COMPARE_TARGET];
 const EDIT_MESSAGE_STAGES: &[&str] = &[copy::PROMPT_EDIT_MESSAGE];
 const RENAME_STAGES: &[&str] = &[copy::PROMPT_RENAME];
 const UPSTREAM_STAGES: &[&str] = &[copy::PROMPT_SET_UPSTREAM];
-const PATCH_STAGES: &[&str] = &[copy::PROMPT_PASTE_PATCH];
 
 #[derive(Debug, Clone)]
 pub enum Inspection<T> {
@@ -299,13 +298,9 @@ pub enum ContextCommand {
     StartWork,
     CopyKey,
     SelectCommit,
-    BranchesContaining,
-    IsAncestorOfHead,
-    CommitsAheadOfHead,
     CherryPick,
     RebaseFromHere,
     CompareWorkdir,
-    CompareWithHead,
     PinToLeft,
     UnpinFromLeft,
     HideRef,
@@ -313,7 +308,6 @@ pub enum ContextCommand {
     SoloRef,
     UnsoloRef,
     ApplyPatch,
-    PastePatch,
     StartPullRequest,
     ViewPullRequest,
     ViewPullRequestChanges,
@@ -394,13 +388,9 @@ impl ContextCommand {
             Self::StartWork => copy::ISSUE_START_WORK,
             Self::CopyKey => copy::MENU_COPY_KEY,
             Self::SelectCommit => copy::MENU_SELECT_COMMIT,
-            Self::BranchesContaining => copy::MENU_BRANCHES_CONTAINING,
-            Self::IsAncestorOfHead => copy::MENU_IS_ANCESTOR_OF_HEAD,
-            Self::CommitsAheadOfHead => copy::MENU_COMMITS_AHEAD_OF_HEAD,
             Self::CherryPick => copy::OPS_CHERRY_PICK,
             Self::RebaseFromHere => copy::MENU_REBASE_FROM_HERE,
             Self::CompareWorkdir => copy::MENU_COMPARE_WORKDIR,
-            Self::CompareWithHead => copy::MENU_COMPARE_WITH_CURRENT,
             Self::PinToLeft => copy::MENU_PIN_TO_LEFT,
             Self::UnpinFromLeft => copy::MENU_UNPIN_FROM_LEFT,
             Self::HideRef => copy::MENU_HIDE_REF,
@@ -408,7 +398,6 @@ impl ContextCommand {
             Self::SoloRef => copy::MENU_SOLO_REF,
             Self::UnsoloRef => copy::MENU_UNSOLO_REF,
             Self::ApplyPatch => copy::MENU_APPLY_PATCH,
-            Self::PastePatch => copy::MENU_PASTE_PATCH,
             Self::StartPullRequest => copy::MENU_START_PULL_REQUEST,
             Self::ViewPullRequest => copy::MENU_VIEW_PULL_REQUEST,
             Self::ViewPullRequestChanges => copy::MENU_VIEW_PULL_REQUEST_CHANGES,
@@ -482,13 +471,9 @@ impl ContextCommand {
             Self::StartWork => ids::CONTEXT_SLUG_START_WORK,
             Self::CopyKey => ids::CONTEXT_SLUG_COPY_KEY,
             Self::SelectCommit => ids::CONTEXT_SLUG_SELECT_COMMIT,
-            Self::BranchesContaining => ids::CONTEXT_SLUG_BRANCHES_CONTAINING,
-            Self::IsAncestorOfHead => ids::CONTEXT_SLUG_IS_ANCESTOR_OF_HEAD,
-            Self::CommitsAheadOfHead => ids::CONTEXT_SLUG_COMMITS_AHEAD_OF_HEAD,
             Self::CherryPick => ids::CONTEXT_SLUG_CHERRY_PICK,
             Self::RebaseFromHere => ids::CONTEXT_SLUG_REBASE_FROM_HERE,
             Self::CompareWorkdir => ids::CONTEXT_SLUG_COMPARE_WORKDIR,
-            Self::CompareWithHead => ids::CONTEXT_SLUG_COMPARE_WITH_HEAD,
             Self::PinToLeft => ids::CONTEXT_SLUG_PIN_TO_LEFT,
             Self::UnpinFromLeft => ids::CONTEXT_SLUG_UNPIN_FROM_LEFT,
             Self::HideRef => ids::CONTEXT_SLUG_HIDE_REF,
@@ -496,7 +481,6 @@ impl ContextCommand {
             Self::SoloRef => ids::CONTEXT_SLUG_SOLO_REF,
             Self::UnsoloRef => ids::CONTEXT_SLUG_UNSOLO_REF,
             Self::ApplyPatch => ids::CONTEXT_SLUG_APPLY_PATCH,
-            Self::PastePatch => ids::CONTEXT_SLUG_PASTE_PATCH,
             Self::StartPullRequest => ids::CONTEXT_SLUG_START_PULL_REQUEST,
             Self::ViewPullRequest => ids::CONTEXT_SLUG_VIEW_PULL_REQUEST,
             Self::ViewPullRequestChanges => ids::CONTEXT_SLUG_VIEW_PULL_REQUEST_CHANGES,
@@ -602,7 +586,6 @@ impl ContextCommand {
             Self::CreateWorktree => WORKTREE_STAGES,
             Self::EditMessage => EDIT_MESSAGE_STAGES,
             Self::SetUpstream => UPSTREAM_STAGES,
-            Self::PastePatch => PATCH_STAGES,
             Self::CompareWorktree => COMPARE_STAGES,
             _ => NAME_STAGES,
         }
@@ -631,7 +614,6 @@ impl ContextCommand {
                 Some((copy::JOB_MERGING, copy::MERGE_FAILED))
             }
             Self::RestoreFile => Some((copy::JOB_DISCARDING, copy::DISCARD_FAILED)),
-            Self::PastePatch => Some((copy::JOB_APPLYING_PATCH, copy::PATCH_APPLY_FAILED)),
             Self::LockWorktree => Some((copy::JOB_LOCKING_WORKTREE, copy::WORKTREE_LOCK_FAILED)),
             Self::UnlockWorktree => {
                 Some((copy::JOB_UNLOCKING_WORKTREE, copy::WORKTREE_UNLOCK_FAILED))
@@ -670,15 +652,11 @@ pub enum ContextEffect {
     OpenFile(usize),
     Rebase { upstream: String, head: String },
     SelectCommit(String),
-    ShowContainingBranches(String),
-    CheckAncestryOfHead(String),
-    ListCommitsAheadOfHead(String),
     CreateBranchAt(String),
     DeleteLocalBranches(Vec<BranchDeleteRequest>),
     DeleteRemoteBranches(Vec<DeleteRemoteBranchRequest>),
     SetFolders { keys: Vec<String>, collapsed: bool },
     CompareWithWorkdir(String),
-    CompareWithHead(String),
     ApplyPatch,
     StartPullRequest { remote_ref_name: String, expected_oid: String },
     OpenReview(ReviewTarget),
@@ -1344,18 +1322,6 @@ fn effect_on_mainline(
         (ContextTarget::Commit { sha, .. }, C::SelectCommit) => {
             Ok(ContextEffect::SelectCommit(sha.clone()))
         }
-        (ContextTarget::Commit { sha, .. }, C::BranchesContaining) => {
-            Ok(ContextEffect::ShowContainingBranches(sha.clone()))
-        }
-        (ContextTarget::Commit { sha, .. }, C::IsAncestorOfHead) => {
-            Ok(ContextEffect::CheckAncestryOfHead(sha.clone()))
-        }
-        (ContextTarget::Commit { sha, .. }, C::CommitsAheadOfHead) => {
-            Ok(ContextEffect::ListCommitsAheadOfHead(sha.clone()))
-        }
-        (ContextTarget::Commit { sha, .. }, C::CompareWithHead) => {
-            Ok(ContextEffect::CompareWithHead(sha.clone()))
-        }
         (_, C::CompareWorkdir) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
             Ok(ContextEffect::CompareWithWorkdir(oid.to_owned()))
@@ -1497,13 +1463,6 @@ pub fn submit(
     command: ContextCommand,
     answers: &[String],
 ) -> Result<ContextEffect, OperationRefusal> {
-    if command == C::PastePatch {
-        return answers
-            .first()
-            .cloned()
-            .map(|text| ContextEffect::Plan(apply_patch_plan(text)))
-            .ok_or(OperationRefusal::EmptyPatch);
-    }
     let name = answers.first().map(|answer| answer.trim()).filter(|answer| !answer.is_empty());
     let name = name.ok_or(OperationRefusal::EmptyName)?;
     let second = answers.get(1).map(|answer| answer.trim()).filter(|answer| !answer.is_empty());
@@ -1754,9 +1713,7 @@ impl ContextMenu {
     }
 
     pub fn multiline_prompt(&self) -> bool {
-        self.prompt().is_some_and(|(command, _)| {
-            matches!(command, ContextCommand::EditMessage | ContextCommand::PastePatch)
-        })
+        self.prompt().is_some_and(|(command, _)| command == ContextCommand::EditMessage)
     }
 
     pub fn prompt(&self) -> Option<(ContextCommand, Option<&str>)> {
@@ -1863,15 +1820,10 @@ impl ContextMenu {
         let command = prompt.command;
         let blank = match command {
             ContextCommand::EditMessage => OperationRefusal::BlankRewordMessage,
-            ContextCommand::PastePatch => OperationRefusal::EmptyPatch,
             _ => OperationRefusal::EmptyName,
         };
         let text = prompt.text.as_deref().filter(|text| !text.trim().is_empty()).ok_or(blank)?;
-        let answer = if command == ContextCommand::PastePatch {
-            text.to_owned()
-        } else {
-            text.trim().to_owned()
-        };
+        let answer = text.trim().to_owned();
         let mut answers = prompt.answers.clone();
         answers.push(answer);
         if answers.len() < command.prompt_stages().len() {

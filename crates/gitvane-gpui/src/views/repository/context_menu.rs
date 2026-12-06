@@ -253,76 +253,6 @@ impl RepositoryView {
         self.open_diff(cx);
     }
 
-    fn announce_list(
-        &mut self,
-        none: String,
-        summary: String,
-        lines: Vec<String>,
-        cx: &mut Context<Self>,
-    ) {
-        if lines.is_empty() {
-            self.announce(none, cx);
-            return;
-        }
-        self.messages.update(cx, |messages, cx| {
-            messages.push_lines(MessageSeverity::Info, summary, &lines, cx)
-        });
-    }
-
-    fn show_containing_branches(&mut self, sha: String, cx: &mut Context<Self>) {
-        let finding = self.runtime.branches_containing(self.path.clone(), sha.clone());
-        self.spawn_tracked(
-            copy::JOB_FINDING_CONTAINING_BRANCHES,
-            finding,
-            cx,
-            move |view, outcome, cx| match outcome {
-                Ok(branches) => {
-                    let names: Vec<String> =
-                        branches.into_iter().map(|branch| branch.name).collect();
-                    let short = short_oid(&sha);
-                    let summary = copy::containing_branches_summary(&short, names.len());
-                    view.announce_list(copy::containing_branches_none(&short), summary, names, cx)
-                }
-                Err(error) => {
-                    view.report_operation_error(copy::CONTAINING_BRANCHES_FAILED, &error, cx)
-                }
-            },
-        );
-    }
-
-    fn check_ancestry_of_head(&mut self, sha: String, cx: &mut Context<Self>) {
-        let checking = self.runtime.is_ancestor_of_head(self.path.clone(), sha.clone());
-        self.spawn_tracked(copy::JOB_CHECKING_ANCESTRY, checking, cx, move |view, outcome, cx| {
-            match outcome {
-                Ok(is_ancestor) => {
-                    view.announce(copy::ancestry_result(&short_oid(&sha), is_ancestor), cx)
-                }
-                Err(error) => view.report_operation_error(copy::ANCESTRY_FAILED, &error, cx),
-            }
-        });
-    }
-
-    fn list_commits_ahead_of_head(&mut self, sha: String, cx: &mut Context<Self>) {
-        let listing = self.runtime.commits_ahead_of_head(self.path.clone(), sha.clone());
-        self.spawn_tracked(
-            copy::JOB_LISTING_COMMITS_AHEAD,
-            listing,
-            cx,
-            move |view, outcome, cx| match outcome {
-                Ok((commits, more)) => {
-                    let lines: Vec<String> = commits
-                        .into_iter()
-                        .map(|commit| format!("{} {}", short_oid(&commit.sha), commit.summary))
-                        .collect();
-                    let short = short_oid(&sha);
-                    let summary = copy::commits_ahead_summary(&short, lines.len(), more);
-                    view.announce_list(copy::commits_ahead_none(&short), summary, lines, cx)
-                }
-                Err(error) => view.report_operation_error(copy::COMMITS_AHEAD_FAILED, &error, cx),
-            },
-        );
-    }
-
     fn create_commit_patch(&mut self, sha: String, cx: &mut Context<Self>) {
         let creating = self.runtime.commit_patch(self.path.clone(), sha);
         self.spawn_tracked(
@@ -748,9 +678,6 @@ impl RepositoryView {
                     self.open_branch_form_at(Some(sha), cx);
                 }
             }
-            ContextEffect::ShowContainingBranches(sha) => self.show_containing_branches(sha, cx),
-            ContextEffect::CheckAncestryOfHead(sha) => self.check_ancestry_of_head(sha, cx),
-            ContextEffect::ListCommitsAheadOfHead(sha) => self.list_commits_ahead_of_head(sha, cx),
             ContextEffect::SelectCommit(sha) => self.detail_intent(DetailIntent::Navigate(sha), cx),
             ContextEffect::DeleteLocalBranches(requests) => {
                 self.delete_local_branches(requests, cx)
@@ -779,7 +706,6 @@ impl RepositoryView {
             ContextEffect::ToggleHiddenRef(name) => self.toggle_hidden_ref(&name, cx),
             ContextEffect::ToggleSoloRef(name) => self.toggle_solo_ref(&name, cx),
             ContextEffect::CreatePatch(sha) => self.create_commit_patch(sha, cx),
-            ContextEffect::CompareWithHead(sha) => self.compare_with_head(Some(sha), cx),
             ContextEffect::CompareWithWorkdir(sha) => self.compare_commit_with_workdir(sha, cx),
             ContextEffect::CompareWorktree { path, target } => {
                 self.compare_worktree_with_ref(path, target, cx)

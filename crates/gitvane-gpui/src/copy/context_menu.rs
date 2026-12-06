@@ -16,46 +16,9 @@ pub fn remote_branch_deleted(remote: &str, branch: &str) -> String {
     format!("Deleted {branch} on {remote}")
 }
 pub const MENU_REBASE_FROM_HERE: &str = "Rebase interactively from here\u{2026}";
-pub const MENU_BRANCHES_CONTAINING: &str = "Show branches containing this commit";
-pub const MENU_IS_ANCESTOR_OF_HEAD: &str = "Is ancestor of HEAD";
-pub const MENU_COMMITS_AHEAD_OF_HEAD: &str = "List commits not in HEAD";
-pub const JOB_CHECKING_ANCESTRY: &str = "Checking whether the commit is an ancestor of HEAD";
-pub const ANCESTRY_FAILED: &str = "Could not check whether the commit is an ancestor of HEAD";
-pub const JOB_LISTING_COMMITS_AHEAD: &str = "Listing the commits not in HEAD";
-pub const COMMITS_AHEAD_FAILED: &str = "Could not list the commits not in HEAD";
-
-pub fn ancestry_result(sha: &str, is_ancestor: bool) -> String {
-    if is_ancestor {
-        format!("{sha} is an ancestor of HEAD")
-    } else {
-        format!("{sha} is not an ancestor of HEAD")
-    }
-}
-
-pub fn commits_ahead_none(sha: &str) -> String {
-    format!("{sha} adds no commits beyond HEAD")
-}
-
-pub fn commits_ahead_summary(sha: &str, count: usize, more: bool) -> String {
-    let prefix = if more { "First " } else { "" };
-    format!("{prefix}{} in {sha} but not in HEAD", plural(count, "commit", "commits"))
-}
-
-pub const JOB_FINDING_CONTAINING_BRANCHES: &str = "Finding branches containing the commit";
-pub const CONTAINING_BRANCHES_FAILED: &str = "Could not list the branches containing the commit";
-
-pub fn containing_branches_none(sha: &str) -> String {
-    format!("No branch contains {sha}")
-}
-
-pub fn containing_branches_summary(sha: &str, count: usize) -> String {
-    let verb = if count == 1 { "contains" } else { "contain" };
-    format!("{} {verb} {sha}", plural(count, "branch", "branches"))
-}
 
 pub const MENU_COMPARE_WORKDIR: &str = "Compare commit against working directory";
 pub const MENU_APPLY_PATCH: &str = "Apply patch";
-pub const MENU_PASTE_PATCH: &str = "Paste patch";
 pub const MENU_START_PULL_REQUEST: &str = "Start a pull request";
 pub const MENU_VIEW_PULL_REQUEST: &str = "View pull request";
 pub const MENU_VIEW_PULL_REQUEST_CHANGES: &str = "View pull request changes";
@@ -151,7 +114,6 @@ pub const PROMPT_WORKTREE_NAME: &str = "Worktree name";
 pub const PROMPT_WORKTREE_PATH: &str = "Worktree path";
 pub const PROMPT_COMPARE_TARGET: &str = "Target branch, tag, or SHA";
 pub const PROMPT_EDIT_MESSAGE: &str = "Commit message";
-pub const PROMPT_PASTE_PATCH: &str = "Patch text";
 pub const PROMPT_SUBMIT: &str = "Apply";
 pub const PROMPT_CANCEL: &str = "Cancel";
 
@@ -224,7 +186,6 @@ pub fn confirm_mainline_subject(subject: &str, mainline: u32) -> String {
 }
 
 pub const REFUSAL_EMPTY_NAME: &str = "Enter a name first";
-pub const REFUSAL_EMPTY_PATCH: &str = "Paste a patch first";
 pub const PULL_REQUEST_START_FAILED: &str = "Could not start the pull request";
 pub const REFUSAL_ROOT_REVERT: &str = "A root commit has no parent to revert onto";
 pub const REFUSAL_INVALID_MAINLINE: &str = "That is not a parent number of this merge commit";

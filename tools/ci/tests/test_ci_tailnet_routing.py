@@ -5,9 +5,9 @@ import yaml
 
 
 WORKFLOWS = Path(__file__).resolve().parents[3] / '.github' / 'workflows'
-EXPECTED_WORKFLOWS = 2
-EXPECTED_JOBS = 3
-EXPECTED_DAGGER_INSTALLS = 2
+EXPECTED_WORKFLOWS = 3
+EXPECTED_JOBS = 5
+EXPECTED_DAGGER_INSTALLS = 3
 EXPECTED_REGISTRY_PROXY_STEPS = 2
 TAILNET_SCRIPT = 'python3 tools/ci/tailnet_ci.py'
 TAILNET_ACTION = 'tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c'

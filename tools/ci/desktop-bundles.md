@@ -10,6 +10,10 @@ on `arc-next-git-gui` and at most drafts a release (tag ref, `publish` input).
 - macos: `Ci.gpuiMacosBundle` signs `GitVane.app` with pinned `rcodesign`.
   `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` give a Developer ID
   signature; `APPLE_APP_STORE_CONNECT_API_KEY` also notarizes and staples.
+  `APPLE_CERTIFICATE` is the base64 of the `.p12`;
+  `APPLE_APP_STORE_CONNECT_API_KEY` is the JSON written by
+  `rcodesign encode-app-store-connect-api-key` (issuer, key id, base64 key).
+  The signer needs a linux/arm64 engine (only that rcodesign build is pinned).
   Without them the app is ad-hoc signed. `signing.txt` is `adhoc`, `signed` or
   `notarized`; the release job requires `notarized`. The validator checks
   `Info.plist` fields, executable, icon and signature seal.

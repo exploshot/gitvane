@@ -62,14 +62,14 @@ jobs:
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
           tags: tag:ci
           version: 1.102.2
-          hostname: gha-ngg-bundle-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          hostname: gha-ngg-bundle-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
           args: --accept-dns=true
 
       - name: Join tailnet without sudo
         if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}-fallback" --engine "$TAILNET_ENGINE"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}-fallback" --engine "$TAILNET_ENGINE"
 
       - name: Install Dagger
         run: |

@@ -587,7 +587,9 @@ gpui-bundle:
 	case "$(GPUI_BUNDLE_TARGET)" in linux|macos) ;; *) echo 'gpui-bundle: GPUI_BUNDLE_TARGET must be linux or macos' >&2; exit 1;; esac; \
 	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'gpui-bundle: source tree must be clean for commit provenance' >&2; exit 1; }; \
 	revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
+	case "$$revision" in *[!0-9a-f]*|'') echo 'gpui-bundle: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
 	test "$${#revision}" -eq 40 || { echo 'gpui-bundle: HEAD must be a full commit ID' >&2; exit 1; }; \
+	if [ -n "$${APPLE_APP_STORE_CONNECT_API_KEY:-}" ] && [ -z "$${APPLE_CERTIFICATE:-}" ]; then echo 'gpui-bundle: notarization requires APPLE_CERTIFICATE' >&2; exit 1; fi; \
 	$(GATE_PRECOMMAND) mkdir -p dist; \
 	temporary=$$($(GATE_PRECOMMAND) mktemp -d dist/.gpui-bundle.XXXXXX); \
 	trap '$(GATE_PRECOMMAND) rm -rf "$$temporary"' EXIT; \

@@ -59,6 +59,10 @@ const DEB_IMAGE = 'ubuntu:24.04'
 const GPUI_DEB_ARCHITECTURE = 'amd64'
 const GPUI_DEB_DEPENDS = 'libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libvulkan1, libx11-xcb1, libxcb1, libegl1, libgl1'
 const GPUI_DEB_SMOKE_TIMEOUT_SECONDS = 60
+const GPUI_NO_DISPLAY_EXIT_STATUS = 1
+const GPUI_NO_DISPLAY_STDERR_PREFIX = 'GitVane: '
+const MACOS_CODESIGN_PLATFORM = 'linux/arm64'
+const MACOS_CODESIGN_PLATFORM_UNSUPPORTED = 'gpui-macos-bundle needs a linux/arm64 engine: no sha256 is pinned for other rcodesign builds'
 const MACOS_CODESIGN_VERSION = '0.29.0'
 const MACOS_CODESIGN_SHA256 = '4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f'
 const GPUI_METADATA_FILE = 'build-metadata.json'
@@ -140,7 +144,7 @@ const PARALLEL_UNITTEST = 'tools/ci/parallel_unittest.py'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['rust-toolchain.toml', '.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', 'ci/src/**', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/gitvane-core/tests', 'crates/agents/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'packaging/linux/apparmor/**', 'Cargo.toml', 'Cargo.lock', 'crates/shared-types/src/remote_protocol.rs', 'CLAUDE.md', 'README.md', 'docs/architecture-plan.md', 'docs/install-testers.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile']
+const CI_TEST_SOURCE = ['rust-toolchain.toml', '.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', '.github/workflows/desktop-bundles.yml', 'ci/src/**', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/gitvane-core/tests', 'crates/agents/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'packaging/linux/apparmor/**', 'Cargo.toml', 'Cargo.lock', 'crates/shared-types/src/remote_protocol.rs', 'CLAUDE.md', 'README.md', 'docs/architecture-plan.md', 'docs/install-testers.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*', 'crates/providers/graphql/octokit/**', '!crates/providers/graphql/octokit/schema.graphql']
@@ -1820,22 +1824,22 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     sourceRevision: string,
   ): Promise<Directory> {
     const release = await this.gpuiLinuxReleaseBinary(source, sourceRevision)
-    const control = [`Package: gitvane`, `Version: $version`, `Architecture: ${GPUI_DEB_ARCHITECTURE}`, `Maintainer: GitVane`, `Depends: ${GPUI_DEB_DEPENDS}`, `Description: GitVane desktop Git client`].join('\\n')
+    const version = /^version = "([^"]+)"/m.exec(await source.file('Cargo.toml').contents())?.[1]
+    if (version === undefined) throw new Error('Cargo.toml has no package version')
+    const control = ['Package: gitvane', `Version: ${version}`, `Architecture: ${GPUI_DEB_ARCHITECTURE}`, 'Maintainer: GitVane', `Depends: ${GPUI_DEB_DEPENDS}`, 'Description: GitVane desktop Git client', ''].join('\n')
     const build = [
-      `version=$(grep -m 1 '^version = ' /Cargo.toml | cut -d '"' -f 2)`,
       `root=/deb`,
       `install -D -m 0755 /release/${GPUI_PACKAGE} $root/usr/bin/${GPUI_PACKAGE}`,
       `mkdir -p $root/usr && cp -r /release/${LINUX_SHARE_DIRECTORY} $root/usr/share`,
       `install -D -m 0644 /packaging/linux/apparmor/gitvane $root/etc/apparmor.d/gitvane`,
       `install -D -m 0755 /packaging/linux/apparmor/postinst $root/DEBIAN/postinst`,
-      `printf '${control}\\n' > $root/DEBIAN/control`,
-      `mkdir -p /out && dpkg-deb --build --root-owner-group $root /out/gitvane_\${version}_${GPUI_DEB_ARCHITECTURE}.deb`,
+      `mkdir -p /out && dpkg-deb --build --root-owner-group $root /out/gitvane_${version}_${GPUI_DEB_ARCHITECTURE}.deb`,
       `cd /out && sha256sum -- *.deb > SHA256SUMS`,
     ].join('\n')
     const packaged = dag.container().from(DEB_IMAGE)
       .withDirectory('/release', release)
       .withDirectory('/packaging', source.directory('packaging'))
-      .withFile('/Cargo.toml', source.file('Cargo.toml'))
+      .withNewFile('/deb/DEBIAN/control', control)
       .withExec(['sh', '-ec', build])
     const output = packaged.directory('/out')
     const smoke = [
@@ -1848,7 +1852,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `! ldd /usr/bin/${GPUI_PACKAGE} | grep 'not found'`,
       `HOME=$(mktemp -d); export HOME; unset DISPLAY WAYLAND_DISPLAY`,
       `status=0; timeout ${GPUI_DEB_SMOKE_TIMEOUT_SECONDS} ${GPUI_PACKAGE} > /dev/null 2> $HOME/stderr || status=$?`,
-      `test $status -ge 1 && test $status -lt 124 && test -s $HOME/stderr`,
+      `test $status -eq ${GPUI_NO_DISPLAY_EXIT_STATUS} && grep -q '^${GPUI_NO_DISPLAY_STDERR_PREFIX}' $HOME/stderr`,
     ].join('\n')
     await dag.container().from(DEB_IMAGE)
       .withDirectory('/deb', output, { include: ['*.deb'] })
@@ -1870,6 +1874,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   ): Promise<Directory> {
     if (certificate !== undefined && certificatePassword === undefined) throw new Error('Apple certificate password is required')
     if (appStoreConnectApiKey !== undefined && certificate === undefined) throw new Error('Apple notarization requires a signing certificate')
+    if ((await dag.defaultPlatform()) !== MACOS_CODESIGN_PLATFORM) throw new Error(MACOS_CODESIGN_PLATFORM_UNSUPPORTED)
     await this.fetchCargoRegistry(source)
     const binary = await this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision)
     const release = `apple-codesign-${MACOS_CODESIGN_VERSION}-aarch64-unknown-linux-musl`

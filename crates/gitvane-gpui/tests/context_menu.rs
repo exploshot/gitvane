@@ -507,7 +507,7 @@ fn reset_modes_target_the_checked_out_branch_and_hard_needs_confirmation() {
                     && request.mode == mode
         ));
     }
-    assert!(!enabled(&commit(SINGLE_PARENT), None, ContextCommand::ResetCurrent));
+    assert!(!enabled(&commit(SINGLE_PARENT), None, ContextCommand::ResetSoft));
     assert!(matches!(
         effect(&commit(SINGLE_PARENT), ContextCommand::ResetSoft, None),
         Err(OperationRefusal::NoCurrentBranch)

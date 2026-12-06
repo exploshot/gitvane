@@ -55,6 +55,12 @@ const GPUI_MACOS_OUTPUT = '/gpui-macos-output'
 const GPUI_LINUX_TARGET = 'x86_64-unknown-linux-gnu'
 const GPUI_LINUX_OUTPUT = '/gpui-linux-output'
 const GPUI_LINUX_HOST_MISMATCH = 'gpui-linux-release-binary requires an x86_64 Linux engine host'
+const DEB_IMAGE = 'ubuntu:24.04'
+const GPUI_DEB_ARCHITECTURE = 'amd64'
+const GPUI_DEB_DEPENDS = 'libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libvulkan1, libx11-xcb1, libxcb1, libegl1, libgl1'
+const GPUI_DEB_SMOKE_TIMEOUT_SECONDS = 60
+const MACOS_CODESIGN_VERSION = '0.29.0'
+const MACOS_CODESIGN_SHA256 = '4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f'
 const GPUI_METADATA_FILE = 'build-metadata.json'
 const GPUI_CHECKSUM_FILE = `${GPUI_PACKAGE}.sha256`
 const DAEMON_MACOS_TARGET = CLI_MACOS_TARGET
@@ -1806,6 +1812,83 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const icons = Object.entries(LINUX_ICON_SIZES).map(([size, file]) => `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/${file} ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/icons/hicolor/${size}/apps/${APP_ID}.png`)
     const assemble = [`install -D -m 0644 packaging/linux/gitvane.desktop ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/applications/gitvane.desktop`, ...icons]
     return this.gpuiReleaseOutput(builder, `target/release/${GPUI_PACKAGE}`, GPUI_LINUX_OUTPUT, metadata, sourceRevision, assemble, LINUX_SHARE_DIRECTORY)
+  }
+
+  @func()
+  async gpuiLinuxDeb(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    sourceRevision: string,
+  ): Promise<Directory> {
+    const release = await this.gpuiLinuxReleaseBinary(source, sourceRevision)
+    const control = [`Package: gitvane`, `Version: $version`, `Architecture: ${GPUI_DEB_ARCHITECTURE}`, `Maintainer: GitVane`, `Depends: ${GPUI_DEB_DEPENDS}`, `Description: GitVane desktop Git client`].join('\\n')
+    const build = [
+      `version=$(grep -m 1 '^version = ' /Cargo.toml | cut -d '"' -f 2)`,
+      `root=/deb`,
+      `install -D -m 0755 /release/${GPUI_PACKAGE} $root/usr/bin/${GPUI_PACKAGE}`,
+      `mkdir -p $root/usr && cp -r /release/${LINUX_SHARE_DIRECTORY} $root/usr/share`,
+      `install -D -m 0644 /packaging/linux/apparmor/gitvane $root/etc/apparmor.d/gitvane`,
+      `install -D -m 0755 /packaging/linux/apparmor/postinst $root/DEBIAN/postinst`,
+      `printf '${control}\\n' > $root/DEBIAN/control`,
+      `mkdir -p /out && dpkg-deb --build --root-owner-group $root /out/gitvane_\${version}_${GPUI_DEB_ARCHITECTURE}.deb`,
+      `cd /out && sha256sum -- *.deb > SHA256SUMS`,
+    ].join('\n')
+    const packaged = dag.container().from(DEB_IMAGE)
+      .withDirectory('/release', release)
+      .withDirectory('/packaging', source.directory('packaging'))
+      .withFile('/Cargo.toml', source.file('Cargo.toml'))
+      .withExec(['sh', '-ec', build])
+    const output = packaged.directory('/out')
+    const smoke = [
+      `apt-get update`,
+      `apt-get install -y --no-install-recommends /deb/*.deb`,
+      `test -x /usr/bin/${GPUI_PACKAGE}`,
+      `test -f /usr/share/applications/gitvane.desktop`,
+      `for file in ${Object.keys(LINUX_ICON_SIZES).map((size) => `/usr/share/icons/hicolor/${size}/apps/${APP_ID}.png`).join(' ')}; do test -f $file; done`,
+      `test -f /etc/apparmor.d/gitvane`,
+      `! ldd /usr/bin/${GPUI_PACKAGE} | grep 'not found'`,
+      `HOME=$(mktemp -d); export HOME; unset DISPLAY WAYLAND_DISPLAY`,
+      `status=0; timeout ${GPUI_DEB_SMOKE_TIMEOUT_SECONDS} ${GPUI_PACKAGE} > /dev/null 2> $HOME/stderr || status=$?`,
+      `test $status -ge 1 && test $status -lt 124 && test -s $HOME/stderr`,
+    ].join('\n')
+    await dag.container().from(DEB_IMAGE)
+      .withDirectory('/deb', output, { include: ['*.deb'] })
+      .withExec(['sh', '-ec', smoke])
+      .sync()
+    return dag.directory()
+      .withDirectory('/', output)
+      .withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+  }
+
+  @func()
+  async gpuiMacosBundle(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    macosSdk: Directory,
+    sourceRevision: string,
+    certificate?: Secret,
+    certificatePassword?: Secret,
+    appStoreConnectApiKey?: Secret,
+  ): Promise<Directory> {
+    if (certificate !== undefined && certificatePassword === undefined) throw new Error('Apple certificate password is required')
+    if (appStoreConnectApiKey !== undefined && certificate === undefined) throw new Error('Apple notarization requires a signing certificate')
+    await this.fetchCargoRegistry(source)
+    const binary = await this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision)
+    const release = `apple-codesign-${MACOS_CODESIGN_VERSION}-aarch64-unknown-linux-musl`
+    const url = `https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${MACOS_CODESIGN_VERSION}/${release}.tar.gz`
+    let signer = dag.container().from(YOUTRACK_IMAGE)
+      .withDirectory(`/bundle/${MACOS_APP_BUNDLE}`, binary.directory(MACOS_APP_BUNDLE))
+      .withFile('/tools/gpui_macos_sign.sh', source.file('tools/ci/gpui_macos_sign.sh'))
+      .withFile('/tools/gpui_macos_validate.py', source.file('tools/ci/gpui_macos_validate.py'))
+      .withExec(['apt-get', 'update'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'ca-certificates', 'curl', 'zip'])
+      .withExec(['sh', '-ec', `curl -fsSL '${url}' -o /tmp/rcodesign.tar.gz && echo '${MACOS_CODESIGN_SHA256}  /tmp/rcodesign.tar.gz' | sha256sum -c - && tar -xzf /tmp/rcodesign.tar.gz -C /tmp '${release}/rcodesign' && install -m 0755 '/tmp/${release}/rcodesign' /usr/local/bin/rcodesign`])
+    if (certificate !== undefined && certificatePassword !== undefined) {
+      signer = signer
+        .withMountedSecret('/run/secrets/apple-certificate-base64', certificate)
+        .withMountedSecret('/run/secrets/apple-certificate-password', certificatePassword)
+    }
+    if (appStoreConnectApiKey !== undefined) signer = signer.withMountedSecret('/run/secrets/app-store-connect-api-key', appStoreConnectApiKey)
+    const signed = signer.withExec(['sh', '/tools/gpui_macos_sign.sh', `/bundle/${MACOS_APP_BUNDLE}`, '/out', MACOS_APP_BUNDLE])
+    return signed.directory('/out').withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
   }
 
   private gpuiReleaseOutput(builder: Container, binaryPath: string, output: string, metadata: object, sourceRevision: string, assemble: string[], bundle: string): Directory {

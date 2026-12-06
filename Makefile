@@ -96,7 +96,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-override GATED_TARGETS := install-cli build-cli fmt lint test generate-web-lockfile generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-repository-leases test-review-contracts test-daemon-lifecycle test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks test-agentq test-agentq-web _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary
+override GATED_TARGETS := install-cli build-cli fmt lint test generate-web-lockfile generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-repository-leases test-review-contracts test-daemon-lifecycle test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks test-agentq test-agentq-web _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle
 override GATE_WRAP :=
 ifneq ($(filter $(GATED_TARGETS),$(MAKECMDGOALS)),)
 ifneq ($(shell $(GATE_PRECOMMAND) python3 $(GATE_SCRIPT) lock-held --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" && echo held),held)
@@ -573,11 +573,35 @@ sdk="$${MACOS_SDK:-}"; \
 	test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'gpui-macos-binary: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; };
 endef
 
-.PHONY: gpui-macos-binary gpui-linux-binary
+.PHONY: gpui-macos-binary gpui-linux-binary gpui-bundle
 gpui-macos-binary:
 	@$(GPUI_MACOS_PREPARE) $(call GPUI_BINARY_BEGIN,macos) $(DAGGER_RUN) gpui-macos-release-binary --source=. --macos-sdk="$$sdk" --source-revision="$$revision" export --path="$$temporary/binary"; $(call GPUI_BINARY_END,macos)
 
 gpui-linux-binary:
 	@$(call GPUI_BINARY_BEGIN,linux) $(DAGGER_RUN) gpui-linux-release-binary --source=. --source-revision="$$revision" export --path="$$temporary/binary"; $(call GPUI_BINARY_END,linux)
+
+GPUI_BUNDLE_TARGET ?= linux
+
+gpui-bundle:
+	@set -eu; \
+	case "$(GPUI_BUNDLE_TARGET)" in linux|macos) ;; *) echo 'gpui-bundle: GPUI_BUNDLE_TARGET must be linux or macos' >&2; exit 1;; esac; \
+	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'gpui-bundle: source tree must be clean for commit provenance' >&2; exit 1; }; \
+	revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
+	test "$${#revision}" -eq 40 || { echo 'gpui-bundle: HEAD must be a full commit ID' >&2; exit 1; }; \
+	$(GATE_PRECOMMAND) mkdir -p dist; \
+	temporary=$$($(GATE_PRECOMMAND) mktemp -d dist/.gpui-bundle.XXXXXX); \
+	trap '$(GATE_PRECOMMAND) rm -rf "$$temporary"' EXIT; \
+	if [ "$(GPUI_BUNDLE_TARGET)" = linux ]; then \
+		$(DAGGER_RUN) gpui-linux-deb --source=. --source-revision="$$revision" export --path="$$temporary/bundle"; \
+	else \
+		$(GPUI_MACOS_PREPARE) secrets=''; \
+		if [ -n "$${APPLE_CERTIFICATE:-}" ]; then secrets='--certificate=env:APPLE_CERTIFICATE --certificate-password=env:APPLE_CERTIFICATE_PASSWORD'; \
+			if [ -n "$${APPLE_APP_STORE_CONNECT_API_KEY:-}" ]; then secrets="$$secrets --app-store-connect-api-key=env:APPLE_APP_STORE_CONNECT_API_KEY"; fi; fi; \
+		$(DAGGER_RUN) gpui-macos-bundle --source=. --macos-sdk="$$sdk" --source-revision="$$revision" $$secrets export --path="$$temporary/bundle"; \
+	fi; \
+	test "$$($(GATE_PRECOMMAND) cat "$$temporary/bundle/source-revision.txt")" = "$$revision"; \
+	if [ -e "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)" ]; then $(GATE_PRECOMMAND) mv "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)" "$$temporary/previous"; fi; \
+	$(GATE_PRECOMMAND) mv "$$temporary/bundle" "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)"; \
+	echo "GPUI $(GPUI_BUNDLE_TARGET) bundle exported to dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)"
 
 endif

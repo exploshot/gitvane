@@ -2386,9 +2386,7 @@ impl ReviewView {
             ReviewAction::LinkRepository => cx.emit(ReviewEvent::OpenRepository),
             ReviewAction::Reanalyze => {
                 self.overflow_open = false;
-                if !self.constellation.loading() {
-                    self.start_constellation(cx);
-                }
+                self.load_constellation(cx);
             }
             ReviewAction::Preview => self.preview(cx),
             ReviewAction::ConfirmInstallPreviewRuntime => self.install_preview_runtime(cx),

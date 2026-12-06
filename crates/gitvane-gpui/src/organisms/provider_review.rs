@@ -28,8 +28,9 @@ use crate::element_ids::{
     review_file_id, verdict_id,
 };
 use crate::model::{
-    BranchSide, DraftRecoveryAction, FileStats, LineCounts, PillView, ReviewAvailability,
-    ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewVerdict, TooltipCard,
+    BranchSide, DraftPhase, DraftRecoveryAction, FileStats, LineCounts, PillView,
+    ReviewAvailability, ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewVerdict,
+    TooltipCard,
 };
 use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, clamped_content,
@@ -410,11 +411,14 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
                 )
                 .debug_selector(|| REVIEW_LINK_REPOSITORY_ID.to_owned())
             }))
-            .children((!props.side.pending.is_empty()).then(|| {
-                badge(copy::REVIEW_DRAFTS_SAVED, BadgeTone::Neutral)
-                    .id(REVIEW_DRAFTS_SAVED_ID)
-                    .hint(copy::REVIEW_DRAFTS_HINT)
-            })),
+            .children(
+                (props.side.pending_phase == DraftPhase::Ready && !props.side.pending.is_empty())
+                    .then(|| {
+                        badge(copy::REVIEW_DRAFTS_SAVED, BadgeTone::Neutral)
+                            .id(REVIEW_DRAFTS_SAVED_ID)
+                            .hint(copy::REVIEW_DRAFTS_HINT)
+                    }),
+            ),
         None => row,
     }
 }

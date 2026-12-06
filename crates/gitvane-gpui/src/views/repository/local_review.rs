@@ -330,7 +330,7 @@ impl RepositoryView {
 
     fn local_review_workspace(&self, cx: &mut Context<Self>) -> Div {
         let files = (self.review_diff.status() == DiffStatus::Ready)
-            .then(|| self.review_diff.file_titles().cloned().collect());
+            .then(|| self.review_diff.file_entries());
         let view = self.local_review.view(files);
         let entity = cx.entity();
         let on_file_context: RowContext =

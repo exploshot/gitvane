@@ -13,7 +13,7 @@ use shared_types::{
 };
 use workspace_runtime::mutations::MutationOperation;
 
-use super::detail::StatusCode;
+use super::detail::{FileEntry, FileStats, LineCounts, StatusCode};
 use crate::copy;
 use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, refusal};
 use crate::model::diff_range::{LineRange, RangeGesture, RangeSource};
@@ -386,6 +386,20 @@ impl DiscardTarget {
 
 fn file_title(file: &DiffFile) -> String {
     path_title(&file.old_path, &file.new_path)
+}
+
+fn file_stats(file: &DiffFile) -> FileStats {
+    if file.binary {
+        return FileStats::Binary;
+    }
+    let count = |origin| {
+        let lines = file.hunks.iter().flat_map(|hunk| &hunk.lines);
+        lines.filter(|line| line.origin == origin).count() as u32
+    };
+    FileStats::Ready(LineCounts {
+        additions: count(DiffLineOrigin::Addition),
+        deletions: count(DiffLineOrigin::Deletion),
+    })
 }
 
 fn line_text(line: &DiffLine) -> &str {
@@ -1157,6 +1171,22 @@ impl DiffModel {
             DiffRow::File(header) => Some(&header.title),
             _ => None,
         })
+    }
+
+    pub fn file_entries(&self) -> Vec<FileEntry> {
+        self.files
+            .iter()
+            .map(|file| {
+                let title = SharedString::from(file_title(file));
+                FileEntry {
+                    path: SharedString::from(current_path(&file.old_path, &file.new_path)),
+                    title,
+                    status: StatusCode::from(file.status),
+                    stats: file_stats(file),
+                    stats_reason: None,
+                }
+            })
+            .collect()
     }
 
     pub fn len(&self) -> usize {

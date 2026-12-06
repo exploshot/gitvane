@@ -1,49 +1,50 @@
 use gpui::prelude::*;
 use std::rc::Rc;
 
-use gpui::{App, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div};
+use gpui::{App, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div, px};
 
-use crate::atoms::{ActionHandler, action_click, press, pressable};
+use crate::atoms::{ActionHandler, action_click};
 use crate::copy;
 use crate::element_ids::FILE_LIST_TRUNCATED_SELECTOR;
-use crate::molecules::empty_state;
+use crate::model::FileEntry;
+use crate::molecules::{changed_file_row, empty_state};
 use crate::theme;
 use gpui_base::v_flex;
 
 pub type RowContext = Rc<dyn Fn(usize, Point<Pixels>, &mut App)>;
 
-pub fn file_selector<'a, A: Clone + 'static>(
-    titles: impl Iterator<Item = &'a SharedString>,
+pub fn file_selector<A: Clone + 'static>(
+    files: &[FileEntry],
     selected: Option<usize>,
     id_for: fn(usize) -> SharedString,
     action_for: fn(usize) -> A,
     on_select: &ActionHandler<A>,
     on_context: Option<&RowContext>,
 ) -> Div {
-    let mut shown: Vec<&SharedString> = titles.take(theme::SOURCE_LIST_MAX_ROWS + 1).collect();
-    let truncation = (shown.len() > theme::SOURCE_LIST_MAX_ROWS)
+    let truncation = (files.len() > theme::SOURCE_LIST_MAX_ROWS)
         .then(|| empty_state(copy::FILE_LIST_TRUNCATED, None, FILE_LIST_TRUNCATED_SELECTOR));
-    shown.truncate(theme::SOURCE_LIST_MAX_ROWS);
-    v_flex().gap_1().children(truncation).children(shown.into_iter().enumerate().map(
-        |(index, title)| {
+    v_flex().children(truncation).children(
+        files.iter().take(theme::SOURCE_LIST_MAX_ROWS).enumerate().map(|(index, file)| {
             let id = id_for(index);
             let selector_id = id.clone();
             let context = on_context.cloned();
             div()
-                .when(selected == Some(index), |row| row.bg(theme::palette().accent_bg.rgba()))
-                .child(
-                    pressable(
-                        div().truncate().child(title.clone()),
-                        id,
-                        press(action_click(on_select, action_for(index))),
-                    )
-                    .debug_selector(move || selector_id.to_string()),
-                )
+                .h(px(theme::ROW_H_DENSE_PX))
+                .debug_selector(move || selector_id.to_string())
+                .child(changed_file_row(
+                    id,
+                    file.title.clone(),
+                    0,
+                    file,
+                    selected == Some(index),
+                    None,
+                    action_click(on_select, action_for(index)),
+                ))
                 .when_some(context, |row, context| {
                     row.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
                         context(index, event.position, cx)
                     })
                 })
-        },
-    ))
+        }),
+    )
 }

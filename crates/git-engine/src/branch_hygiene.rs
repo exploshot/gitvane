@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use git2::{Branch, BranchType, Config, ErrorCode, Oid, Reference, Repository};
+use git2::{Branch, BranchType, Config, ErrorCode, Oid, Reference, Repository, Sort};
 use shared_errors::{BranchHygieneRejection, Error, StackRejection};
 use shared_types::{
     BranchCommitSummary, BranchContentEquivalence, BranchContentVerdict, BranchDivergedEvidence,
@@ -723,16 +723,13 @@ fn reachable_since_fork_count(
     if base_tip == branch_tip {
         return since_branch_creation_count(repository, branch_ref, branch_tip);
     }
+    let descendants = descendants_of_tip(repository, base_tip, branch_tip)?;
     let mut current =
         repository.find_commit(base_tip).map_err(|error| git_err(OPERATION, error))?;
     for _ in 0..max_walk_commits {
         for index in 1..current.parent_count() {
             let side = current.parent_id(index).map_err(|error| git_err(OPERATION, error))?;
-            if side == branch_tip
-                || repository
-                    .graph_descendant_of(side, branch_tip)
-                    .map_err(|error| git_err(OPERATION, error))?
-            {
+            if descendants.contains(&side) {
                 let first = current.parent_id(0).map_err(|error| git_err(OPERATION, error))?;
                 let fork = repository
                     .merge_base(first, branch_tip)
@@ -749,6 +746,30 @@ fn reachable_since_fork_count(
         current = current.parent(0).map_err(|error| git_err(OPERATION, error))?;
     }
     Ok(None)
+}
+
+fn descendants_of_tip(
+    repository: &Repository,
+    base_tip: Oid,
+    branch_tip: Oid,
+) -> Result<BTreeSet<Oid>, Error> {
+    let mut walk = repository.revwalk().map_err(|error| git_err(OPERATION, error))?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
+        .map_err(|error| git_err(OPERATION, error))?;
+    walk.push(base_tip).map_err(|error| git_err(OPERATION, error))?;
+    let tip = repository.find_commit(branch_tip).map_err(|error| git_err(OPERATION, error))?;
+    for parent in tip.parent_ids() {
+        walk.hide(parent).map_err(|error| git_err(OPERATION, error))?;
+    }
+    let mut descendants = BTreeSet::new();
+    for oid in walk {
+        let oid = oid.map_err(|error| git_err(OPERATION, error))?;
+        let commit = repository.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
+        if oid == branch_tip || commit.parent_ids().any(|parent| descendants.contains(&parent)) {
+            descendants.insert(oid);
+        }
+    }
+    Ok(descendants)
 }
 
 fn since_branch_creation_count(

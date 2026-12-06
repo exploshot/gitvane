@@ -379,7 +379,6 @@ pub struct ProviderReviewModel {
     request: Option<ProviderChangeRequest>,
     offered: Vec<ProviderReviewAction>,
     form: ReviewForm,
-    footer_verdict: ReviewVerdict,
     files: Vec<ProviderChangedFile>,
     files_cursor: Option<String>,
     files_capped: bool,
@@ -436,7 +435,6 @@ impl ProviderReviewModel {
             request: None,
             offered: Vec::new(),
             form: ReviewForm::default(),
-            footer_verdict: ReviewVerdict::Comment,
             files: Vec::new(),
             files_cursor: None,
             files_capped: false,
@@ -767,17 +765,6 @@ impl ProviderReviewModel {
 
     pub fn form_mut(&mut self) -> &mut ReviewForm {
         &mut self.form
-    }
-
-    pub fn footer_verdict(&self) -> Option<ReviewVerdict> {
-        let allowed = |verdict: &ReviewVerdict| self.verdict_block(*verdict).is_none();
-        Some(self.footer_verdict)
-            .filter(allowed)
-            .or_else(|| ReviewVerdict::ALL.into_iter().find(allowed))
-    }
-
-    pub fn set_footer_verdict(&mut self, verdict: ReviewVerdict) {
-        self.footer_verdict = verdict;
     }
 
     pub fn verdict_block(&self, verdict: ReviewVerdict) -> Option<&'static str> {

@@ -23,7 +23,8 @@ use crate::element_ids::{
     REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY,
     REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR,
     REVIEW_SELECT_FILE_SELECTOR, REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR,
-    REVIEW_UNAVAILABLE_SELECTOR, review_directory_id, review_file_id,
+    REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id,
+    verdict_id,
 };
 use crate::model::{
     BranchSide, DraftRecoveryAction, FileStats, LineCounts, PillView, ReviewAvailability,
@@ -89,7 +90,6 @@ pub enum ReviewAction {
     BeginDraftEdit(usize),
     TypeDraftEdit(String),
     CancelDraftEdit,
-    SelectVerdict(ReviewVerdict),
     DeleteDraftComment(usize),
     RecoverDraft(DraftRecoveryAction),
     ToggleDescription,
@@ -147,6 +147,7 @@ pub struct ReviewWorkspace<'a> {
     pub preview_hover: Option<&'a CardHover>,
     pub patch_block: Option<&'static str>,
     pub credential_pending: bool,
+    pub verdicts: &'a [VerdictControl],
     pub totals: LineCounts,
     pub side: ReviewSide<'a>,
 }
@@ -290,8 +291,19 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         props.preview_hover.map(|hover| keyed_hover(hover, REVIEW_PREVIEW_CARD_KEY)),
         action_click(on_action, ReviewAction::DownloadPatch),
     );
+    let verdict_buttons = action_group(props.verdicts.iter().map(|control| {
+        let verdict = control.verdict;
+        action_button(
+            verdict_id(REVIEW_VERDICT_PREFIX, verdict.slug()),
+            verdict_glyph(verdict),
+            verdict.label(),
+            gated_tooltip(props, verdict.label(), control.blocked),
+            action_click(on_action, ReviewAction::OpenSubmit(verdict)),
+        )
+    }));
     grouped_actions([
         controls,
+        verdict_buttons,
         action_group([
             step(
                 REVIEW_PREVIOUS_FILE_ID,
@@ -310,6 +322,14 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             overflow_menu(props, on_action).into_any_element(),
         ]),
     ])
+}
+
+fn verdict_glyph(verdict: ReviewVerdict) -> IconName {
+    match verdict {
+        ReviewVerdict::Comment => IconName::MessageSquare,
+        ReviewVerdict::Approve => IconName::CircleCheck,
+        ReviewVerdict::RequestChanges => IconName::CircleX,
+    }
 }
 
 fn mode_switch(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {

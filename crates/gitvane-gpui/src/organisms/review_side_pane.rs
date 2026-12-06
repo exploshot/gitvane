@@ -16,25 +16,25 @@ use crate::element_ids::{
     REVIEW_PENDING_FOOTER_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
-    REVIEW_STACK_EMPTY_SELECTOR, REVIEW_SUBMIT_ID, REVIEW_THREADS_EMPTY_SELECTOR,
-    REVIEW_VERDICT_PREFIX, review_check_bar_id, review_check_browser_id, review_check_id,
-    review_check_jump_id, review_check_open_log_id, review_check_rerun_id, review_group_file_id,
-    review_group_id, review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
-    review_pending_edit_id, review_pending_field_id, review_pending_recovery_id,
-    review_pending_save_id, review_stack_layer_id, review_thread_id, verdict_id,
+    REVIEW_STACK_EMPTY_SELECTOR, REVIEW_THREADS_EMPTY_SELECTOR, review_check_bar_id,
+    review_check_browser_id, review_check_id, review_check_jump_id, review_check_open_log_id,
+    review_check_rerun_id, review_group_file_id, review_group_id, review_pending_body_id,
+    review_pending_cancel_id, review_pending_delete_id, review_pending_edit_id,
+    review_pending_field_id, review_pending_recovery_id, review_pending_save_id,
+    review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
     GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
     ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread,
-    ReviewThreadState, ReviewThreadsStatus, ReviewVerdict, ThreadUi, grouped_threads, updated_ago,
+    ReviewThreadState, ReviewThreadsStatus, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
-    CentreTabView, DraftEditor, ThreadAction, ThreadFace, changed_file_row, disabled_radio_row,
-    draft_editor, empty_state, icon_empty_state, ownership_section, plain_comment_body, radio_row,
-    section_caption, thread_header,
+    CentreTabView, DraftEditor, ThreadAction, ThreadFace, changed_file_row, draft_editor,
+    empty_state, icon_empty_state, ownership_section, plain_comment_body, section_caption,
+    thread_header,
 };
-use crate::organisms::provider_review::{ReviewAction, ReviewHandler, VerdictControl};
+use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::{ci_insights_content, danger_tint_panel, discard_confirmation};
 use crate::shortcuts::{REVIEW_NEXT_THREAD_KEY, REVIEW_PREVIOUS_THREAD_KEY};
 use crate::theme;
@@ -68,8 +68,6 @@ pub struct ReviewSide<'a> {
     pub pending_phase: DraftPhase,
     pub pending_controls: PendingControls,
     pub pending_edit: Option<PendingEdit<'a>>,
-    pub verdicts: &'a [VerdictControl],
-    pub verdict: Option<ReviewVerdict>,
     pub analysis: Option<&'a ReviewIntent>,
     pub group_files: &'a [GroupFile<'a>],
     pub selected_file: Option<usize>,
@@ -672,27 +670,6 @@ fn pending_card(
 fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let palette = theme::palette();
     let controls = &props.pending_controls;
-    let verdict = props.verdict;
-    let open = verdict.filter(|_| props.pending_edit.is_none() && !controls.busy);
-    let on_submit =
-        open.and_then(|verdict| press(action_click(on_action, ReviewAction::OpenSubmit(verdict))));
-    let radios = props.verdicts.iter().map(|control| {
-        let id = verdict_id(REVIEW_VERDICT_PREFIX, control.verdict.slug());
-        match control.blocked {
-            Some(reason) => {
-                disabled_radio_row(id, control.verdict.label(), SharedString::from(reason))
-                    .into_any_element()
-            }
-            None => radio_row(
-                id,
-                control.verdict.label(),
-                None,
-                Some(control.verdict) == verdict,
-                Box::new(action_click(on_action, ReviewAction::SelectVerdict(control.verdict))),
-            )
-            .into_any_element(),
-        }
-    });
     let discard = (!props.pending.is_empty()).then(|| {
         button(
             ButtonKind::Danger,
@@ -712,25 +689,12 @@ fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
         .border_color(rgb(palette.border))
         .bg(rgb(palette.surface))
         .debug_selector(|| REVIEW_PENDING_FOOTER_SELECTOR.to_owned())
-        .child(v_flex().children(radios))
         .child(
             muted_text(copy::review_pending_count(props.pending.len()))
                 .id(REVIEW_DRAFTS_ID)
                 .hint(copy::REVIEW_DRAFTS_HINT),
         )
-        .child(
-            div().flex().flex_wrap().items_center().justify_end().gap_2().children(discard).child(
-                button(
-                    ButtonKind::Primary,
-                    REVIEW_SUBMIT_ID,
-                    copy::REVIEW_SUBMIT_REVIEW,
-                    on_submit,
-                )
-                .when(props.pending_edit.is_some(), |submit_button| {
-                    submit_button.hint(copy::REVIEW_DRAFT_COMPOSER_OPEN)
-                }),
-            ),
-        )
+        .child(div().flex().flex_wrap().items_center().justify_end().gap_2().children(discard))
 }
 
 fn recovery_button(

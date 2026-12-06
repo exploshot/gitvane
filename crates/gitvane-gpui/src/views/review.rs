@@ -2468,7 +2468,6 @@ impl ReviewView {
             ReviewAction::BeginDraftEdit(index) => self.drafts.begin_inline_edit(index),
             ReviewAction::TypeDraftEdit(buffer) => self.drafts.set_inline_buffer(buffer),
             ReviewAction::CancelDraftEdit => self.drafts.cancel_inline_edit(),
-            ReviewAction::SelectVerdict(verdict) => self.model.set_footer_verdict(verdict),
             ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
             ReviewAction::RecoverDraft(action) => self.recover_draft(action, cx),
             ReviewAction::ToggleNode => {
@@ -2914,6 +2913,7 @@ impl Render for ReviewView {
                     .then_some(copy::REVIEW_PATCH_UNLINKED)
                     .or(self.model.patch_block()),
                 credential_pending: self.credential_pending,
+                verdicts: &verdicts,
                 side: ReviewSide {
                     tab: self.model.side_tab(),
                     threads: self.model.threads(),
@@ -2933,8 +2933,6 @@ impl Render for ReviewView {
                     pending_phase: self.drafts.phase(),
                     pending_controls,
                     pending_edit,
-                    verdicts: &verdicts,
-                    verdict: self.model.footer_verdict(),
                     analysis: self.analysis.as_ref(),
                     group_files: &group_files,
                     selected_file: self.model.selected(),

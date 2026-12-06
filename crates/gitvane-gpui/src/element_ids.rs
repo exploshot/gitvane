@@ -2026,7 +2026,6 @@ pub const REVIEW_TREE_HANDLE_ID: &str = "review-tree-handle";
 pub const REVIEW_SIDE_HANDLE_ID: &str = "review-side-handle";
 pub const REVIEW_DRAFTS_ID: &str = "review-drafts";
 pub const REVIEW_DISCARD_ID: &str = "review-discard";
-pub const REVIEW_SUBMIT_ID: &str = "review-submit";
 pub const REVIEW_PENDING_FOOTER_SELECTOR: &str = "review-pending-footer";
 pub const REVIEW_MORE_ID: &str = "review-more";
 pub const REVIEW_PREVIEW_ID: &str = "review-preview";

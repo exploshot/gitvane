@@ -97,6 +97,9 @@ pub const SUBMODULE_MISSING: &str = "Not checked out";
 pub const SUBMODULE_EMPTY_DIRECTORY: &str = "Empty directory";
 pub const SUBMODULE_NOT_REPOSITORY: &str = "Not a repository";
 pub const SUBMODULE_REFUSED: &str = "Refused";
+pub fn submodule_refused(reason: &str) -> String {
+    format!("{SUBMODULE_REFUSED}: {reason}")
+}
 pub const SUBMODULE_UNREADABLE: &str = "Unreadable";
 pub const SUBMODULE_UNDECLARED: &str = "Undeclared";
 pub const SUBMODULE_ISSUE: &str = "Submodule issue";

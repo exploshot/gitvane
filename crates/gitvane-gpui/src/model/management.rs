@@ -1719,7 +1719,7 @@ fn dirty_line(dirty: &SubmoduleDirty) -> String {
 }
 
 fn refused_line(reason: SubmoduleRefusal) -> String {
-    field_line(copy::SUBMODULE_REFUSED, git_engine::submodule_refusal_text(reason))
+    copy::submodule_refused(git_engine::submodule_refusal_text(reason))
 }
 
 fn checkout_line(checkout: &SubmoduleCheckout) -> String {

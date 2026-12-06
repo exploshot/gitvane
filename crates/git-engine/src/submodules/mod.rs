@@ -1111,9 +1111,12 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
     index.write().map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
 
-    let modules_root = repository.commondir().join(SUBMODULE_MODULES_DIR);
-    let modules_dir = modules_root.join(&name);
-    if modules_dir.exists() {
+    let owning_modules = module_roots(&repository)
+        .map_err(|_| Error::Validation { reason: SUBMODULE_MODULES_ESCAPES_REASON.to_string() })?
+        .into_iter()
+        .map(|root| (root.join(&name), root))
+        .find(|(directory, _)| directory.exists());
+    if let Some((modules_dir, modules_root)) = owning_modules {
         let canonical_root = modules_root.canonicalize().map_err(|error| Error::Validation {
             reason: format!("{SUBMODULE_MODULES_REMOVE_REASON}: {error}"),
         })?;

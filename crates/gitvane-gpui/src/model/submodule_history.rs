@@ -1,6 +1,9 @@
+use shared_errors::Error;
 use shared_types::CommitNode;
 
+use super::graph::commit_matches;
 use super::management::ManagementAction;
+use super::repository::Listing;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmoduleModalAction {
@@ -9,65 +12,34 @@ pub enum SubmoduleModalAction {
     Manage(ManagementAction),
 }
 
-#[derive(Debug, Clone, Default)]
-enum Phase {
-    #[default]
-    Idle,
-    Loading,
-    Ready {
-        nodes: Vec<CommitNode>,
-        more: bool,
-    },
-    Failed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SubmoduleHistoryState {
-    Idle,
-    Loading,
-    Ready,
-    Failed,
-}
-
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct SubmoduleHistory {
-    phase: Phase,
+    listing: Listing<(Vec<CommitNode>, bool)>,
     query: String,
-    selected: Option<usize>,
+    selected: Option<String>,
+}
+
+impl Default for SubmoduleHistory {
+    fn default() -> Self {
+        Self { listing: Listing::Pending, query: String::new(), selected: None }
+    }
 }
 
 impl SubmoduleHistory {
-    pub fn begin(&mut self) {
-        self.phase = Phase::Loading;
-        self.selected = None;
-    }
-
     pub fn set(&mut self, nodes: Vec<CommitNode>, more: bool) {
-        self.phase = Phase::Ready { nodes, more };
+        self.listing = Listing::Listed((nodes, more));
     }
 
-    pub fn fail(&mut self) {
-        self.phase = Phase::Failed;
+    pub fn fail(&mut self, error: Error) {
+        self.listing = Listing::Unavailable(error);
     }
 
-    pub fn state(&self) -> SubmoduleHistoryState {
-        match self.phase {
-            Phase::Idle => SubmoduleHistoryState::Idle,
-            Phase::Loading => SubmoduleHistoryState::Loading,
-            Phase::Ready { .. } => SubmoduleHistoryState::Ready,
-            Phase::Failed => SubmoduleHistoryState::Failed,
-        }
+    pub fn listing(&self) -> &Listing<(Vec<CommitNode>, bool)> {
+        &self.listing
     }
 
     pub fn nodes(&self) -> &[CommitNode] {
-        match &self.phase {
-            Phase::Ready { nodes, .. } => nodes,
-            Phase::Idle | Phase::Loading | Phase::Failed => &[],
-        }
-    }
-
-    pub fn truncated(&self) -> bool {
-        matches!(self.phase, Phase::Ready { more: true, .. })
+        self.listing.listed().map_or(&[], |(nodes, _)| nodes.as_slice())
     }
 
     pub fn query(&self) -> &str {
@@ -79,19 +51,17 @@ impl SubmoduleHistory {
     }
 
     pub fn select(&mut self, index: usize) -> bool {
-        let known = index < self.nodes().len();
+        let sha = self.nodes().get(index).map(|node| node.sha.clone());
+        let known = sha.is_some();
         if known {
-            self.selected = Some(index);
+            self.selected = sha;
         }
         known
     }
 
-    pub fn selected(&self) -> Option<&CommitNode> {
-        self.nodes().get(self.selected?)
-    }
-
-    pub fn selected_index(&self) -> Option<usize> {
-        self.selected
+    pub fn selected(&self) -> Option<&str> {
+        let sha = self.selected.as_deref()?;
+        self.nodes().iter().any(|node| node.sha == sha).then_some(sha)
     }
 
     pub fn visible(&self) -> Vec<(usize, &CommitNode)> {
@@ -99,12 +69,7 @@ impl SubmoduleHistory {
         self.nodes()
             .iter()
             .enumerate()
-            .filter(|(_, node)| {
-                needle.is_empty()
-                    || [node.summary.as_str(), node.author.name.as_str(), node.sha.as_str()]
-                        .iter()
-                        .any(|text| text.to_lowercase().contains(&needle))
-            })
+            .filter(|(_, node)| needle.is_empty() || commit_matches(node, &needle))
             .collect()
     }
 }

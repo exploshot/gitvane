@@ -26,9 +26,10 @@ use crate::model::{
     ConsequenceView, ManagementAction, ManagementConfirmation, WorktreeEntry, WorktreeGroup,
     WorktreeListRow, WorktreeModalAction, WorktreeModalModel, middle_ellipsis,
 };
-use crate::molecules::{empty_state, fixed_column};
+use crate::molecules::fixed_column;
 use crate::organisms::{
-    ModalSections, ModalShell, confirmation_card, modal_bar, modal_footer, modal_shell,
+    ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_footer,
+    modal_shell,
 };
 use crate::theme;
 
@@ -176,20 +177,20 @@ fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
                 .children(chips),
         )
         .children(props.model.create().map(|_| create_row(props, on_action)))
-        .children(props.confirmation.as_ref().map(|text| confirmation(props, text, on_action)))
-}
-
-fn confirmation(
-    props: &WorktreesModal<'_>,
-    text: &ManagementConfirmation,
-    on_action: &WorktreesHandler,
-) -> Div {
-    div().p_3().border_b_1().border_color(rgb(theme::palette().border)).child(confirmation_card(
-        text,
-        props.consequence,
-        Box::new(action_click(on_action, WorktreeModalAction::Manage(ManagementAction::Confirm))),
-        Box::new(action_click(on_action, WorktreeModalAction::Manage(ManagementAction::Cancel))),
-    ))
+        .children(props.confirmation.as_ref().map(|text| {
+            modal_confirmation(
+                text,
+                props.consequence,
+                Box::new(action_click(
+                    on_action,
+                    WorktreeModalAction::Manage(ManagementAction::Confirm),
+                )),
+                Box::new(action_click(
+                    on_action,
+                    WorktreeModalAction::Manage(ManagementAction::Cancel),
+                )),
+            )
+        }))
 }
 
 fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
@@ -264,11 +265,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
 
 fn body(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
     if props.rows.is_empty() {
-        return v_flex().flex_1().min_h_0().p_3().child(empty_state(
-            props.empty_line,
-            None,
-            WORKTREES_EMPTY_SELECTOR,
-        ));
+        return modal_empty(props.empty_line, WORKTREES_EMPTY_SELECTOR);
     }
     v_flex().flex_1().min_h_0().child(column_header()).child(list(props, on_action))
 }

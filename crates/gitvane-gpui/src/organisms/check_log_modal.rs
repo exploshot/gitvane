@@ -26,11 +26,11 @@ use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
     GROUP_SUFFIX_SEPARATOR, GroupHeader, ReviewCheckState, group_thousands,
 };
-use crate::molecules::{OutlineRow, empty_state, outline_row};
+use crate::molecules::{OutlineRow, outline_row};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::review_side_pane::check_badge;
 use crate::organisms::{
-    ModalSections, ModalShell, modal_bar, modal_footer, modal_outline, modal_shell,
+    ModalSections, ModalShell, modal_bar, modal_empty, modal_footer, modal_outline, modal_shell,
 };
 use crate::theme;
 
@@ -211,11 +211,7 @@ fn body(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
 }
 
 fn notice(line: &'static str) -> Div {
-    v_flex().flex_1().min_h_0().p_3().child(empty_state(
-        line,
-        None,
-        REVIEW_CHECK_LOG_EMPTY_SELECTOR,
-    ))
+    modal_empty(line, REVIEW_CHECK_LOG_EMPTY_SELECTOR)
 }
 
 fn outline(log: &CheckLog, on_action: &ReviewHandler) -> Stateful<Div> {

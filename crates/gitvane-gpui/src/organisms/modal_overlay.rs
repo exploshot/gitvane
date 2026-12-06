@@ -1,11 +1,15 @@
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Div, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, Stateful, Window, deferred, div, px, rgb,
+    MouseDownEvent, SharedString, Stateful, Window, deferred, div, px, rgb,
 };
 use gpui_base::v_flex;
 
+use super::confirmation_card;
+use crate::atoms::{ClickHandler, text_input};
 use crate::element_ids::KEY_ESCAPE;
+use crate::model::{ConsequenceView, ManagementConfirmation};
+use crate::molecules::empty_state;
 use crate::shortcuts::{FocusNext, FocusPrev};
 use crate::theme;
 
@@ -135,6 +139,38 @@ pub fn modal_bar() -> Div {
         .py_2()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
+}
+
+pub fn modal_find_bar(
+    id: &'static str,
+    query: &str,
+    placeholder: &'static str,
+    on_edit: impl Fn(String, &mut Window, &mut App) + 'static,
+) -> Div {
+    modal_bar().child(div().w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).flex_none().child(text_input(
+        id,
+        query,
+        placeholder,
+        on_edit,
+    )))
+}
+
+pub fn modal_confirmation(
+    text: &ManagementConfirmation,
+    consequence: &ConsequenceView,
+    on_confirm: ClickHandler,
+    on_cancel: ClickHandler,
+) -> Div {
+    div().p_3().border_b_1().border_color(rgb(theme::palette().border)).child(confirmation_card(
+        text,
+        consequence,
+        on_confirm,
+        on_cancel,
+    ))
+}
+
+pub fn modal_empty(line: impl Into<SharedString>, selector: &'static str) -> Div {
+    v_flex().flex_1().min_h_0().p_3().child(empty_state(line, None, selector))
 }
 
 pub fn modal_outline(id: &'static str) -> Stateful<Div> {

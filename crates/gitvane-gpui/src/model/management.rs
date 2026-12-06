@@ -625,9 +625,13 @@ impl ManagementModel {
         Some((index, self.submodule_entry(index)?, &inspection.checkout))
     }
 
-    pub fn set_inspection(&mut self, inspection: SubmoduleInspection) {
+    pub fn set_inspection(&mut self, inspection: SubmoduleInspection) -> bool {
+        let reopened = self.inspected_path() != Some(inspection.entry.path.as_str());
+        if reopened {
+            self.history = SubmoduleHistory::default();
+        }
         self.inspection = Some(inspection);
-        self.history = SubmoduleHistory::default();
+        reopened
     }
 
     pub fn close_inspection(&mut self) {
@@ -665,9 +669,9 @@ impl ManagementModel {
         }
     }
 
-    pub fn fail_history(&mut self, path: &str) {
+    pub fn fail_history(&mut self, path: &str, error: Error) {
         if self.inspected_path() == Some(path) {
-            self.history.fail();
+            self.history.fail(error);
         }
     }
 
@@ -680,8 +684,8 @@ impl ManagementModel {
         let SubmoduleCheckout::Available { head, .. } = checkout else {
             return None;
         };
-        let oid = &self.history.selected()?.sha;
-        (open == index && head_oid(head) != Some(oid.as_str())).then(|| oid.clone())
+        let oid = self.history.selected()?;
+        (open == index && head_oid(head) != Some(oid)).then(|| oid.to_owned())
     }
 
     pub fn can_checkout(&self, index: usize) -> bool {
@@ -997,6 +1001,13 @@ impl ManagementModel {
         self.pending = None;
         self.pending_path = None;
         self.consequence = None;
+    }
+
+    pub fn submodule_confirming(&self) -> bool {
+        matches!(
+            self.pending,
+            Some(Pending::RemoveSubmodule(_) | Pending::CheckoutSubmoduleCommit(_))
+        )
     }
 
     pub fn confirmation(&self, stashes: &[StashEntry]) -> Option<ManagementConfirmation> {

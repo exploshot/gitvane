@@ -109,8 +109,7 @@ use crate::organisms::{
     WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
     commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
     modal_frame, repository_loading_body, repository_recovery, repository_sidebar,
-    repository_toolbar_actions, source_editor, stash_page, step_hunk,
-    working_tree,
+    repository_toolbar_actions, source_editor, stash_page, step_hunk, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{DeferredListings, RepositoryRuntime, RuntimeFuture};
@@ -152,6 +151,7 @@ mod issue_pill;
 mod issues;
 mod local_review;
 mod management;
+mod modal_focus;
 mod operations;
 mod ownership;
 mod pin;
@@ -165,8 +165,8 @@ mod sidebar;
 mod sidebar_layout;
 mod stack;
 mod stack_plan;
-mod tracked;
 mod submodule_modal;
+mod tracked;
 mod worktrees_modal;
 use tracked::LoadKind;
 mod workers;
@@ -375,7 +375,7 @@ pub struct RepositoryView {
     pull_requests_focus: FocusHandle,
     management_focus: FocusHandle,
     worktrees_modal: worktrees_modal::WorktreesModalState,
-    submodule_modal: submodule_modal::SubmoduleModalState,
+    submodule_modal: modal_focus::ModalFocus,
     workers: workers::WorkersState,
     _watching: Option<Task<()>>,
 }
@@ -568,7 +568,7 @@ impl RepositoryView {
             pull_requests_focus: cx.focus_handle(),
             management_focus: cx.focus_handle(),
             worktrees_modal: worktrees_modal::WorktreesModalState::new(cx),
-            submodule_modal: submodule_modal::SubmoduleModalState::new(cx),
+            submodule_modal: modal_focus::ModalFocus::new(cx),
             workers: workers::WorkersState::new(),
             _watching: None,
         };
@@ -1225,10 +1225,11 @@ impl RepositoryView {
             || self.management.tab().is_some()
             || self.release.is_open()
             || self.context.is_open()
+            || self.submodule_modal_open()
     }
 
     fn management_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if self.worktrees_modal_open() {
+        if self.worktrees_modal_open() || self.submodule_modal_open() {
             return None;
         }
         let panel = self.management_panel(cx)?;

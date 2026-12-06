@@ -1,8 +1,9 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Context, FocusHandle, ScrollHandle, Window, point, px};
+use gpui::{AnyElement, App, Context, Window};
 
+use super::modal_focus::ModalFocus;
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{
@@ -13,31 +14,21 @@ use crate::organisms::{WorktreesHandler, WorktreesModal, worktrees_modal};
 
 pub(super) struct WorktreesModalState {
     model: WorktreeModalModel,
-    focus: FocusHandle,
-    scroll: ScrollHandle,
-    focus_pending: bool,
+    modal: ModalFocus,
 }
 
 impl WorktreesModalState {
     pub(super) fn new(cx: &mut App) -> Self {
-        Self {
-            model: WorktreeModalModel::default(),
-            focus: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
-            focus_pending: false,
-        }
+        Self { model: WorktreeModalModel::default(), modal: ModalFocus::new(cx) }
     }
 
     pub(super) fn open(&mut self) {
         self.model.reset();
-        self.scroll.set_offset(point(px(0.0), px(0.0)));
-        self.focus_pending = true;
+        self.modal.open();
     }
 
     pub(super) fn take_focus(&mut self, window: &mut Window, cx: &mut App) {
-        if std::mem::take(&mut self.focus_pending) {
-            window.focus(&self.focus, cx);
-        }
+        self.modal.take_focus(window, cx);
     }
 }
 
@@ -140,8 +131,8 @@ impl RepositoryView {
                 confirmation: self.management.confirmation(stashes),
                 consequence: &self.management.consequence_view(),
                 derived_path: model.derived_path(&self.path),
-                focus: &self.worktrees_modal.focus,
-                scroll: &self.worktrees_modal.scroll,
+                focus: &self.worktrees_modal.modal.focus,
+                scroll: &self.worktrees_modal.modal.scroll,
             },
             &on_action,
         ))

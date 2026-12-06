@@ -147,8 +147,6 @@ pub fn declared_name(name: &str) -> String {
 
 pub const SUBMODULE_MODAL_CLOSE: &str = "Close";
 pub const SUBMODULE_MODAL_FIND_PLACEHOLDER: &str = "Find by message, author or hash";
-pub const SUBMODULE_HISTORY_LOADING: &str = "Loading submodule history";
-pub const SUBMODULE_HISTORY_FAILED_LINE: &str = "The submodule history could not be loaded";
 pub const SUBMODULE_HISTORY_NO_COMMITS: &str = "This submodule has no commits";
 pub const SUBMODULE_HISTORY_NO_MATCH: &str = "No commit matches the filter";
 pub const SUBMODULE_BADGE_CHECKED_OUT: &str = "Checked out";

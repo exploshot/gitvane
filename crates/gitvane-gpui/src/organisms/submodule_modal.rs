@@ -1,13 +1,12 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, div, px, rgb};
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, avatar, badge,
-    button, edit_action, icon_button, press, press_if, scrolled_rows, selected_wash, text_input,
-    virtual_list,
+    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
+    edit_action, icon_button, press, press_if, scrolled_rows, selected_wash, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -18,14 +17,14 @@ use crate::element_ids::{
 use crate::model::times::relative_short;
 use crate::model::{
     ConsequenceView, ManagementAction, ManagementConfirmation, SubmoduleHistory,
-    SubmoduleHistoryState, SubmoduleInspectorView, SubmoduleModalAction, initials, short_oid,
+    SubmoduleInspectorView, SubmoduleModalAction, initials, short_oid,
 };
 use crate::molecules::{
-    author_text, empty_state, hash_copy_button, inspector_field_row, sha_text, subject_text,
-    when_text,
+    author_cell, hash_copy_button, inspector_field_row, sha_text, subject_text, when_text,
 };
 use crate::organisms::{
-    ModalSections, ModalShell, confirmation_card, modal_bar, modal_footer, modal_shell,
+    ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_find_bar,
+    modal_footer, modal_shell,
 };
 use crate::theme;
 
@@ -102,6 +101,14 @@ fn header(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div 
                     )),
                 )),
         )
+        .children(view.unavailable.as_ref().map(|reason| {
+            div()
+                .px_3()
+                .pb_2()
+                .text_xs()
+                .text_color(rgb(theme::palette().text_muted))
+                .child(reason.clone())
+        }))
         .child(v_flex().gap_1().px_3().pb_2().children(view.fields.iter().enumerate().map(
             |(index, field)| {
                 let copier = field.copy.as_ref().map(|oid| {
@@ -122,58 +129,46 @@ fn header(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div 
 
 fn toolbar(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div {
     v_flex()
-        .child(modal_bar().child(div().w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).flex_none().child(
-            text_input(
-                SUBMODULE_MODAL_FIND_ID,
-                props.history.query(),
-                copy::SUBMODULE_MODAL_FIND_PLACEHOLDER,
-                edit_action(on_action, SubmoduleModalAction::Query),
-            ),
-        )))
+        .child(modal_find_bar(
+            SUBMODULE_MODAL_FIND_ID,
+            props.history.query(),
+            copy::SUBMODULE_MODAL_FIND_PLACEHOLDER,
+            edit_action(on_action, SubmoduleModalAction::Query),
+        ))
         .children(props.confirmation.as_ref().map(|text| {
-            div().p_3().border_b_1().border_color(rgb(theme::palette().border)).child(
-                confirmation_card(
-                    text,
-                    props.consequence,
-                    Box::new(action_click(
-                        on_action,
-                        SubmoduleModalAction::Manage(ManagementAction::Confirm),
-                    )),
-                    Box::new(action_click(
-                        on_action,
-                        SubmoduleModalAction::Manage(ManagementAction::Cancel),
-                    )),
-                ),
+            modal_confirmation(
+                text,
+                props.consequence,
+                Box::new(action_click(
+                    on_action,
+                    SubmoduleModalAction::Manage(ManagementAction::Confirm),
+                )),
+                Box::new(action_click(
+                    on_action,
+                    SubmoduleModalAction::Manage(ManagementAction::Cancel),
+                )),
             )
         }))
 }
 
-fn empty_line(props: &SubmoduleModal<'_>, shown: usize) -> Option<SharedString> {
-    if let Some(reason) = &props.view.unavailable {
-        return Some(SharedString::from(reason.clone()));
+fn empty_line(props: &SubmoduleModal<'_>) -> Option<&'static str> {
+    let (nodes, _) = props.history.listing().listed()?;
+    if props.view.unavailable.is_some() {
+        None
+    } else if nodes.is_empty() {
+        Some(copy::SUBMODULE_HISTORY_NO_COMMITS)
+    } else {
+        Some(copy::SUBMODULE_HISTORY_NO_MATCH)
     }
-    let line = match props.history.state() {
-        SubmoduleHistoryState::Idle | SubmoduleHistoryState::Loading => {
-            copy::SUBMODULE_HISTORY_LOADING
-        }
-        SubmoduleHistoryState::Failed => copy::SUBMODULE_HISTORY_FAILED_LINE,
-        SubmoduleHistoryState::Ready if props.history.nodes().is_empty() => {
-            copy::SUBMODULE_HISTORY_NO_COMMITS
-        }
-        SubmoduleHistoryState::Ready if shown == 0 => copy::SUBMODULE_HISTORY_NO_MATCH,
-        SubmoduleHistoryState::Ready => return None,
-    };
-    Some(SharedString::from(line))
 }
 
 fn body(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div {
     let visible = props.history.visible();
-    if let Some(line) = empty_line(props, visible.len()) {
-        return v_flex().flex_1().min_h_0().p_3().child(empty_state(
-            line,
-            None,
-            SUBMODULE_MODAL_EMPTY_SELECTOR,
-        ));
+    if visible.is_empty() {
+        return match empty_line(props) {
+            Some(line) => modal_empty(line, SUBMODULE_MODAL_EMPTY_SELECTOR),
+            None => v_flex().flex_1().min_h_0(),
+        };
     }
     let total = visible.len();
     let window = scrolled_rows(props.scroll, total, theme::SUBMODULE_ROW_HEIGHT_PX);
@@ -204,7 +199,7 @@ fn commit_row(
     on_action: &SubmoduleModalHandler,
 ) -> AnyElement {
     let palette = theme::palette();
-    let selected = props.history.selected_index() == Some(index);
+    let selected = props.history.selected() == Some(node.sha.as_str());
     let pinned = |pin: &Option<String>| pin.as_deref() == Some(node.sha.as_str());
     let row = div()
         .flex()
@@ -212,7 +207,6 @@ fn commit_row(
         .gap_2()
         .h(px(theme::SUBMODULE_ROW_HEIGHT_PX))
         .px_3()
-        .child(avatar(initials(&node.author.name), theme::AVATAR_GRAPH_PX))
         .child(subject_text(div().flex_1().min_w_0(), node.summary.clone(), selected))
         .children(
             pinned(&props.view.checked_out)
@@ -226,9 +220,11 @@ fn commit_row(
             pinned(&props.view.index_pin)
                 .then(|| badge(copy::SUBMODULE_BADGE_INDEX_PIN, BadgeTone::Warning)),
         )
-        .child(author_text(
+        .child(author_cell(
             div().flex_none().w(px(theme::SUBMODULE_ROW_AUTHOR_WIDTH_PX)),
-            node.author.name.clone(),
+            &initials(&node.author.name),
+            None,
+            &node.author.name,
         ))
         .child(when_text(
             div().flex_none().w(px(theme::SUBMODULE_ROW_WHEN_WIDTH_PX)),

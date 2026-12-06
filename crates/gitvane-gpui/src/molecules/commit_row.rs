@@ -116,7 +116,7 @@ pub fn author_text(cell: Div, author: impl Into<SharedString>) -> Div {
     text_cell(cell, theme::GRAPH_AUTHOR_TEXT_PX, theme::palette().text_secondary, author)
 }
 
-fn author_cell(
+pub fn author_cell(
     cell: Div,
     initials: &SharedString,
     picture: Option<AvatarSource>,

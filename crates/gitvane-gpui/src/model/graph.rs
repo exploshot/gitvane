@@ -682,9 +682,7 @@ impl GraphModel {
     }
 
     fn matches_query(&self, node: &CommitNode, query: &str) -> bool {
-        node.summary.to_lowercase().contains(query)
-            || node.author.name.to_lowercase().contains(query)
-            || node.sha.to_lowercase().contains(query)
+        commit_matches(node, query)
             || self
                 .refs
                 .get(&node.sha)
@@ -993,4 +991,10 @@ impl GraphModel {
             refs,
         }
     }
+}
+
+pub fn commit_matches(node: &CommitNode, needle: &str) -> bool {
+    node.summary.to_lowercase().contains(needle)
+        || node.author.name.to_lowercase().contains(needle)
+        || node.sha.to_lowercase().contains(needle)
 }

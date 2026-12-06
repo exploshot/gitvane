@@ -13,8 +13,9 @@ use crate::copy;
 use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
-    ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
-    ManagementTab, MenuAction, RepositorySubview, SubtreeMode, branch_busy_blocker,
+    ManagementBatch, ManagementConfirmation, ManagementInput, ManagementModel, ManagementPlan,
+    ManagementRefusal, ManagementTab, MenuAction, RepositorySubview, SubtreeMode,
+    branch_busy_blocker,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -295,8 +296,9 @@ impl RepositoryView {
             cx,
             move |this, outcome, cx| match outcome {
                 Ok(inspection) => {
-                    this.management.set_inspection(inspection);
-                    this.submodule_modal.open();
+                    if this.management.set_inspection(inspection) {
+                        this.submodule_modal.open();
+                    }
                     this.load_submodule_history(cx);
                 }
                 Err(error) => {
@@ -407,6 +409,9 @@ impl RepositoryView {
                     | MutationOperation::InitSubmodule { .. }
             )
         });
+        let removes_submodule = operations
+            .iter()
+            .any(|operation| matches!(operation, MutationOperation::RemoveSubmodule { .. }));
         let working = self.runtime.mutate_each(self.path.clone(), operations);
         self.ref_mutations += 1;
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
@@ -460,6 +465,9 @@ impl RepositoryView {
                     );
                 }
                 view.management.clear_drafts();
+                if removes_submodule {
+                    view.management.close_inspection();
+                }
             }
             view.reload(cx);
             if let Some(path) =
@@ -500,10 +508,19 @@ impl RepositoryView {
             tab,
             &self.management.body(&data.stashes),
             form,
-            self.management.confirmation(&data.stashes).filter(|_| !self.submodule_modal_open()),
+            self.page_confirmation(&data.stashes),
             &self.management.consequence_view(),
             &handler,
         ))
+    }
+
+    pub(super) fn page_confirmation(
+        &self,
+        stashes: &[StashEntry],
+    ) -> Option<ManagementConfirmation> {
+        self.management
+            .confirmation(stashes)
+            .filter(|_| !(self.submodule_modal_open() && self.management.submodule_confirming()))
     }
 
     fn form_spec(&self) -> Option<ManagementInput> {

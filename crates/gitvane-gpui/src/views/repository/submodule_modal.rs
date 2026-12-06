@@ -1,36 +1,13 @@
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::{AnyElement, App, Context, FocusHandle, ScrollHandle, Window, point, px};
+use gpui::{AnyElement, Context};
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::SubmoduleModalAction;
 use crate::model::times::epoch_seconds;
 use crate::organisms::{SubmoduleModal, SubmoduleModalHandler, submodule_modal};
-
-pub(super) struct SubmoduleModalState {
-    focus: FocusHandle,
-    scroll: ScrollHandle,
-    focus_pending: bool,
-}
-
-impl SubmoduleModalState {
-    pub(super) fn new(cx: &mut App) -> Self {
-        Self { focus: cx.focus_handle(), scroll: ScrollHandle::new(), focus_pending: false }
-    }
-
-    pub(super) fn open(&mut self) {
-        self.scroll.set_offset(point(px(0.0), px(0.0)));
-        self.focus_pending = true;
-    }
-
-    pub(super) fn take_focus(&mut self, window: &mut Window, cx: &mut App) {
-        if std::mem::take(&mut self.focus_pending) {
-            window.focus(&self.focus, cx);
-        }
-    }
-}
 
 impl RepositoryView {
     pub(super) fn submodule_modal_open(&self) -> bool {
@@ -46,7 +23,7 @@ impl RepositoryView {
         match action {
             SubmoduleModalAction::Query(query) => {
                 self.management.history_mut().set_query(query);
-                self.submodule_modal.scroll.set_offset(point(px(0.0), px(0.0)));
+                self.submodule_modal.rewind();
             }
             SubmoduleModalAction::Select(index) => {
                 self.management.history_mut().select(index);
@@ -61,10 +38,8 @@ impl RepositoryView {
             return;
         };
         let Some((workdir, head)) = self.management.submodule_history_target() else {
-            self.management.history_mut().set(Vec::new(), false);
             return;
         };
-        self.management.history_mut().begin();
         let reading = self.runtime.submodule_history(self.path.join(workdir), head);
         self.spawn_tracked(
             copy::JOB_LOADING_SUBMODULE_HISTORY,
@@ -74,7 +49,7 @@ impl RepositoryView {
                 match outcome {
                     Ok((nodes, more)) => view.management.apply_history(&path, nodes, more),
                     Err(error) => {
-                        view.management.fail_history(&path);
+                        view.management.fail_history(&path, error.clone());
                         view.report_operation_error(copy::SUBMODULE_HISTORY_FAILED, &error, cx);
                     }
                 }
@@ -101,7 +76,10 @@ impl RepositoryView {
                 can_checkout: self.management.can_checkout(view.checkout_index),
                 view: &view,
                 history: self.management.history(),
-                confirmation: self.management.confirmation(stashes),
+                confirmation: self
+                    .management
+                    .confirmation(stashes)
+                    .filter(|_| self.management.submodule_confirming()),
                 consequence: &self.management.consequence_view(),
                 now: epoch_seconds(SystemTime::now()),
                 focus: &self.submodule_modal.focus,

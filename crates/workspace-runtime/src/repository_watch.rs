@@ -27,7 +27,7 @@ const ERR_IO_FAILURE_PREFIX: &str = "repository watcher io failure";
 const ERR_TERMINAL_EMIT_COMBINED_SUFFIX: &str = "; also failed to emit terminal watch event: ";
 const ERR_REF_CHANGES_LOCK_POISONED: &str = "repository watcher ref-change lock poisoned";
 // see NGG-242/NGG-268
-const LOCAL_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(200);
+const LOCAL_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(100);
 const REMOTE_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(25);
 // see NGG-242/NGG-268
 const LOCAL_SETTLE_INTERVAL: Duration = Duration::from_millis(40);

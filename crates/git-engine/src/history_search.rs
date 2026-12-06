@@ -22,7 +22,6 @@ pub const MAX_HISTORY_SEARCH_SUMMARY_CHARS: usize = 200;
 const REGEX_SIZE_LIMIT: usize = 2 * 1024 * 1024;
 const REGEX_DFA_SIZE_LIMIT: usize = 2 * 1024 * 1024;
 const INVALID_PATTERN: &str = "history search pattern must be nonempty and at most 4096 bytes";
-const OVERSIZED_DIFF: &str = "history search diff exceeds its file bound";
 
 pub fn search_history(
     repo_path: &str,
@@ -44,6 +43,15 @@ pub fn search_history(
         ),
     };
     let repo = open_repository(repo_path)?;
+    if path.is_none()
+        && let Some(commit) = commit_by_oid_prefix(&repo, &request.pattern)?
+    {
+        return Ok(HistorySearchOutcome {
+            hits: vec![search_hit(&commit)?],
+            examined: 1,
+            truncated: false,
+        });
+    }
     let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
     walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)
         .map_err(|error| git_err(OPERATION, error))?;
@@ -55,11 +63,6 @@ pub fn search_history(
         Err(error) => return Err(git_err(OPERATION, error)),
     }
     let mut hits = Vec::new();
-    if path.is_none()
-        && let Some(commit) = commit_by_oid_prefix(&repo, &request.pattern)?
-    {
-        hits.push(search_hit(&commit)?);
-    }
     let mut examined = 0;
     let mut truncated = false;
     for next in walk {
@@ -89,17 +92,19 @@ pub fn search_history(
             .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut options))
             .map_err(|error| git_err(OPERATION, error))?;
         if diff.deltas().count() > MAX_DELTAS {
-            return Err(Error::Validation { reason: OVERSIZED_DIFF.to_owned() });
+            truncated = true;
+            continue;
         }
         progress(examined)?;
         let mut find_options = DiffFindOptions::new();
         find_options.renames(true);
         diff.find_similar(Some(&mut find_options)).map_err(|error| git_err(OPERATION, error))?;
-        if commit_matches(&repo, &diff, request, path.as_deref(), pattern.as_ref(), &|| {
+        match commit_matches(&repo, &diff, request, path.as_deref(), pattern.as_ref(), &|| {
             progress(examined)
-        })? && hits.first().is_none_or(|first| first.sha != oid.to_string())
-        {
-            hits.push(search_hit(&commit)?);
+        })? {
+            Verdict::Match => hits.push(search_hit(&commit)?),
+            Verdict::Miss => (),
+            Verdict::Oversized => truncated = true,
         }
     }
     progress(examined)?;
@@ -140,6 +145,12 @@ fn commit_by_oid_prefix<'repo>(
     }
 }
 
+enum Verdict {
+    Match,
+    Miss,
+    Oversized,
+}
+
 fn commit_matches(
     repo: &git2::Repository,
     diff: &Diff<'_>,
@@ -147,7 +158,7 @@ fn commit_matches(
     path: Option<&Path>,
     pattern: Option<&Regex>,
     checkpoint: &impl Fn() -> Result<(), Error>,
-) -> Result<bool, Error> {
+) -> Result<Verdict, Error> {
     for (index, delta) in diff.deltas().enumerate() {
         checkpoint()?;
         if delta.old_file().mode() == git2::FileMode::Commit
@@ -162,17 +173,24 @@ fn commit_matches(
         }
         match request.mode {
             HistorySearchMode::Occurrences => {
-                let old = blob_bytes(repo, delta.old_file().id())?;
-                let new = blob_bytes(repo, delta.new_file().id())?;
+                let (Some(old), Some(new)) = (
+                    blob_bytes(repo, delta.old_file().id())?,
+                    blob_bytes(repo, delta.new_file().id())?,
+                ) else {
+                    return Ok(Verdict::Oversized);
+                };
                 if count_occurrences(&old, request.pattern.as_bytes())
                     != count_occurrences(&new, request.pattern.as_bytes())
                 {
-                    return Ok(true);
+                    return Ok(Verdict::Match);
                 }
             }
             HistorySearchMode::ChangedLines => {
-                let _ = blob_bytes(repo, delta.old_file().id())?;
-                let _ = blob_bytes(repo, delta.new_file().id())?;
+                if blob_bytes(repo, delta.old_file().id())?.is_none()
+                    || blob_bytes(repo, delta.new_file().id())?.is_none()
+                {
+                    return Ok(Verdict::Oversized);
+                }
                 let Some(patch) =
                     Patch::from_diff(diff, index).map_err(|error| git_err(OPERATION, error))?
                 else {
@@ -192,25 +210,22 @@ fn commit_matches(
                             .line_in_hunk(hunk, line_index)
                             .map_err(|error| git_err(OPERATION, error))?;
                         if matches!(line.origin(), '+' | '-') && regex.is_match(line.content()) {
-                            return Ok(true);
+                            return Ok(Verdict::Match);
                         }
                     }
                 }
             }
         }
     }
-    Ok(false)
+    Ok(Verdict::Miss)
 }
 
-fn blob_bytes(repo: &git2::Repository, oid: Oid) -> Result<Vec<u8>, Error> {
+fn blob_bytes(repo: &git2::Repository, oid: Oid) -> Result<Option<Vec<u8>>, Error> {
     if oid.is_zero() {
-        return Ok(Vec::new());
+        return Ok(Some(Vec::new()));
     }
     let blob = repo.find_blob(oid).map_err(|error| git_err(OPERATION, error))?;
-    if blob.size() > MAX_BLOB_BYTES {
-        return Err(Error::Validation { reason: OVERSIZED_DIFF.to_owned() });
-    }
-    Ok(blob.content().to_vec())
+    Ok((blob.size() <= MAX_BLOB_BYTES).then(|| blob.content().to_vec()))
 }
 
 fn count_occurrences(content: &[u8], pattern: &[u8]) -> usize {

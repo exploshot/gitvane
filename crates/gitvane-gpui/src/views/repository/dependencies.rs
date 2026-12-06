@@ -145,8 +145,8 @@ impl RepositoryView {
                 .flex_none()
                 .w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX))
                 .border_l_1()
-                .border_color(rgb(palette.border))
-                .bg(rgb(palette.surface_raised)),
+                .border_color(rgb(palette.panel_border))
+                .bg(rgb(palette.panel)),
         )
     }
 
@@ -212,13 +212,6 @@ impl RepositoryView {
         match action {
             DependencyAction::CloseDetail => {
                 self.dependencies_mut(self.shown_slot()).dismiss_detail()
-            }
-            DependencyAction::Refresh => {
-                let Some(selected) = self.dependency_path() else {
-                    return;
-                };
-                let scan = self.dependencies_in(self.shown_slot()).scanned(selected);
-                self.load_dependency_detail(scan, cx);
             }
             DependencyAction::Scan => self.load_dependency_detail(true, cx),
             DependencyAction::SyncCorpus => self.sync_dependency_corpus(cx),

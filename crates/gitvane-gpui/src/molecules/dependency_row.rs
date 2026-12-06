@@ -1,14 +1,14 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, MouseButton, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, FontWeight, MouseButton, SharedString, Stateful, div, px, rgb};
 
 use shared_types::PolicyKind;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, action_click, badge, count_badge,
-    hollow_dot, icon_button, icon_sized, meta_text, mono_text, outline_chip, press, press_if,
-    pressable, status_dot, tinted_badge,
+    hover_reveal, icon_button, icon_sized, meta_text, mono_text, outline_chip, press, press_if,
+    pressable, ring_dot,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -22,10 +22,12 @@ use crate::model::{
 };
 use crate::molecules::{
     DropdownAlign, dependency_status_pills, dropdown_host, fixed_column, graph_row_states,
-    menu_row, name_column, severity_badge,
+    menu_row, name_column, severity_badge, update_badge,
 };
 use crate::theme;
 use gpui_base::v_flex;
+
+const ROW_GROUP: &str = "dependency-row";
 
 struct ColumnSpec {
     column: DependencyColumn,
@@ -45,19 +47,6 @@ const INVENTORY_COLUMNS: [DependencyColumn; 10] = [
     DependencyColumn::Advisories,
     DependencyColumn::Status,
 ];
-
-fn inventory_columns(release_data: bool) -> impl Iterator<Item = DependencyColumn> {
-    INVENTORY_COLUMNS.into_iter().filter(move |column| {
-        release_data
-            || !matches!(
-                column,
-                DependencyColumn::Wanted
-                    | DependencyColumn::Latest
-                    | DependencyColumn::Update
-                    | DependencyColumn::Age
-            )
-    })
-}
 
 const DELTA_COLUMNS: [DependencyColumn; 6] = [
     DependencyColumn::Package,
@@ -122,18 +111,24 @@ fn row_frame() -> Div {
     div()
         .h(px(theme::DEPENDENCY_ROW_HEIGHT_PX))
         .w_full()
-        .px(px(theme::PANEL_PADDING_X_PX))
+        .px(px(theme::DEPENDENCY_BAR_PADDING_X_PX))
         .flex()
         .items_center()
         .gap_2()
+        .text_size(px(theme::DEPENDENCY_TABLE_TEXT_PX))
+}
+
+fn empty_cell() -> Div {
+    div().text_color(rgb(theme::palette().text_faint)).child(copy::DEPENDENCY_CELL_EMPTY)
 }
 
 fn version_text(text: Option<&str>, color: u32) -> Div {
-    let label = text.map_or_else(
-        || SharedString::from(copy::DEPENDENCY_CELL_EMPTY),
-        |text| SharedString::from(text.to_owned()),
-    );
-    mono_text(label, color)
+    match text {
+        Some(text) => mono_text(SharedString::from(text.to_owned()), color)
+            .text_size(px(theme::DEPENDENCY_VERSION_TEXT_PX))
+            .font_features(theme::tabular_figures()),
+        None => empty_cell(),
+    }
 }
 
 fn advisory_cell(frame: Div, row: &DependencyInventoryRowView) -> Div {
@@ -141,7 +136,7 @@ fn advisory_cell(frame: Div, row: &DependencyInventoryRowView) -> Div {
     let severity =
         severity_badge(row.severity, Some(row.advisories)).filter(|_| row.advisories > 0);
     match severity {
-        None if row.advisories_unchecked => frame.child(meta_text(copy::DEPENDENCY_CELL_EMPTY)),
+        None if row.advisories_unchecked => frame.child(empty_cell()),
         Some(pill) => frame.child(pill),
         None if row.advisories > 0 => frame.child(count_badge(row.advisories.to_string())),
         None => frame.child(mono_text(row.advisories.to_string(), palette.text_faint)),
@@ -153,13 +148,16 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
     let frame = column_frame(spec);
     match spec.column {
         DependencyColumn::Package => {
-            let dot =
-                if row.direct { status_dot(palette.blue) } else { hollow_dot(palette.text_faint) };
+            let dot = if row.direct {
+                ring_dot(palette.blue, true)
+            } else {
+                ring_dot(palette.text_faint, false)
+            };
             frame
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(dot.flex_none())
+                .child(dot)
                 .child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
         }
         DependencyColumn::Ecosystem => {
@@ -186,13 +184,12 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
             row.age_days.map(copy::dependency_age).as_deref(),
             palette.text_secondary,
         )),
-        DependencyColumn::Update => frame.child(row.update.map_or_else(
-            || div().child(meta_text(copy::DEPENDENCY_CELL_EMPTY)),
-            |(label, tone)| div().flex().child(tinted_badge(label, tone)),
-        )),
+        DependencyColumn::Update => frame.child(row.update.map_or_else(empty_cell, |update| {
+            div().flex().child(update_badge(update.0, update.1, update.2))
+        })),
         DependencyColumn::Advisories => advisory_cell(frame.flex().items_center(), row),
         DependencyColumn::Status if row.status_unreported => {
-            frame.child(meta_text(copy::DEPENDENCY_CELL_EMPTY))
+            frame.child(div().text_color(rgb(palette.text_faint)).child(row.status.label))
         }
         DependencyColumn::Status => {
             frame.child(dependency_status_pills(row.status, &row.status_note, None))
@@ -239,7 +236,8 @@ fn menu_trigger(
     let key = row.key;
     let open = row.menu_open;
     let toggle = Rc::clone(on_action);
-    div().w(px(theme::DEPENDENCY_COLUMN_ACTION_PX)).flex_none().child(icon_button(
+    let trigger = div().absolute().top_0().bottom_0().right(px(theme::DEPENDENCY_BAR_PADDING_X_PX));
+    hover_reveal(trigger.flex().items_center(), ROW_GROUP, row.selected || open).child(icon_button(
         dependencies_part_id(DEPENDENCIES_PART_MENU, key),
         IconName::Ellipsis,
         copy::DEPENDENCY_ROW_MENU_LABEL,
@@ -258,16 +256,17 @@ fn menu_trigger(
 
 pub fn dependency_inventory_row(
     row: &DependencyInventoryRowView,
-    release_data: bool,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let key = row.key;
     let context = Rc::clone(on_action);
     let body = row_frame()
+        .relative()
+        .group(ROW_GROUP)
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
             context(DependencyAction::OpenRowMenu(key), cx)
         })
-        .children(inventory_columns(release_data).map(|column| cell(&inventory_spec(column), row)))
+        .children(INVENTORY_COLUMNS.map(|column| cell(&inventory_spec(column), row)))
         .child(menu_trigger(row, on_action));
     let pressed = pressable(
         body,
@@ -287,31 +286,31 @@ pub fn dependency_inventory_row(
 
 pub fn dependency_table_header(
     sort: DependencySort,
-    release_data: bool,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let palette = theme::palette();
-    row_frame()
-        .border_b_1()
-        .border_color(rgb(palette.border))
-        .children(inventory_columns(release_data).map(inventory_spec).map(|spec| {
+    row_frame().border_b_1().border_color(rgb(palette.border)).children(
+        INVENTORY_COLUMNS.map(inventory_spec).map(|spec| {
             let marker = (sort.column == spec.column).then(|| {
                 let name = if sort.ascending { IconName::ChevronUp } else { IconName::ChevronDown };
-                icon_sized(name, IconSize::Chip, palette.text_muted)
+                icon_sized(name, IconSize::Chip, palette.text_faint)
             });
             let cell = column_frame(&spec)
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(meta_text(spec.label))
+                .text_size(px(theme::TYPE_CAPTION_PX))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(palette.text_faint))
+                .child(spec.label)
                 .children(marker);
             pressable(
                 cell,
                 dependencies_part_id(DEPENDENCIES_PART_HEADER, spec.column as usize),
                 press(action_click(on_action, DependencyAction::SortBy(spec.column))),
             )
-        }))
-        .child(div().w(px(theme::DEPENDENCY_COLUMN_ACTION_PX)).flex_none())
+        }),
+    )
 }
 
 pub fn dependency_group_row(
@@ -321,12 +320,19 @@ pub fn dependency_group_row(
     let palette = theme::palette();
     let chevron = if group.collapsed { IconName::ChevronRight } else { IconName::ChevronDown };
     let body = row_frame()
-        .bg(rgb(palette.wash_hover))
-        .child(icon_sized(chevron, IconSize::Chip, palette.text_muted))
-        .child(meta_text(SharedString::from(copy::dependency_group_label(
-            group.label,
-            group.count,
-        ))));
+        .bg(rgb(palette.surface_sunken))
+        .border_b_1()
+        .border_color(palette.row_divider.rgba())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(palette.text))
+        .child(icon_sized(chevron, IconSize::Chip, palette.text_faint))
+        .child(group.label)
+        .child(
+            div()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(rgb(palette.text_faint))
+                .child(SharedString::from(group.count.to_string())),
+        );
     pressable(
         body,
         dependencies_part_id(DEPENDENCIES_PART_GROUP, group.group as usize),

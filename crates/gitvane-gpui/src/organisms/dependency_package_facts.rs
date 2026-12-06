@@ -3,8 +3,7 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use super::dependency_policy_form::{PolicyHost, dependency_policy_form, kind_segments};
 use crate::atoms::{
-    ActionHandler, caps_title, hollow_dot, meta_text, mono_text, muted_text, outline_chip,
-    status_dot,
+    ActionHandler, caps_title, meta_text, mono_text, muted_text, outline_chip, ring_dot,
 };
 use crate::copy;
 use crate::model::{
@@ -16,57 +15,84 @@ use crate::theme;
 use gpui_base::v_flex;
 
 fn section(title: &'static str, body: Vec<AnyElement>, empty: Option<&'static str>) -> Div {
+    let palette = theme::palette();
     let fallback =
         empty.filter(|_| body.is_empty()).map(|text| muted_text(text).into_any_element());
-    v_flex().gap_1().child(caps_title(title)).children(body).children(fallback)
+    v_flex()
+        .gap_2()
+        .mt(px(theme::DEPENDENCY_SECTION_MARGIN_PX))
+        .pt(px(theme::DEPENDENCY_SECTION_PADDING_PX))
+        .border_t_1()
+        .border_color(rgb(palette.panel_border))
+        .child(caps_title(title).text_color(rgb(palette.text_faint)))
+        .child(v_flex().gap_1().children(body).children(fallback))
 }
 
-pub(super) fn lines(title: &'static str, entries: &[String]) -> Div {
-    section(
-        title,
-        entries
-            .iter()
-            .map(|entry| muted_text(SharedString::from(entry.clone())).into_any_element())
-            .collect(),
-        None,
-    )
+fn listed_section(title: &'static str, body: Vec<AnyElement>) -> Option<Div> {
+    (!body.is_empty()).then(|| section(title, body, None))
+}
+
+fn line(entry: &str) -> AnyElement {
+    muted_text(SharedString::from(entry.to_owned())).into_any_element()
+}
+
+pub(super) fn lines(title: &'static str, entries: &[String]) -> Option<Div> {
+    listed_section(title, entries.iter().map(|entry| line(entry)).collect())
 }
 
 pub(super) fn comparison_section(blocks: &[(&'static str, Vec<String>)]) -> Option<Div> {
-    (!blocks.is_empty()).then(|| {
-        v_flex().gap_1().child(caps_title(copy::DEPENDENCY_COMPARE_TITLE)).children(
-            blocks.iter().map(|(label, entries)| {
-                v_flex().gap_1().child(meta_text(*label)).children(
-                    entries.iter().map(|entry| {
-                        div().pl_2().child(muted_text(SharedString::from(entry.clone())))
-                    }),
-                )
-            }),
-        )
-    })
+    listed_section(
+        copy::DEPENDENCY_COMPARE_TITLE,
+        blocks
+            .iter()
+            .map(|(label, entries)| {
+                v_flex()
+                    .gap_1()
+                    .child(meta_text(*label))
+                    .children(entries.iter().map(|entry| div().pl_2().child(line(entry))))
+                    .into_any_element()
+            })
+            .collect(),
+    )
 }
 
 fn version_row(row: &VersionRowView) -> AnyElement {
+    let palette = theme::palette();
     div()
         .flex()
         .items_center()
         .gap_2()
-        .child(div().w(px(theme::DEPENDENCY_DETAIL_KEY_PX)).flex_none().child(meta_text(row.tag)))
-        .child(mono_text(SharedString::from(row.version.clone()), theme::palette().text))
-        .children(row.age_days.map(|days| meta_text(copy::dependency_age_ago(days))))
+        .text_size(px(theme::DEPENDENCY_TABLE_TEXT_PX))
+        .child(
+            div()
+                .w(px(theme::DEPENDENCY_DETAIL_KEY_PX))
+                .flex_none()
+                .text_color(rgb(palette.text_faint))
+                .child(row.tag),
+        )
+        .child(
+            mono_text(SharedString::from(row.version.clone()), palette.text)
+                .text_size(px(theme::DEPENDENCY_VERSION_TEXT_PX)),
+        )
+        .children(row.age_days.map(|days| {
+            div().text_color(rgb(palette.text_faint)).child(copy::dependency_age_ago(days))
+        }))
         .into_any_element()
 }
 
 fn timeline_entry(entry: &TimelineEntryView) -> AnyElement {
     let palette = theme::palette();
-    let dot =
-        if entry.current { status_dot(palette.accent) } else { hollow_dot(palette.text_faint) };
+    let dot = if entry.current {
+        ring_dot(palette.accent, true)
+    } else {
+        ring_dot(palette.text_faint, false)
+    };
     div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap_2()
-        .child(dot.flex_none())
+        .child(dot)
         .child(mono_text(SharedString::from(entry.version.clone()), palette.text_secondary))
         .children(entry.released.clone().map(|date| mono_text(date, palette.text_faint)))
         .children(entry.age_days.map(|days| meta_text(copy::dependency_age_ago(days))))
@@ -127,32 +153,31 @@ fn policy_editor(
 
 pub fn dependency_package_facts(
     facts: &PackageFactsView,
+    origin: Option<AnyElement>,
     host: PolicyHost<'_>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     v_flex()
-        .gap_2()
-        .child(section(
+        .children(listed_section(
             copy::DEPENDENCY_VERSIONS_TITLE,
             facts.versions.iter().map(version_row).collect(),
-            None,
         ))
-        .child(section(
+        .children(listed_section(
             copy::DEPENDENCY_TIMELINE_TITLE,
             facts.timeline.iter().map(timeline_entry).collect(),
-            None,
         ))
-        .child(section(
+        .children(listed_section(
             copy::DEPENDENCY_ADVISORIES_TITLE,
             facts.advisories.iter().map(advisory_card).collect(),
-            Some(copy::DEPENDENCY_ADVISORIES_NONE),
         ))
-        .child(section(
+        .children(listed_section(
             copy::DEPENDENCY_CHANGELOG_TITLE,
             facts.changelog.iter().map(changelog_line).collect(),
-            Some(copy::DEPENDENCY_CHANGELOG_UNAVAILABLE),
         ))
-        .child(lines(copy::DEPENDENCY_WHY_TITLE, &facts.why))
+        .children(listed_section(
+            copy::DEPENDENCY_WHY_TITLE,
+            facts.why.iter().map(|entry| line(entry)).chain(origin).collect(),
+        ))
         .child(
             section(
                 copy::DEPENDENCY_POLICY_CARDS_TITLE,

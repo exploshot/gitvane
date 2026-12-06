@@ -35,7 +35,7 @@ mod virtual_list;
 pub use avatar::{Avatar, AvatarSource, avatar};
 pub use badge::{
     BadgeTone, badge, badge_scaled, chord_badges, health_dot, icon_badge, label_badge,
-    outline_chip, soft_badge, tinted_badge,
+    outline_badge, outline_chip, soft_badge, tinted_badge,
 };
 pub use button::{
     ButtonKind, back_action, button, chevron_action, control_button, control_button_bare,
@@ -78,7 +78,7 @@ pub use slider::{SliderRange, slider_state, slider_value, sync_slider, value_sli
 pub use spark_bars::spark_bars;
 pub use split_handle::{split_gutter, split_handle, split_pane_handle};
 pub use status_code::status_code;
-pub use status_dot::{color_swatch, hollow_dot, status_dot, status_square};
+pub use status_dot::{color_swatch, ring_dot, status_dot, status_square};
 pub use stepper::stepper;
 pub use surface::{
     SurfaceStyle, SurfaceVariant, dialog_actions, dialog_panel, inline_row, opaque_surface,

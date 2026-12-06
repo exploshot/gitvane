@@ -1748,10 +1748,6 @@ pub const DEPENDENCY_BANNER_TAG_ID: &str = "dependency-insights-banner-tag";
 pub const DEPENDENCY_BANNER_ONLINE_ID: &str = "dependency-insights-banner-online";
 pub const DEPENDENCY_BANNER_SCAN_ID: &str = "dependency-insights-banner-scan";
 pub const DEPENDENCY_BANNER_SETTINGS_ID: &str = "dependency-insights-banner-settings";
-pub const DEPENDENCY_REFRESH_ID: &str = "dependency-insights-refresh";
-pub const DEPENDENCY_SCAN_ID: &str = "dependency-insights-scan";
-pub const DEPENDENCY_SYNC_ID: &str = "dependency-insights-sync";
-pub const DEPENDENCY_SETTINGS_ID: &str = "dependency-insights-settings";
 const DEPENDENCY_ROW_PREFIX: &str = "dependency-insights-row-";
 
 pub fn dependency_row_selector(path: &str) -> String {

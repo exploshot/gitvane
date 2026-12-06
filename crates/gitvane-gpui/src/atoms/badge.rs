@@ -14,6 +14,8 @@ pub enum BadgeTone {
     Info,
     Teal,
     Pink,
+    Critical,
+    Quiet,
 }
 
 struct PillColors {
@@ -30,6 +32,15 @@ impl PillColors {
             background: theme::tint(color, background_percent).rgba(),
         }
     }
+
+    fn quiet() -> Self {
+        let palette = theme::palette();
+        Self {
+            text: palette.text_faint,
+            border: rgb(palette.border),
+            background: theme::tint(palette.border, 0).rgba(),
+        }
+    }
 }
 
 impl BadgeTone {
@@ -43,11 +54,16 @@ impl BadgeTone {
             Self::Info => theme::palette().blue,
             Self::Teal => theme::palette().teal,
             Self::Pink => theme::palette().pink,
+            Self::Critical => theme::palette().crit,
+            Self::Quiet => theme::palette().text_faint,
         }
     }
 
     fn tinted_colors(self, border_percent: u32, background_percent: u32) -> PillColors {
-        PillColors::tinted(self.color(), border_percent, background_percent)
+        match self {
+            Self::Quiet => PillColors::quiet(),
+            _ => PillColors::tinted(self.color(), border_percent, background_percent),
+        }
     }
 
     fn colors(self) -> PillColors {
@@ -59,7 +75,8 @@ impl BadgeTone {
             Self::Warning => (rgb(palette.border), rgb(palette.surface_raised)),
             Self::Danger => (rgb(palette.danger), palette.failed_bg.rgba()),
             Self::Info => (palette.ref_blue_edge.rgba(), palette.ref_blue.rgba()),
-            Self::Teal | Self::Pink => {
+            Self::Quiet => return PillColors::quiet(),
+            Self::Teal | Self::Pink | Self::Critical => {
                 return self.tinted_colors(
                     theme::DEPENDENCY_PILL_BORDER_PERCENT,
                     theme::DEPENDENCY_PILL_BACKGROUND_PERCENT,
@@ -114,11 +131,18 @@ pub fn badge_scaled(label: impl Into<SharedString>, tone: BadgeTone, scale: f32)
 }
 
 pub fn tinted_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
-    frame_with(tone.tinted_colors(
-        theme::DEPENDENCY_PILL_BORDER_PERCENT,
-        theme::DEPENDENCY_PILL_BACKGROUND_PERCENT,
-    ))
-    .child(label.into())
+    outline_badge(label, tone, theme::DEPENDENCY_PILL_BACKGROUND_PERCENT)
+}
+
+pub fn outline_badge(
+    label: impl Into<SharedString>,
+    tone: BadgeTone,
+    background_percent: u32,
+) -> Div {
+    frame_with(tone.tinted_colors(theme::DEPENDENCY_PILL_BORDER_PERCENT, background_percent))
+        .h(px(theme::DEPENDENCY_PILL_HEIGHT_PX))
+        .font_weight(FontWeight::MEDIUM)
+        .child(label.into())
 }
 
 pub fn label_badge(name: impl Into<SharedString>, color: Option<u32>) -> Div {
@@ -151,8 +175,11 @@ pub fn outline_chip(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
         theme::DEPENDENCY_CHIP_BORDER_PERCENT,
         theme::DEPENDENCY_CHIP_BACKGROUND_PERCENT,
     ))
+    .h(px(theme::DEPENDENCY_PILL_HEIGHT_PX))
+    .px(px(theme::DEPENDENCY_CHIP_PADDING_X_PX))
     .rounded(px(theme::RADIUS_SM_PX))
     .text_size(px(theme::DEPENDENCY_CHIP_TEXT_PX))
+    .font_weight(FontWeight::NORMAL)
     .font_family(theme::MONO_FONT_FAMILY)
     .child(label.into())
 }

@@ -1,9 +1,10 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div};
 
-use crate::atoms::{BadgeTone, meta_text, outline_chip, tinted_badge};
+use crate::atoms::{BadgeTone, meta_text, outline_badge, outline_chip, tinted_badge};
 use crate::copy;
 use crate::model::{DependencyStatus, SeverityBand, StatusNote, severity_style};
+use crate::theme;
 
 pub fn severity_badge(band: Option<SeverityBand>, count: Option<usize>) -> Option<Div> {
     severity_style(band).map(|(label, tone)| match count {
@@ -12,10 +13,15 @@ pub fn severity_badge(band: Option<SeverityBand>, count: Option<usize>) -> Optio
     })
 }
 
+pub fn update_badge(label: impl Into<SharedString>, tone: BadgeTone, major: bool) -> Div {
+    let fill = if major { theme::DEPENDENCY_MAJOR_FILL_PERCENT } else { 0 };
+    outline_badge(label, tone, fill)
+}
+
 pub fn dependency_status_pills(
     status: DependencyStatus,
     note: &StatusNote,
-    update: Option<(&'static str, BadgeTone)>,
+    update: Option<(&'static str, BadgeTone, bool)>,
 ) -> Div {
     let (label, marker) = match note {
         StatusNote::Inline(days) => (copy::dependency_status_with_days(status.label, days), None),
@@ -27,7 +33,8 @@ pub fn dependency_status_pills(
     } else {
         tinted_badge(label, status.tone).into_any_element()
     };
-    let update = update.map(|(kind, tone)| tinted_badge(copy::dependency_update_pill(kind), tone));
+    let update = update
+        .map(|(kind, tone, major)| update_badge(copy::dependency_update_pill(kind), tone, major));
     div()
         .flex()
         .flex_wrap()

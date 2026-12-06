@@ -226,7 +226,7 @@ pub fn dependency_sidebar(
         .gap_4()
         .w(px(theme::DEPENDENCY_SIDEBAR_WIDTH_PX))
         .h_full()
-        .p(px(theme::PANEL_PADDING_X_PX))
+        .p(px(theme::DEPENDENCY_BAR_PADDING_X_PX))
         .id(DEPENDENCIES_SIDEBAR_SELECTOR)
         .overflow_y_scroll()
         .child(view_section(&props, on_action))

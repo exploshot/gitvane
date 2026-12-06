@@ -79,7 +79,6 @@ pub struct DependencyBannerView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DependencyAction {
     CloseDetail,
-    Refresh,
     Scan,
     SyncCorpus,
     OpenSettings,
@@ -215,7 +214,7 @@ pub fn severity_style(band: Option<SeverityBand>) -> Option<(&'static str, Badge
         SeverityBand::Low => Some((copy::DEPENDENCY_SEVERITY_LOW, BadgeTone::Info)),
         SeverityBand::Medium => Some((copy::DEPENDENCY_SEVERITY_MEDIUM, BadgeTone::Warning)),
         SeverityBand::High => Some((copy::DEPENDENCY_SEVERITY_HIGH, BadgeTone::Danger)),
-        SeverityBand::Critical => Some((copy::DEPENDENCY_SEVERITY_CRITICAL, BadgeTone::Pink)),
+        SeverityBand::Critical => Some((copy::DEPENDENCY_SEVERITY_CRITICAL, BadgeTone::Critical)),
     }
 }
 
@@ -251,8 +250,6 @@ pub struct DependencyDetailView {
     pub row: Option<DependencyInventoryRowView>,
     pub origin: Option<DependencyOriginView>,
     pub status: DependencyStatus,
-    pub summary: String,
-    pub online: bool,
     pub rows: Vec<DependencyDetailRowView>,
     pub comparison: Vec<(&'static str, Vec<String>)>,
     pub evidence: Vec<String>,
@@ -313,7 +310,7 @@ pub(super) fn status_copy(state: Option<DependencyInsightStatus>) -> DependencyS
         }
         Some(S::Vulnerable) => status_badge(
             copy::DEPENDENCY_STATUS_VULNERABLE,
-            BadgeTone::Danger,
+            BadgeTone::Critical,
             IconName::TriangleAlert,
         ),
         Some(S::Unknown) => short_status(
@@ -369,7 +366,7 @@ const fn status_badge(text: &'static str, tone: BadgeTone, icon: IconName) -> De
 }
 
 const VULNERABLE_STATUS: DependencyStatus =
-    status_badge(copy::DEPENDENCY_FILTER_VULNERABLE, BadgeTone::Danger, IconName::TriangleAlert);
+    status_badge(copy::DEPENDENCY_FILTER_VULNERABLE, BadgeTone::Critical, IconName::TriangleAlert);
 
 pub(super) fn insight_state(
     state: DependencyInsightStatus,
@@ -573,15 +570,13 @@ fn detail_view(
                     .is_none_or(|version| insight.identity.version.as_deref() == Some(version))
         })
         .collect();
-    let (status, summary) = file_state(&summarize_file(&detail.path, own.iter().copied()));
+    let status = file_state(&summarize_file(&detail.path, own.iter().copied())).0;
     let unknown = status_copy(Some(DependencyInsightStatus::Unknown));
     DependencyDetailView {
         name: name.to_owned(),
         row: None,
         origin: None,
         status: if own.is_empty() { unknown } else { status },
-        summary,
-        online: detail.online,
         rows: own.into_iter().map(detail_row).collect(),
         comparison: comparison_lines(&detail.comparison),
         evidence: evidence_lines(
@@ -932,7 +927,7 @@ fn release_changelog(current: &str, facts: &NodeFacts) -> Vec<ChangelogLineView>
 }
 
 const UP_TO_DATE_STATUS: DependencyStatus =
-    status_badge(copy::DEPENDENCY_GROUP_UP_TO_DATE, BadgeTone::Neutral, IconName::Check);
+    status_badge(copy::DEPENDENCY_GROUP_UP_TO_DATE, BadgeTone::Quiet, IconName::Check);
 
 const POLICY_FAILED_STATUS: DependencyStatus = status_badge(
     copy::DEPENDENCY_STATUS_POLICY_FAILED,
@@ -1092,7 +1087,6 @@ impl InventoryData {
         view.policies = policy_views(&state.policies, state.today, &self.nodes);
         view.manifests = self.manifests.len();
         view.online = !self.releases_offline;
-        view.release_data = self.facts.iter().any(|facts| facts.release.is_some());
         view.advisories_status = if self.advisories_offline {
             Some(copy::DEPENDENCY_DATA_NOT_CHECKED.to_owned())
         } else if self.releases_offline {
@@ -1178,7 +1172,6 @@ struct TabDetail {
     key: usize,
     identity: DependencyIdentity,
     generation: u64,
-    scanned: bool,
     detail: Option<DependencyDetail>,
 }
 
@@ -1273,7 +1266,7 @@ pub struct DependencyInventoryRowView {
     pub wanted: Option<String>,
     pub latest: Option<String>,
     pub age_days: Option<i64>,
-    pub update: Option<(&'static str, BadgeTone)>,
+    pub update: Option<(&'static str, BadgeTone, bool)>,
     pub advisories: usize,
     pub severity: Option<SeverityBand>,
     pub stay_allowed: bool,
@@ -1332,7 +1325,6 @@ pub struct DependencyInventoryView {
     pub summary: Option<DependencyCompareSummary>,
     pub sort: DependencySort,
     pub online: bool,
-    pub release_data: bool,
     pub advisories_status: Option<String>,
     pub manifests: usize,
     pub packages: usize,
@@ -1412,7 +1404,7 @@ fn inventory_row_view(
             UpdateKind::Minor => BadgeTone::Accent,
             UpdateKind::Major => BadgeTone::Pink,
         };
-        (update_name(update), tone)
+        (update_name(update), tone, update == UpdateKind::Major)
     });
     DependencyInventoryRowView {
         key: PackageId::of(&node.identity),
@@ -1976,23 +1968,14 @@ impl DependencyInsightsModel {
         let generation = state.details.begin();
         let origin_generation = state.origins.begin();
         state.origin = OriginLoad::Loading;
-        state.selected = Some(TabDetail {
-            key,
-            identity: identity.clone(),
-            generation,
-            scanned: false,
-            detail: None,
-        });
+        state.selected =
+            Some(TabDetail { key, identity: identity.clone(), generation, detail: None });
         Some(DependencySelection { generation, origin_generation, manifest, identity, head, base })
     }
 
-    pub fn reload_selection(&mut self, scan: bool) -> Option<DependencySelection> {
+    pub fn reload_selection(&mut self) -> Option<DependencySelection> {
         let key = self.inventory.selected.as_ref()?.key;
-        let selection = self.select_package(key)?;
-        if let Some(selected) = self.inventory.selected.as_mut() {
-            selected.scanned = scan;
-        }
-        Some(selection)
+        self.select_package(key)
     }
 
     pub fn dismiss_selection(&mut self) {
@@ -2121,10 +2104,6 @@ impl DependencyInsightsModel {
             .ok_or_else(|| invalid(copy::DEPENDENCY_POLICY_STALE))
     }
 
-    pub fn selection_scanned(&self) -> bool {
-        self.inventory.selected.as_ref().is_some_and(|selected| selected.scanned)
-    }
-
     pub fn apply_selection_detail(
         &mut self,
         generation: u64,
@@ -2133,7 +2112,6 @@ impl DependencyInsightsModel {
     ) -> Option<Vec<String>> {
         let selected = self.inventory.selected.as_mut().filter(|s| s.generation == generation)?;
         let report = scan.then(|| failure_lines(&detail.insights)).flatten();
-        selected.scanned = scan;
         selected.detail = Some(detail);
         report
     }

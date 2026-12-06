@@ -11,7 +11,7 @@ use crate::element_ids::{
     PR_BROWSER_ID, REPO_PR_CLEAR_FILTERS_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID,
     REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID,
     REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
-    REPO_PR_PANEL_SELECTOR, REPO_PR_PLAN_STACK_ID, REPO_PR_REFRESH_ID, REPO_PR_RESULTS_SELECTOR,
+    REPO_PR_PANEL_SELECTOR, REPO_PR_PLAN_STACK_ID, REPO_PR_RESULTS_SELECTOR,
     REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID, REPO_PR_VIEW_NAME_ID,
     REPO_PR_VIEW_NAMING_CANCEL_ID, REPO_PR_VIEW_NAMING_SELECTOR, REPO_PR_VIEW_NAMING_SUBMIT_ID,
     REPO_PR_VIEW_SAVE_ID, local_pull_request_row_id, repo_pr_facet_id, repo_pr_facet_option_id,
@@ -313,7 +313,6 @@ fn linked(
         .flex_1()
         .min_h_0()
         .gap_1()
-        .children(view.stale_remote.clone().map(|line| muted_text(SharedString::from(line))))
         .child(filter_toolbar(filter, &view.counts, search, on_action))
         .child(results_bar(results))
         .child(if (view.loading || view.paging) && visible.is_empty() {
@@ -328,7 +327,6 @@ fn linked(
             repository_list(&visible, selected, filter, density, scroll, on_action)
                 .into_any_element()
         })
-        .children(view.truncated.then(|| muted_text(copy::PR_NOTICE_TRUNCATED)))
 }
 
 fn unloaded(
@@ -406,26 +404,11 @@ pub fn repository_pull_requests_panel(
     };
     let sync_label = if view.syncing { copy::PR_SYNCING } else { copy::REPO_PR_SYNC };
     panel_frame(REPO_PR_PANEL_SELECTOR)
-        .child(
-            h_flex().justify_between().child(section_title(copy::REPO_PR_OPEN)).child(
-                h_flex()
-                    .gap_2()
-                    .child(secondary_button(
-                        REPO_PR_REFRESH_ID,
-                        copy::REPO_PR_REFRESH,
-                        action_click(on_action, RepositoryPullRequestsAction::Refresh),
-                    ))
-                    .children(freshness.map(|freshness| {
-                        sync_control(
-                            freshness,
-                            view.now_seconds,
-                            sync_label,
-                            view.syncing,
-                            on_action,
-                        )
-                    })),
-            ),
-        )
+        .child(h_flex().justify_between().child(section_title(copy::REPO_PR_OPEN)).child(
+            h_flex().gap_2().children(freshness.map(|freshness| {
+                sync_control(freshness, view.now_seconds, sync_label, view.syncing, on_action)
+            })),
+        ))
         .child(match view.body {
             Some(body) => body_content(body, view, search, on_action),
             None => unloaded(view.filter, search, on_action),

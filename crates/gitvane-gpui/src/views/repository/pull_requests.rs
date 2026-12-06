@@ -19,7 +19,7 @@ use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
 };
 use crate::jobs::retry_superseded;
-use crate::messages::MessageSeverity;
+use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AccountViews, CardMove, EscapeStep, HighlightStep, PrDensity, PrFacet, PreviewAction,
@@ -46,7 +46,6 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            RepositoryPullRequestsAction::Refresh => self.load_repository_pull_requests(true, cx),
             RepositoryPullRequestsAction::Sync => {
                 if let Some(repository) = self.repository_pull_requests.begin_sync() {
                     self.sync_repository_pull_requests(
@@ -260,6 +259,7 @@ impl RepositoryView {
                     }
                 }
                 Ok(()) => {
+                    view.announce_pull_request_notices(cx);
                     view.backfill_open_count(cx);
                     view.reload_pull_request_views(cx);
                     view.sync_context_review(cx);
@@ -275,6 +275,33 @@ impl RepositoryView {
                         );
                     }
                     view.walk_repository_pull_request_search(cx);
+                }
+            }
+        });
+    }
+
+    fn announce_pull_request_notices(&self, cx: &mut Context<Self>) {
+        let (stale, truncated) = match self.repository_pull_requests.body() {
+            Some(RepositoryPullRequestsBody::Linked(view)) => {
+                (view.stale_remote.clone(), view.truncated)
+            }
+            _ => (None, false),
+        };
+        let notices = [
+            (copy::REPO_PR_STALE_REMOTE_CODE, stale),
+            (copy::REPO_PR_TRUNCATED_CODE, truncated.then(|| copy::PR_NOTICE_TRUNCATED.to_owned())),
+        ];
+        self.messages.update(cx, |messages, cx| {
+            for (code, text) in notices {
+                let key = MessageKey {
+                    code: Some(code.to_owned()),
+                    ..MessageKey::bare(copy::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
+                };
+                match text {
+                    Some(text) => {
+                        messages.push_keyed_severity(key, MessageSeverity::Warning, text, None, cx)
+                    }
+                    None => messages.dismiss_key(&key, cx),
                 }
             }
         });
@@ -454,7 +481,10 @@ impl RepositoryView {
                 view.repository_pull_requests.apply_page(generation, &loaded, now)
             });
             match applied {
-                Ok(()) => view.walk_repository_pull_request_search(cx),
+                Ok(()) => {
+                    view.announce_pull_request_notices(cx);
+                    view.walk_repository_pull_request_search(cx)
+                }
                 Err(error) => {
                     view.repository_pull_requests.fail_page(generation);
                     view.report_operation_error(copy::REPO_PR_LOAD_MORE_FAILED, &error, cx);
@@ -524,10 +554,13 @@ impl RepositoryView {
             let applied = outcome.and_then(|(page, now)| {
                 view.repository_pull_requests.apply_sync_refresh(generation, &page, now)
             });
-            if let Err(error) = applied
-                && view.repository_pull_requests.first_sync_refresh_failure(generation)
-            {
-                view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+            match applied {
+                Ok(()) => view.announce_pull_request_notices(cx),
+                Err(error) => {
+                    if view.repository_pull_requests.first_sync_refresh_failure(generation) {
+                        view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+                    }
+                }
             }
             cx.notify();
         });

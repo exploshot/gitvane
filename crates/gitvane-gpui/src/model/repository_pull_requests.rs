@@ -330,7 +330,6 @@ pub enum RepositoryPullRequestsBody {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositoryPullRequestsAction {
-    Refresh,
     Sync,
     Select(u64),
     PlanStack,

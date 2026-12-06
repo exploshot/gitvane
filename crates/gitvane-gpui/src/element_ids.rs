@@ -2330,7 +2330,6 @@ pub fn verdict_id(prefix: &str, slug: &str) -> SharedString {
 }
 
 pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
-pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
 pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
 pub const REPO_PR_QUERY_SUGGESTIONS_ID: &str = "repo-pr-query-suggestions";

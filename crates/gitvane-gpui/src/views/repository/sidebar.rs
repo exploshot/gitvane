@@ -5,7 +5,7 @@ use gpui::{App, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{
-    DropPlan, ManagementModel, ManagementRefusal, RefSectionKind, RepositorySettingsTab,
+    DropPlan, ManagementAction, ManagementModel, ManagementRefusal, ManagementTab, RefSectionKind,
     SidebarKey, SidebarStep, SidebarStop, SidebarTarget, StashDropStep, SubtreeMode, sidebar_stops,
     stash_index,
 };
@@ -147,7 +147,7 @@ impl RepositoryView {
     }
 
     fn pull_subtree_row(&mut self, row: &str, cx: &mut Context<Self>) {
-        self.select_settings_tab(RepositorySettingsTab::Submodules, cx);
+        self.management_action(ManagementAction::Open(ManagementTab::Subtrees), cx);
         let drafted = match &self.state {
             RepositoryState::Ready(data) => data
                 .subtree_id_prefix(row)

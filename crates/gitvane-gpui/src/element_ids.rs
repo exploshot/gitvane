@@ -1303,7 +1303,6 @@ pub const REPO_SETTINGS_SLUG_INTEGRATIONS: &str = "integrations";
 pub const REPO_SETTINGS_SLUG_AGENTS: &str = "agents";
 pub const REPO_SETTINGS_SLUG_RULES: &str = "rules";
 pub const REPO_SETTINGS_SLUG_ACCESS: &str = "access";
-pub const REPO_SETTINGS_SLUG_SUBMODULES: &str = "submodules";
 const REPO_SETTINGS_TAB_PREFIX: &str = "repo-settings-tab-";
 const REPO_SETTINGS_ROW_PREFIX: &str = "repo-settings-row-";
 pub fn repo_settings_tab_id(slug: &str) -> SharedString {

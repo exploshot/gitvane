@@ -27,18 +27,11 @@ pub enum RepositorySettingsTab {
     Agents,
     Rules,
     Access,
-    Submodules,
 }
 
 impl RepositorySettingsTab {
-    pub const ALL: [Self; 6] = [
-        Self::General,
-        Self::Integrations,
-        Self::Agents,
-        Self::Rules,
-        Self::Access,
-        Self::Submodules,
-    ];
+    pub const ALL: [Self; 5] =
+        [Self::General, Self::Integrations, Self::Agents, Self::Rules, Self::Access];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -47,7 +40,6 @@ impl RepositorySettingsTab {
             Self::Agents => copy::REPO_SETTINGS_TAB_AGENTS,
             Self::Rules => copy::REPO_SETTINGS_TAB_RULES,
             Self::Access => copy::REPO_SETTINGS_TAB_ACCESS,
-            Self::Submodules => copy::REPO_SETTINGS_TAB_SUBMODULES,
         }
     }
 
@@ -58,7 +50,6 @@ impl RepositorySettingsTab {
             Self::Agents => copy::REPO_SETTINGS_DESCRIPTION_AGENTS,
             Self::Rules => copy::REPO_SETTINGS_DESCRIPTION_RULES,
             Self::Access => copy::REPO_SETTINGS_DESCRIPTION_ACCESS,
-            Self::Submodules => copy::REPO_SETTINGS_DESCRIPTION_SUBMODULES,
         }
     }
 
@@ -69,7 +60,6 @@ impl RepositorySettingsTab {
             Self::Agents => copy::REPO_SETTINGS_GROUP_SANDBOX,
             Self::Rules => copy::REPO_SETTINGS_TAB_RULES,
             Self::Access => copy::REPO_SETTINGS_GROUP_GRANTS,
-            Self::Submodules => copy::REPO_SETTINGS_TAB_SUBMODULES,
         }
     }
 
@@ -80,7 +70,6 @@ impl RepositorySettingsTab {
             Self::Agents => element_ids::REPO_SETTINGS_SLUG_AGENTS,
             Self::Rules => element_ids::REPO_SETTINGS_SLUG_RULES,
             Self::Access => element_ids::REPO_SETTINGS_SLUG_ACCESS,
-            Self::Submodules => element_ids::REPO_SETTINGS_SLUG_SUBMODULES,
         }
     }
 }
@@ -509,7 +498,6 @@ impl RepositorySettingsModel {
                 Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_RULES_UNAVAILABLE))
             }
             RepositorySettingsTab::Access => Some(RepositorySettingsBody::Access(self.access())),
-            RepositorySettingsTab::Submodules => None,
         })
     }
 

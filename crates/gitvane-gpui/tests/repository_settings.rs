@@ -12,7 +12,7 @@ use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryG
 
 const PATH: &str = "/work/repo";
 const BRANCH: &str = "main";
-const EXPECTED_TABS: usize = 6;
+const EXPECTED_TABS: usize = 5;
 const EXPECTED_REMOTES: usize = 3;
 const EXPECTED_GRANTS: usize = 2;
 const GENERAL_ROWS: usize = 4;
@@ -186,15 +186,13 @@ fn integrations_rows_render_provider_status_lines() {
 }
 
 #[test]
-fn rules_is_an_unavailable_notice_and_submodules_defers_to_management() {
+fn rules_is_an_unavailable_notice() {
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::Rules);
     assert_eq!(
         model.body(context(&[], RepositoryHead::Detached)).unwrap(),
         Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_RULES_UNAVAILABLE))
     );
-    model.open(RepositorySettingsTab::Submodules);
-    assert_eq!(model.body(context(&[], RepositoryHead::Detached)).unwrap(), None);
     model.close();
     assert_eq!(model.tab(), None);
 }

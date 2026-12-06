@@ -10,8 +10,6 @@ pub const REPO_SETTINGS_DESCRIPTION_AGENTS: &str =
 pub const REPO_SETTINGS_DESCRIPTION_RULES: &str =
     "Rules, skills and MCP configuration for this repository.";
 pub const REPO_SETTINGS_DESCRIPTION_ACCESS: &str = "Repositories this application may open.";
-pub const REPO_SETTINGS_DESCRIPTION_SUBMODULES: &str =
-    "Submodules and subtrees tracked by this repository.";
 pub const REPO_SETTINGS_GROUP_OVERVIEW: &str = "Overview";
 pub const REPO_SETTINGS_GROUP_REMOTES: &str = "Remotes";
 pub const REPO_SETTINGS_GROUP_SANDBOX: &str = "Sandbox";
@@ -21,7 +19,6 @@ pub const REPO_SETTINGS_TAB_INTEGRATIONS: &str = "Integrations";
 pub const REPO_SETTINGS_TAB_AGENTS: &str = "Agent accounts";
 pub const REPO_SETTINGS_TAB_RULES: &str = "Rules, skills & MCP";
 pub const REPO_SETTINGS_TAB_ACCESS: &str = "Repository access";
-pub const REPO_SETTINGS_TAB_SUBMODULES: &str = "Submodules & subtrees";
 pub const REPO_SETTINGS_PATH: &str = "Repository path";
 pub const REPO_SETTINGS_BRANCH: &str = "Current branch";
 pub const REPO_SETTINGS_REMOTES: &str = "Remotes";

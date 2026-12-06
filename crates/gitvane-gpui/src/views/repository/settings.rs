@@ -12,10 +12,10 @@ use crate::messages::{
     MessageKey, MessageKind, MessageSeverity, failure_detail, toast_dropped_pin,
 };
 use crate::model::{
-    ManagementTab, PendingChange, RepositoryHead, RepositorySettingsAction,
-    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab, repository_name,
+    PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsContext,
+    RepositorySettingsModel, RepositorySettingsTab, repository_name,
 };
-use crate::organisms::{RepositorySettingsHandler, management_page, repository_settings_panel};
+use crate::organisms::{RepositorySettingsHandler, repository_settings_panel};
 use crate::picker::{directory_options, picked_paths};
 use crate::runtime::RuntimeFuture;
 
@@ -106,7 +106,7 @@ impl RepositoryView {
                 self.load_integrations(cx);
             }
             RepositorySettingsTab::Access => self.load_grants(cx),
-            RepositorySettingsTab::Rules | RepositorySettingsTab::Submodules => {}
+            RepositorySettingsTab::Rules => {}
         }
         self.management.close();
     }
@@ -242,10 +242,8 @@ impl RepositoryView {
                 None
             }
         };
-        let sections = body
-            .as_ref()
-            .and_then(|body| self.integrations_sections(body.row_count(), cx))
-            .or_else(|| self.submodule_sections(cx));
+        let sections =
+            body.as_ref().and_then(|body| self.integrations_sections(body.row_count(), cx));
         Some(repository_settings_panel(
             tab,
             repository_name(&self.path).map(SharedString::from),
@@ -253,30 +251,6 @@ impl RepositoryView {
             self.settings.confirmation(),
             sections,
             &self.settings_handler(cx),
-        ))
-    }
-
-    fn submodule_sections(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.settings.tab() != Some(RepositorySettingsTab::Submodules) {
-            return None;
-        }
-        let RepositoryState::Ready(data) = &self.state else {
-            return None;
-        };
-        let handler = self.management_handler(cx);
-        let sections = vec![
-            (
-                ManagementTab::Submodules,
-                self.management.submodules_body(),
-                self.submodule_inspector(&handler),
-            ),
-            (ManagementTab::Subtrees, self.management.subtrees_body(), self.management_form(cx)),
-        ];
-        Some(management_page(
-            sections,
-            self.management.confirmation(&data.stashes),
-            &self.management.consequence_view(),
-            &handler,
         ))
     }
 

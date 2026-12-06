@@ -22,7 +22,7 @@ use crate::model::{
 };
 use crate::molecules::{
     DropdownAlign, action_cells, action_row, dropdown_host, empty_state, field_row, menu_row,
-    option_row, panel_frame, settings_group,
+    option_row, panel_frame,
 };
 use crate::organisms::consequence_confirmation;
 use crate::theme;
@@ -346,25 +346,4 @@ fn management_confirmation(
         Box::new(action_click(on_action, ManagementAction::Confirm)),
         Box::new(action_click(on_action, ManagementAction::Cancel)),
     )
-}
-
-pub fn management_page(
-    sections: Vec<(ManagementTab, ManagementBody, Option<Div>)>,
-    confirmation: Option<ManagementConfirmation>,
-    consequence: &ConsequenceView,
-    on_action: &ManagementHandler,
-) -> Div {
-    v_flex()
-        .gap_3()
-        .children(confirmation.map(|text| management_confirmation(&text, consequence, on_action)))
-        .children(sections.into_iter().map(|(tab, body, form)| {
-            settings_group(
-                tab.label(),
-                None,
-                section_action(tab, form.is_some(), on_action).map(IntoElement::into_any_element),
-                form.map(IntoElement::into_any_element)
-                    .into_iter()
-                    .chain([management_rows(tab, &body, on_action).into_any_element()]),
-            )
-        }))
 }

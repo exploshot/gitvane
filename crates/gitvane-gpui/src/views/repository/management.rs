@@ -14,8 +14,7 @@ use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
     ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
-    ManagementTab, MenuAction, RepositorySettingsTab, RepositorySubview, SubtreeMode,
-    branch_busy_blocker,
+    ManagementTab, MenuAction, RepositorySubview, SubtreeMode, branch_busy_blocker,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -499,11 +498,7 @@ impl RepositoryView {
         if self.management.branch_form_open() {
             return Some(BRANCH_INPUT);
         }
-        let tab = self.management.tab().or_else(|| {
-            (self.settings.tab() == Some(RepositorySettingsTab::Submodules))
-                .then_some(ManagementTab::Subtrees)
-        })?;
-        match tab {
+        match self.management.tab()? {
             ManagementTab::Subtrees => self.management.subtree_input(),
             other => other.input(),
         }

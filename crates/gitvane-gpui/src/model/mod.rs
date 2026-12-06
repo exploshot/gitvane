@@ -308,8 +308,9 @@ pub use inspection::{
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issue_pill::IssuePill;
 pub use issues::{
-    IssueEntry, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssueView,
-    IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail, hover_key, source_name,
+    IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget,
+    IssueView, IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail, hover_key,
+    source_name,
 };
 pub use lane_geometry::{
     Dimming, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, edge_spans, lane_color,

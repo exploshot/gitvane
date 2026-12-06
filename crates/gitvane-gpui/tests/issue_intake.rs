@@ -1,7 +1,8 @@
 use gitvane_core::issue_intake::{IssueCursor, IssueListing, SourceFailure, SourceFailureReason};
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    IssueSort, IssueStateFilter, IssuesAction, IssuesBody, IssuesModel, failure_detail, hover_key,
+    IssueFilter, IssueOrigin, IssueSort, IssueStateFilter, IssuesAction, IssuesBody, IssuesModel,
+    failure_detail, hover_key,
 };
 use shared_types::provider::{
     ProviderIssue, ProviderIssuePage, ProviderKind, ProviderRepository, ProviderRequestState,
@@ -105,10 +106,10 @@ fn rows_sort_by_updated_then_title_then_id() {
     assert!(population(Some(TrackerStateCategory::Open)) > 1);
     assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)));
     assert_eq!(rows(&model), ["NGG-2", "NGG-1"]);
-    model.cycle_sort();
+    model.set_sort(IssueSort::Title);
     assert_eq!(model.sort(), IssueSort::Title);
     assert_eq!(rows(&model), ["NGG-1", "NGG-2"]);
-    model.cycle_sort();
+    model.set_sort(IssueSort::Id);
     assert_eq!(model.sort(), IssueSort::Id);
     assert_eq!(rows(&model), ["NGG-1", "NGG-2"]);
 }
@@ -331,18 +332,16 @@ fn provider_issues_page_filter_by_source_and_mention() {
     model.apply_provider(generation, provider_batch(&[3], None), true);
     assert!(model.next_provider_page().is_none());
     assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)) + 3);
-    model.cycle_source();
+    model.set_source(Some(IssueOrigin::GitHub));
     assert_eq!(rows(&model), ["#1", "#2", "#3"]);
     model.set_branches(vec!["issue/2-fix".to_owned()]);
-    model.cycle_scope();
-    model.cycle_scope();
+    model.set_scope(IssueFilter::Mentioned);
     assert_eq!(rows(&model), ["#2"]);
 }
 
 fn mentioned_with_first_page(next: &str) -> IssuesModel {
     let mut model = loaded(true);
-    model.cycle_scope();
-    model.cycle_scope();
+    model.set_scope(IssueFilter::Mentioned);
     let Some((generation, None)) = model.begin_provider() else {
         panic!("expected a first provider page");
     };

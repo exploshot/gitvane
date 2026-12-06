@@ -18,18 +18,18 @@ use crate::element_ids::{
     ISSUE_DESCRIPTION_ID, ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_SCROLL_ID,
     ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR,
     ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID,
-    ISSUES_SCOPE_ID, ISSUES_SORT_ID, ISSUES_SOURCE_ID, JIRA_APPLY_TRANSITION_ID, JIRA_COMMENT_ID,
-    JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id,
-    issues_state_id, jira_transition_id,
+    JIRA_APPLY_TRANSITION_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID,
+    JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id, issues_scope_id, issues_sort_id,
+    issues_source_id, issues_state_id, jira_transition_id,
 };
 use crate::model::{
-    CardView, IssueEntry, IssueRow, IssueSort, IssueStateFilter, IssueView, IssuesAction,
-    IssuesBody,
+    CardView, IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter,
+    IssueView, IssuesAction, IssuesBody,
 };
 use crate::molecules::{
-    IssueMenu, IssueRowStyle, action_row, card_sections, centred_empty_state, empty_state,
-    filter_tabs, hovercard_host, issue_headings, issue_hovercard, issue_row, keyed_hover,
-    panel_frame,
+    IssueMenu, IssueRowStyle, action_row, card_sections, centred_empty_state, choice_segments,
+    empty_state, filter_tabs, hovercard_host, issue_headings, issue_hovercard, issue_row,
+    keyed_hover, panel_frame,
 };
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
@@ -69,8 +69,8 @@ pub struct IssuesPanel<'a> {
     pub now: i64,
     pub state: IssueStateFilter,
     pub sort: IssueSort,
-    pub source: &'static str,
-    pub scope: &'static str,
+    pub source: Option<IssueOrigin>,
+    pub scope: IssueFilter,
     pub input: Div,
     pub list: Stateful<Div>,
     pub scroll: &'a ScrollHandle,
@@ -291,22 +291,35 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
             IssuesAction::SetState,
             &[],
         ))
-        .child(secondary_button(
-            ISSUES_SCOPE_ID,
+        .child(muted_text(copy::ISSUES_SCOPE_HEADING))
+        .child(choice_segments(
+            IssueFilter::CHOICES,
             scope,
-            action_click(on_action, IssuesAction::CycleScope),
+            issues_scope_id,
+            IssueFilter::label,
+            IssuesAction::SetScope,
+            on_action,
         ))
         .children(show_source.then(|| {
-            secondary_button(
-                ISSUES_SOURCE_ID,
-                source,
-                action_click(on_action, IssuesAction::CycleSource),
+            h_flex().gap_2().items_center().child(muted_text(copy::ISSUES_SOURCE_HEADING)).child(
+                choice_segments(
+                    IssueOrigin::CHOICES,
+                    source,
+                    issues_source_id,
+                    IssueOrigin::label,
+                    IssuesAction::SetSource,
+                    on_action,
+                ),
             )
         }))
-        .child(secondary_button(
-            ISSUES_SORT_ID,
-            sort.label(),
-            action_click(on_action, IssuesAction::CycleSort),
+        .child(muted_text(copy::ISSUES_SORT_HEADING))
+        .child(choice_segments(
+            IssueSort::CHOICES,
+            sort,
+            issues_sort_id,
+            IssueSort::label,
+            IssuesAction::SetSort,
+            on_action,
         ))
         .child(div().ml_auto().child(refresh_button(
             ISSUES_REFRESH_ID,

@@ -5,8 +5,9 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ClickHandler, FocusWire, IconName, IconSize, TooltipExt, control_chrome, count_badge,
-    focus_ring, icon_sized, muted_text, named, pressable, section_title, toolbar_tab,
+    ActionHandler, ClickHandler, FocusWire, IconName, IconSize, TooltipExt, action_click,
+    control_chrome, count_badge, focus_ring, icon_sized, muted_text, named, press, pressable,
+    section_title, toolbar_tab,
 };
 use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
 use crate::molecules::{DropdownAlign, dropdown_host, muted_row, tab_track};
@@ -84,6 +85,29 @@ fn segment(segment: Segment) -> AnyElement {
 
 pub fn segmented_control(segments: Vec<Segment>) -> Div {
     tab_track(segments.into_iter().map(segment).collect()).flex_wrap().max_w_full()
+}
+
+pub fn choice_segments<T: Copy + PartialEq, A: Clone + 'static>(
+    choices: impl IntoIterator<Item = T>,
+    current: T,
+    id: fn(usize) -> SharedString,
+    label: fn(T) -> &'static str,
+    action: fn(T) -> A,
+    on_action: &ActionHandler<A>,
+) -> Div {
+    segmented_control(
+        choices
+            .into_iter()
+            .enumerate()
+            .map(|(index, choice)| Segment {
+                id: id(index),
+                label: label(choice).into(),
+                active: choice == current,
+                focus: None,
+                on_click: press(action_click(on_action, action(choice))),
+            })
+            .collect(),
+    )
 }
 
 pub fn switcher_button(

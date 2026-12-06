@@ -253,8 +253,8 @@ pub use stat_bar::{change_bar, ci_bar, stat_summary};
 pub use stat_tile::stat_panel;
 pub use suggestion_block::suggestion_block;
 pub use switcher::{
-    Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, focus_segment, segmented_control,
-    switcher_button, switcher_dropdown, switcher_item_id, switcher_panel,
+    Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, choice_segments, focus_segment,
+    segmented_control, switcher_button, switcher_dropdown, switcher_item_id, switcher_panel,
 };
 pub use thread_comment::{ThreadFace, thread_header};
 pub use timeline_row::timeline_rows;

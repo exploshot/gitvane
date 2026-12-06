@@ -61,13 +61,13 @@ impl IssueOrigin {
         matches!(self, Self::GitHub | Self::GitLab)
     }
 
-    fn next(current: Option<Self>) -> Option<Self> {
-        match current {
-            None => Some(Self::GitHub),
-            Some(Self::GitHub) => Some(Self::GitLab),
-            Some(Self::GitLab) => Some(Self::YouTrack),
-            Some(Self::YouTrack) => Some(Self::Jira),
-            Some(Self::Jira) => None,
+    pub const CHOICES: [Option<Self>; 5] =
+        [None, Some(Self::GitHub), Some(Self::GitLab), Some(Self::YouTrack), Some(Self::Jira)];
+
+    pub fn label(choice: Option<Self>) -> &'static str {
+        match choice {
+            None => copy::ISSUES_SOURCE_ALL,
+            Some(source) => source_name(source),
         }
     }
 }
@@ -81,15 +81,9 @@ pub enum IssueFilter {
 }
 
 impl IssueFilter {
-    fn next(self) -> Self {
-        match self {
-            Self::Open => Self::Assigned,
-            Self::Assigned => Self::Mentioned,
-            Self::Mentioned => Self::Open,
-        }
-    }
+    pub const CHOICES: [Self; 3] = [Self::Open, Self::Assigned, Self::Mentioned];
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Open => copy::ISSUES_SCOPE_OPEN,
             Self::Assigned => copy::ISSUES_SCOPE_ASSIGNED,
@@ -150,19 +144,13 @@ pub enum IssueSort {
 }
 
 impl IssueSort {
+    pub const CHOICES: [Self; 3] = [Self::Updated, Self::Title, Self::Id];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Updated => copy::ISSUES_SORT_UPDATED,
             Self::Title => copy::ISSUES_SORT_TITLE,
             Self::Id => copy::ISSUES_SORT_LABEL,
-        }
-    }
-
-    fn next(self) -> Self {
-        match self {
-            Self::Updated => Self::Title,
-            Self::Title => Self::Id,
-            Self::Id => Self::Updated,
         }
     }
 }
@@ -171,9 +159,9 @@ impl IssueSort {
 pub enum IssuesAction {
     Refresh,
     SetState(IssueStateFilter),
-    CycleSort,
-    CycleSource,
-    CycleScope,
+    SetSort(IssueSort),
+    SetSource(Option<IssueOrigin>),
+    SetScope(IssueFilter),
     OpenAccounts,
     OpenIssue(usize),
     StartWork(usize),
@@ -548,11 +536,8 @@ impl IssuesModel {
         self.sort
     }
 
-    pub fn source_label(&self) -> &'static str {
-        match self.source {
-            None => copy::ISSUES_SOURCE_ALL,
-            Some(source) => source_name(source),
-        }
+    pub fn source(&self) -> Option<IssueOrigin> {
+        self.source
     }
 
     pub fn multiple_sources(&self) -> bool {
@@ -576,17 +561,17 @@ impl IssuesModel {
         self.filter.tracker_scope()
     }
 
-    pub fn scope_label(&self) -> &'static str {
-        self.filter.label()
+    pub fn filter(&self) -> IssueFilter {
+        self.filter
     }
 
-    pub fn cycle_scope(&mut self) {
-        self.filter = self.filter.next();
+    pub fn set_scope(&mut self, filter: IssueFilter) {
+        self.filter = filter;
         self.listing = None;
     }
 
-    pub fn cycle_source(&mut self) {
-        self.source = IssueOrigin::next(self.source);
+    pub fn set_source(&mut self, source: Option<IssueOrigin>) {
+        self.source = source;
         if self.state == IssueStateFilter::Closed && !self.source.is_some_and(IssueOrigin::provider)
         {
             self.state = IssueStateFilter::Open;
@@ -785,8 +770,8 @@ impl IssuesModel {
         self.clear_cancelled();
     }
 
-    pub fn cycle_sort(&mut self) {
-        self.sort = self.sort.next();
+    pub fn set_sort(&mut self, sort: IssueSort) {
+        self.sort = sort;
     }
 
     pub fn begin_refresh(&mut self) -> u64 {

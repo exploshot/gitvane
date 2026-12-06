@@ -14,19 +14,13 @@ pub struct GraphHover {
 }
 
 impl GraphHover {
-    pub fn new(sha: String, target: usize, lineage: HashSet<usize>) -> Self {
-        Self {
-            sha,
-            target,
-            lineage: Rc::new(lineage),
-            exempt: None,
-            exempt_worktree: None,
-            mode: GraphHoverLineage::default(),
-        }
-    }
-
-    pub fn in_mode(self, mode: GraphHoverLineage) -> Self {
-        Self { mode, ..self }
+    pub fn new(
+        sha: String,
+        target: usize,
+        lineage: HashSet<usize>,
+        mode: GraphHoverLineage,
+    ) -> Self {
+        Self { sha, target, lineage: Rc::new(lineage), exempt: None, exempt_worktree: None, mode }
     }
 
     pub fn exempting(&self, row: usize) -> Self {

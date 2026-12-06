@@ -107,6 +107,7 @@ fn settings_and_mixed_workspace_session_survive_sql_reopen() {
             font_size_px: 18,
             scale_percent: shared_types::durable::DEFAULT_INTERFACE_SCALE_PERCENT,
             content_width: shared_types::ContentWidth::Readable,
+            graph_hover_lineage: shared_types::GraphHoverLineage::Both,
         },
         review_order: shared_types::ReviewOrderRules::default(),
         dependency_insights: shared_types::DependencyInsightSettings::default(),

@@ -702,6 +702,7 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.appearance.fontSizePx" => ("14", json!(14)),
         "app.appearance.scalePercent" => ("110", json!(110)),
         "app.appearance.contentWidth" => ("readable", json!("readable")),
+        "app.appearance.graphHoverLineage" => ("both", json!("both")),
         "app.diffLayout" => ("split", json!("split")),
         "app.reviewOrder" => {
             (review_order, serde_json::from_str(review_order).expect("review order value"))

@@ -1524,7 +1524,7 @@ fn the_rail_width_is_ten_pixels_per_lane_between_the_minimum_and_the_overflow_ca
 
 #[test]
 fn a_hover_dims_every_row_outside_its_lineage() {
-    let hover = GraphHover::new(sha(1), 1, HashSet::from([1]));
+    let hover = GraphHover::new(sha(1), 1, HashSet::from([1]), GraphHoverLineage::Both);
     assert!(hover.dims(0) && hover.dims(2) && !hover.dims(1));
 }
 
@@ -1539,7 +1539,8 @@ fn the_model_builds_a_hover_for_a_loaded_commit_only() {
 #[test]
 fn a_dimmed_graph_still_draws_every_visible_row() {
     let model = loaded(6);
-    let hover = Some(GraphHover::new(sha(2), 2, HashSet::from([2, 3, 4, 5])));
+    let hover =
+        Some(GraphHover::new(sha(2), 2, HashSet::from([2, 3, 4, 5]), GraphHoverLineage::Both));
     let mut cx = TestAppContext::single();
     let window = mount_recording(&mut cx, model, "", None, Rc::default(), hover);
     assert!(present(window, GRAPH_LIST_SELECTOR));
@@ -1686,7 +1687,7 @@ fn nodes_past_the_visible_lanes_are_diamonds_and_visible_ones_circles() {
 
 #[test]
 fn dimming_applies_to_edges_and_nodes_only_for_dimmed_rows() {
-    let hover = GraphHover::new(sha(0), 0, HashSet::from([0, 1]));
+    let hover = GraphHover::new(sha(0), 0, HashSet::from([0, 1]), GraphHoverLineage::Both);
     let rails = edge_rails(0, 0);
     let touching = rails[0].segments[0];
     let across = RailSegment { child_row: 0, parent_row: 2, ..touching };

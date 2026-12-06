@@ -30,6 +30,7 @@ pub struct CiCheckRow {
 pub struct CiSlowRow {
     pub label: String,
     pub short_oid: String,
+    pub attempt: Option<String>,
     pub current: Option<f32>,
     pub previous: Option<f32>,
     pub duration: String,
@@ -105,18 +106,17 @@ struct SlowPair<'a> {
     name: &'a str,
     shown_seconds: u64,
     shown_head: &'a str,
+    shown_attempt: Option<u32>,
     current: Option<u64>,
     previous: Option<u64>,
 }
 
-fn longest_on<'a>(check: &'a CiCheckTrend, head: &'a str) -> Option<(u64, &'a str)> {
+fn longest_on<'a>(check: &'a CiCheckTrend, head: &'a str) -> Option<&'a CiDurationPoint> {
     check
         .duration_trend
         .iter()
         .filter(|point| point.head_oid == head)
-        .map(|point| point.duration_seconds)
-        .max()
-        .map(|seconds| (seconds, head))
+        .max_by_key(|point| point.duration_seconds)
 }
 
 fn slow_pair<'a>(
@@ -126,13 +126,14 @@ fn slow_pair<'a>(
 ) -> Option<SlowPair<'a>> {
     let current_run = longest_on(check, current);
     let previous_run = previous.and_then(|head| longest_on(check, head));
-    let (shown_seconds, shown_head) = current_run.or(previous_run)?;
+    let shown = current_run.or(previous_run)?;
     Some(SlowPair {
         name: &check.name,
-        shown_seconds,
-        shown_head,
-        current: current_run.map(|run| run.0),
-        previous: previous_run.map(|run| run.0),
+        shown_seconds: shown.duration_seconds,
+        shown_head: &shown.head_oid,
+        shown_attempt: shown.attempt,
+        current: current_run.map(|run| run.duration_seconds),
+        previous: previous_run.map(|run| run.duration_seconds),
     })
 }
 
@@ -160,6 +161,9 @@ fn slow_section(
         .map(|pair| CiSlowRow {
             label: pair.name.to_owned(),
             short_oid: short_oid(pair.shown_head),
+            attempt: pair
+                .shown_attempt
+                .map(|attempt| format!("{}{attempt}", copy::CI_ATTEMPT_PREFIX)),
             current: pair.current.map(|seconds| fraction(seconds, peak)),
             previous: pair.previous.map(|seconds| fraction(seconds, peak)),
             duration: ci_seconds(pair.shown_seconds),

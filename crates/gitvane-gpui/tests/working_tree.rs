@@ -62,7 +62,6 @@ fn rows_group_into_staged_unstaged_and_untracked_sections() {
         vec![(WorkingGroup::Staged, 2), (WorkingGroup::Unstaged, 3), (WorkingGroup::Untracked, 1)]
     );
     assert_eq!(model.staged_count(), 2);
-    assert!(!model.is_empty());
     let files = model
         .sections()
         .iter()
@@ -103,7 +102,8 @@ fn stale_status_is_dropped() {
     let second = model.begin();
     assert!(matches!(model.apply(first, Ok(status(Vec::new()))), WorkingEffect::Stale));
     assert!(matches!(model.apply(second, Ok(status(Vec::new()))), WorkingEffect::Applied));
-    assert!(model.is_empty());
+    assert_eq!(model.sections().len(), 3);
+    assert!(model.sections().iter().all(|section| section.count == 0));
 }
 
 #[test]
@@ -312,10 +312,11 @@ fn bulk_respects_the_filter() {
     assert_eq!(paths(&plan), vec![(true, "c.rs".to_owned())]);
     assert!(model.bulk(WorkingGroup::Staged).is_none());
     model.set_filter("zzz".to_owned());
-    assert!(model.filtered_out());
+    assert_eq!(model.sections().len(), 3);
+    assert!(model.sections().iter().all(|section| section.files.is_empty()));
     assert!(model.bulk(WorkingGroup::Unstaged).is_none());
     model.set_filter(String::new());
-    assert!(!model.filtered_out());
+    assert!(model.sections().iter().any(|section| !section.files.is_empty()));
 }
 
 #[test]

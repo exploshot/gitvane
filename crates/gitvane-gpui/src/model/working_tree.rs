@@ -498,10 +498,6 @@ impl WorkingTreeModel {
         self.head_sha.as_deref()
     }
 
-    pub fn filtered_out(&self) -> bool {
-        self.rows.is_empty() && !self.source.is_empty()
-    }
-
     pub fn start(&mut self, plan: WorkingMutation, commit: bool) -> Option<WorkingMutation> {
         if std::mem::replace(&mut self.mutating, true) {
             return None;
@@ -657,10 +653,6 @@ impl WorkingTreeModel {
 
     pub fn staged_count(&self) -> usize {
         self.source.iter().filter(|row| row.group == WorkingGroup::Staged).count()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.source.is_empty()
     }
 
     pub fn select(&mut self, index: usize) -> Option<&WorkingRow> {

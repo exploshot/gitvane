@@ -1125,32 +1125,19 @@ impl ApiClient {
         self.credential.scope()
     }
 
+    fn decode_context(&self, url: &Url, operation: &str) -> Result<String> {
+        let provider = self.scope().instance().kind();
+        let route = ApiRoute::parse(self.credential.origin(), provider, url)?;
+        Ok(format!("{} {operation} {}", provider.label(), route.endpoint_template()))
+    }
+
     fn decode_response(
         &self,
         response: &HttpResponse,
         url: &Url,
         operation: &str,
     ) -> Result<Value> {
-        let provider = self.scope().instance().kind();
-        let route = ApiRoute::parse(self.credential.origin(), provider, url)?;
-        let context = format!("{} {operation} {}", provider.label(), route.endpoint_template());
-        if response.body.len() > MAX_RESPONSE_BYTES {
-            return Err(invalid(&format!(
-                "{context}: {}; status={}",
-                oversized_detail(response.body.len() as u64),
-                response.status
-            )));
-        }
-        serde_json::from_slice(&response.body).map_err(|error| {
-            invalid(&format!(
-                "{context}: {INVALID_JSON_RESPONSE}; status={}; category={}; line={}; column={}; body_bytes={}",
-                response.status,
-                json_error_category(&error),
-                error.line(),
-                error.column(),
-                response.body.len()
-            ))
-        })
+        decode_body(response, &self.decode_context(url, operation)?)
     }
 
     pub async fn get(&self, segments: &[&str]) -> Result<Value> {
@@ -1684,9 +1671,9 @@ impl ApiClient {
                 self.check_status_as(&checked_url, &attempted.response, call)?;
                 let rate_limit =
                     RateLimit::from_headers(&attempted.response.headers, || self.clock.now())?;
-                let value = self
-                    .decode_response(&attempted.response, &checked_url, operation)
-                    .map_err(|error| GraphQlFailure {
+                let context = self.decode_context(&checked_url, operation)?;
+                let value =
+                    decode_body(&attempted.response, &context).map_err(|error| GraphQlFailure {
                         error,
                         exhausted_on: Some(ConnectionFailure::MalformedResponse),
                     })?;
@@ -2320,6 +2307,26 @@ fn oversized_detail(bytes_read: u64) -> String {
 
 fn oversized_response(bytes_read: u64) -> TransportFault {
     TransportFault::with_error(ConnectionFailure::Protocol, invalid(&oversized_detail(bytes_read)))
+}
+
+fn decode_body(response: &HttpResponse, context: &str) -> Result<Value> {
+    if response.body.len() > MAX_RESPONSE_BYTES {
+        return Err(invalid(&format!(
+            "{context}: {}; status={}",
+            oversized_detail(response.body.len() as u64),
+            response.status
+        )));
+    }
+    serde_json::from_slice(&response.body).map_err(|error| {
+        invalid(&format!(
+            "{context}: {INVALID_JSON_RESPONSE}; status={}; category={}; line={}; column={}; body_bytes={}",
+            response.status,
+            json_error_category(&error),
+            error.line(),
+            error.column(),
+            response.body.len()
+        ))
+    })
 }
 
 fn json_error_category(error: &serde_json::Error) -> &'static str {

@@ -391,7 +391,7 @@ impl ContextCommand {
             Self::CherryPick => copy::OPS_CHERRY_PICK,
             Self::RebaseFromHere => copy::MENU_REBASE_FROM_HERE,
             Self::CompareWorkdir => copy::MENU_COMPARE_WORKDIR,
-            Self::CompareWithHead => copy::MENU_COMPARE_WITH_HEAD,
+            Self::CompareWithHead => copy::MENU_COMPARE_WITH_CURRENT,
             Self::PinToLeft => copy::MENU_PIN_TO_LEFT,
             Self::UnpinFromLeft => copy::MENU_UNPIN_FROM_LEFT,
             Self::HideRef => copy::MENU_HIDE_REF,

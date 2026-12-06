@@ -1708,8 +1708,7 @@ impl RepositoryView {
 
     fn compare_selected(&mut self, cx: &mut Context<Self>) {
         if let Some((old, new)) = self.compare_order() {
-            self.load_short_compare(old, new, cx);
-            cx.notify();
+            self.compare_commits(old, new, cx);
         }
     }
 
@@ -1730,9 +1729,7 @@ impl RepositoryView {
             return;
         };
         let subject = copy::compare_subject(&old, &new);
-        self.load_compare(subject, old, new, cx);
-        self.open_diff(cx);
-        cx.notify();
+        self.open_compare(subject, old, new, cx);
     }
 
     pub(super) fn edit_compare_field(
@@ -1774,20 +1771,12 @@ impl RepositoryView {
         self.compare_with_head(self.graph_selected.clone(), cx);
     }
 
-    fn compare_with_head(&mut self, target: Option<String>, cx: &mut Context<Self>) -> bool {
+    pub(super) fn compare_with_head(&mut self, target: Option<String>, cx: &mut Context<Self>) {
         let head = self.working.head_sha().map(str::to_owned);
-        let compared = match (head, target) {
-            (Some(head), Some(target)) => {
-                self.load_short_compare(head, target, cx);
-                true
-            }
-            _ => {
-                push_note(&self.messages, copy::COMPARE_NEEDS_COMMIT, None, cx);
-                false
-            }
-        };
-        cx.notify();
-        compared
+        match (head, target) {
+            (Some(head), Some(target)) => self.compare_commits(head, target, cx),
+            _ => push_note(&self.messages, copy::COMPARE_NEEDS_COMMIT, None, cx),
+        }
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -1913,6 +1902,17 @@ impl RepositoryView {
         let (anchor_index, end_index) = (self.graph.index_of(anchor)?, self.graph.index_of(end)?);
         let (old, new) = if anchor_index > end_index { (anchor, end) } else { (end, anchor) };
         Some((old.to_owned(), new.to_owned()))
+    }
+
+    pub(super) fn compare_commits(&mut self, old: String, new: String, cx: &mut Context<Self>) {
+        let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new));
+        self.open_compare(subject, old, new, cx);
+    }
+
+    fn open_compare(&mut self, subject: String, old: String, new: String, cx: &mut Context<Self>) {
+        self.load_compare(subject, old, new, cx);
+        self.open_diff(cx);
+        cx.notify();
     }
 
     fn load_short_compare(&mut self, old: String, new: String, cx: &mut Context<Self>) {

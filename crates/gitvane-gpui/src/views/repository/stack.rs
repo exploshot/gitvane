@@ -122,7 +122,7 @@ impl RepositoryView {
                 self.run_stack(self.stack.pull_request_plan(index), cx)
             }
             StackAction::OpenDiff(index) => match self.stack.diff_oids(index) {
-                Ok((old, new)) => self.load_short_compare(old, new, cx),
+                Ok((old, new)) => self.compare_commits(old, new, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             StackAction::CopyName(index) => match self.stack.branch_name(index) {

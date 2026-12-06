@@ -242,12 +242,6 @@ impl RepositoryView {
         self.open_diff(cx);
     }
 
-    fn compare_commit_with_head(&mut self, sha: String, cx: &mut Context<Self>) {
-        if self.compare_with_head(Some(sha), cx) {
-            self.open_diff(cx);
-        }
-    }
-
     fn compare_worktree_with_ref(&mut self, path: String, target: String, cx: &mut Context<Self>) {
         let subject = copy::worktree_wip_subject(&target);
         self.dependencies_mut(DiffSlot::History).clear();
@@ -784,7 +778,7 @@ impl RepositoryView {
             ContextEffect::ToggleHiddenRef(name) => self.toggle_hidden_ref(&name, cx),
             ContextEffect::ToggleSoloRef(name) => self.toggle_solo_ref(&name, cx),
             ContextEffect::CreatePatch(sha) => self.create_commit_patch(sha, cx),
-            ContextEffect::CompareWithHead(sha) => self.compare_commit_with_head(sha, cx),
+            ContextEffect::CompareWithHead(sha) => self.compare_with_head(Some(sha), cx),
             ContextEffect::CompareWithWorkdir(sha) => self.compare_commit_with_workdir(sha, cx),
             ContextEffect::CompareWorktree { path, target } => {
                 self.compare_worktree_with_ref(path, target, cx)

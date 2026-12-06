@@ -933,7 +933,7 @@ pub fn linked_worktree_registration_intact(common: &Path, workdir: &Path) -> Res
     let Ok(text) = std::str::from_utf8(&bytes) else { return Ok(false) };
     let pointer = workdir.join(GIT_DIRECTORY_ENTRY);
     Ok(matches!(
-        (Path::new(text.trim_end()).canonicalize(), pointer.canonicalize()),
+        (administrative.join(text.trim_end()).canonicalize(), pointer.canonicalize()),
         (Ok(recorded), Ok(actual)) if recorded == actual
     ))
 }

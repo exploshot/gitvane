@@ -27,9 +27,9 @@ use crate::model::{
     IssueView, IssuesAction, IssuesBody,
 };
 use crate::molecules::{
-    IssueMenu, IssueRowStyle, Segment, action_row, card_sections, centred_empty_state,
-    choice_segments, empty_state, filter_tabs, hovercard_host, issue_headings, issue_hovercard,
-    issue_row, keyed_hover, panel_frame,
+    IssueMenu, IssueRowStyle, action_row, card_sections, centred_empty_state, choice_segments,
+    empty_state, filter_tabs, hovercard_host, issue_headings, issue_hovercard, issue_row,
+    keyed_hover, panel_frame,
 };
 use crate::theme;
 use gpui_base::{h_flex, v_flex};

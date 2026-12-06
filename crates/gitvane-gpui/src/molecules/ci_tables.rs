@@ -13,6 +13,7 @@ fn duration_cell(text: impl Into<SharedString>) -> Div {
         .w(px(theme::CI_COLUMN_WIDTH_PX))
         .flex_none()
         .text_right()
+        .font_features(theme::tabular_figures())
         .child(mono_text(text, theme::palette().text_secondary))
 }
 
@@ -32,7 +33,7 @@ fn run_row(run: &CiRunPoint) -> Div {
 fn check_row(row: &CiCheckRow) -> Div {
     let palette = theme::palette();
     let runs = if row.runs.is_empty() {
-        v_flex().child(muted_text(copy::CI_NO_DURATIONS))
+        div().whitespace_nowrap().child(muted_text(copy::CI_NO_RUNS))
     } else {
         v_flex().children(row.runs.iter().map(run_row))
     };
@@ -84,6 +85,9 @@ fn slow_row(row: &CiSlowRow) -> Div {
                 .child(name_cell(row.label.clone()))
                 .child(
                     div().flex_none().child(mono_text(row.short_oid.clone(), palette.text_faint)),
+                )
+                .children(
+                    row.attempt.clone().map(|attempt| div().flex_none().child(meta_text(attempt))),
                 ),
         )
         .child(track)

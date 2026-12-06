@@ -101,10 +101,10 @@ use shared_types::{
     BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
     CommitIdentity, CommitNode, CreateLocalPullRequestRequest, DestructiveOperation,
     DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
-    GraphPageRequest, GraphSeedFilter, HistorySearchOutcome, HistorySearchRequest, ImageBlobRead,
-    JiraTransition, JobId, JobProgress, LocalPullRequestCreateOutcome,
-    LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestSource, MergeConflict,
-    MergeRecoveryToken, OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
+    GraphSeedFilter, HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JiraTransition,
+    JobId, JobProgress, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
+    LocalPullRequestId, LocalPullRequestSource, MergeConflict, MergeRecoveryToken,
+    OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
     RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
     ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
     SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
@@ -3576,27 +3576,4 @@ impl RepositoryRuntime {
             run_blocking(WATCH_OPERATION, move || hub.subscribe(&path)).await
         })
     }
-}
-
-fn commit_page_request(seed_filter: Option<GraphSeedFilter>) -> GraphPageRequest {
-    GraphPageRequest { seed_filter, pinned_sha: None, cursor: None, limit: COMMIT_LIST_PAGE_LIMIT }
-}
-
-async fn first_commit_page(
-    session: &Arc<DashboardSession>,
-    path: PathBuf,
-    seed_filter: Option<GraphSeedFilter>,
-    positive_ref: String,
-) -> Result<(Vec<CommitNode>, bool)> {
-    let operation = ReadOperation::LogPage {
-        request: commit_page_request(seed_filter),
-        positive_refs: vec![positive_ref],
-        filter: git_engine::LogFilter::default(),
-        graph: false,
-        oneline: false,
-        cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
-    };
-    let page = session.load(path, operation).await?.into_log_page()?;
-    let more = page.has_more || page.truncation.is_some();
-    Ok((page.nodes, more))
 }

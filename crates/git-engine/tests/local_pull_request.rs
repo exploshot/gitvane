@@ -1296,3 +1296,33 @@ fn gitvane_branch_push_apis_do_not_export_local_pull_request_refs_or_metadata() 
     assert_eq!(remote.refname_to_id("refs/heads/lease").unwrap(), lease_head);
     assert_remote_has_no_local_pr_objects(&remote, metadata);
 }
+
+#[test]
+fn corruption_display_text_carries_no_debug_artefacts() {
+    let corruptions = [
+        LocalPullRequestCorruption::MalformedReference { reference: "refs/pr/one".to_owned() },
+        LocalPullRequestCorruption::SymbolicReference { reference: "refs/pr/one".to_owned() },
+        LocalPullRequestCorruption::MissingTarget { reference: "refs/pr/one".to_owned() },
+        LocalPullRequestCorruption::MissingObject { object: "manifest blob" },
+        LocalPullRequestCorruption::WrongObjectKind { object: "manifest blob" },
+        LocalPullRequestCorruption::ObjectTooLarge { object: "manifest blob", size: 9, max: 4 },
+        LocalPullRequestCorruption::InvalidTreeShape,
+        LocalPullRequestCorruption::InvalidManifest,
+        LocalPullRequestCorruption::UnsupportedSchema { version: 7 },
+        LocalPullRequestCorruption::UnsupportedState,
+        LocalPullRequestCorruption::BrokenParentLayout,
+        LocalPullRequestCorruption::MissingComparisonCommit { object: "base commit" },
+        LocalPullRequestCorruption::InconsistentId,
+        LocalPullRequestCorruption::InconsistentPredecessor,
+    ];
+    let mut checked = 0;
+    for corruption in &corruptions {
+        let text = corruption.to_string();
+        assert!(!text.is_empty());
+        assert!(!text.contains(['{', '}']), "{text}");
+        assert!(!text.contains("::"), "{text}");
+        assert!(!text.chars().any(|character| character.is_ascii_uppercase()), "{text}");
+        checked += 1;
+    }
+    assert_eq!(checked, corruptions.len());
+}

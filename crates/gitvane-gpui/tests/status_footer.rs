@@ -93,3 +93,61 @@ fn keyed_messages_do_not_group_with_unkeyed_ones() {
     let rows = group_messages(&entries, Duration::from_secs(30));
     assert_eq!(rows.len(), entries.len());
 }
+
+fn worktree_status_message(
+    id: u64,
+    worktree: &str,
+    code: &str,
+    repository: &str,
+    age_seconds: u64,
+) -> Message {
+    let mut entry = message(id, MessageSeverity::Error, "status failed", age_seconds);
+    entry.key = Some(MessageKey {
+        group: worktree.to_owned(),
+        kind: MessageKind::WorktreeStatusFailed,
+        code: Some(code.to_owned()),
+    });
+    entry.repository = Some(repository.to_owned().into());
+    entry
+}
+
+#[test]
+fn worktree_status_failures_with_one_code_merge_across_worktree_paths() {
+    let entries = [
+        worktree_status_message(0, "/work/a", "missing", OPENED, 5),
+        worktree_status_message(1, "/work/b", "missing", OPENED, 3),
+    ];
+    let rows = group_messages(&entries, Duration::from_secs(30));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].count(), 2);
+    assert_eq!(rows[0].members, [1, 0]);
+}
+
+#[test]
+fn worktree_status_failures_with_different_codes_stay_apart() {
+    let entries = [
+        worktree_status_message(0, "/work/a", "missing", OPENED, 5),
+        worktree_status_message(1, "/work/b", "denied", OPENED, 3),
+    ];
+    let rows = group_messages(&entries, Duration::from_secs(30));
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.count() == 1));
+}
+
+#[test]
+fn other_kinds_with_different_groups_do_not_merge_even_with_one_code() {
+    let mut entries = [
+        message(0, MessageSeverity::Error, "failed", 5),
+        message(1, MessageSeverity::Error, "failed", 3),
+    ];
+    for (entry, group) in entries.iter_mut().zip(["/work/a", "/work/b"]) {
+        entry.key = Some(MessageKey {
+            group: group.to_owned(),
+            kind: MessageKind::SyncFailed,
+            code: Some("missing".to_owned()),
+        });
+    }
+    let rows = group_messages(&entries, Duration::from_secs(30));
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.count() == 1));
+}

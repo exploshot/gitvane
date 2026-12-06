@@ -4,7 +4,7 @@ use serde_json::Value;
 use shared_errors::{Error, Result};
 
 use crate::contract::identity::RepositoryIdentity;
-use crate::github::GithubAdapter;
+use crate::github::{GithubAdapter, borrow_path};
 use crate::transport::{
     GuardedPage,
     pagination::{DEFAULT_PAGE_SIZE, Page, PageCursor},
@@ -12,7 +12,6 @@ use crate::transport::{
 use crate::wire;
 
 const USER_SEGMENT: &str = "user";
-const REPOS_SEGMENT: &str = "repos";
 const COMMITS_SEGMENT: &str = "commits";
 const PER_PAGE_PARAMETER: &str = "per_page";
 const COMMIT_FIELD: &str = "commit";
@@ -56,12 +55,11 @@ impl GithubAdapter {
     }
 
     async fn commit_email_logins(&self, repository: &RepositoryIdentity) -> Result<EmailLogins> {
-        let (owner, name) = repository.locator().require_flat()?;
+        let mut path = self.repository_path(repository).await?;
+        path.push(COMMITS_SEGMENT.into());
         let query = [(PER_PAGE_PARAMETER, DEFAULT_PAGE_SIZE.to_string())];
-        let page = self
-            .client()
-            .guarded_page(&[REPOS_SEGMENT, owner, name, COMMITS_SEGMENT], &query, PageCursor::First)
-            .await?;
+        let page =
+            self.client().guarded_page(&borrow_path(&path), &query, PageCursor::First).await?;
         let page = available(page, COMMITS_UNAUTHORIZED, COMMITS_UNAVAILABLE)?;
         let mut logins = EmailLogins::new();
         for entry in &page.items {

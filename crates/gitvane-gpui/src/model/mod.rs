@@ -167,8 +167,8 @@ pub use check_log_parse::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,
 };
 pub use ci_insights::{
-    CiCard, CiCheckRow, CiInsightsBody, CiRuns, CiSlowRow, ci_job_outcome, ci_percent, ci_seconds,
-    ci_unavailable_line,
+    CiCard, CiCheckRow, CiInsightsBody, CiRunPoint, CiSlowRow, ci_job_outcome, ci_percent,
+    ci_seconds, ci_unavailable_line,
 };
 pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus};
 pub use command_palette::{

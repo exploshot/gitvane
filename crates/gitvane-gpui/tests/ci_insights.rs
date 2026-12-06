@@ -79,13 +79,13 @@ fn latest_duration_is_the_last_run() {
     let source = report();
     let view = ready(&source);
     assert!(!source.checks[0].duration_trend.is_empty());
-    let runs = view.checks[0].runs.as_ref();
-    assert_eq!(runs.map(|runs| runs.latest.clone()), Some(ci_seconds(SLOW_SECONDS)));
+    let runs = view.checks[0].runs.last();
+    assert_eq!(runs.map(|run| run.duration.clone()), Some(ci_seconds(SLOW_SECONDS)));
 }
 
 #[test]
 fn a_check_without_samples_has_no_trend_and_no_flaky_label() {
     let view = ready(&report());
     assert_eq!(view.checks[1].flaky, None);
-    assert_eq!(view.checks[1].runs, None);
+    assert!(view.checks[1].runs.is_empty());
 }

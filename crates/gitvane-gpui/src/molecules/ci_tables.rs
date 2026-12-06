@@ -1,10 +1,10 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, relative, rgb};
 
-use crate::atoms::{caps_title, meta_text, mono_text, muted_text, spark_bars};
+use crate::atoms::{caps_title, meta_text, mono_text, muted_text};
 use crate::copy;
 use crate::element_ids::{CI_CHECK_SELECTOR, CI_SLOW_SELECTOR};
-use crate::model::{CiCard, CiCheckRow, CiRuns, CiSlowRow};
+use crate::model::{CiCard, CiCheckRow, CiRunPoint, CiSlowRow};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -20,43 +20,34 @@ fn name_cell(text: impl Into<SharedString>) -> Div {
     div().flex_1().min_w_0().truncate().text_sm().child(text.into())
 }
 
-fn runs_cells(runs: &CiRuns) -> Div {
-    let palette = theme::palette();
+fn run_row(run: &CiRunPoint) -> Div {
     div()
         .flex()
         .items_center()
         .gap_2()
-        .child(
-            div()
-                .w(px(theme::CI_TREND_WIDTH_PX))
-                .h(px(theme::CI_SPARK_HEIGHT_PX))
-                .flex_none()
-                .child(spark_bars(&runs.bars, palette.control_border, palette.accent)),
-        )
-        .child(duration_cell(runs.latest.clone()))
+        .child(div().flex_1().min_w_0().children(run.completed.clone().map(meta_text)))
+        .child(duration_cell(run.duration.clone()))
 }
 
 fn check_row(row: &CiCheckRow) -> Div {
     let palette = theme::palette();
-    let name = v_flex().flex_1().min_w_0().child(name_cell(row.name.clone())).children(
-        row.flaky.clone().map(|flaky| {
+    let runs = if row.runs.is_empty() {
+        v_flex().child(muted_text(copy::CI_NO_DURATIONS))
+    } else {
+        v_flex().children(row.runs.iter().map(run_row))
+    };
+    v_flex()
+        .debug_selector(|| CI_CHECK_SELECTOR.to_owned())
+        .gap_1()
+        .pb_2()
+        .child(name_cell(row.name.clone()))
+        .children(row.flaky.clone().map(|flaky| {
             div()
                 .text_size(px(theme::INSIGHTS_LEGEND_PX))
                 .text_color(rgb(palette.warning))
                 .child(flaky)
-        }),
-    );
-    div()
-        .debug_selector(|| CI_CHECK_SELECTOR.to_owned())
-        .flex()
-        .items_center()
-        .gap_2()
-        .h(px(theme::CI_ROW_HEIGHT_PX))
-        .child(name)
-        .child(match &row.runs {
-            Some(runs) => runs_cells(runs),
-            None => meta_text(copy::CI_NO_RUNS),
-        })
+        }))
+        .child(runs)
 }
 
 pub fn ci_check_rows(rows: &[CiCheckRow]) -> Div {

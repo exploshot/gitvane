@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 
+use chrono::DateTime;
 use shared_types::{
     CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport, CiInsightsUnavailableReason,
 };
@@ -7,22 +8,22 @@ use shared_types::{
 use crate::copy;
 use crate::jobs::JobOutcome;
 use crate::model::short_oid;
+use crate::model::times::local_label;
 
-const SPARK_RUNS: usize = 8;
 const AXIS_STEPS: u64 = 3;
 const SECONDS_PER_MINUTE: u64 = 60;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct CiRuns {
-    pub bars: Vec<f32>,
-    pub latest: String,
+pub struct CiRunPoint {
+    pub completed: Option<String>,
+    pub duration: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CiCheckRow {
     pub name: String,
     pub flaky: Option<String>,
-    pub runs: Option<CiRuns>,
+    pub runs: Vec<CiRunPoint>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,23 +73,21 @@ fn fraction(seconds: u64, peak: u64) -> f32 {
     seconds as f32 / peak as f32
 }
 
-fn recent_points(check: &CiCheckTrend) -> &[CiDurationPoint] {
-    let start = check.duration_trend.len().saturating_sub(SPARK_RUNS);
-    &check.duration_trend[start..]
+fn run_point(point: &CiDurationPoint) -> CiRunPoint {
+    CiRunPoint {
+        completed: DateTime::from_timestamp(point.completed_at_seconds, 0).map(local_label),
+        duration: ci_seconds(point.duration_seconds),
+    }
 }
 
-fn check_row(check: &CiCheckTrend, peak: u64) -> CiCheckRow {
-    let recent = recent_points(check);
+fn check_row(check: &CiCheckTrend) -> CiCheckRow {
     CiCheckRow {
         name: check.name.clone(),
         flaky: check
             .flake_rate_percent
             .filter(|percent| *percent > 0)
             .map(|percent| format!("{}{}", ci_percent(percent), copy::CI_FLAKY_SUFFIX)),
-        runs: recent.last().map(|last| CiRuns {
-            bars: recent.iter().map(|point| fraction(point.duration_seconds, peak)).collect(),
-            latest: ci_seconds(last.duration_seconds),
-        }),
+        runs: check.duration_trend.iter().map(run_point).collect(),
     }
 }
 
@@ -172,12 +171,6 @@ fn slow_section(
 
 impl CiCard {
     fn build(report: &CiInsightsReport) -> Self {
-        let peak = report
-            .checks
-            .iter()
-            .flat_map(recent_points)
-            .map(|point| point.duration_seconds)
-            .fold(1, u64::max);
         let heads = newest_heads(&report.checks);
         let (slow, axis) = heads.map_or((Vec::new(), Vec::new()), |(current, previous)| {
             slow_section(&report.checks, current, previous)
@@ -186,7 +179,7 @@ impl CiCard {
             head: heads
                 .map(|(current, _)| format!("{}{}", copy::CI_HEAD_PREFIX, short_oid(current))),
             runs: format!("{}{}{}", report.observed_attempts, copy::CI_RUNS_ON, report.branch),
-            checks: report.checks.iter().map(|check| check_row(check, peak)).collect(),
+            checks: report.checks.iter().map(check_row).collect(),
             slow,
             axis,
         }

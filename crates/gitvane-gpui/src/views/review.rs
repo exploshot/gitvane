@@ -2030,7 +2030,7 @@ impl ReviewView {
 
     fn close_check_log_find(&mut self) {
         if let Some(log) = self.check_log.as_mut() {
-            log.close_find();
+            log.clear_find();
             self.check_log_focus_pending = true;
         }
     }

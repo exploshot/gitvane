@@ -1585,7 +1585,15 @@ impl RepositoryView {
         self.reveal_commit(&revision, cx);
     }
 
-    fn open_find(&mut self, cx: &mut Context<Self>) {
+    fn toggle_find_scope(&mut self, cx: &mut Context<Self>) {
+        self.code_search.toggle_scope();
+        if self.code_search.is_scoped() && !self.find.query().is_empty() {
+            self.run_code_search(cx);
+        }
+        self.focus_find(cx);
+    }
+
+    fn focus_find(&mut self, cx: &mut Context<Self>) {
         self.close_panels();
         self.show_subview(RepositorySubview::History, cx);
         self.focus_search(GRAPH_FIND_ID, cx);
@@ -3548,7 +3556,7 @@ impl RepositoryView {
             return;
         }
         match shortcut {
-            RepositoryShortcut::ToggleFind => self.open_find(cx),
+            RepositoryShortcut::FocusFind => self.focus_find(cx),
             RepositoryShortcut::ToggleBlame => self.toggle_blame(cx),
             RepositoryShortcut::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
             RepositoryShortcut::Commit => self.submit_commit(cx),
@@ -3965,7 +3973,7 @@ impl RepositoryView {
             .items_baseline()
             .gap_2()
             .child(section_title(copy::VIEW_HISTORY))
-            .child(meta_text(copy::history_commit_count(self.graph.len())))
+            .child(meta_text(copy::history_loaded_commit_count(self.graph.len())))
             .into_any_element();
         let actions = [find_panel.into_any_element()]
             .into_iter()
@@ -4903,10 +4911,7 @@ impl RepositoryView {
                     CODE_SEARCH_SCOPE_ID,
                     copy::CODE_SEARCH_SCOPE,
                     self.code_search.is_scoped(),
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.code_search.toggle_scope();
-                        cx.notify();
-                    }),
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_find_scope(cx)),
                 ),
                 find_counter,
                 !found.is_empty() && !code_scoped,

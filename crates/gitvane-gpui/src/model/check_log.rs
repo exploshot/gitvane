@@ -338,7 +338,7 @@ impl CheckLog {
         self.searched.as_deref()
     }
 
-    pub fn close_find(&mut self) {
+    pub fn clear_find(&mut self) {
         self.find.clear();
         self.searched = None;
         self.hits.clear();

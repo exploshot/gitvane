@@ -107,15 +107,15 @@ pub const COMPARE_FORM_ACTION: &str = "Compare revisions…";
 pub const COMPARE_LOAD: &str = "Load";
 pub const COMPARE_OLD_PLACEHOLDER: &str = "Old SHA or ref";
 pub const COMPARE_NEW_PLACEHOLDER: &str = "New SHA or ref";
-pub const HISTORY_FIND_PLACEHOLDER: &str = "Find commit";
+pub const HISTORY_FIND_PLACEHOLDER: &str = "Filter commits";
 pub const FIND_PREVIOUS: &str = "Previous match";
 pub const FIND_NEXT: &str = "Next match";
 pub const FIND_CLOSE: &str = "Clear find";
 
-pub fn history_commit_count(count: usize) -> String {
+pub fn history_loaded_commit_count(count: usize) -> String {
     match count {
-        1 => "1 commit".to_owned(),
-        _ => format!("{count} commits"),
+        1 => "1 commit loaded".to_owned(),
+        _ => format!("{count} commits loaded"),
     }
 }
 

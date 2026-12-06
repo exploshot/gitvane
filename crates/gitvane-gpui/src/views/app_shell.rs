@@ -2266,7 +2266,7 @@ impl Render for AppShell {
             )
             .on_action(cx.listener(|this, _: &FindInHistory, window, cx| {
                 this.review_or(ReviewAction::OpenCheckLogFind, cx, |this, cx| {
-                    this.repository_shortcut(RepositoryShortcut::ToggleFind, window, cx)
+                    this.repository_shortcut(RepositoryShortcut::FocusFind, window, cx)
                 })
             }))
             .on_action(Self::shortcut_listener::<ToggleBlame>(RepositoryShortcut::ToggleBlame, cx))

@@ -266,7 +266,7 @@ impl ToolbarMenu {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryShortcut {
-    ToggleFind,
+    FocusFind,
     ToggleBlame,
     Run(CommandKind),
     Commit,

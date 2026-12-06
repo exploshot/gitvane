@@ -317,13 +317,12 @@ impl SourceForm {
 
     pub fn set_remote_endpoints(&mut self, mut endpoints: Vec<String>, preferred: Option<&str>) {
         endpoints.sort();
-        let keep = |candidate: Option<&str>| {
-            candidate.filter(|endpoint| endpoints.iter().any(|known| known == endpoint))
-        };
-        self.remote_endpoint = keep(preferred)
-            .or_else(|| keep(self.remote_endpoint.as_deref()))
-            .or_else(|| endpoints.first().map(String::as_str))
-            .map(str::to_owned);
+        self.remote_endpoint = preferred
+            .into_iter()
+            .chain(self.remote_endpoint.as_deref())
+            .find_map(|candidate| endpoints.iter().find(|known| known.as_str() == candidate))
+            .or_else(|| endpoints.first())
+            .cloned();
         self.remote_endpoints = endpoints;
     }
 

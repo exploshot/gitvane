@@ -215,6 +215,7 @@ pub struct AppShell {
     account_menu_open: bool,
     source_dialog: Option<SourceForm>,
     return_to_clone: bool,
+    sessions_error_reported: bool,
     feedback: Entity<FeedbackView>,
     clone_target_focus: FocusRing,
     source_focus: FocusHandle,
@@ -299,6 +300,7 @@ impl AppShell {
             account_menu_open: false,
             source_dialog: None,
             return_to_clone: false,
+            sessions_error_reported: false,
             feedback,
             clone_target_focus: FocusRing::default(),
             source_focus: cx.focus_handle(),
@@ -319,8 +321,9 @@ impl AppShell {
         cx.subscribe(&self.dashboard, |this, _, event: &DashboardEvent, cx| match event {
             DashboardEvent::Opened(path) => {
                 this.open_repository(path.clone(), cx);
-                let returning = std::mem::take(&mut this.return_to_clone);
-                if returning && path.to_str().is_some_and(is_remote_endpoint) {
+                if path.to_str().is_some_and(is_remote_endpoint)
+                    && std::mem::take(&mut this.return_to_clone)
+                {
                     this.return_to_clone_dialog(path, cx);
                 }
             }
@@ -1244,6 +1247,7 @@ impl AppShell {
 
     fn open_source_dialog(&mut self, kind: SourceKind, cx: &mut Context<Self>) {
         self.return_to_clone = false;
+        self.sessions_error_reported = false;
         let mut seed = None;
         if kind == SourceKind::Remote {
             let scan = self.dashboard.read(cx).last_remote_recent();
@@ -1265,7 +1269,10 @@ impl AppShell {
 
     fn refresh_remote_endpoint(&mut self, preferred: Option<&str>, cx: &mut Context<Self>) {
         let Some(remote) = self.remote_runtime() else {
-            return self.report(copy::REMOTE_SESSIONS_FAILED, Error::RemoteSessionUnavailable, cx);
+            if !std::mem::replace(&mut self.sessions_error_reported, true) {
+                self.report(copy::REMOTE_SESSIONS_FAILED, Error::RemoteSessionUnavailable, cx);
+            }
+            return;
         };
         match (remote.sessions_provider())() {
             Ok((sessions, _)) => {
@@ -1278,6 +1285,11 @@ impl AppShell {
             }
             Err(error) => self.report(copy::REMOTE_SESSIONS_FAILED, error, cx),
         }
+    }
+
+    fn close_source_dialog(&mut self) {
+        self.source_dialog = None;
+        self.return_to_clone = false;
     }
 
     fn connect_remote_from_clone(&mut self, cx: &mut Context<Self>) {
@@ -1464,7 +1476,7 @@ impl AppShell {
             SourceDialogAction::Browse => self.browse_clone_destination(cx),
             SourceDialogAction::Submit => self.submit_source(cx),
             SourceDialogAction::Enter => self.source_enter(cx),
-            SourceDialogAction::Cancel => self.source_dialog = None,
+            SourceDialogAction::Cancel => self.close_source_dialog(),
             SourceDialogAction::SelectHost(index) => self.select_host(index, cx),
             SourceDialogAction::EnterManual => {
                 if let Some(form) = self.source_dialog.as_mut() {
@@ -2281,7 +2293,7 @@ impl Render for AppShell {
                 )
                 .trap_focus(&self.source_focus)
                 .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
-                    this.source_dialog = None;
+                    this.close_source_dialog();
                     cx.notify();
                 })),
             )

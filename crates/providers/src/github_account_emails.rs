@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 
 use crate::contract::identity::RepositoryIdentity;
 use crate::github::GithubAdapter;
@@ -24,11 +24,24 @@ const LOGIN_FIELD: &str = "login";
 
 pub type EmailLogins = HashMap<String, String>;
 
+#[derive(Debug, Default)]
+pub struct EmailLoginsOutcome {
+    pub logins: EmailLogins,
+    pub failures: Vec<Error>,
+}
+
 impl GithubAdapter {
-    pub async fn email_logins(&self, repository: &RepositoryIdentity) -> Result<EmailLogins> {
-        let mut logins = self.commit_email_logins(repository).await?;
-        logins.extend(self.account_email_logins().await?);
-        Ok(logins)
+    pub async fn email_logins(&self, repository: &RepositoryIdentity) -> EmailLoginsOutcome {
+        let mut outcome = EmailLoginsOutcome::default();
+        for sourced in
+            [self.commit_email_logins(repository).await, self.account_email_logins().await]
+        {
+            match sourced {
+                Ok(logins) => outcome.logins.extend(logins),
+                Err(failure) => outcome.failures.push(failure),
+            }
+        }
+        outcome
     }
 
     async fn account_email_logins(&self) -> Result<EmailLogins> {

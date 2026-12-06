@@ -66,7 +66,7 @@ use providers::advisory::FirstRequestAnnouncer;
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
-use providers::github_account_emails::EmailLogins;
+use providers::github_account_emails::EmailLoginsOutcome;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, JobCancellationCause, Result};
@@ -1091,7 +1091,10 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn linked_account_emails(&self, path: PathBuf) -> RuntimeFuture<Option<EmailLogins>> {
+    pub fn linked_account_emails(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<EmailLoginsOutcome>> {
         let providers = self.providers.clone();
         run_on(&self.handle, async move {
             local_path(&path)?;

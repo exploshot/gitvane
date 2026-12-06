@@ -205,9 +205,12 @@ impl RepositoryView {
         let resolving = retry_superseded(move || runtime.linked_account_emails(path.clone()));
         self.spawn_tracked(copy::ACCOUNT_EMAILS_JOB, resolving, cx, move |view, outcome, cx| {
             match outcome {
-                Ok(Some(logins)) => {
-                    if view.graph.set_email_logins(generation, logins) {
+                Ok(Some(outcome)) => {
+                    if view.graph.set_email_logins(generation, outcome.logins) {
                         cx.notify();
+                    }
+                    if let Some(failure) = outcome.failures.first() {
+                        view.report_operation_error(copy::ACCOUNT_EMAILS_FAILURE, failure, cx);
                     }
                 }
                 Ok(None) => {}

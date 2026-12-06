@@ -1,26 +1,16 @@
 use std::cell::Cell;
-use std::ops::Range;
 use std::rc::Rc;
 
-use gitvane_core::issue_references::{ReferenceBinding, parse_issue_references};
+use gitvane_core::issue_references::ReferenceBinding;
 use gpui::{
     App, ElementId, HighlightStyle, InteractiveText, Pixels, Point, SharedString, StyledText, rgb,
 };
 
+use crate::model::issue_ranges;
 use crate::theme;
 
 pub type IssueOpen = Rc<dyn Fn(&str, Point<Pixels>, &mut App)>;
 pub type IssueHover = Rc<dyn Fn(&str, bool, Point<Pixels>, &mut App)>;
-
-pub fn issue_ranges<'a>(
-    text: &'a str,
-    binding: ReferenceBinding<'a>,
-) -> impl Iterator<Item = Range<usize>> + 'a {
-    parse_issue_references(text)
-        .into_iter()
-        .filter(move |reference| reference.is_bound(&binding))
-        .map(|reference| reference.range)
-}
 
 pub fn issue_text(text: impl Into<SharedString>, binding: ReferenceBinding) -> StyledText {
     let text: SharedString = text.into();

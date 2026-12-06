@@ -162,7 +162,7 @@ pub struct ReviewView {
     preview_runtime: PreviewRuntimeState,
     preview_card: CommitCard,
     install_confirm: bool,
-    repository: Option<Entity<RepositoryView>>,
+    repository: Option<WeakEntity<RepositoryView>>,
     repository_watch: Option<Subscription>,
     dependencies: DependencyInsightsModel,
     dependency_card: CommitCard,
@@ -2103,7 +2103,7 @@ impl ReviewView {
         cx: &mut Context<Self>,
     ) {
         self.repository_watch = Some(cx.observe(&repository, |_, _, cx| cx.notify()));
-        self.repository = Some(repository);
+        self.repository = Some(repository.downgrade());
         cx.notify();
     }
 
@@ -2806,11 +2806,11 @@ impl Render for ReviewView {
                 &on_action,
             )
         });
-        let comparison = self.repository.as_ref().and_then(|repository| {
-            let view = repository.read(cx).review_comparison(self.model.target().number)?;
-            Some((view, RepositoryView::comparison_handler(repository)))
-        });
-        let issues = self.model.issue_keys();
+        let comparison =
+            self.repository.as_ref().and_then(WeakEntity::upgrade).and_then(|repository| {
+                let view = repository.read(cx).review_comparison(self.model.target().number)?;
+                Some((view, RepositoryView::comparison_handler(&repository)))
+            });
         let pending_rows = self.drafts.rows();
         let pending_controls = self.drafts.controls(self.current_head().as_deref());
         let canvas_size = self.canvas_bounds.get();
@@ -2937,7 +2937,7 @@ impl Render for ReviewView {
                     .then_some(copy::REVIEW_PATCH_UNLINKED)
                     .or(self.model.patch_block()),
                 credential_pending: self.credential_pending,
-                issues: &issues,
+                issues: self.model.issue_keys(),
                 link_available: self.repository_unlinked(),
                 analysis_busy: self.constellation.loading(),
                 verdicts: &verdicts,

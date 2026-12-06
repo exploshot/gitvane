@@ -1536,7 +1536,7 @@ pub fn stash_label(stash: &StashEntry) -> String {
 pub fn branch_busy_blocker(error: &Error) -> Option<String> {
     match error {
         Error::WorktreeOccupiedByAgent { .. } => Some(error.to_string()),
-        Error::RepositoryLeaseBusy => Some(copy::HEALTH_BLOCKER_LEASE.to_owned()),
+        Error::RepositoryLeaseBusy { .. } => Some(copy::HEALTH_BLOCKER_LEASE.to_owned()),
         Error::WorktreeLockedByAgent { .. } => Some(copy::HEALTH_BLOCKER_LOCKED.to_owned()),
         _ => None,
     }

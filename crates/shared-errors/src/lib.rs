@@ -365,8 +365,8 @@ pub enum Error {
         checkout_coordination_holder(run_id)
     )]
     RepositoryCheckoutCoordinationBusy { run_id: Option<String> },
-    #[error("repository lease is busy; holder: unknown")]
-    RepositoryLeaseBusy,
+    #[error("repository lease is busy; held by {owner} ({task_id}) in {worktree_path}")]
+    RepositoryLeaseBusy { worktree_path: String, owner: String, task_id: String },
     #[error("repository lease handoff refused")]
     RepositoryLeaseHandoffRefused,
     #[error("repository scope is busy")]

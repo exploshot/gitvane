@@ -480,7 +480,7 @@ fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
     let mutation = worker_gate.acquire(sibling_admission).unwrap();
     assert!(matches!(
         cleanup_gate.acquire_for_operation(Arc::clone(&main_admission), &operation),
-        Err(Error::RepositoryLeaseBusy)
+        Err(Error::RepositoryLeaseBusy { .. })
     ));
     mutation.release().unwrap();
     let held = worker_leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)).unwrap();
@@ -509,7 +509,7 @@ fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
             INCUMBENT_OWNER,
             INCUMBENT_TASK,
         ),
-        Err(Error::RepositoryLeaseBusy)
+        Err(Error::RepositoryScopeBusy)
     ));
     cleanup.release().unwrap();
     hold_repository_lease(scope, target_admission, INCUMBENT_OWNER, INCUMBENT_TASK)
@@ -576,7 +576,7 @@ fn runtime_mutation_record_on_another_worktree_gives_neutral_cleanup_refusal() {
     let mutation = mutating_gate.acquire(busy_admission).unwrap();
     let refusal = cleanup_gate.acquire_for_operation(Arc::clone(&main_admission), &operation);
     assert!(!matches!(refusal, Err(Error::WorktreeOccupiedByAgent { .. })));
-    assert!(matches!(refusal, Err(Error::RepositoryLeaseBusy)));
+    assert!(matches!(refusal, Err(Error::RepositoryLeaseBusy { .. })));
     mutation.release().unwrap();
     cleanup_gate.acquire_for_operation(main_admission, &operation).unwrap().release().unwrap();
 }
@@ -669,7 +669,7 @@ fn non_runtime_agent_lease_on_another_worktree_never_fails_or_names_a_ref_only_b
         Err(Error::WorktreeOccupiedByAgent { worktree_path, .. })
             if *worktree_path == fixture.leased_path.display().to_string()
     ));
-    assert!(matches!(refusal, Err(Error::RepositoryLeaseBusy)));
+    assert!(matches!(refusal, Err(Error::RepositoryLeaseBusy { .. })));
     held.release().unwrap();
 }
 
@@ -693,7 +693,7 @@ fn ref_only_cleanup_is_busy_while_a_branch_with_its_own_worktree_proceeds() {
     };
     let ref_only =
         fixture.gate.acquire_for_operation(Arc::clone(&admission), &cleanup(REF_ONLY_BRANCH));
-    assert!(matches!(ref_only, Err(Error::RepositoryLeaseBusy)));
+    assert!(matches!(ref_only, Err(Error::RepositoryLeaseBusy { .. })));
     let own =
         fixture.gate.acquire_for_operation(admission, &cleanup(IDLE_OWN_WORKTREE_BRANCH)).unwrap();
     own.release().unwrap();
@@ -715,7 +715,7 @@ fn remove_branch_and_worktree_with_a_lease_on_another_worktree_does_not_name_it(
     let ref_only =
         fixture.gate.acquire_for_operation(Arc::clone(&admission), &removal(REF_ONLY_BRANCH));
     assert!(!matches!(&ref_only, Err(Error::WorktreeOccupiedByAgent { .. })));
-    assert!(matches!(ref_only, Err(Error::RepositoryLeaseBusy)));
+    assert!(matches!(ref_only, Err(Error::RepositoryLeaseBusy { .. })));
     let idle =
         fixture.gate.acquire_for_operation(admission, &removal(IDLE_OWN_WORKTREE_BRANCH)).unwrap();
     idle.release().unwrap();
@@ -1016,9 +1016,8 @@ fn first_acquisition_contention_reports_repository_lease_busy() {
         Err(error) => error,
     };
     drop(first.unwrap());
-    assert!(matches!(&error, Error::RepositoryLeaseBusy));
-    assert_eq!(error.code(), "repository_lease_busy");
-    assert!(error.to_string().contains("holder: unknown"));
+    assert!(matches!(&error, Error::RepositoryScopeBusy));
+    assert_eq!(error.code(), "repository_scope_busy");
     assert!(!error.to_string().contains("checkout coordination"));
     assert!(!error.to_string().contains("establishing"));
 }

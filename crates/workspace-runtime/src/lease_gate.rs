@@ -595,11 +595,15 @@ impl LeaseMutationAdmission {
         {
             return Err(occupied_by(record));
         }
-        if records.iter().any(|record| {
+        if let Some(record) = records.iter().find(|record| {
             record.holder().owner() == RUNTIME_LEASE_OWNER
                 && record.holder().task_id() == RUNTIME_LEASE_TASK
         }) {
-            return Err(Error::RepositoryLeaseBusy);
+            return Err(Error::RepositoryLeaseBusy {
+                worktree_path: record.worktree_path().display().to_string(),
+                owner: record.holder().owner().to_owned(),
+                task_id: record.holder().task_id().to_owned(),
+            });
         }
         self.scope.validate_repository_admission(&admission)?;
         Ok(Box::new(CleanupMutationGuard { admission, reservation, lock, barrier }))
@@ -723,10 +727,10 @@ impl LeaseMutationAdmission {
 // see NGG-3020: a lease on a sibling worktree is repository-level busy
 fn sibling_occupant_as_repository_busy(error: Error, own: Option<&Path>) -> Error {
     match error {
-        Error::WorktreeOccupiedByAgent { worktree_path, .. }
+        Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id }
             if !own.is_some_and(|own| Path::new(&worktree_path) == own) =>
         {
-            Error::RepositoryLeaseBusy
+            Error::RepositoryLeaseBusy { worktree_path, owner, task_id }
         }
         other => other,
     }
@@ -803,7 +807,7 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
                 task_id,
             }
         }
-        LeaseError::Occupied => Error::RepositoryLeaseBusy,
+        LeaseError::Occupied => Error::RepositoryScopeBusy,
         LeaseError::CheckoutCoordinationOccupied => {
             Error::RepositoryCheckoutCoordinationBusy { run_id: None }
         }

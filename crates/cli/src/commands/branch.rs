@@ -639,9 +639,10 @@ fn lease_blocker(
         Failure::Local(shared_errors::Error::WorktreeOccupiedByAgent { .. }) => {
             Some(failed.error.message())
         }
-        Failure::Local(shared_errors::Error::RepositoryLeaseBusy) => {
-            Some(BLOCKER_REPOSITORY_MUTATION_LEASE.to_owned())
-        }
+        Failure::Local(
+            shared_errors::Error::RepositoryLeaseBusy { .. }
+            | shared_errors::Error::RepositoryScopeBusy,
+        ) => Some(BLOCKER_REPOSITORY_MUTATION_LEASE.to_owned()),
         Failure::Local(shared_errors::Error::WorktreeLockedByAgent { .. }) => {
             Some(BLOCKER_WORKTREE_LOCKED.to_owned())
         }

@@ -3154,7 +3154,8 @@ impl RunServices {
                         | AgentRunError::LeaseOccupied { .. }
                         | AgentRunError::RevisionConflict { .. }
                 } | Error::RepositoryCheckoutCoordinationBusy { .. }
-                    | Error::RepositoryLeaseBusy
+                    | Error::RepositoryLeaseBusy { .. }
+                    | Error::RepositoryScopeBusy
             )
         {
             return Ok(());
@@ -7190,7 +7191,8 @@ impl RunServices {
                 }
                 Err(
                     Error::RepositoryCheckoutCoordinationBusy { .. }
-                    | Error::RepositoryLeaseBusy
+                    | Error::RepositoryLeaseBusy { .. }
+                    | Error::RepositoryScopeBusy
                     | Error::AgentRun {
                         reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,
                     },
@@ -7213,7 +7215,8 @@ impl RunServices {
                 }
                 Err(
                     Error::RepositoryCheckoutCoordinationBusy { .. }
-                    | Error::RepositoryLeaseBusy
+                    | Error::RepositoryLeaseBusy { .. }
+                    | Error::RepositoryScopeBusy
                     | Error::AgentRun {
                         reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,
                     },

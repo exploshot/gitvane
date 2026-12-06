@@ -51,10 +51,14 @@ fn repository_checkout_coordination_reports_known_or_unknown_holder() {
         assert!(error.to_string().contains(holder));
         assert!(!error.to_string().contains("task"));
     }
-    let generic = Error::RepositoryLeaseBusy;
+    let generic = Error::RepositoryLeaseBusy {
+        worktree_path: "/repo/wt".to_owned(),
+        owner: "agent-owner".to_owned(),
+        task_id: "task-7".to_owned(),
+    };
     assert_eq!(generic.code(), "repository_lease_busy");
     assert_eq!(generic.class(), ErrorClass::Busy);
-    assert!(generic.to_string().contains("holder: unknown"));
+    assert!(generic.to_string().contains("held by agent-owner (task-7) in /repo/wt"));
     assert!(!generic.to_string().contains("checkout coordination"));
 }
 

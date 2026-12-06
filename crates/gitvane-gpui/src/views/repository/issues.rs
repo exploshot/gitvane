@@ -57,15 +57,15 @@ impl RepositoryView {
                     self.load_provider_issues(generation, cursor, cx);
                 }
             }
-            IssuesAction::CycleSort => self.issues.cycle_sort(),
-            IssuesAction::CycleSource => {
-                self.issues.cycle_source();
+            IssuesAction::SetSort(sort) => self.issues.set_sort(sort),
+            IssuesAction::SetSource(source) => {
+                self.issues.set_source(source);
                 if let Some((generation, cursor)) = self.issues.begin_provider() {
                     self.load_provider_issues(generation, cursor, cx);
                 }
             }
-            IssuesAction::CycleScope => {
-                self.issues.cycle_scope();
+            IssuesAction::SetScope(filter) => {
+                self.issues.set_scope(filter);
                 self.refresh_issues(cx);
             }
             IssuesAction::SelectIssue(index) => {
@@ -490,8 +490,8 @@ impl RepositoryView {
             states: self.issues.offered_states(),
             state: self.issues.state(),
             sort: self.issues.sort(),
-            source: self.issues.source_label(),
-            scope: self.issues.scope_label(),
+            source: self.issues.source(),
+            scope: self.issues.filter(),
             input,
             list: self.issues_list(cx),
             scroll: &self.issues_scroll,

@@ -1245,9 +1245,9 @@ pub const ISSUES_PREFIX_INPUT_ID: &str = "issues-prefix-input";
 pub const ISSUES_REFRESH_ID: &str = "issues-refresh";
 pub const ISSUES_CONNECT_ID: &str = "issues-connect";
 const ISSUES_STATE_PREFIX: &str = "issues-state-";
-pub const ISSUES_SORT_ID: &str = "issues-sort";
-pub const ISSUES_SOURCE_ID: &str = "issues-source";
-pub const ISSUES_SCOPE_ID: &str = "issues-scope";
+const ISSUES_SCOPE_PREFIX: &str = "issues-scope-";
+const ISSUES_SOURCE_PREFIX: &str = "issues-source-";
+const ISSUES_SORT_PREFIX: &str = "issues-sort-";
 pub const ISSUES_LIST_ID: &str = "issues-list";
 pub const ISSUES_ROWS_ID: &str = "issues-rows";
 pub const ISSUE_DETAIL_SELECTOR: &str = "issue-detail";
@@ -1447,6 +1447,18 @@ pub fn source_field_id(slug: &str) -> SharedString {
 
 pub fn issues_state_id(index: usize) -> SharedString {
     SharedString::from(format!("{ISSUES_STATE_PREFIX}{index}"))
+}
+
+pub fn issues_scope_id(index: usize) -> SharedString {
+    SharedString::from(format!("{ISSUES_SCOPE_PREFIX}{index}"))
+}
+
+pub fn issues_source_id(index: usize) -> SharedString {
+    SharedString::from(format!("{ISSUES_SOURCE_PREFIX}{index}"))
+}
+
+pub fn issues_sort_id(index: usize) -> SharedString {
+    SharedString::from(format!("{ISSUES_SORT_PREFIX}{index}"))
 }
 
 pub fn repo_pr_state_id(index: usize) -> SharedString {

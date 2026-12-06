@@ -31,9 +31,10 @@ pub const ISSUES_SCOPE_MENTIONED: &str = "Mentioned";
 pub const ISSUES_FILTER_OPEN: &str = "Open";
 pub const ISSUES_FILTER_IN_PROGRESS: &str = "In progress";
 pub const ISSUES_FILTER_CLOSED: &str = "Closed";
-pub const ISSUES_SORT_UPDATED: &str = "Sort: updated";
-pub const ISSUES_SORT_TITLE: &str = "Sort: title";
-pub const ISSUES_SORT_LABEL: &str = "Sort: id";
+pub const ISSUES_SORT_HEADING: &str = "Sort";
+pub const ISSUES_SORT_UPDATED: &str = "Updated";
+pub const ISSUES_SORT_TITLE: &str = "Title";
+pub const ISSUES_SORT_LABEL: &str = "Id";
 
 pub const JOB_LOADING_ISSUES: &str = "Loading issues";
 pub const JOB_OPENING_ISSUE: &str = "Opening issue";

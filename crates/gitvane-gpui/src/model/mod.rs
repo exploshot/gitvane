@@ -308,7 +308,7 @@ pub use inspection::{
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issue_pill::IssuePill;
 pub use issues::{
-    IssueEntry, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssueView,
+    IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssueView,
     IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail, hover_key, source_name,
 };
 pub use lane_geometry::{

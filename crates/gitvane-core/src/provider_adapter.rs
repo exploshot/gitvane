@@ -14,7 +14,7 @@ use providers::contract::{
     time::Clock,
 };
 use providers::github::GithubAdapter;
-use providers::github_account_emails::AccountEmails;
+use providers::github_account_emails::EmailLogins;
 use providers::github_conversation::GithubConversation;
 use providers::github_mutations::{MinimizeClassifier, MutatedNode, ReactionContent};
 use providers::github_review_comment::{GithubCommentDetail, GithubThreadDetail};
@@ -126,10 +126,13 @@ pub enum Adapter {
 }
 
 impl Adapter {
-    pub async fn github_account_emails(&self) -> Result<AccountEmails, Error> {
+    pub async fn github_email_logins(
+        &self,
+        repository: &identity::RepositoryIdentity,
+    ) -> Result<EmailLogins, Error> {
         match self {
-            Self::GitHub(adapter) => adapter.account_emails().await,
-            Self::GitLab(_) => Err(invalid("GitHub account emails are unavailable")),
+            Self::GitHub(adapter) => adapter.email_logins(repository).await,
+            Self::GitLab(_) => Err(invalid("GitHub email logins are unavailable")),
         }
     }
 

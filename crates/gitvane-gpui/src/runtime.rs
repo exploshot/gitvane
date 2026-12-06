@@ -33,7 +33,7 @@ use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
     get_provider_reference_impl, get_provider_review_overview_impl, list_provider_issues_impl,
     load_provider_review_comments_impl, load_provider_review_events_impl,
-    open_provider_review_impl, page_cursor, provider_issue_browser_url_impl,
+    open_provider_review_impl, page_cursor, provider_issue_browser_url_impl, repository_identity,
     run_provider_pull_request_action_impl, submit_provider_review_impl,
     write_provider_review_comment_impl,
 };
@@ -66,7 +66,7 @@ use providers::advisory::FirstRequestAnnouncer;
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
-use providers::github_account_emails::AccountEmails;
+use providers::github_account_emails::EmailLogins;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, JobCancellationCause, Result};
@@ -1091,7 +1091,7 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn linked_account_emails(&self, path: PathBuf) -> RuntimeFuture<Option<AccountEmails>> {
+    pub fn linked_account_emails(&self, path: PathBuf) -> RuntimeFuture<Option<EmailLogins>> {
         let providers = self.providers.clone();
         run_on(&self.handle, async move {
             local_path(&path)?;
@@ -1104,7 +1104,8 @@ impl RepositoryRuntime {
             };
             let connection =
                 providers.environment.provider().connection(&repository.connection_id).await?;
-            connection.adapter.github_account_emails().await.map(Some)
+            let identity = repository_identity(connection.adapter.scope(), &repository)?;
+            connection.adapter.github_email_logins(&identity).await.map(Some)
         })
     }
 

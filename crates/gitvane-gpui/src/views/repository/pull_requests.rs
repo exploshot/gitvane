@@ -205,8 +205,8 @@ impl RepositoryView {
         let resolving = retry_superseded(move || runtime.linked_account_emails(path.clone()));
         self.spawn_tracked(copy::ACCOUNT_EMAILS_JOB, resolving, cx, move |view, outcome, cx| {
             match outcome {
-                Ok(Some(account)) => {
-                    if view.graph.set_email_logins(generation, account.emails, &account.login) {
+                Ok(Some(logins)) => {
+                    if view.graph.set_email_logins(generation, logins) {
                         cx.notify();
                     }
                 }

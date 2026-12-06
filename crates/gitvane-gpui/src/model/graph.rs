@@ -952,19 +952,11 @@ impl GraphModel {
         true
     }
 
-    pub fn set_email_logins(
-        &mut self,
-        generation: u64,
-        emails: impl IntoIterator<Item = String>,
-        login: &str,
-    ) -> bool {
+    pub fn set_email_logins(&mut self, generation: u64, logins: HashMap<String, String>) -> bool {
         if !self.picture_gate.admits(generation) {
             return false;
         }
-        self.email_logins = emails
-            .into_iter()
-            .map(|email| (email.to_ascii_lowercase(), login.to_owned()))
-            .collect();
+        self.email_logins = logins;
         self.pictures.borrow_mut().clear();
         true
     }

@@ -31,7 +31,7 @@ class WorkflowRunnerTests(unittest.TestCase):
 
     def test_no_workflow_uses_actions_artifacts(self):
         paths = sorted(WORKFLOWS.glob('*.yml'))
-        self.assertEqual(len(paths), 2)
+        self.assertEqual(len(paths), 3)
         jobs = [(path.name, name, job) for path in paths
                 for name, job in yaml.safe_load(path.read_text())['jobs'].items()]
         self.assertGreaterEqual(len(jobs), len(paths))

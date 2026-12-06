@@ -1778,8 +1778,8 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let operation = ReadOperation::SubmoduleHistory {
                 submodule_path,
-                request: commit_page_request(None),
                 head,
+                limit: COMMIT_LIST_PAGE_LIMIT,
             };
             let page = session.load(path, operation).await?.into_log_page()?;
             let more = page.has_more || page.truncation.is_some();

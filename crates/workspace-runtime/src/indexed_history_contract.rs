@@ -301,6 +301,7 @@ impl ReadOperation {
             Self::GraphRefsPage { request } => {
                 snapshot(&request.snapshot_id) && request.offset <= FILTER_REFS as u32
             }
+            Self::SubmoduleHistory { head, .. } => optional_revision(Some(head)),
             Self::FileBlame { path, revision } => {
                 file_path(path) && optional_revision(revision.as_deref())
             }
@@ -330,7 +331,6 @@ impl ReadOperation {
             | Self::WorktreeStates { .. }
             | Self::Submodules { .. }
             | Self::SubmoduleInspection { .. }
-            | Self::SubmoduleHistory { .. }
             | Self::Subtrees { .. }
             | Self::CommitIdentity { .. }
             | Self::CommitPatch { .. }

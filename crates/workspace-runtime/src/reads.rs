@@ -222,8 +222,8 @@ pub enum ReadOperation {
     },
     SubmoduleHistory {
         submodule_path: String,
-        request: GraphPageRequest,
         head: String,
+        limit: u32,
     },
     Subtrees {},
     Stashes {},
@@ -1234,6 +1234,13 @@ where
         .await
 }
 
+fn graph_pages(services: &ReadServices) -> Result<&Arc<Mutex<git_engine::GraphPageStore>>, Error> {
+    services
+        .graph_pages
+        .as_ref()
+        .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })
+}
+
 fn history_index(services: &ReadServices) -> Result<&Arc<HistoryIndexService>, Error> {
     services
         .history_index
@@ -1613,7 +1620,7 @@ fn dispatch_read(
             git_engine::inspect_submodule(path, &submodule_path, checkpoint)
                 .map(ReadResult::SubmoduleInspection)
         }
-        ReadOperation::SubmoduleHistory { submodule_path, request, head } => {
+        ReadOperation::SubmoduleHistory { submodule_path, head, limit } => {
             crate::subproject_path::validate_subproject_path(
                 Path::new(path),
                 Path::new(&submodule_path),
@@ -1623,13 +1630,10 @@ fn dispatch_read(
             else {
                 return Err(Error::Validation { reason: SUBMODULE_NOT_CHECKED_OUT.to_owned() });
             };
-            let pages = services
-                .graph_pages
-                .as_ref()
-                .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
+            let pages = graph_pages(services)?;
             let page = log_page(
                 &workdir_path,
-                &request,
+                &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor: None, limit },
                 git_engine::LogPageSelection {
                     positive_refs: &[head],
                     filter: &git_engine::LogFilter::default(),
@@ -1913,20 +1917,14 @@ fn dispatch_read(
         }
         ReadOperation::GraphPage { request } => {
             progress(0, None)?;
-            let pages = services
-                .graph_pages
-                .as_ref()
-                .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
+            let pages = graph_pages(services)?;
             let page = graph_page(path, &request, pages, environment, &progress_checkpoint)?;
             let completed = completed_units.get();
             progress(completed, Some(completed))?;
             Ok(ReadResult::GraphPage(page))
         }
         ReadOperation::GraphRefsPage { request } => {
-            let pages = services
-                .graph_pages
-                .as_ref()
-                .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
+            let pages = graph_pages(services)?;
             checkpoint()?;
             let pages = pages
                 .lock()
@@ -1943,10 +1941,7 @@ fn dispatch_read(
         } => {
             progress(0, None)?;
             progress_checkpoint()?;
-            let pages = services
-                .graph_pages
-                .as_ref()
-                .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
+            let pages = graph_pages(services)?;
             let (request, positive_refs) = if let Some(cursor) = request
                 .cursor
                 .as_ref()

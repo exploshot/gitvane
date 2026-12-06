@@ -25,6 +25,7 @@ const SYNC_URL_COMPLETE: &str = "Synchronized submodule URL";
 const UPDATE_COMPLETE: &str = "Updated submodule";
 const REMOVE_COMPLETE: &str = "Removed submodule";
 const CHECKOUT_COMPLETE: &str = "Checked out submodule commit in";
+const MORE_HISTORY: &str = "More history available; raise --limit.\n";
 const HEAD_UNAVAILABLE: &str = "submodule has no checked-out head";
 const TOKEN_MCP_UNSUPPORTED: &str = "token flags are unavailable for MCP submodule updates";
 
@@ -91,8 +92,8 @@ pub enum SubmoduleCommand {
     Log {
         #[arg(help = "Submodule path", value_parser = crate::parse_text)]
         path: String,
-        #[arg(long, value_name = "N", value_parser = parse_limit)]
-        limit: Option<u32>,
+        #[arg(long, value_name = "N", default_value_t = DEFAULT_LIMIT, value_parser = parse_limit)]
+        limit: u32,
     },
     #[command(about = "Check out a commit in a submodule")]
     Checkout {
@@ -162,14 +163,15 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
             else {
                 return Err(Error::Validation { reason: HEAD_UNAVAILABLE.to_owned() }.into());
             };
-            let operation = ReadOperation::SubmoduleHistory {
-                submodule_path,
-                head: head.clone(),
-                limit: limit.unwrap_or(DEFAULT_LIMIT),
-            };
+            let operation =
+                ReadOperation::SubmoduleHistory { submodule_path, head: head.clone(), limit };
             let result = target.read(operation).await?;
             expect_read!(&result, LogPage { page, .. }, LOG_COMMAND);
-            Output::new(LOG_COMMAND, &result, views::log(page, &HashMap::new(), None))
+            let mut text = views::log(page, &HashMap::new(), None);
+            if page.has_more || page.truncation.is_some() {
+                text.push_str(MORE_HISTORY);
+            }
+            Output::new(LOG_COMMAND, &result, text)
         }
         SubmoduleCommand::Checkout { path, commit } => {
             mutate(target, path, CHECKOUT_COMMAND, CHECKOUT_COMPLETE, mcp, |submodule_path| {

@@ -38,17 +38,17 @@ use crate::copy;
 use crate::element_ids::{
     BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_SCOPE_ID, COMPARE_FILES_ID,
     COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
-    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DIFF_RESIZE_HANDLE_ID,
-    DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID,
-    HISTORY_COMPARE_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_ENTER,
-    KEY_ESCAPE, KEY_SPACE, KEY_TAB, MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
-    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
-    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
-    compare_file_id, hunk_discard_id, hunk_revert_id, hunk_stage_id, hunk_unstage_id,
-    view_menu_item_id,
+    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID,
+    DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID,
+    HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID,
+    ISSUES_BUTTON_ID, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB, MANAGEMENT_OVERLAY_ID,
+    REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR,
+    REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID,
+    REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR,
+    REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID,
+    SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID,
+    VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id,
+    hunk_revert_id, hunk_stage_id, hunk_unstage_id, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -1598,6 +1598,16 @@ impl RepositoryView {
             self.run_code_search(cx);
         }
         self.focus_find(cx);
+    }
+
+    pub(super) fn focus_surface_search(&mut self, cx: &mut Context<Self>) {
+        match self.subview {
+            RepositorySubview::History => self.focus_find(cx),
+            RepositorySubview::PullRequests => self.focus_search(REPO_PR_SEARCH_ID, cx),
+            RepositorySubview::Dependencies => self.focus_search(DEPENDENCIES_SEARCH_ID, cx),
+            RepositorySubview::Stacks | RepositorySubview::Issues | RepositorySubview::Insights => {
+            }
+        }
     }
 
     fn focus_find(&mut self, cx: &mut Context<Self>) {
@@ -3539,7 +3549,7 @@ impl RepositoryView {
             return;
         }
         match shortcut {
-            RepositoryShortcut::FocusFind => self.focus_find(cx),
+            RepositoryShortcut::FocusSearch => self.focus_surface_search(cx),
             RepositoryShortcut::ToggleBlame => self.toggle_blame(cx),
             RepositoryShortcut::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
             RepositoryShortcut::Commit => self.submit_commit(cx),

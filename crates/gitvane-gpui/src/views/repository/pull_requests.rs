@@ -704,7 +704,7 @@ impl RepositoryView {
                     self.load_ci_insights(repository, number, cx);
                 }
             }
-            PullRequestKey::FocusSearch => self.focus_search(REPO_PR_SEARCH_ID, cx),
+            PullRequestKey::FocusSearch => self.focus_surface_search(cx),
         }
         cx.notify();
     }

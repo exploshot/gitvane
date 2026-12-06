@@ -46,7 +46,7 @@ use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, is_remote_path};
 use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
-    FindInHistory, FocusNext, FocusPrev, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
+    FocusNext, FocusPrev, FocusSearch, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
     NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
     PullRepository, PushRepository, RefreshRepositories, ReviewDismissRerun, ReviewFit,
     ReviewMarkRead, ReviewNextCheckError, ReviewNextFile, ReviewNextStack, ReviewNextThread,
@@ -1768,6 +1768,21 @@ impl AppShell {
         }
     }
 
+    fn focus_page_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.navigation.page() {
+            ShellPage::Dashboard => self.dashboard.read(cx).focus_search(window, cx),
+            ShellPage::PullRequests => {
+                if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
+                    panel.read(cx).focus_search(window, cx);
+                }
+            }
+            ShellPage::Workspace => {
+                self.repository_shortcut(RepositoryShortcut::FocusSearch, cx)
+            }
+            ShellPage::Agents | ShellPage::Settings => {}
+        }
+    }
+
     fn shortcut_listener<A: 'static>(
         shortcut: RepositoryShortcut,
         cx: &mut Context<Self>,
@@ -2263,9 +2278,9 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &RefreshRepositories, _, cx| {
                 this.dashboard.update(cx, |dashboard, _| dashboard.user_refresh())
             }))
-            .on_action(cx.listener(|this, _: &FindInHistory, _, cx| {
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 this.review_or(ReviewAction::OpenCheckLogFind, cx, |this, cx| {
-                    this.repository_shortcut(RepositoryShortcut::FocusFind, cx)
+                    this.focus_page_search(window, cx)
                 })
             }))
             .on_action(Self::shortcut_listener::<ToggleBlame>(RepositoryShortcut::ToggleBlame, cx))

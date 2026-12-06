@@ -14,7 +14,7 @@ actions!(
         OpenShortcuts,
         OpenCommandPalette,
         RefreshRepositories,
-        FindInHistory,
+        FocusSearch,
         FetchRepository,
         PullRepository,
         PushRepository,
@@ -63,7 +63,7 @@ actions!(
 pub const OPEN_SHORTCUTS_ID: &str = "workspace-open-shortcuts";
 pub const OPEN_COMMAND_PALETTE_ID: &str = "navigation-open-command-palette";
 pub const REFRESH_REPOSITORY_ID: &str = "repo-refresh";
-pub const FIND_IN_HISTORY_ID: &str = "repo-find";
+pub const FOCUS_SEARCH_ID: &str = "navigation-focus-search";
 pub const FETCH_REPOSITORY_ID: &str = "repo-fetch";
 pub const PULL_REPOSITORY_ID: &str = "repo-pull";
 pub const PUSH_REPOSITORY_ID: &str = "repo-push";
@@ -441,7 +441,7 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
         ),
         repo::<PullRepository>(PULL_REPOSITORY_ID, copy::SHORTCUT_PULL_LABEL, primary_shift("l")),
         repo::<PushRepository>(PUSH_REPOSITORY_ID, copy::SHORTCUT_PUSH_LABEL, primary_alt("p")),
-        repo::<FindInHistory>(FIND_IN_HISTORY_ID, copy::SHORTCUT_FIND_LABEL, primary("f")),
+        nav::<FocusSearch>(FOCUS_SEARCH_ID, copy::SHORTCUT_FOCUS_SEARCH_LABEL, primary("f")),
         repo::<RefreshRepositories>(
             REFRESH_REPOSITORY_ID,
             copy::SHORTCUT_REFRESH_LABEL,

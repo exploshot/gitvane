@@ -383,6 +383,12 @@ impl DashboardView {
         self.search.as_ref()
     }
 
+    pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
+        if let Some(search) = &self.search {
+            search.focus(window, cx);
+        }
+    }
+
     pub fn refresh(&self) {
         self.runtime.refresh();
     }

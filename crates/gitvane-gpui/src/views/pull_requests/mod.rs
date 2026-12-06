@@ -616,6 +616,12 @@ impl PullRequestPanel {
         }
     }
 
+    pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
+        if let Some(search) = &self.search {
+            search.focus(window, cx);
+        }
+    }
+
     fn search_focused(&self, window: &Window, cx: &App) -> bool {
         self.search
             .as_ref()
@@ -701,11 +707,7 @@ impl PullRequestPanel {
                     self.open_row(&row, cx);
                 }
             }
-            PullRequestKey::FocusSearch => {
-                if let Some(search) = &self.search {
-                    search.focus(window, cx);
-                }
-            }
+            PullRequestKey::FocusSearch => self.focus_search(window, cx),
             PullRequestKey::Escape => {
                 match escape_step(!self.query.is_empty(), self.selected.is_some()) {
                     EscapeStep::ClearQuery => {

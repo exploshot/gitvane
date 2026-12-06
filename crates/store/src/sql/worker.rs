@@ -77,7 +77,7 @@ use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatch
 use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::repositories::review_analysis::{
     self, ReviewComparisonCapture, ReviewPageCache, ReviewPublicationBaseline,
-    ReviewPublicationCursor, ReviewPublicationSelector,
+    ReviewPublicationSelector,
 };
 use crate::sql::stack_group::StackGroup;
 use crate::sql::stack_records::{
@@ -120,7 +120,6 @@ const UNREPRESENTABLE_SWEEP_TIMESTAMP: &str =
 const JOB_PANICKED: &str = "sql store job panicked and was contained";
 const UNRENDERABLE_PANIC: &str = "panic payload is not renderable as text";
 const REVIEW_ANALYSIS_DECODE_OPERATION: &str = "review_analysis_decode";
-const REVIEW_ANALYSIS_PUBLISH_OPERATION: &str = "review_analysis_publish";
 const RECOVERY_RETRY_INTERVAL: Duration = Duration::from_millis(25);
 const _: () = assert!(WORKER_QUEUE_CAPACITY > 0);
 const _: () = assert!(WRITER_BATCH_JOB_LIMIT > 2);
@@ -217,7 +216,6 @@ pub struct SqlStore {
     recovery_watcher: Option<RecoveryWatcher>,
     bus_enabled: bool,
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
-    review_publication_cursor: Arc<Mutex<Option<ReviewPublicationCursor>>>,
     bus_receipt_changes: watch::Sender<u64>,
     profile_changes: ProfileChangeWatcher,
     #[cfg(feature = "test-support")]
@@ -292,13 +290,6 @@ impl Drop for FlowExecutionFileLock {
         release_flow_execution_file_lock(&self.lock);
         drop(self.lock.take());
     }
-}
-fn publication_cursor_poisoned() -> Error {
-    sql_failure(
-        REVIEW_ANALYSIS_PUBLISH_OPERATION,
-        STORE_SUBJECT,
-        "review analysis publication cursor lock is poisoned".to_owned(),
-    )
 }
 #[cfg(unix)]
 fn release_flow_execution_file_lock(lock: &Option<std::os::fd::OwnedFd>) {
@@ -903,7 +894,6 @@ fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<Sq
         recovery_watcher: None,
         bus_enabled,
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
-        review_publication_cursor: Arc::new(Mutex::new(None)),
         bus_receipt_changes,
         profile_changes,
         #[cfg(feature = "test-support")]
@@ -1846,19 +1836,14 @@ impl SqlStore {
         .await
     }
 
-    pub async fn publish_review_analysis_stack(
+    pub async fn publish_review_analysis_stacks(
         &self,
         scope: ReviewAnalysisScope,
-        page: ReviewAnalysisPage,
+        pages: Vec<ReviewAnalysisPage>,
     ) -> Result<shared_types::ReviewAnalysisManifest> {
         let durable = self.durable_handle();
-        let cursor = Arc::clone(&self.review_publication_cursor);
-        self.write(payload_bytes_of(&page)?, move || {
-            let previous = cursor.lock().map_err(|_| publication_cursor_poisoned())?.take();
-            let (manifest, next) =
-                review_analysis::publish_review_analysis_stack(&durable, &scope, &page, previous)?;
-            *cursor.lock().map_err(|_| publication_cursor_poisoned())? = Some(next);
-            Ok(manifest)
+        self.write(payload_bytes_of(&pages)?, move || {
+            review_analysis::publish_review_analysis_stacks(&durable, &scope, &pages)
         })
         .await
     }

@@ -41,10 +41,6 @@ const SECTION_NODE_SEPARATOR: char = ':';
 const STALE_COMPARISON: &str = "review analysis comparison capture is stale";
 const UNKNOWN_OWNERSHIP: &str = "review analysis scope does not name an owned pull request";
 const MISSING_PUBLICATION_STATE: &str = "review publication state does not exist";
-const MISSING_PUBLICATION_MANIFEST: &str = "review analysis publication manifest is missing";
-const PENDING_ARRAY_OPEN: u8 = b'[';
-const PENDING_ARRAY_SEPARATOR: u8 = b',';
-const PENDING_ARRAY_CLOSE: u8 = b']';
 const PUBLICATION_GENERATION_OVERFLOW: &str = "review publication generation overflowed";
 const PUBLICATION_EPOCH_OVERFLOW: &str = "review publication lifetime epoch overflowed";
 const PROJECTION_GENERATION_OVERFLOW: &str = "review publication projection generation overflowed";
@@ -757,7 +753,9 @@ impl ReviewAggregate {
 
     fn analysis_mut(&mut self, analysis_id: &str) -> Result<&mut StoredReviewAnalysis> {
         self.dirty.insert(analysis_id.to_owned());
-        self.analyses.get_mut(analysis_id).ok_or_else(|| invalid(MISSING_PUBLICATION_MANIFEST))
+        self.analyses
+            .get_mut(analysis_id)
+            .ok_or_else(|| invalid("review analysis publication manifest is missing"))
     }
 
     fn insert_analysis(&mut self, analysis: StoredReviewAnalysis) {
@@ -769,9 +767,15 @@ impl ReviewAggregate {
     fn generation_row(&self, owned: &OwnedScope, generation: &str) -> Result<StoredReviewAnalysis> {
         self.analyses
             .values()
-            .find(|row| is_generation_row(row, owned, generation))
+            .find(|row| {
+                row.provider_account_id == owned.account_id
+                    && row.provider_repository_id == owned.repository_id
+                    && row.effective_base_oid == owned.base_oid
+                    && row.head_oid == owned.head_oid
+                    && row.generation == generation
+            })
             .cloned()
-            .ok_or_else(|| invalid(MISSING_PUBLICATION_MANIFEST))
+            .ok_or_else(|| invalid("review analysis publication manifest is missing"))
     }
 
     fn finish(mut self, writes: &mut WriteSet) -> Result<()> {
@@ -779,7 +783,7 @@ impl ReviewAggregate {
             let analysis = self
                 .analyses
                 .get(analysis_id)
-                .ok_or_else(|| invalid(MISSING_PUBLICATION_MANIFEST))?;
+                .ok_or_else(|| invalid("review analysis publication manifest is missing"))?;
             writes.put(
                 &REVIEW_ANALYSES,
                 &analysis_key(&self.pull_request_id, analysis_id),
@@ -815,80 +819,6 @@ impl ReviewAggregate {
         }
         self.dirty.clear();
         Ok(())
-    }
-}
-
-fn is_generation_row(row: &StoredReviewAnalysis, owned: &OwnedScope, generation: &str) -> bool {
-    row.provider_account_id == owned.account_id
-        && row.provider_repository_id == owned.repository_id
-        && row.effective_base_oid == owned.base_oid
-        && row.head_oid == owned.head_oid
-        && row.generation == generation
-}
-
-fn generation_row(
-    snapshot: &Snapshot,
-    owned: &OwnedScope,
-    generation: &str,
-) -> Result<StoredReviewAnalysis> {
-    snapshot
-        .scan_prefix(&REVIEW_ANALYSES, &pull_request_key(&owned.pull_request_id))?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .find(|row| is_generation_row(row, owned, generation))
-        .ok_or_else(|| invalid(MISSING_PUBLICATION_MANIFEST))
-}
-
-pub(crate) struct ReviewPublicationCursor {
-    scope: ReviewAnalysisScope,
-    row: StoredReviewAnalysis,
-    manifest: ReviewAnalysisManifest,
-    pending_offset: usize,
-}
-
-impl ReviewPublicationCursor {
-    fn decode(scope: &ReviewAnalysisScope, mut row: StoredReviewAnalysis) -> Result<Self> {
-        let manifest = decode_manifest(&row, scope)?;
-        row.payload = bounded_chunk_bytes(&manifest, "manifest")?;
-        let pending = serde_json::to_vec(&manifest.pending_stack_ids)
-            .map_err(|error| invalid(format!("review analysis manifest is invalid: {error}")))?;
-        let pending_end = row
-            .payload
-            .iter()
-            .rposition(|byte| *byte == PENDING_ARRAY_CLOSE)
-            .ok_or_else(|| invalid(INVALID_PROVENANCE))?;
-        let pending_offset = (pending_end + 1)
-            .checked_sub(pending.len())
-            .ok_or_else(|| invalid(INVALID_PROVENANCE))?;
-        if row.payload.get(pending_offset..=pending_end) != Some(pending.as_slice()) {
-            return Err(invalid(INVALID_PROVENANCE));
-        }
-        Ok(Self { scope: scope.clone(), row, manifest, pending_offset })
-    }
-
-    fn describes(&self, scope: &ReviewAnalysisScope, row: &StoredReviewAnalysis) -> bool {
-        self.scope == *scope && self.row == *row
-    }
-
-    fn payload_without_first_pending(&self, stack_id: &str) -> Result<Vec<u8>> {
-        let element = serde_json::to_vec(stack_id)
-            .map_err(|error| invalid(format!("review analysis stack id is invalid: {error}")))?;
-        let payload = &self.row.payload;
-        let first = self.pending_offset + 1;
-        let after = first + element.len();
-        let resume = match payload.get(after) {
-            Some(&PENDING_ARRAY_SEPARATOR) => after + 1,
-            Some(&PENDING_ARRAY_CLOSE) => after,
-            Some(_) | None => return Err(invalid(INVALID_PROVENANCE)),
-        };
-        if payload.get(self.pending_offset) != Some(&PENDING_ARRAY_OPEN)
-            || payload.get(first..after) != Some(element.as_slice())
-        {
-            return Err(invalid(INVALID_PROVENANCE));
-        }
-        let head = payload.get(..first).ok_or_else(|| invalid(INVALID_PROVENANCE))?;
-        let tail = payload.get(resume..).ok_or_else(|| invalid(INVALID_PROVENANCE))?;
-        Ok([head, tail].concat())
     }
 }
 
@@ -1249,71 +1179,49 @@ pub(crate) fn begin_review_analysis_publication(
     })
 }
 
-pub(crate) fn publish_review_analysis_stack(
+pub(crate) fn publish_review_analysis_stacks(
     engine: &DurableEngine,
     scope: &ReviewAnalysisScope,
-    page: &ReviewAnalysisPage,
-    cursor: Option<ReviewPublicationCursor>,
-) -> Result<(ReviewAnalysisManifest, ReviewPublicationCursor)> {
-    let (fresh, row) = engine.commit_optimistic(|snapshot| {
+    pages: &[ReviewAnalysisPage],
+) -> Result<ReviewAnalysisManifest> {
+    let first = pages.first().ok_or_else(|| invalid("review analysis stack batch is empty"))?;
+    engine.commit_optimistic(|snapshot| {
         let owned = resolve_scope(snapshot, scope)?;
-        let row = generation_row(snapshot, &owned, &page.generation)?;
-        let fresh = match cursor.as_ref().filter(|cursor| cursor.describes(scope, &row)) {
-            Some(_) => None,
-            None => Some(ReviewPublicationCursor::decode(scope, row)?),
-        };
-        let current = fresh
-            .as_ref()
-            .or(cursor.as_ref())
-            .ok_or_else(|| invalid(MISSING_PUBLICATION_MANIFEST))?;
-        let manifest = &current.manifest;
-        if manifest.complete || manifest.pending_stack_ids.first() != Some(&page.stack.id) {
-            return Err(invalid("review analysis stack publication is out of order"));
-        }
-        let ordinal = usize::try_from(page.ordinal)
-            .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
-        if let Some(summary) = manifest.stack_summaries.get(ordinal)
-            && (summary.title != page.stack.title
-                || usize::try_from(summary.file_count)
-                    .map_err(|_| invalid("review stack file count is unrepresentable"))?
-                    != page.files.len())
-        {
-            return Err(invalid("review stack page does not match its manifest summary"));
-        }
-        if manifest.stack_ids.get(ordinal) != Some(&page.stack.id)
-            || page.generation != manifest.generation
-            || page.file_tree.stack_id != page.stack.id
-            || page.files.len() != page.stack.file_ids.len()
-            || page.files.iter().map(|file| file.id.as_str()).collect::<BTreeSet<_>>()
-                != page.stack.file_ids.iter().map(String::as_str).collect::<BTreeSet<_>>()
-        {
-            return Err(invalid("review analysis stack page identity is invalid"));
-        }
+        let mut aggregate = ReviewAggregate::load(snapshot, &owned.pull_request_id)?;
+        let row = aggregate.generation_row(&owned, &first.generation)?;
+        let mut manifest = decode_manifest(&row, scope)?;
         let mut writes = WriteSet::new();
-        stage_page(&mut writes, &current.row.id, page)?;
-        let published = StoredReviewAnalysis {
-            payload: current.payload_without_first_pending(&page.stack.id)?,
-            ..current.row.clone()
-        };
-        writes.put(
-            &REVIEW_ANALYSES,
-            &analysis_key(&owned.pull_request_id, published.id.as_str()),
-            &published,
-        )?;
-        Ok((writes, (fresh, published)))
-    })?;
-    let previous = fresh.or(cursor).ok_or_else(|| invalid(MISSING_PUBLICATION_MANIFEST))?;
-    let mut manifest = previous.manifest;
-    manifest.pending_stack_ids.remove(0);
-    Ok((
-        manifest.clone(),
-        ReviewPublicationCursor {
-            scope: previous.scope,
-            row,
-            manifest,
-            pending_offset: previous.pending_offset,
-        },
-    ))
+        for page in pages {
+            if manifest.complete || manifest.pending_stack_ids.first() != Some(&page.stack.id) {
+                return Err(invalid("review analysis stack publication is out of order"));
+            }
+            let ordinal = usize::try_from(page.ordinal)
+                .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
+            if let Some(summary) = manifest.stack_summaries.get(ordinal)
+                && (summary.title != page.stack.title
+                    || usize::try_from(summary.file_count)
+                        .map_err(|_| invalid("review stack file count is unrepresentable"))?
+                        != page.files.len())
+            {
+                return Err(invalid("review stack page does not match its manifest summary"));
+            }
+            if manifest.stack_ids.get(ordinal) != Some(&page.stack.id)
+                || page.generation != manifest.generation
+                || page.file_tree.stack_id != page.stack.id
+                || page.files.len() != page.stack.file_ids.len()
+                || page.files.iter().map(|file| file.id.as_str()).collect::<BTreeSet<_>>()
+                    != page.stack.file_ids.iter().map(String::as_str).collect::<BTreeSet<_>>()
+            {
+                return Err(invalid("review analysis stack page identity is invalid"));
+            }
+            stage_page(&mut writes, &row.id, page)?;
+            manifest.pending_stack_ids.remove(0);
+        }
+        aggregate.analysis_mut(row.id.as_str())?.payload =
+            bounded_chunk_bytes(&manifest, "manifest")?;
+        aggregate.finish(&mut writes)?;
+        Ok((writes, manifest))
+    })
 }
 
 pub(crate) fn complete_review_analysis_publication(

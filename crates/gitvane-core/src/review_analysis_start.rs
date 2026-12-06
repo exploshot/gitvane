@@ -595,15 +595,17 @@ async fn publish(
             let publish_store = Arc::clone(&store_worker);
             let publish_handle = handle.clone();
             let publish_sink = Arc::clone(&sink_worker);
-            let mut publish = |page: shared_types::ReviewAnalysisPage| {
+            let mut publish = |pages: Vec<shared_types::ReviewAnalysisPage>| {
                 checkpoint(worker_cancellation.as_ref())?;
                 let file_count = u32::try_from(inventory.files.len())
                     .map_err(|_| invalid(REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
-                let tapped = page_worker.as_ref().map(|tap| (tap, page.clone()));
+                let tapped = pages.clone();
                 let published = publish_handle.block_on(
-                    publish_store.publish_review_analysis_stack(inventory.scope.clone(), page),
+                    publish_store.publish_review_analysis_stacks(inventory.scope.clone(), pages),
                 )?;
-                tapped.map(|(tap, page)| tap(page)).transpose()?;
+                if let Some(tap) = page_worker.as_ref() {
+                    tapped.into_iter().try_for_each(|page| tap(page))?;
+                }
                 let stack_count = u32::try_from(published.stack_ids.len())
                     .map_err(|_| invalid(REVIEW_STACK_COUNT_OUT_OF_RANGE))?;
                 let pending = u32::try_from(published.pending_stack_ids.len())

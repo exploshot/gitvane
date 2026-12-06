@@ -178,8 +178,8 @@ fn repository_hotspots_change_order_and_broken_history_records_unavailability() 
         ReviewAnalysisCallbacks {
             progress: &mut |_, _, _, _| Ok(()),
             begin: &mut |_| Ok("generation".to_owned()),
-            publish: &mut |page| {
-                published.push(page);
+            publish: &mut |pages| {
+                published.extend(pages);
                 Ok(())
             },
         },

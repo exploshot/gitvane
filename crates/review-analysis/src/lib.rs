@@ -47,6 +47,8 @@ use shared_types::{
     compare_ranked_inbox_rows,
 };
 
+const FIRST_PUBLICATION_BATCH: usize = 1;
+const MAX_PUBLICATION_BATCH: usize = 128;
 const SECONDS_PER_DAY: i64 = 86_400;
 const MAX_AGE_DAYS: i64 = 14;
 const DIFF_BUCKET_LINES: u64 = 250;
@@ -1007,7 +1009,7 @@ struct AssemblyContext<'a, 'source> {
     base_reader: &'a RevisionBlobReader<'source>,
     head_reader: &'a RevisionBlobReader<'source>,
     begin: &'a mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
-    publish: &'a mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
+    publish: &'a mut dyn FnMut(Vec<ReviewAnalysisPage>) -> Result<()>,
     progress: &'a mut dyn FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
 }
 
@@ -1034,6 +1036,8 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
     let partitioned_at = Instant::now();
     let mut stacks = Vec::with_capacity(groups.len());
     let mut trees = Vec::with_capacity(groups.len());
+    let mut batch_size = FIRST_PUBLICATION_BATCH;
+    let mut batch = Vec::with_capacity(MAX_PUBLICATION_BATCH);
     for (position, group) in groups.iter().enumerate() {
         let file_ids = node_ids_for(graph, &group.members)?.into_values().collect();
         let shared_prefix = match &group.cohesion {
@@ -1222,9 +1226,18 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         page_materialization.add(materializing_at)?;
         let publishing_at = Instant::now();
         progress(file_count, file_count, Some(position + 1), Some(stack_count))?;
-        publish(page)?;
+        batch.push(page);
+        if batch.len() >= batch_size {
+            publish(std::mem::take(&mut batch))?;
+            batch_size = batch_size.saturating_mul(2).min(MAX_PUBLICATION_BATCH);
+        }
         publication.add(publishing_at)?;
         analysis.files.extend(stack_files);
+    }
+    if !batch.is_empty() {
+        let publishing_at = Instant::now();
+        publish(batch)?;
+        publication.add(publishing_at)?;
     }
     stack_ordering.finish(STACK_ORDERING_PHASE, groups.len());
     page_materialization.finish(PAGE_MATERIALIZATION_PHASE, file_count);
@@ -1313,7 +1326,7 @@ pub fn analyze_pull_request_with_rules_and_publication(
     table_source: &ReviewOrderRuleSource,
     progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
     begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
-    publish: &mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
+    publish: &mut dyn FnMut(Vec<ReviewAnalysisPage>) -> Result<()>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
     let local_diff_started = Instant::now();
     let local_evidence = local_review_evidence(repo_path, inventory)?;
@@ -1339,7 +1352,7 @@ pub enum ReviewHotspotInput {
 pub struct ReviewAnalysisCallbacks<'a> {
     pub progress: &'a mut dyn FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
     pub begin: &'a mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
-    pub publish: &'a mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
+    pub publish: &'a mut dyn FnMut(Vec<ReviewAnalysisPage>) -> Result<()>,
 }
 
 #[derive(Debug, Clone, Copy)]

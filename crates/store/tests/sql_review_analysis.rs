@@ -112,7 +112,7 @@ async fn publish_review_analysis_stack(
     scope: &ReviewAnalysisScope,
     page: &ReviewAnalysisPage,
 ) -> Result<ReviewAnalysisManifest> {
-    store.publish_review_analysis_stack(scope.clone(), page.clone()).await
+    store.publish_review_analysis_stacks(scope.clone(), vec![page.clone()]).await
 }
 async fn complete_review_analysis_publication(
     store: &SqlStore,

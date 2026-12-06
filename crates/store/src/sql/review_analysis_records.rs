@@ -1,40 +1,5 @@
 use crate::sql::types::{CommitOid, RecordId};
 
-mod payload_bytes {
-    use std::fmt;
-
-    use serde::de::{Error, Visitor};
-    use serde::{Deserializer, Serializer};
-
-    struct PayloadVisitor;
-
-    impl Visitor<'_> for PayloadVisitor {
-        type Value = Vec<u8>;
-
-        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            formatter.write_str("a review analysis payload byte string")
-        }
-
-        fn visit_bytes<E: Error>(self, bytes: &[u8]) -> Result<Vec<u8>, E> {
-            Ok(bytes.to_vec())
-        }
-
-        fn visit_byte_buf<E: Error>(self, bytes: Vec<u8>) -> Result<Vec<u8>, E> {
-            Ok(bytes)
-        }
-    }
-
-    pub(super) fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_bytes(bytes)
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Vec<u8>, D::Error> {
-        deserializer.deserialize_bytes(PayloadVisitor)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StoredReviewAnalysis {
     pub(crate) id: RecordId,
@@ -46,7 +11,6 @@ pub struct StoredReviewAnalysis {
     pub(crate) schema_version: String,
     pub(crate) generation: String,
     pub(crate) is_valid: bool,
-    #[serde(with = "payload_bytes")]
     pub(crate) payload: Vec<u8>,
     pub(crate) reconciliation_digest: String,
     pub(crate) candidate_metadata: String,
@@ -58,7 +22,6 @@ pub struct StoredReviewAnalysis {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StoredReviewAnalysisChunk {
     pub(crate) stack_id: String,
-    #[serde(with = "payload_bytes")]
     pub(crate) payload: Vec<u8>,
 }
 

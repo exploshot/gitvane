@@ -81,6 +81,12 @@ pub struct AgentsView {
 }
 
 impl AgentsView {
+    pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
+        if let Some(search) = &self.run_search {
+            search.focus(window, cx);
+        }
+    }
+
     pub fn new(
         backend: FlowBackend,
         runs_backend: AgentRunBackend,

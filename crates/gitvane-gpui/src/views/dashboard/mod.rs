@@ -394,6 +394,9 @@ impl DashboardView {
     }
 
     pub fn user_refresh(&mut self) {
+        if self.model.refreshing {
+            return;
+        }
         self.user_refresh = true;
         self.runtime.refresh();
     }

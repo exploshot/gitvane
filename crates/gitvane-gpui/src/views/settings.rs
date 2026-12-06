@@ -144,6 +144,12 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
+    pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
+        if let Some(search) = &self.search {
+            search.focus(window, cx);
+        }
+    }
+
     pub fn new(
         store: Arc<SqlStore>,
         messages: Entity<MessageCentre>,

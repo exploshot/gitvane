@@ -1770,16 +1770,25 @@ impl AppShell {
 
     fn focus_page_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.navigation.page() {
-            ShellPage::Dashboard => self.dashboard.read(cx).focus_search(window, cx),
+            ShellPage::Dashboard => {
+                self.dashboard.update(cx, |dashboard, cx| dashboard.focus_search(window, cx))
+            }
             ShellPage::PullRequests => {
                 if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
-                    panel.read(cx).focus_search(window, cx);
+                    panel.update(cx, |panel, cx| panel.focus_search(window, cx));
                 }
             }
-            ShellPage::Workspace => {
-                self.repository_shortcut(RepositoryShortcut::FocusSearch, cx)
+            ShellPage::Workspace => self.repository_shortcut(RepositoryShortcut::FocusSearch, cx),
+            ShellPage::Agents => {
+                if let Some(agents) = self.agents.clone() {
+                    agents.update(cx, |agents, cx| agents.focus_search(window, cx));
+                }
             }
-            ShellPage::Agents | ShellPage::Settings => {}
+            ShellPage::Settings => {
+                if let Some(settings) = self.settings.clone() {
+                    settings.update(cx, |settings, cx| settings.focus_search(window, cx));
+                }
+            }
         }
     }
 

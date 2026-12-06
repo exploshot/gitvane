@@ -4,8 +4,8 @@ use gpui::{ClickEvent, Div, SharedString, Stateful, div, px, rgb};
 use workspace_runtime::dashboard_actions::RecentAction;
 
 use crate::atoms::{
-    BadgeTone, ClickHandler, FocusWire, IconButtonKind, IconName, TooltipExt, badge, icon_badge,
-    icon_button, meta_text, muted_text, outline_chip, press, text_action,
+    BadgeTone, ChipSize, ClickHandler, FocusWire, IconButtonKind, IconName, TooltipExt, badge,
+    icon_badge, icon_button, meta_text, muted_text, outline_chip, press, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -68,7 +68,7 @@ fn checked_line(row: &RowView) -> Option<String> {
 fn branch_chip(row: &RowView) -> Option<Div> {
     match &row.body {
         RowBody::Ready(summary) | RowBody::Stale(summary) => {
-            Some(outline_chip(summary.head.clone(), BadgeTone::Neutral))
+            Some(outline_chip(summary.head.clone(), BadgeTone::Neutral, ChipSize::Regular))
         }
         RowBody::Loading | RowBody::Unavailable(_) | RowBody::Remote { .. } => None,
     }
@@ -78,13 +78,17 @@ fn sync_chip(row: &RowView) -> Option<Div> {
     match &row.body {
         RowBody::Ready(summary) | RowBody::Stale(summary) => {
             match (summary.behind, &summary.unsynced) {
-                (Some(count), _) => Some(outline_chip(copy::pull_chip(count), BadgeTone::Info)),
-                (None, Some(label)) => Some(outline_chip(label.clone(), BadgeTone::Neutral)),
+                (Some(count), _) => {
+                    Some(outline_chip(copy::pull_chip(count), BadgeTone::Info, ChipSize::Regular))
+                }
+                (None, Some(label)) => {
+                    Some(outline_chip(label.clone(), BadgeTone::Neutral, ChipSize::Regular))
+                }
                 (None, None) => None,
             }
         }
         RowBody::Remote { live: false } => {
-            Some(outline_chip(copy::QUEUE_ACTION_RECONNECT, BadgeTone::Danger))
+            Some(outline_chip(copy::QUEUE_ACTION_RECONNECT, BadgeTone::Danger, ChipSize::Regular))
         }
         RowBody::Loading | RowBody::Unavailable(_) | RowBody::Remote { live: true } => None,
     }
@@ -126,7 +130,7 @@ fn title_line(row: &RowView, blocked: bool) -> Div {
         .when(blocked, |line| line.opacity(theme::DISABLED_OPACITY))
         .child(div().min_w_0().truncate().text_sm().child(SharedString::from(row.title.clone())))
         .children(branch_chip(row))
-        .children(row.host.clone().map(|host| badge(host, BadgeTone::Neutral)))
+        .children(row.host.clone().map(|host| badge(host, BadgeTone::Neutral, ChipSize::Regular)))
         .children(operation_badge(row))
         .children(row.actions.current.then(|| {
             div()

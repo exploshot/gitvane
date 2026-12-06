@@ -11,7 +11,7 @@ pub const DEPENDENCY_POLICY_FAILED: &str = "Dependency update policy could not b
 pub const DEPENDENCY_COMPARE_FAILED: &str = "Lockfile comparison failed";
 pub const DEPENDENCY_ORIGIN_FAILED: &str = "Dependency origin could not be found";
 pub const DEPENDENCY_REVISION_HEAD: &str = "HEAD";
-pub const DEPENDENCY_SEARCH_PLACEHOLDER: &str = "Search dependencies";
+pub const DEPENDENCY_SEARCH_PLACEHOLDER: &str = "Search package or manifest";
 pub const DEPENDENCY_FILTER_DIRECT: &str = "Direct";
 pub const DEPENDENCY_FILTER_TRANSITIVE: &str = "Transitive";
 pub const DEPENDENCY_FILTER_OUTDATED: &str = "Outdated";
@@ -77,6 +77,9 @@ pub const DEPENDENCY_COMPARE_IDENTICAL_DETAIL: &str =
     "Base and head resolve to the same dependencies.";
 pub const DEPENDENCY_DETAIL_TRANSITIVE: &str = "Transitive";
 pub const DEPENDENCY_DETAIL_DIRECT: &str = "Direct";
+pub const DEPENDENCY_DETAIL_EMPTY: &str = "Select a package";
+pub const DEPENDENCY_DETAIL_EMPTY_DETAIL: &str =
+    "Versions, advisories, changelog and policy appear here.";
 pub const DEPENDENCY_OMITTED_TREE_LISTING: &str =
     "Packages omitted: the repository tree listing limit was reached";
 pub const DEPENDENCY_OMITTED_DOCUMENTS: &str =
@@ -270,10 +273,6 @@ pub const DEPENDENCY_PURL_AT: &str = "%40";
 
 pub fn dependency_package_url(ecosystem: &str, name: &str, version: &str) -> String {
     format!("pkg:{ecosystem}/{}@{version}", name.replacen('@', DEPENDENCY_PURL_AT, 1))
-}
-
-pub fn dependency_group_label(label: &str, count: usize) -> String {
-    format!("{label} ({count})")
 }
 
 pub fn dependency_notice_line(notice: &shared_types::DependencyNotice) -> String {

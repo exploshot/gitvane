@@ -1,15 +1,15 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px};
+use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, SurfaceVariant, action_click, icon_button, muted_text,
-    press, secondary_button, surface, virtual_list,
+    ActionHandler, IconButtonKind, IconName, action_click, icon_button, muted_text, press,
+    secondary_button, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_EMPTY_CLEAR_ID, DEPENDENCIES_EMPTY_SELECTOR, DEPENDENCIES_LIST_ID,
-    DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID, DEPENDENCY_SURFACE_ROW,
-    dependency_row_selector,
+    DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID, DEPENDENCY_DETAIL_SELECTOR,
+    DEPENDENCY_SURFACE_ROW, dependency_row_selector,
 };
 use crate::model::{
     DependencyAction, DependencyInventoryBody, DependencyInventoryView, DependencyLineView,
@@ -44,11 +44,21 @@ pub struct DependencyInventoryPanel<'a> {
     pub detail: Option<Stateful<Div>>,
 }
 
-fn toolbar(search: Div, sidebar_open: bool, on_action: &ActionHandler<DependencyAction>) -> Div {
+fn bar(padding_y: f32) -> Div {
     div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap_2()
+        .py(px(padding_y))
+        .px(px(theme::DEPENDENCY_BAR_PADDING_X_PX))
+        .border_b_1()
+        .border_color(rgb(theme::palette().panel_border))
+        .bg(rgb(theme::palette().panel))
+}
+
+fn toolbar(search: Div, sidebar_open: bool, on_action: &ActionHandler<DependencyAction>) -> Div {
+    bar(theme::DEPENDENCY_TOOLBAR_PADDING_Y_PX)
         .child(icon_button(
             DEPENDENCIES_SIDEBAR_TOGGLE_ID,
             IconName::ListFilter,
@@ -100,7 +110,7 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
             rows.iter().map(|row| dependency_delta_row(row, on_action).into_any_element()),
         ),
         DependencyInventoryBody::Rows { lines, total, first, .. } => table_body(
-            dependency_table_header(props.view.sort, props.view.release_data, on_action),
+            dependency_table_header(props.view.sort, on_action),
             props,
             *total,
             *first..*first + lines.len(),
@@ -109,8 +119,7 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
                     dependency_group_row(group, on_action).into_any_element()
                 }
                 DependencyLineView::Row(row) => {
-                    dependency_inventory_row(row, props.view.release_data, on_action)
-                        .into_any_element()
+                    dependency_inventory_row(row, on_action).into_any_element()
                 }
             }),
         ),
@@ -140,12 +149,25 @@ fn footer(view: &DependencyInventoryView) -> Div {
         DependencyInventoryBody::Delta { total, .. } => *total,
         _ => 0,
     };
+    let palette = theme::palette();
     div()
         .flex()
         .items_center()
-        .gap_4()
-        .child(muted_text(copy::dependency_footer_count(shown, view.packages)))
-        .child(muted_text(copy::DEPENDENCY_KEYBOARD_HINT))
+        .gap_3()
+        .py_1p5()
+        .px(px(theme::DEPENDENCY_BAR_PADDING_X_PX))
+        .border_t_1()
+        .border_color(rgb(palette.panel_border))
+        .bg(rgb(palette.panel))
+        .text_size(px(theme::DEPENDENCY_VERSION_TEXT_PX))
+        .text_color(rgb(palette.text_faint))
+        .child(copy::dependency_footer_count(shown, view.packages))
+        .child(div().ml_auto().child(copy::DEPENDENCY_KEYBOARD_HINT))
+}
+
+fn column<E: Styled>(element: E) -> E {
+    let palette = theme::palette();
+    element.flex_none().h_full().border_color(rgb(palette.panel_border)).bg(rgb(palette.panel))
 }
 
 pub fn dependency_inventory_panel(
@@ -156,33 +178,34 @@ pub fn dependency_inventory_panel(
     let DependencyInventoryPanel { view, table, search, sidebar, detail, .. } = props;
     let table = table.flex().flex_col().flex_1().min_h_0().child(rows);
     let toolbar = toolbar(search, sidebar.is_some(), on_action);
+    let detail = match detail {
+        Some(detail) => detail.w_full().into_any_element(),
+        None => empty_state(
+            copy::DEPENDENCY_DETAIL_EMPTY,
+            Some(copy::DEPENDENCY_DETAIL_EMPTY_DETAIL),
+            DEPENDENCY_DETAIL_SELECTOR,
+        )
+        .into_any_element(),
+    };
     div()
         .debug_selector(|| DEPENDENCIES_PANEL_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .flex_1()
         .min_h_0()
-        .gap_2()
-        .p(px(theme::PANEL_PADDING_X_PX))
         .child(toolbar)
-        .child(dependency_chips(view, on_action))
+        .child(bar(theme::DEPENDENCY_CHIPS_PADDING_Y_PX).child(dependency_chips(view, on_action)))
         .child(
             div()
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .gap(px(theme::ISLAND_GAP_PX))
-                .children(
-                    sidebar
-                        .map(|sidebar| surface(SurfaceVariant::Island).flex_none().child(sidebar)),
-                )
-                .child(surface(SurfaceVariant::Island).flex_1().min_w_0().child(table))
-                .children(detail.map(|detail| {
-                    surface(SurfaceVariant::Island)
-                        .flex_none()
-                        .w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX))
-                        .child(detail.w_full())
-                })),
+                .children(sidebar.map(|sidebar| column(sidebar.border_r_1())))
+                .child(div().flex().flex_col().flex_1().min_w_0().child(table))
+                .child(
+                    column(div().w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX)).border_l_1())
+                        .child(detail),
+                ),
         )
         .when(view.packages > 0, |panel| panel.child(footer(view)))
 }

@@ -83,6 +83,7 @@ pub struct Palette {
     pub blue: u32,
     pub teal: u32,
     pub pink: u32,
+    pub crit: u32,
     pub diff_surface: u32,
     pub diff_gutter: u32,
     pub diff_gutter_addition_bg: Tint,
@@ -188,6 +189,7 @@ const DARK: Palette = Palette {
     blue: DARK_BLUE,
     teal: 0x2dd4bf,
     pink: 0xf472b6,
+    crit: 0xff5c8a,
     diff_surface: 0x0c0e14,
     diff_gutter: 0x07090d,
     diff_gutter_addition_bg: tint(DARK_GREEN, 32),
@@ -257,6 +259,7 @@ const LIGHT: Palette = Palette {
     blue: LIGHT_BLUE,
     teal: 0x087f73,
     pink: 0xc13e83,
+    crit: 0xb0124a,
     diff_surface: 0xffffff,
     diff_gutter: 0xf1f2f4,
     diff_gutter_addition_bg: tint(LIGHT_GREEN, 28),
@@ -566,9 +569,9 @@ pub const DASHBOARD_PADDING_PX: f32 = 16.0;
 pub const DASHBOARD_GAP_PX: f32 = 16.0;
 pub const GRID_GAP_PX: f32 = 20.0;
 pub const PANEL_PADDING_X_PX: f32 = 16.0;
-pub const DEPENDENCY_DETAIL_WIDTH_PX: f32 = PANE_ASIDE_DEFAULT_PX;
+pub const DEPENDENCY_DETAIL_WIDTH_PX: f32 = 420.0;
 pub const DEPENDENCY_ROW_HEIGHT_PX: f32 = ROW_H_PX;
-pub const DEPENDENCY_SIDEBAR_WIDTH_PX: f32 = PANE_NAV_DEFAULT_PX;
+pub const DEPENDENCY_SIDEBAR_WIDTH_PX: f32 = 240.0;
 pub const MENU_WIDTH_PX: f32 = 200.0;
 pub const PR_QUERY_SUGGESTIONS_WIDTH_PX: f32 = 440.0;
 pub const PR_QUERY_SUGGESTION_AVATAR_PX: f32 = 16.0;
@@ -1282,7 +1285,6 @@ pub const DEPENDENCY_COLUMN_VERSIONS_PX: f32 = 168.0;
 pub const DEPENDENCY_COLUMN_ADVISORIES_PX: f32 = 108.0;
 pub const DEPENDENCY_COLUMN_AGE_PX: f32 = 64.0;
 pub const DEPENDENCY_COLUMN_STATUS_PX: f32 = 240.0;
-pub const DEPENDENCY_COLUMN_ACTION_PX: f32 = 28.0;
 pub const DEPENDENCY_DETAIL_KEY_PX: f32 = 56.0;
 pub const DEPENDENCY_PILL_BACKGROUND_PERCENT: u32 = 14;
 pub const DEPENDENCY_PILL_BORDER_PERCENT: u32 = 38;
@@ -1290,6 +1292,26 @@ pub const DEPENDENCY_CHIP_BACKGROUND_PERCENT: u32 = 10;
 pub const DEPENDENCY_CHIP_BORDER_PERCENT: u32 = 40;
 pub const DEPENDENCY_CHIP_TEXT_PX: f32 = 10.5;
 pub const DEPENDENCY_DOT_HOLLOW_BORDER_PX: f32 = 1.5;
+pub const DEPENDENCY_DOT_PX: f32 = 6.0;
+pub const DEPENDENCY_PILL_HEIGHT_PX: f32 = 18.0;
+pub const DEPENDENCY_CHIP_PADDING_X_PX: f32 = 6.0;
+pub const DEPENDENCY_MAJOR_FILL_PERCENT: u32 = 10;
+pub const DEPENDENCY_VERSION_TEXT_PX: f32 = 11.5;
+pub const DEPENDENCY_TABLE_TEXT_PX: f32 = 12.0;
+pub const DEPENDENCY_TITLE_TEXT_PX: f32 = 16.0;
+pub const DEPENDENCY_PILLS_MARGIN_PX: f32 = 10.0;
+pub const DEPENDENCY_SECTION_MARGIN_PX: f32 = 16.0;
+pub const DEPENDENCY_SECTION_PADDING_PX: f32 = 12.0;
+pub const DEPENDENCY_TOOLBAR_PADDING_Y_PX: f32 = 8.0;
+pub const DEPENDENCY_CHIPS_PADDING_Y_PX: f32 = 7.0;
+pub const DEPENDENCY_BAR_PADDING_X_PX: f32 = 12.0;
+pub const DEPENDENCY_DETAIL_PADDING_TOP_PX: f32 = 14.0;
+pub const DEPENDENCY_DETAIL_PADDING_X_PX: f32 = 16.0;
+pub const DEPENDENCY_DETAIL_PADDING_BOTTOM_PX: f32 = 20.0;
+pub const DEPENDENCY_FACET_CHIP_HEIGHT_PX: f32 = 24.0;
+pub const DEPENDENCY_FACET_CHIP_PADDING_X_PX: f32 = 10.0;
+pub const DEPENDENCY_FACET_SELECTED_BACKGROUND_PERCENT: u32 = 16;
+pub const DEPENDENCY_FACET_SELECTED_BORDER_PERCENT: u32 = 40;
 pub const AGENT_MAP_FRAME_GAP_PX: f32 = 24.0;
 pub const AGENT_METRICS_KIND_COLUMN_PX: f32 = 120.0;
 pub const AGENT_METRICS_NUMBER_COLUMN_PX: f32 = 84.0;

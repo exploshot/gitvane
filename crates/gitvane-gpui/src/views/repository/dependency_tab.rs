@@ -381,11 +381,9 @@ impl RepositoryView {
                 }
             }
             DependencyAction::CloseDetail => self.history_deps_mut().dismiss_selection(),
-            DependencyAction::Refresh | DependencyAction::Scan => {
-                let scan =
-                    action == DependencyAction::Scan || self.history_deps().selection_scanned();
-                if let Some(selection) = self.history_deps_mut().reload_selection(scan) {
-                    self.load_dependency_selection(selection, scan, cx);
+            DependencyAction::Scan => {
+                if let Some(selection) = self.history_deps_mut().reload_selection() {
+                    self.load_dependency_selection(selection, true, cx);
                 }
             }
             DependencyAction::OpenOrigin => {

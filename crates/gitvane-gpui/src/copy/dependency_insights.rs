@@ -42,9 +42,7 @@ pub const DEPENDENCY_ONLINE_ENABLED_HINT: &str =
 pub const DEPENDENCY_ONLINE_DISABLED_HINT: &str =
     "Online scan and release lookup are off. Advisory matching stays local.";
 pub const DEPENDENCY_SETTINGS: &str = "Dependency settings";
-pub const DEPENDENCY_REFRESH: &str = "Refresh";
 pub const DEPENDENCY_SCAN: &str = "Analyze online";
-pub const DEPENDENCY_SYNC: &str = "Sync corpus";
 pub const DEPENDENCY_MAJOR_UPGRADE: &str = "Major upgrade available";
 pub const DEPENDENCY_COMPARE_TITLE: &str = "Compared with parent revision";
 pub const DEPENDENCY_EVIDENCE_TITLE: &str = "Advisory evidence";
@@ -173,7 +171,6 @@ pub const DEPENDENCY_VERSION_LATEST: &str = "Latest";
 pub const DEPENDENCY_VERSIONS_TITLE: &str = "Versions";
 pub const DEPENDENCY_TIMELINE_TITLE: &str = "Release timeline";
 pub const DEPENDENCY_ADVISORIES_TITLE: &str = "Advisories";
-pub const DEPENDENCY_ADVISORIES_NONE: &str = "No known advisories";
 pub const DEPENDENCY_CHANGELOG_TITLE: &str = "Changelog";
 pub const DEPENDENCY_CHANGELOG_UNAVAILABLE: &str = "No changelog is available for this package";
 pub const DEPENDENCY_WHY_TITLE: &str = "Why it is here";

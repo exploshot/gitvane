@@ -21,10 +21,12 @@ pub fn status_square(color: u32) -> Div {
     div().size(px(theme::STATUS_DOT_PX)).rounded_sm().bg(rgb(color))
 }
 
-pub fn hollow_dot(color: u32) -> Div {
+pub fn ring_dot(color: u32, filled: bool) -> Div {
     div()
-        .size(px(theme::STATUS_DOT_PX))
+        .flex_none()
+        .size(px(theme::DEPENDENCY_DOT_PX))
         .rounded_full()
         .border(px(theme::DEPENDENCY_DOT_HOLLOW_BORDER_PX))
         .border_color(rgb(color))
+        .when(filled, |dot| dot.bg(rgb(color)))
 }

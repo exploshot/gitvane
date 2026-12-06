@@ -154,7 +154,7 @@ pub use dependency_row::{
     advisory_chips, dependency_delta_header, dependency_delta_row, dependency_group_row,
     dependency_inventory_row, dependency_table_header,
 };
-pub use dependency_status_pills::{dependency_status_pills, severity_badge};
+pub use dependency_status_pills::{dependency_status_pills, severity_badge, update_badge};
 pub use derivation_editor::derivation_editor;
 pub use directory_row::directory_row;
 pub use draft_editor::{DraftEditor, draft_editor};

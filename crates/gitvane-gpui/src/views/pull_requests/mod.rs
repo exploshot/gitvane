@@ -434,7 +434,6 @@ impl PullRequestPanel {
                 Ok(_) => messages.dismiss_group(PR_SWEEP_GROUP, cx),
                 Err(error) => {
                     let key = MessageKey::bare(PR_SWEEP_GROUP, MessageKind::SyncFailed);
-                    messages.dismiss_key(&key, cx);
                     messages.push_keyed(key, copy::PR_SYNC_FAILED, Some(failure_detail(error)), cx)
                 }
             });

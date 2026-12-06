@@ -7,7 +7,7 @@ use crate::contract::identity::RepositoryIdentity;
 use crate::github::GithubAdapter;
 use crate::transport::{
     GuardedPage,
-    pagination::{DEFAULT_PAGE_SIZE, PageCursor},
+    pagination::{DEFAULT_PAGE_SIZE, Page, PageCursor},
 };
 use crate::wire;
 
@@ -21,6 +21,13 @@ const AUTHOR_FIELD: &str = "author";
 const COMMITTER_FIELD: &str = "committer";
 const EMAIL_FIELD: &str = "email";
 const LOGIN_FIELD: &str = "login";
+const VERIFIED_FIELD: &str = "verified";
+const ACCOUNT_EMAILS_UNAUTHORIZED: &str =
+    "the provider credential is not authorized to list the account emails";
+const ACCOUNT_EMAILS_UNAVAILABLE: &str = "the provider does not expose the account emails";
+const COMMITS_UNAUTHORIZED: &str =
+    "the provider credential is not authorized to list the repository commits";
+const COMMITS_UNAVAILABLE: &str = "the provider does not expose the repository commits";
 
 pub type EmailLogins = HashMap<String, String>;
 
@@ -56,11 +63,10 @@ impl GithubAdapter {
             .client()
             .guarded_page(&[USER_SEGMENT, EMAILS_SEGMENT], &query, PageCursor::First)
             .await?;
-        if let GuardedPage::Available(page) = page {
-            for entry in &page.items {
-                if wire::flag(entry, "verified")? {
-                    emails.push(wire::text(entry, EMAIL_FIELD)?);
-                }
+        let page = available(page, ACCOUNT_EMAILS_UNAUTHORIZED, ACCOUNT_EMAILS_UNAVAILABLE)?;
+        for entry in &page.items {
+            if wire::flag(entry, VERIFIED_FIELD)? {
+                emails.push(wire::text(entry, EMAIL_FIELD)?);
             }
         }
         Ok(emails.into_iter().map(|email| (email.to_ascii_lowercase(), login.clone())).collect())
@@ -73,16 +79,25 @@ impl GithubAdapter {
             .client()
             .guarded_page(&[REPOS_SEGMENT, owner, name, COMMITS_SEGMENT], &query, PageCursor::First)
             .await?;
+        let page = available(page, COMMITS_UNAUTHORIZED, COMMITS_UNAVAILABLE)?;
         let mut logins = EmailLogins::new();
-        if let GuardedPage::Available(page) = page {
-            for entry in &page.items {
-                let commit = wire::object(entry, COMMIT_FIELD)?;
-                for role in [AUTHOR_FIELD, COMMITTER_FIELD] {
-                    record_pair(&mut logins, entry, commit, role)?;
-                }
+        for entry in &page.items {
+            let commit = wire::object(entry, COMMIT_FIELD)?;
+            for role in [AUTHOR_FIELD, COMMITTER_FIELD] {
+                record_pair(&mut logins, entry, commit, role)?;
             }
         }
         Ok(logins)
+    }
+}
+
+fn available(page: GuardedPage, unauthorized: &str, unavailable: &str) -> Result<Page<Value>> {
+    match page {
+        GuardedPage::Available(page) => Ok(page),
+        GuardedPage::Unauthorized => Err(Error::Validation { reason: unauthorized.to_owned() }),
+        GuardedPage::EndpointUnavailable => {
+            Err(Error::Validation { reason: unavailable.to_owned() })
+        }
     }
 }
 

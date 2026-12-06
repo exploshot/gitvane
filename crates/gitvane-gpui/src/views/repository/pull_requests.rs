@@ -206,16 +206,19 @@ impl RepositoryView {
         self.spawn_tracked(copy::ACCOUNT_EMAILS_JOB, resolving, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(Some(outcome)) => {
-                    if view.graph.set_email_logins(generation, outcome.logins) {
-                        cx.notify();
+                    if !view.graph.set_email_logins(generation, outcome.logins) {
+                        return;
                     }
-                    if let Some(failure) = outcome.failures.first() {
+                    cx.notify();
+                    for failure in &outcome.failures {
                         view.report_operation_error(copy::ACCOUNT_EMAILS_FAILURE, failure, cx);
                     }
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    view.report_operation_error(copy::ACCOUNT_EMAILS_FAILURE, &error, cx);
+                    if view.graph.admits_picture(generation) {
+                        view.report_operation_error(copy::ACCOUNT_EMAILS_FAILURE, &error, cx);
+                    }
                 }
             }
         });

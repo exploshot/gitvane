@@ -952,6 +952,10 @@ impl GraphModel {
         true
     }
 
+    pub fn admits_picture(&self, generation: u64) -> bool {
+        self.picture_gate.admits(generation)
+    }
+
     pub fn set_email_logins(&mut self, generation: u64, logins: HashMap<String, String>) -> bool {
         if !self.picture_gate.admits(generation) {
             return false;

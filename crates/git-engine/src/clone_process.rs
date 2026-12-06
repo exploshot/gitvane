@@ -236,7 +236,7 @@ impl CloneProcess {
             Ok(spawn_parent) => spawn_parent,
             Err(error) => {
                 remove_staging_directory(&parent, &staging_name, &staging)?;
-                return Err(spawn_error(CLONE_OPERATION, &error));
+                return Err(spawn_refusal(error.to_string()));
             }
         };
         unsafe {
@@ -254,7 +254,7 @@ impl CloneProcess {
             Ok(child) => child,
             Err(error) => {
                 remove_staging_directory(&parent, &staging_name, &staging)?;
-                return Err(spawn_refusal(error.to_string()));
+                return Err(spawn_error(CLONE_OPERATION, &error));
             }
         };
         drop(spawn_guard);

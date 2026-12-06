@@ -6,7 +6,7 @@ use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Repository, StatusOption
 use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 
-use crate::git_environment::{GitEnvironmentPolicy, select_repository_location};
+use crate::git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error};
 use crate::local_pull_request::LOCAL_PULL_REQUEST_REF_PREFIX;
 use crate::local_pull_request::{
     LocalPullRequestCorruption, LocalPullRequestForMerge, MarkLocalPullRequestMergedOutcome,
@@ -30,6 +30,8 @@ pub const MAX_LOCAL_MERGE_WORKTREES: usize = 1024;
 pub const MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES: usize = 200_000;
 
 const MERGE_REFLOG_MESSAGE: &str = "GitVane local pull request merge";
+const START_REF_TRANSACTION_OPERATION: &str = "start_local_merge_ref_transaction";
+const COMMIT_LOCAL_MERGE_OPERATION: &str = "commit_local_merge";
 const MERGE_COMMIT_PREFIX: &str = "Merge local pull request";
 const GIT_PROGRAM: &str = "git";
 const UPDATE_REF: &str = "update-ref";

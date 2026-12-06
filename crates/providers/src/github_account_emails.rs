@@ -12,7 +12,6 @@ use crate::transport::{
 use crate::wire;
 
 const USER_SEGMENT: &str = "user";
-const EMAILS_SEGMENT: &str = "emails";
 const REPOS_SEGMENT: &str = "repos";
 const COMMITS_SEGMENT: &str = "commits";
 const PER_PAGE_PARAMETER: &str = "per_page";
@@ -21,10 +20,6 @@ const AUTHOR_FIELD: &str = "author";
 const COMMITTER_FIELD: &str = "committer";
 const EMAIL_FIELD: &str = "email";
 const LOGIN_FIELD: &str = "login";
-const VERIFIED_FIELD: &str = "verified";
-const ACCOUNT_EMAILS_UNAUTHORIZED: &str =
-    "the provider credential is not authorized to list the account emails";
-const ACCOUNT_EMAILS_UNAVAILABLE: &str = "the provider does not expose the account emails";
 const COMMITS_UNAUTHORIZED: &str =
     "the provider credential is not authorized to list the repository commits";
 const COMMITS_UNAVAILABLE: &str = "the provider does not expose the repository commits";
@@ -54,22 +49,10 @@ impl GithubAdapter {
     async fn account_email_logins(&self) -> Result<EmailLogins> {
         let user = self.client().get(&[USER_SEGMENT]).await?;
         let login = wire::text(&user, LOGIN_FIELD)?;
-        let mut emails = Vec::new();
-        if let Some(public) = wire::optional_text(&user, EMAIL_FIELD)? {
-            emails.push(public);
-        }
-        let query = [(PER_PAGE_PARAMETER, DEFAULT_PAGE_SIZE.to_string())];
-        let page = self
-            .client()
-            .guarded_page(&[USER_SEGMENT, EMAILS_SEGMENT], &query, PageCursor::First)
-            .await?;
-        let page = available(page, ACCOUNT_EMAILS_UNAUTHORIZED, ACCOUNT_EMAILS_UNAVAILABLE)?;
-        for entry in &page.items {
-            if wire::flag(entry, VERIFIED_FIELD)? {
-                emails.push(wire::text(entry, EMAIL_FIELD)?);
-            }
-        }
-        Ok(emails.into_iter().map(|email| (email.to_ascii_lowercase(), login.clone())).collect())
+        let Some(email) = wire::optional_text(&user, EMAIL_FIELD)? else {
+            return Ok(EmailLogins::new());
+        };
+        Ok(EmailLogins::from([(email.to_ascii_lowercase(), login)]))
     }
 
     async fn commit_email_logins(&self, repository: &RepositoryIdentity) -> Result<EmailLogins> {

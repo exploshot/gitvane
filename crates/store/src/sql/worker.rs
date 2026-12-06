@@ -293,7 +293,6 @@ impl Drop for FlowExecutionFileLock {
         drop(self.lock.take());
     }
 }
-#[cfg(unix)]
 fn publication_cursor_poisoned() -> Error {
     sql_failure(
         REVIEW_ANALYSIS_PUBLISH_OPERATION,
@@ -301,7 +300,7 @@ fn publication_cursor_poisoned() -> Error {
         "review analysis publication cursor lock is poisoned".to_owned(),
     )
 }
-
+#[cfg(unix)]
 fn release_flow_execution_file_lock(lock: &Option<std::os::fd::OwnedFd>) {
     if let Some(lock) = lock
         && rustix::fs::flock(lock, rustix::fs::FlockOperation::Unlock).is_err()

@@ -406,10 +406,7 @@ fn update_merge_refs(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| Error::Git {
-            operation: "start_local_merge_ref_transaction",
-            detail: error.to_string(),
-        })?;
+        .map_err(|error| spawn_error(START_REF_TRANSACTION_OPERATION, &error))?;
     let script = format!(
         "start\nupdate {} {} {}\nupdate {} {} {}\nprepare\ncommit\n",
         target.reference,

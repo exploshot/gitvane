@@ -13,6 +13,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use shared_errors::Error;
 
+use crate::git_environment::spawn_error;
 use crate::validation::is_canonical_oid_hex;
 
 const OPERATION: &str = "history_topology";
@@ -421,7 +422,7 @@ where
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(fault)?;
+    let mut child = command.spawn().map_err(|error| spawn_error(OPERATION, &error))?;
     let result = drive(&mut child, input, checkpoint, emit);
     let cleanup = cleanup(&mut child, signal_history_group);
     match (result, cleanup) {

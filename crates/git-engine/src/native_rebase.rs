@@ -12,7 +12,7 @@ use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 use crate::{
     StructuralPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
-    git_environment::{GitEnvironmentPolicy, select_repository_location},
+    git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error},
     rebase::{ensure_no_active_rebase_in, list_rebase_recoveries},
     repository::open_repository,
     structural_replay,
@@ -394,7 +394,7 @@ fn run(
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| rebase_error(error.to_string()))?;
+        .map_err(|error| spawn_error(OPERATION, &error))?;
     let stderr = child
         .stderr
         .take()

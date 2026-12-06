@@ -1682,7 +1682,7 @@ fn update_refs(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     select_repository_location_with_optional_worktree(&mut command, repo, environment)?;
-    let mut child = command.spawn().map_err(|error| refused(error.to_string()))?;
+    let mut child = command.spawn().map_err(|error| spawn_error(OPERATION, &error))?;
     let mut stdin = child.stdin.take().ok_or_else(|| refused("update-ref stdin unavailable"))?;
     stdin.write_all(input).map_err(|error| refused(error.to_string()))?;
     drop(stdin);

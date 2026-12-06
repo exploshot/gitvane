@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
+use crate::git_environment::spawn_error;
 use rustix::fs::{
     AtFlags, Dir, Mode, OFlags, fchmod, fstat, mkdirat, open, openat, statat, unlinkat,
 };
@@ -235,7 +236,7 @@ impl CloneProcess {
             Ok(spawn_parent) => spawn_parent,
             Err(error) => {
                 remove_staging_directory(&parent, &staging_name, &staging)?;
-                return Err(spawn_refusal(error.to_string()));
+                return Err(spawn_error(CLONE_OPERATION, &error));
             }
         };
         unsafe {

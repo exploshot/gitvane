@@ -272,7 +272,7 @@ fn write_commit(
         .arg(MESSAGE_FLAG)
         .arg(&request.message)
         .output()
-        .map_err(|error| commit_error(&error.to_string()))?;
+        .map_err(|error| spawn_error(COMMIT, &error))?;
     if !output.status.success() {
         let detail = bounded_failure_detail(&output.stdout, &output.stderr);
         let detail = if detail.is_empty() { COMMIT_FAILED.to_owned() } else { detail };

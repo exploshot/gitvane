@@ -244,10 +244,7 @@ pub fn show_remote(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| Error::Git {
-            operation: REMOTE_SHOW_OPERATION,
-            detail: error.to_string(),
-        })?;
+        .map_err(|error| spawn_error(REMOTE_SHOW_OPERATION, &error))?;
     let stdout = child.stdout.take().ok_or_else(|| Error::Git {
         operation: REMOTE_SHOW_OPERATION,
         detail: REMOTE_SHOW_STDOUT_PIPE_UNAVAILABLE.to_owned(),

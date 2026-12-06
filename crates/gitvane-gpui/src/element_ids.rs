@@ -115,6 +115,7 @@ pub const SOURCE_CONNECT_ID: &str = "source-connect";
 pub const SOURCE_NO_SESSION_SELECTOR: &str = "source-no-session";
 const SOURCE_TARGET_PREFIX: &str = "source-target-";
 const SOURCE_ROW_PREFIX: &str = "source-row-";
+const SOURCE_SESSION_PREFIX: &str = "source-session-";
 
 const REPOSITORY_CARD_PREFIX: &str = "repository-card-";
 const QUEUE_FILTER_PREFIX: &str = "queue-filter-";
@@ -1435,6 +1436,10 @@ pub fn account_field_id(label: &str) -> SharedString {
 
 pub fn source_row_id(index: usize) -> SharedString {
     SharedString::from(format!("{SOURCE_ROW_PREFIX}{index}"))
+}
+
+pub fn source_session_id(index: usize) -> SharedString {
+    SharedString::from(format!("{SOURCE_SESSION_PREFIX}{index}"))
 }
 
 pub fn source_target_id(slug: &str) -> SharedString {

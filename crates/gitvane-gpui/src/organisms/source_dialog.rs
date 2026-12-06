@@ -12,7 +12,7 @@ use crate::element_ids::{
     SOURCE_BACK_ID, SOURCE_BROWSE_ID, SOURCE_CONNECT_ID, SOURCE_DIALOG_CANCEL_ID,
     SOURCE_DIALOG_SELECTOR, SOURCE_EMPTY_SELECTOR, SOURCE_LIST_ID, SOURCE_MANUAL_ID,
     SOURCE_NO_SESSION_SELECTOR, SOURCE_PARENT_ID, SOURCE_SUBMIT_ID, source_field_id, source_row_id,
-    source_target_id,
+    source_session_id, source_target_id,
 };
 use crate::model::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
@@ -255,7 +255,38 @@ fn connect_body(on_action: &Handler) -> Vec<AnyElement> {
     ]
 }
 
-fn fields_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
+fn session_picker(
+    form: &SourceForm,
+    on_action: &Handler,
+    focus: &FocusRing,
+    cx: &App,
+) -> Option<AnyElement> {
+    (form.target() == CloneTarget::Remote && form.remote_endpoints().len() > 1).then(|| {
+        segmented_control(
+            form.remote_endpoints()
+                .iter()
+                .enumerate()
+                .map(|(index, endpoint)| {
+                    focus_segment(
+                        (focus, cx),
+                        source_session_id(index),
+                        endpoint.clone(),
+                        form.remote_endpoint() == Some(endpoint.as_str()),
+                        press(action_click(on_action, SourceDialogAction::SelectSession(index))),
+                    )
+                })
+                .collect(),
+        )
+        .into_any_element()
+    })
+}
+
+fn fields_body(
+    form: &SourceForm,
+    on_action: &Handler,
+    focus: &FocusRing,
+    cx: &App,
+) -> Vec<AnyElement> {
     if form.awaiting_connection() {
         return connect_body(on_action);
     }
@@ -268,12 +299,12 @@ fn fields_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
             )
         });
     let browsing = form.kind() == SourceKind::Remote;
-    form.fields()
-        .iter()
-        .flat_map(|field| match field {
+    session_picker(form, on_action, focus, cx)
+        .into_iter()
+        .chain(form.fields().iter().flat_map(|field| match field {
             SourceField::Path if browsing => path_browser(form, on_action),
             field => vec![source_field(form, *field, on_action).into_any_element()],
-        })
+        }))
         .chain([submit_row(form, back, on_action).into_any_element()])
         .collect()
 }
@@ -284,7 +315,7 @@ pub fn source_dialog(form: &SourceForm, on_action: &Handler, focus: &FocusRing, 
     let body = match (form.kind(), form.step()) {
         (SourceKind::Remote, RemoteStep::Hosts) => hosts_body(form, on_action),
         (SourceKind::Remote, RemoteStep::Details) => details_body(form, on_action),
-        _ => fields_body(form, on_action),
+        _ => fields_body(form, on_action, focus, cx),
     };
     dialog_panel(palette.border)
         .debug_selector(|| SOURCE_DIALOG_SELECTOR.to_owned())

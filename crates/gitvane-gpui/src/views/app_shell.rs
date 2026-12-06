@@ -64,6 +64,7 @@ use crate::views::{
     ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
 };
 use shared_errors::Error;
+use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::remote_clone::RemoteCloneRequest;
 use shared_types::remote_connect::{RemoteDirectoryListing, RemoteDirectoryRequest, SshConfigHost};
@@ -213,6 +214,8 @@ pub struct AppShell {
     source_menu_open: bool,
     account_menu_open: bool,
     source_dialog: Option<SourceForm>,
+    return_to_clone: bool,
+    sessions_error_reported: bool,
     feedback: Entity<FeedbackView>,
     clone_target_focus: FocusRing,
     source_focus: FocusHandle,
@@ -296,6 +299,8 @@ impl AppShell {
             source_menu_open: false,
             account_menu_open: false,
             source_dialog: None,
+            return_to_clone: false,
+            sessions_error_reported: false,
             feedback,
             clone_target_focus: FocusRing::default(),
             source_focus: cx.focus_handle(),
@@ -314,9 +319,19 @@ impl AppShell {
 
     pub fn with_repository(mut self, runtime: RepositoryRuntime, cx: &mut Context<Self>) -> Self {
         cx.subscribe(&self.dashboard, |this, _, event: &DashboardEvent, cx| match event {
-            DashboardEvent::Opened(path) => this.open_repository(path.clone(), cx),
+            DashboardEvent::Opened(path) => {
+                this.open_repository(path.clone(), cx);
+                if path.to_str().is_some_and(is_remote_endpoint)
+                    && std::mem::take(&mut this.return_to_clone)
+                {
+                    this.return_to_clone_dialog(path, cx);
+                }
+            }
             DashboardEvent::OpenedRemote { endpoint, reconnect } => {
-                this.open_remote_repository(endpoint.clone(), reconnect.clone(), cx)
+                this.open_remote_repository(endpoint.clone(), reconnect.clone(), cx);
+                if std::mem::take(&mut this.return_to_clone) {
+                    this.return_to_clone_dialog(endpoint, cx);
+                }
             }
             DashboardEvent::ShowPullRequests => this.select_page(ShellPage::PullRequests, cx),
             DashboardEvent::ShowProgramme(id) => {
@@ -332,6 +347,7 @@ impl AppShell {
             }
             DashboardEvent::ReopenFailed { path, detail } => {
                 let failure = detail.clone().map(SharedString::from);
+                this.return_to_clone &= detail.is_none();
                 for open in this.tabs.iter_mut() {
                     if open.reopen_uri().as_deref() == Some(path.as_str())
                         && let TabBody::Repository {
@@ -1230,6 +1246,8 @@ impl AppShell {
     }
 
     fn open_source_dialog(&mut self, kind: SourceKind, cx: &mut Context<Self>) {
+        self.return_to_clone = false;
+        self.sessions_error_reported = false;
         let mut seed = None;
         if kind == SourceKind::Remote {
             let scan = self.dashboard.read(cx).last_remote_recent();
@@ -1249,19 +1267,42 @@ impl AppShell {
         }
     }
 
-    fn refresh_remote_endpoint(&mut self, cx: &mut Context<Self>) {
+    fn refresh_remote_endpoint(&mut self, preferred: Option<&str>, cx: &mut Context<Self>) {
         let Some(remote) = self.remote_runtime() else {
+            if !std::mem::replace(&mut self.sessions_error_reported, true) {
+                self.report(copy::REMOTE_SESSIONS_FAILED, Error::RemoteSessionUnavailable, cx);
+            }
             return;
         };
         match (remote.sessions_provider())() {
             Ok((sessions, _)) => {
-                let endpoint = sessions.live_endpoints.into_iter().min();
                 if let Some(form) = self.source_dialog.as_mut() {
-                    form.set_remote_endpoint(endpoint);
+                    form.set_remote_endpoints(
+                        sessions.live_endpoints.into_iter().collect(),
+                        preferred,
+                    );
                 }
             }
             Err(error) => self.report(copy::REMOTE_SESSIONS_FAILED, error, cx),
         }
+    }
+
+    fn close_source_dialog(&mut self) {
+        self.source_dialog = None;
+        self.return_to_clone = false;
+    }
+
+    fn connect_remote_from_clone(&mut self, cx: &mut Context<Self>) {
+        self.open_source_dialog(SourceKind::Remote, cx);
+        self.return_to_clone = true;
+    }
+
+    fn return_to_clone_dialog(&mut self, connected: &Path, cx: &mut Context<Self>) {
+        self.open_source_dialog(SourceKind::Clone, cx);
+        if let Some(form) = self.source_dialog.as_mut() {
+            form.select_target(CloneTarget::Remote);
+        }
+        self.refresh_remote_endpoint(connected.to_str(), cx);
     }
 
     fn start_remote_clone(
@@ -1416,7 +1457,7 @@ impl AppShell {
         if choosing_host {
             self.select_host(0, cx);
         } else if awaiting_connection {
-            self.open_source_dialog(SourceKind::Remote, cx);
+            self.connect_remote_from_clone(cx);
         } else {
             self.submit_source(cx);
         }
@@ -1435,7 +1476,7 @@ impl AppShell {
             SourceDialogAction::Browse => self.browse_clone_destination(cx),
             SourceDialogAction::Submit => self.submit_source(cx),
             SourceDialogAction::Enter => self.source_enter(cx),
-            SourceDialogAction::Cancel => self.source_dialog = None,
+            SourceDialogAction::Cancel => self.close_source_dialog(),
             SourceDialogAction::SelectHost(index) => self.select_host(index, cx),
             SourceDialogAction::EnterManual => {
                 if let Some(form) = self.source_dialog.as_mut() {
@@ -1452,10 +1493,15 @@ impl AppShell {
                     form.select_target(target);
                 }
                 if target == CloneTarget::Remote {
-                    self.refresh_remote_endpoint(cx);
+                    self.refresh_remote_endpoint(None, cx);
                 }
             }
-            SourceDialogAction::ConnectRemote => self.open_source_dialog(SourceKind::Remote, cx),
+            SourceDialogAction::ConnectRemote => self.connect_remote_from_clone(cx),
+            SourceDialogAction::SelectSession(index) => {
+                if let Some(form) = self.source_dialog.as_mut() {
+                    form.select_session(index);
+                }
+            }
             SourceDialogAction::ListDirectory => self.list_current_directory(cx),
             SourceDialogAction::OpenDirectory(index) => {
                 let child = self.source_dialog.as_mut().and_then(|form| form.open_directory(index));
@@ -2247,7 +2293,7 @@ impl Render for AppShell {
                 )
                 .trap_focus(&self.source_focus)
                 .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
-                    this.source_dialog = None;
+                    this.close_source_dialog();
                     cx.notify();
                 })),
             )

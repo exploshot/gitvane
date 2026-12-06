@@ -31,6 +31,7 @@ use crate::molecules::{
     empty_state, filter_tabs, hovercard_host, issue_headings, issue_hovercard, issue_row,
     keyed_hover, panel_frame,
 };
+use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
 
@@ -349,7 +350,8 @@ pub fn issues_panel(
     } = props;
     let selected = detail.as_ref().map(|detail| detail.index);
     let list = match body {
-        IssuesBody::Loading | IssuesBody::Withheld => div().into_any_element(),
+        IssuesBody::Loading => skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element(),
+        IssuesBody::Withheld => div().into_any_element(),
         IssuesBody::Unavailable => notice(
             IconName::TriangleAlert,
             copy::ISSUES_UNAVAILABLE,

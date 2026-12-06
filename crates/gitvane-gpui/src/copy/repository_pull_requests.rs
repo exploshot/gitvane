@@ -54,7 +54,6 @@ pub const CI_SLOWEST_JOBS: &str = "Slowest jobs · last 2 heads";
 pub const CI_RUNS_ON: &str = " runs on ";
 pub const CI_HEAD_PREFIX: &str = "head ";
 pub const CI_FLAKY_SUFFIX: &str = " flaky";
-pub const CI_NO_RUNS: &str = "no completed runs";
 pub const CI_NO_DURATIONS: &str = "No completed job durations are available.";
 pub const CI_PERCENT_SUFFIX: &str = "%";
 pub const CI_SECONDS_SUFFIX: &str = "s";

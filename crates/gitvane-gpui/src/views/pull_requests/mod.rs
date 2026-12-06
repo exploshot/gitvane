@@ -13,6 +13,7 @@ use gpui::{
     MouseUpEvent, Render, ScrollHandle, WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result};
+use shared_types::CiInsights;
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
@@ -29,11 +30,11 @@ use crate::messages::{
     failure_detail,
 };
 use crate::model::{
-    AskAction, AskField, CanvasBounds, CardMove, EscapeStep, FilterChipTarget, MultiplanAction,
-    MultiplanChoice, MultiplanLoad, MultiplanTab, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestBarState, PullRequestCardState, PullRequestCommand, PullRequestKey,
-    PullRequestNotice, PullRequestRowView, PullRequestSummaryState, QuestionAction, QueueItem,
-    Rect, RepositoryAction, RepositoryPullRequestsAction, ReviewTarget, SavedAction,
+    AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, FilterChipTarget,
+    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, PullRequestBarAction,
+    PullRequestBarEffect, PullRequestBarState, PullRequestCardState, PullRequestCommand,
+    PullRequestKey, PullRequestNotice, PullRequestRowView, PullRequestSummaryState, QuestionAction,
+    QueueItem, Rect, RepositoryAction, RepositoryPullRequestsAction, ReviewTarget, SavedAction,
     SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
     escape_step, filter_chips, is_browsable, pull_request_notices, sync_failure_detail,
 };
@@ -46,8 +47,9 @@ use crate::organisms::{
     pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
 };
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
+use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
-use crate::views::{pull_request_command_work, spawn_pull_request_command};
+use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
 use gpui_base::v_flex;
 
 mod multiplan;
@@ -133,6 +135,7 @@ pub struct PullRequestPanel {
     nav: SplitLayout,
     drag: Option<SplitDrag>,
     bar: PullRequestBarState,
+    ci: Option<CiInsightsBody>,
 }
 
 impl PullRequestPanel {
@@ -169,6 +172,7 @@ impl PullRequestPanel {
             nav: SplitLayout::new(SplitSide::Sidebar),
             drag: None,
             bar: PullRequestBarState::default(),
+            ci: None,
         };
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
@@ -488,7 +492,52 @@ impl PullRequestPanel {
     fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {
         self.selected = Some(key.to_owned());
         self.bar.reset();
+        self.load_ci(cx);
         cx.notify();
+    }
+
+    fn ci_loading(&self, row: &PullRequestRowView) -> Result<RuntimeFuture<CiInsights>> {
+        let repository = ReviewTarget::from_row(row).repository()?;
+        Ok(self.runtime.repositories()?.repository_ci_insights(repository, row.number))
+    }
+
+    fn load_ci(&mut self, cx: &mut Context<Self>) {
+        self.ci = None;
+        let Some(row) = self.selected_row() else {
+            return;
+        };
+        let key = row.key.clone();
+        let loading = self.ci_loading(&row);
+        let loading = match loading {
+            Ok(loading) => loading,
+            Err(error) => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_error(copy::REPO_PR_CI_FAILED, &error, cx)
+                });
+                return;
+            }
+        };
+        self.ci = Some(CiInsightsBody::Loading);
+        spawn_ci_insights(
+            self.jobs.clone(),
+            self.messages.clone(),
+            loading,
+            cx,
+            move |panel, outcome, cx| {
+                if panel.selected.as_deref() != Some(key.as_str()) {
+                    return;
+                }
+                match outcome {
+                    Ok(insights) => panel.ci = Some(CiInsightsBody::from_insights(insights)),
+                    Err(error) => {
+                        panel.ci = None;
+                        panel.messages.update(cx, |messages, cx| {
+                            messages.push_error(copy::REPO_PR_CI_FAILED, &error, cx)
+                        });
+                    }
+                }
+            },
+        );
     }
 
     fn selected_row(&self) -> Option<PullRequestRowView> {
@@ -660,7 +709,10 @@ impl PullRequestPanel {
                             search.set_value("", window, cx);
                         }
                     }
-                    EscapeStep::ClearSelection => self.selected = None,
+                    EscapeStep::ClearSelection => {
+                        self.selected = None;
+                        self.ci = None;
+                    }
                     EscapeStep::Leave => return,
                 }
                 cx.notify();
@@ -863,7 +915,7 @@ impl Render for PullRequestPanel {
             (None, Some(row)) => pull_request_detail(
                 &PullRequestDetail {
                     row,
-                    ci: None,
+                    ci: self.ci.as_ref(),
                     preview: None,
                     comparison: None,
                     bar: self.bar.view(false),

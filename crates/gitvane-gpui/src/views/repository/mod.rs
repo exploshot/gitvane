@@ -5295,10 +5295,11 @@ impl RepositoryView {
                 RepositorySubview::Stacks => {
                     Self::subview_body(self.subview, self.stack_panel(cx)).into_any_element()
                 }
-                RepositorySubview::Issues => {
-                    Self::subview_body(self.subview, self.issues_panel(&data.branches, cx))
-                        .into_any_element()
-                }
+                RepositorySubview::Issues => Self::fixed_subview_body(
+                    self.subview,
+                    self.issues_panel(&data.branches, cx).flex_1().min_h_0(),
+                )
+                .into_any_element(),
                 RepositorySubview::Insights => {
                     Self::fixed_subview_body(self.subview, self.insights_panel(window, cx))
                         .into_any_element()

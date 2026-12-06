@@ -146,10 +146,8 @@ fn issue_table(
             div().child(row).children(panel).into_any_element()
         })
         .collect();
-    v_flex().gap_1().child(issue_headings(style.show_source)).child(
-        virtual_list(ISSUES_ROWS_ID, scroll, total, window, theme::ISSUE_ROW_HEIGHT_PX, shown)
-            .flex_none()
-            .max_h(px(theme::ISSUES_LIST_MAX_HEIGHT_PX)),
+    v_flex().gap_1().flex_1().min_h_0().child(issue_headings(style.show_source)).child(
+        virtual_list(ISSUES_ROWS_ID, scroll, total, window, theme::ISSUE_ROW_HEIGHT_PX, shown),
     )
 }
 
@@ -382,7 +380,17 @@ pub fn issues_panel(
             div()
                 .flex()
                 .gap_2()
-                .child(div().flex_1().min_w_0().child(list_shell.child(list)))
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .child(list_shell.flex().flex_col().flex_1().min_h_0().child(list)),
+                )
                 .children(detail.map(|detail| issue_detail(detail, on_action))),
         )
         .children(rows_shown.then(|| {

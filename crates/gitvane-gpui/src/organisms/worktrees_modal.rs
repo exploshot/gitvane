@@ -8,28 +8,27 @@ use gpui::{
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
-    edit_action, icon_button, mono_text, press, press_if, scrolled_rows, status_dot, text_input,
-    virtual_list,
+    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, TooltipExt, action_click,
+    badge, button, edit_action, icon_button, meta_text, mono_text, press, press_if, scrolled_rows,
+    status_dot, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     WORKTREE_ACTION_FORCE, WORKTREE_ACTION_OPEN, WORKTREE_ACTION_REMOVE, WORKTREE_ACTION_REVEAL,
-    WORKTREE_ACTION_STOP_AGENT, WORKTREES_CLOSE_ID, WORKTREES_CREATE_BRANCH_ID,
+    WORKTREE_ACTION_STOP_AGENT, WORKTREE_CELL_PATH, WORKTREES_CLOSE_ID, WORKTREES_CREATE_BRANCH_ID,
     WORKTREES_CREATE_CANCEL_ID, WORKTREES_CREATE_FROM_ID, WORKTREES_CREATE_MODE_EXISTING_ID,
     WORKTREES_CREATE_MODE_NEW_ID, WORKTREES_CREATE_SUBMIT_ID, WORKTREES_EMPTY_SELECTOR,
     WORKTREES_FILTER_ALL_ID, WORKTREES_FIND_ID, WORKTREES_LIST_ID, WORKTREES_MODAL_SELECTOR,
-    WORKTREES_NEW_ID, WORKTREES_OUTLINE_ID, WORKTREES_PRUNE_ID, worktrees_action_id,
-    worktrees_filter_id, worktrees_header_id, worktrees_outline_id, worktrees_row_id,
+    WORKTREES_NEW_ID, WORKTREES_PRUNE_ID, worktrees_action_id, worktrees_filter_id,
+    worktrees_header_id, worktrees_row_id,
 };
 use crate::model::{
     ConsequenceView, ManagementAction, ManagementConfirmation, WorktreeEntry, WorktreeGroup,
-    WorktreeListRow, WorktreeModalAction, WorktreeModalModel,
+    WorktreeListRow, WorktreeModalAction, WorktreeModalModel, middle_ellipsis,
 };
-use crate::molecules::{OutlineRow, empty_state, outline_row};
+use crate::molecules::{empty_state, fixed_column};
 use crate::organisms::{
-    ModalSections, ModalShell, confirmation_card, modal_bar, modal_footer, modal_outline,
-    modal_shell,
+    ModalSections, ModalShell, confirmation_card, modal_bar, modal_footer, modal_shell,
 };
 use crate::theme;
 
@@ -96,11 +95,11 @@ fn header(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(copy::WORKTREES_MODAL_TITLE),
         )
-        .child(badge(copy::worktrees_total(entries.len()), BadgeTone::Accent))
+        .child(badge(copy::worktrees_total(entries.len()), BadgeTone::Neutral))
         .children(
-            (changed > 0).then(|| badge(copy::worktrees_with_changes(changed), BadgeTone::Warning)),
+            (changed > 0).then(|| badge(copy::worktrees_with_changes(changed), BadgeTone::Neutral)),
         )
-        .children((stale > 0).then(|| badge(copy::worktrees_stale(stale), BadgeTone::Danger)))
+        .children((stale > 0).then(|| badge(copy::worktrees_stale(stale), BadgeTone::Neutral)))
         .child(div().flex_1())
         .child(icon_button(
             WORKTREES_CLOSE_ID,
@@ -115,19 +114,22 @@ fn chip(
     id: impl Into<gpui::ElementId>,
     label: String,
     pressed: bool,
+    enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let kind = if pressed { ButtonKind::Pressed } else { ButtonKind::Secondary };
-    button(kind, id, label, press(on_click))
+    button(kind, id, label, press_if(enabled || pressed, on_click))
 }
 
 fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
     let filter = props.model.filter();
     let chips = WorktreeGroup::ALL.into_iter().map(|group| {
+        let count = count_in(props.entries, group);
         chip(
             worktrees_filter_id(group.slug()),
-            copy::worktrees_filter_chip(group.label(), count_in(props.entries, group)),
+            copy::worktrees_filter_chip(group.label(), count),
             filter == Some(group),
+            count > 0,
             action_click(on_action, WorktreeModalAction::Filter(Some(group))),
         )
     });
@@ -141,13 +143,6 @@ fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
                     copy::WORKTREES_FIND_PLACEHOLDER,
                     edit_action(on_action, WorktreeModalAction::Query),
                 )))
-                .child(chip(
-                    WORKTREES_FILTER_ALL_ID,
-                    copy::WORKTREES_FILTER_ALL.to_owned(),
-                    filter.is_none(),
-                    action_click(on_action, WorktreeModalAction::Filter(None)),
-                ))
-                .children(chips)
                 .child(div().flex_1())
                 .child(button(
                     ButtonKind::Secondary,
@@ -167,6 +162,18 @@ fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
                     copy::WORKTREES_NEW,
                     press(action_click(on_action, WorktreeModalAction::OpenCreate)),
                 )),
+        )
+        .child(
+            modal_bar()
+                .flex_wrap()
+                .child(chip(
+                    WORKTREES_FILTER_ALL_ID,
+                    copy::WORKTREES_FILTER_ALL.to_owned(),
+                    filter.is_none(),
+                    true,
+                    action_click(on_action, WorktreeModalAction::Filter(None)),
+                ))
+                .children(chips),
         )
         .children(props.model.create().map(|_| create_row(props, on_action)))
         .children(props.confirmation.as_ref().map(|text| confirmation(props, text, on_action)))
@@ -196,12 +203,14 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
             WORKTREES_CREATE_MODE_NEW_ID,
             copy::WORKTREES_CREATE_NEW_BRANCH.to_owned(),
             !existing,
+            true,
             action_click(on_action, WorktreeModalAction::CreateExisting(false)),
         ))
         .child(chip(
             WORKTREES_CREATE_MODE_EXISTING_ID,
             copy::WORKTREES_CREATE_EXISTING_BRANCH.to_owned(),
             existing,
+            true,
             action_click(on_action, WorktreeModalAction::CreateExisting(true)),
         ))
         .child(
@@ -231,7 +240,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
                 format!(
                     "{} {}",
                     copy::WORKTREES_CREATE_PATH_LABEL,
-                    crate::model::left_ellipsis(path, theme::WORKTREES_PATH_MAX_CHARS)
+                    middle_ellipsis(path, theme::WORKTREES_PATH_MAX_CHARS)
                 ),
                 palette.text_muted,
             ))
@@ -261,28 +270,32 @@ fn body(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
             WORKTREES_EMPTY_SELECTOR,
         ));
     }
-    div().flex().flex_1().min_h_0().child(outline(props, on_action)).child(list(props, on_action))
+    v_flex().flex_1().min_h_0().child(column_header()).child(list(props, on_action))
 }
 
-fn outline(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Div> {
+fn grid_row() -> Div {
+    div().flex().items_center().gap_3().h(px(theme::WORKTREES_ROW_HEIGHT_PX)).px_3().text_xs()
+}
+
+fn column_header() -> Div {
     let palette = theme::palette();
-    let rows = WorktreeGroup::ALL.into_iter().filter_map(|group| {
-        let count = count_in(props.entries, group);
-        (count > 0).then(|| {
-            outline_row(
-                OutlineRow {
-                    dot: group.color(),
-                    label: group.label().into(),
-                    label_color: palette.text_muted,
-                    count: count.to_string(),
-                    count_color: palette.text_faint,
-                },
-                worktrees_outline_id(group.slug()),
-                press(action_click(on_action, WorktreeModalAction::Jump(group))),
-            )
-        })
-    });
-    modal_outline(WORKTREES_OUTLINE_ID).children(rows)
+    let label = |text: &'static str| meta_text(text).truncate();
+    grid_row()
+        .border_b_1()
+        .border_color(rgb(palette.border))
+        .child(fixed_column(theme::WORKTREES_MARK_WIDTH_PX))
+        .child(
+            fixed_column(theme::WORKTREES_NAME_WIDTH_PX).child(label(copy::WORKTREES_COLUMN_NAME)),
+        )
+        .child(div().flex_1().min_w_0().child(label(copy::WORKTREES_COLUMN_PATH)))
+        .child(
+            fixed_column(theme::WORKTREES_BRANCH_WIDTH_PX)
+                .child(label(copy::WORKTREES_COLUMN_BRANCH)),
+        )
+        .child(
+            fixed_column(theme::WORKTREES_CHANGES_WIDTH_PX)
+                .child(label(copy::WORKTREES_COLUMN_CHANGES)),
+        )
 }
 
 fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Div> {
@@ -314,14 +327,9 @@ fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Di
 
 fn group_header(group: WorktreeGroup, count: usize) -> AnyElement {
     let palette = theme::palette();
-    div()
+    grid_row()
         .id(worktrees_header_id(group.slug()))
-        .flex()
-        .items_center()
         .gap_2()
-        .h(px(theme::WORKTREES_ROW_HEIGHT_PX))
-        .px_3()
-        .text_xs()
         .text_color(rgb(palette.text_muted))
         .child(status_dot(group.color()))
         .child(group.label())
@@ -342,10 +350,12 @@ fn entry_actions(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> Div {
     let index = entry.index;
     let removable = entry.remove_refusal.is_none();
     div()
+        .absolute()
+        .right_3()
         .flex()
-        .flex_none()
         .items_center()
         .gap_1()
+        .bg(rgb(theme::palette().surface_raised))
         .opacity(theme::REVEAL_HIDDEN_OPACITY)
         .group_hover(ROW_GROUP, |hover| hover.opacity(theme::REVEAL_VISIBLE_OPACITY))
         .child(button(
@@ -409,40 +419,40 @@ fn entry_actions(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> Div {
         }))
 }
 
+fn changes_cell(entry: &WorktreeEntry) -> Div {
+    let palette = theme::palette();
+    let (text, color) = match entry.changes {
+        None => (copy::WORKTREES_CHANGES_UNKNOWN.to_owned(), palette.text_faint),
+        Some(0) => (copy::WORKTREES_CLEAN_MARKER.to_owned(), palette.success),
+        Some(count) => (copy::worktrees_changes(count), palette.warning),
+    };
+    fixed_column(theme::WORKTREES_CHANGES_WIDTH_PX).truncate().text_color(rgb(color)).child(text)
+}
+
 fn entry_row(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> AnyElement {
     let palette = theme::palette();
-    let changes =
-        entry.changes.map_or(copy::WORKTREES_CHANGES_UNKNOWN.to_owned(), copy::worktrees_changes);
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .h(px(theme::WORKTREES_ROW_HEIGHT_PX))
-        .px_3()
-        .text_xs()
-        .child(div().flex_none().child(status_dot(entry.group.color())))
+    grid_row()
+        .relative()
+        .child(fixed_column(theme::WORKTREES_MARK_WIDTH_PX).child(status_dot(entry.group.color())))
+        .child(fixed_column(theme::WORKTREES_NAME_WIDTH_PX).truncate().child(entry.name.clone()))
         .child(
             div()
-                .flex_none()
-                .w(px(theme::WORKTREES_BRANCH_WIDTH_PX))
+                .id(worktrees_action_id(entry.index, WORKTREE_CELL_PATH))
+                .flex_1()
+                .min_w_0()
                 .truncate()
-                .child(entry.name.clone()),
+                .child(mono_text(
+                    middle_ellipsis(&entry.path, theme::WORKTREES_PATH_MAX_CHARS),
+                    palette.text_muted,
+                ))
+                .hint(entry.path.clone()),
         )
-        .child(div().flex_1().min_w_0().truncate().child(mono_text(
-            crate::model::left_ellipsis(&entry.path, theme::WORKTREES_PATH_MAX_CHARS),
-            palette.text_muted,
-        )))
         .child(
-            div()
-                .flex_none()
-                .w(px(theme::WORKTREES_BRANCH_WIDTH_PX))
+            fixed_column(theme::WORKTREES_BRANCH_WIDTH_PX)
                 .truncate()
                 .child(mono_text(entry.branch.clone(), palette.text_faint)),
         )
-        .child(div().flex_none().w(px(theme::WORKTREES_CHANGES_WIDTH_PX)).child(mono_text(
-            changes,
-            if entry.dirty() { palette.warning } else { palette.text_faint },
-        )))
+        .child(changes_cell(entry))
         .child(entry_actions(entry, on_action))
         .id(worktrees_row_id(entry.index))
         .on_mouse_down(MouseButton::Right, {

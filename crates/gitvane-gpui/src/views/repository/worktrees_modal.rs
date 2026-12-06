@@ -6,11 +6,10 @@ use gpui::{AnyElement, App, Context, FocusHandle, ScrollHandle, Window, point, p
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{
-    Listing, ManagementTab, WorktreeModalAction, WorktreeModalModel, group_position,
-    worktree_entries, worktree_list_rows,
+    Listing, ManagementTab, WorktreeModalAction, WorktreeModalModel, worktree_entries,
+    worktree_list_rows,
 };
 use crate::organisms::{WorktreesHandler, WorktreesModal, worktrees_modal};
-use crate::theme;
 
 pub(super) struct WorktreesModalState {
     model: WorktreeModalModel,
@@ -55,7 +54,6 @@ impl RepositoryView {
                     if self.worktrees_modal.model.filter() == filter { None } else { filter };
                 self.worktrees_modal.model.set_filter(next);
             }
-            WorktreeModalAction::Jump(group) => self.jump_to_worktree_group(group),
             WorktreeModalAction::OpenCreate => self.worktrees_modal.model.open_create(),
             WorktreeModalAction::CloseCreate => self.worktrees_modal.model.close_create(),
             WorktreeModalAction::CreateExisting(existing) => {
@@ -88,16 +86,6 @@ impl RepositoryView {
         match self.management.worktree_path(index) {
             Some(path) => cx.reveal_path(Path::new(path)),
             None => self.refuse_management(copy::REFUSAL_WORKTREE_MISSING, cx),
-        }
-    }
-
-    fn jump_to_worktree_group(&mut self, group: crate::model::WorktreeGroup) {
-        let entries = self.worktree_entries();
-        let visible = self.worktrees_modal.model.visible(&entries);
-        let rows = worktree_list_rows(&visible);
-        if let Some(position) = group_position(&rows, group) {
-            let offset = -(position as f32) * theme::WORKTREES_ROW_HEIGHT_PX;
-            self.worktrees_modal.scroll.set_offset(point(px(0.0), px(offset)));
         }
     }
 
@@ -138,7 +126,7 @@ impl RepositoryView {
         let model = &self.worktrees_modal.model;
         let entries = self.worktree_entries();
         let visible = model.visible(&entries);
-        let rows = worktree_list_rows(&visible);
+        let rows = worktree_list_rows(&visible, model.filter().is_none());
         let stashes = match &self.state {
             RepositoryState::Ready(data) => data.stashes.as_slice(),
             _ => &[],

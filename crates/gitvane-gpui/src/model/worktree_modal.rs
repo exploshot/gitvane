@@ -136,23 +136,16 @@ pub fn worktree_entries(
     entries
 }
 
-pub fn left_ellipsis(text: &str, max_chars: usize) -> String {
-    let length = text.chars().count();
-    let ellipsis = copy::REF_LABEL_ELLIPSIS.chars().count();
-    if length <= max_chars || max_chars <= ellipsis {
-        return text.to_owned();
-    }
-    let tail: String = text.chars().skip(length - (max_chars - ellipsis)).collect();
-    format!("{}{tail}", copy::REF_LABEL_ELLIPSIS)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorktreeListRow {
     Header(WorktreeGroup, usize),
     Entry(usize),
 }
 
-pub fn worktree_list_rows(visible: &[&WorktreeEntry]) -> Vec<WorktreeListRow> {
+pub fn worktree_list_rows(visible: &[&WorktreeEntry], grouped: bool) -> Vec<WorktreeListRow> {
+    if !grouped {
+        return visible.iter().map(|entry| WorktreeListRow::Entry(entry.index)).collect();
+    }
     WorktreeGroup::ALL
         .into_iter()
         .flat_map(|group| {
@@ -166,10 +159,6 @@ pub fn worktree_list_rows(visible: &[&WorktreeEntry]) -> Vec<WorktreeListRow> {
         .collect()
 }
 
-pub fn group_position(rows: &[WorktreeListRow], group: WorktreeGroup) -> Option<usize> {
-    rows.iter().position(|row| matches!(row, WorktreeListRow::Header(found, _) if *found == group))
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorktreeCreateDraft {
     pub existing: bool,
@@ -181,7 +170,6 @@ pub struct WorktreeCreateDraft {
 pub enum WorktreeModalAction {
     Query(String),
     Filter(Option<WorktreeGroup>),
-    Jump(WorktreeGroup),
     OpenCreate,
     CloseCreate,
     CreateExisting(bool),

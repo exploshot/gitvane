@@ -1328,7 +1328,6 @@ pub const WORKTREES_CLOSE_ID: &str = "worktrees-close";
 pub const WORKTREES_FIND_ID: &str = "worktrees-find";
 pub const WORKTREES_PRUNE_ID: &str = "worktrees-prune";
 pub const WORKTREES_NEW_ID: &str = "worktrees-new";
-pub const WORKTREES_OUTLINE_ID: &str = "worktrees-outline";
 pub const WORKTREES_LIST_ID: &str = "worktrees-list";
 pub const WORKTREES_CREATE_MODE_NEW_ID: &str = "worktrees-create-mode-new";
 pub const WORKTREES_CREATE_MODE_EXISTING_ID: &str = "worktrees-create-mode-existing";
@@ -1337,6 +1336,7 @@ pub const WORKTREES_CREATE_FROM_ID: &str = "worktrees-create-from";
 pub const WORKTREES_CREATE_SUBMIT_ID: &str = "worktrees-create-submit";
 pub const WORKTREES_CREATE_CANCEL_ID: &str = "worktrees-create-cancel";
 pub const WORKTREES_ROW_PREFIX: &str = "worktrees-row-";
+pub const WORKTREE_CELL_PATH: &str = "path";
 pub const WORKTREE_ACTION_OPEN: &str = "open";
 pub const WORKTREE_ACTION_REVEAL: &str = "reveal";
 pub const WORKTREE_ACTION_REMOVE: &str = "remove";
@@ -1345,9 +1345,6 @@ pub const WORKTREE_ACTION_STOP_AGENT: &str = "stop-agent";
 pub const WORKTREES_FILTER_ALL_ID: &str = "worktrees-filter-all";
 pub fn worktrees_filter_id(slug: &str) -> SharedString {
     SharedString::from(format!("worktrees-filter-{slug}"))
-}
-pub fn worktrees_outline_id(slug: &str) -> SharedString {
-    SharedString::from(format!("worktrees-outline-{slug}"))
 }
 pub fn worktrees_row_id(index: usize) -> SharedString {
     SharedString::from(format!("{WORKTREES_ROW_PREFIX}{index}"))

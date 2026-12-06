@@ -24,7 +24,7 @@ use crate::messages::MessageSeverity;
 use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
     Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, ReviewTarget,
-    TipCommit, apply_patch_plan, is_browsable, items as context_items, names_folder,
+    TipCommit, apply_patch_plan, is_browsable, items as context_items, names_folder, names_remote,
     push_warning_lines, saved_view_id, short_oid,
 };
 use crate::organisms::{
@@ -43,6 +43,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let target = match &self.state {
+            RepositoryState::Ready(data) if names_remote(id) => data.remote_name_target(id),
             RepositoryState::Ready(data) if names_folder(id) => {
                 data.folder_target(&self.sidebar_sections(data), id)
             }
@@ -800,6 +801,11 @@ impl RepositoryView {
             ContextEffect::Issue(target, action) => self.act_on_issue(&target, action, cx),
             ContextEffect::Surface(surface) => self.open_surface(surface, cx),
             ContextEffect::Management(action) => self.management_action(action, cx),
+            ContextEffect::FetchRemote(name) => self.fetch_remotes(vec![name], cx),
+            ContextEffect::RemoveRemote(index) => {
+                self.management_action(ManagementAction::Open(ManagementTab::Remotes), cx);
+                self.management_action(ManagementAction::RemoveRemote(index), cx);
+            }
             ContextEffect::InspectWorktree(path) => {
                 self.select_worktree(&path, cx);
             }

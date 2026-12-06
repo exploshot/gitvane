@@ -7,8 +7,8 @@ use shared_types::{
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
 use super::management::{
-    ManagementAction, ManagementConfirmation, ManagementPlan, apply_stash_plan, drop_stash_plan,
-    pop_stash_plan,
+    ManagementAction, ManagementConfirmation, ManagementPlan, ManagementTab, apply_stash_plan,
+    drop_stash_plan, pop_stash_plan,
 };
 use super::menu_highlight::{HighlightStep, MenuHighlight};
 use super::operations::{OperationPlan, OperationRefusal, cherry_pick_plan};
@@ -205,6 +205,11 @@ impl ContextTarget {
 pub enum ContextTarget {
     Branch(BranchRef, BranchContext),
     Remote(BranchRef, BranchContext),
+    RemoteName {
+        index: usize,
+        name: String,
+        url: String,
+    },
     Tag(String),
     Stash(StashEntry),
     Commit {
@@ -334,6 +339,10 @@ pub enum ContextCommand {
     CopyFolderPrefix,
     DeleteFolderBranches,
     DeleteFolderRemoteBranches,
+    FetchRemote,
+    CopyRemoteUrl,
+    EditRemote,
+    RemoveRemote,
     ToggleSection(RefSectionKind),
 }
 
@@ -425,6 +434,10 @@ impl ContextCommand {
             Self::CopyFolderPrefix => copy::MENU_COPY_FOLDER_PREFIX,
             Self::DeleteFolderBranches => copy::MENU_DELETE_FOLDER_BRANCHES,
             Self::DeleteFolderRemoteBranches => copy::MENU_DELETE_FOLDER_REMOTE_BRANCHES,
+            Self::FetchRemote => copy::MENU_FETCH_REMOTE,
+            Self::CopyRemoteUrl => copy::MENU_COPY_REMOTE_URL,
+            Self::EditRemote => copy::MENU_EDIT_REMOTE,
+            Self::RemoveRemote => copy::MENU_REMOVE_REMOTE,
             Self::ToggleSection(kind) => kind.title(),
         }
     }
@@ -509,6 +522,10 @@ impl ContextCommand {
             Self::CopyFolderPrefix => ids::CONTEXT_SLUG_COPY_FOLDER_PREFIX,
             Self::DeleteFolderBranches => ids::CONTEXT_SLUG_DELETE_FOLDER_BRANCHES,
             Self::DeleteFolderRemoteBranches => ids::CONTEXT_SLUG_DELETE_FOLDER_REMOTE_BRANCHES,
+            Self::FetchRemote => ids::CONTEXT_SLUG_FETCH_REMOTE,
+            Self::CopyRemoteUrl => ids::CONTEXT_SLUG_COPY_REMOTE_URL,
+            Self::EditRemote => ids::CONTEXT_SLUG_EDIT_REMOTE,
+            Self::RemoveRemote => ids::CONTEXT_SLUG_REMOVE_REMOTE,
             Self::ToggleSection(kind) => kind.slug(),
         }
     }
@@ -523,7 +540,8 @@ impl ContextCommand {
     }
 
     pub fn danger(self) -> bool {
-        (self.destructive() && self != Self::Revert) || self == Self::PurgeHistory
+        (self.destructive() && self != Self::Revert)
+            || matches!(self, Self::PurgeHistory | Self::RemoveRemote)
     }
 
     pub fn mode_label(self) -> &'static str {
@@ -683,6 +701,8 @@ pub enum ContextEffect {
     Issue(IssueTarget, fn(usize) -> IssuesAction),
     Surface(RepositorySurface),
     Management(ManagementAction),
+    FetchRemote(String),
+    RemoveRemote(usize),
     ToggleSection(RefSectionKind),
 }
 
@@ -845,6 +865,9 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
     match target {
         ContextTarget::Branch(..) => &[BRANCH_GROUPS],
         ContextTarget::Remote(..) => &[REMOTE_GROUPS],
+        ContextTarget::RemoteName { .. } => {
+            &[&[&[C::FetchRemote, C::CopyRemoteUrl], &[C::EditRemote, C::RemoveRemote]]]
+        }
         ContextTarget::Tag(_) => &[&[&[C::CopyName], &[C::DeleteTag]]],
         ContextTarget::Stash(_) => &[&[&[C::ApplyStash, C::PopStash, C::DropStash]]],
         ContextTarget::File { .. } => FILE_GROUPS,
@@ -1204,6 +1227,18 @@ fn effect_on_mainline(
             Ok(ContextEffect::DeleteRemoteBranches(
                 deletion.branches.iter().filter_map(remote_delete_request).collect(),
             ))
+        }
+        (ContextTarget::RemoteName { name, .. }, C::FetchRemote) => {
+            Ok(ContextEffect::FetchRemote(name.clone()))
+        }
+        (ContextTarget::RemoteName { url, .. }, C::CopyRemoteUrl) => {
+            Ok(ContextEffect::Copy(url.clone()))
+        }
+        (ContextTarget::RemoteName { .. }, C::EditRemote) => {
+            Ok(ContextEffect::Management(ManagementAction::Open(ManagementTab::Remotes)))
+        }
+        (ContextTarget::RemoteName { index, .. }, C::RemoveRemote) => {
+            Ok(ContextEffect::RemoveRemote(*index))
         }
         (ContextTarget::Folder { prefix, .. }, C::CopyFolderPrefix) => {
             Ok(ContextEffect::Copy(prefix.clone()))
@@ -1585,7 +1620,7 @@ fn is_merge(target: &ContextTarget) -> bool {
 fn subject(target: &ContextTarget) -> Option<String> {
     Some(match target {
         ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _) => branch.name.clone(),
-        ContextTarget::Tag(name) => name.clone(),
+        ContextTarget::Tag(name) | ContextTarget::RemoteName { name, .. } => name.clone(),
         ContextTarget::Stash(entry) => entry.message.clone(),
         ContextTarget::Commit { sha, summary, .. } => {
             copy::confirm_commit_subject(&short_oid(sha), summary)

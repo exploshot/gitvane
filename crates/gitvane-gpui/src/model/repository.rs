@@ -24,6 +24,7 @@ use crate::model::{
 const BRANCH_ID_PREFIX: &str = "branch:";
 const REMOTE_ID_PREFIX: &str = "remote:";
 const REMOTE_REF_PREFIX: &str = "refs/remotes/";
+const REMOTE_NAME_ID_PREFIX: &str = "remote-name:";
 const TAG_ID_PREFIX: &str = "tag:";
 const TAG_REF_PREFIX: &str = "refs/tags/";
 const STASH_ID_PREFIX: &str = "stash:";
@@ -45,6 +46,14 @@ pub enum DropPlan {
 
 pub fn local_branch_row_id(full_name: &str) -> String {
     format!("{BRANCH_ID_PREFIX}{full_name}")
+}
+
+pub fn remote_name_row_id(name: &str) -> String {
+    format!("{REMOTE_NAME_ID_PREFIX}{name}")
+}
+
+pub fn names_remote(id: &str) -> bool {
+    id.starts_with(REMOTE_NAME_ID_PREFIX)
 }
 
 pub fn remote_branch_row_id(full_name: &str) -> String {
@@ -499,6 +508,17 @@ impl RepositoryData {
         let full_name =
             id.strip_prefix(BRANCH_ID_PREFIX).or_else(|| id.strip_prefix(REMOTE_ID_PREFIX))?;
         self.branches.iter().find(|branch| branch.full_name == full_name)
+    }
+
+    pub fn remote_name_target(&self, id: &str) -> Option<ContextTarget> {
+        let name = id.strip_prefix(REMOTE_NAME_ID_PREFIX)?;
+        let (index, remote) =
+            self.remotes.iter().enumerate().find(|(_, remote)| remote.name == name)?;
+        Some(ContextTarget::RemoteName {
+            index,
+            name: remote.name.clone(),
+            url: remote.sanitized_url.clone(),
+        })
     }
 
     pub fn folder_target(&self, sections: &[RefSection], key: &str) -> Option<ContextTarget> {

@@ -1643,6 +1643,10 @@ pub const CONTEXT_SLUG_OPEN_SETTINGS: &str = "open-settings";
 pub const CONTEXT_SLUG_OPEN_RELEASE: &str = "open-release";
 pub const CONTEXT_SLUG_MANAGE_WORKTREES: &str = "manage-worktrees";
 pub const CONTEXT_SLUG_REFRESH_SUBMODULES: &str = "refresh-submodules";
+pub const CONTEXT_SLUG_FETCH_REMOTE: &str = "fetch-remote";
+pub const CONTEXT_SLUG_COPY_REMOTE_URL: &str = "copy-remote-url";
+pub const CONTEXT_SLUG_EDIT_REMOTE: &str = "edit-remote";
+pub const CONTEXT_SLUG_REMOVE_REMOTE: &str = "remove-remote";
 const CONTEXT_ITEM_PREFIX: &str = "context-item-";
 const CONTEXT_MAINLINE_PREFIX: &str = "context-mainline-";
 pub fn context_mainline_id(parent: u32) -> SharedString {

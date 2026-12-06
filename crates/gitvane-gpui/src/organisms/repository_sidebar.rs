@@ -18,7 +18,7 @@ use crate::element_ids::{
 use crate::model::{
     HeadChip, ManagementAction, ManagementTab, RefEntry, RefRowKind, RefRowView, RefSection,
     RefSectionKind, SectionStates, SidebarRow, SidebarTarget, SplitLayout, StashDropStep,
-    StashRowAction, sidebar_rows, stash_index, sticky_section,
+    StashRowAction, remote_name_row_id, sidebar_rows, stash_index, sticky_section,
 };
 use crate::molecules::{
     BranchDropWiring, ContextRequest, STASH_ROW_GROUP, SectionAction, SectionArrange, SectionMenu,
@@ -113,7 +113,13 @@ fn heading_row(
         let remote = heading.to_owned();
         remote_fetch_button(heading, press_if(can_fetch, move |_, _, cx| fetch(&remote, cx)))
     });
-    group_heading(heading, fetch)
+    let row = group_heading(heading, fetch);
+    if kind != RefSectionKind::Remotes {
+        return row;
+    }
+    let context = Rc::clone(&actions.context);
+    let id = remote_name_row_id(heading);
+    row.on_mouse_down(MouseButton::Right, move |event, _, cx| context(&id, event.position, cx))
 }
 
 fn entry_row(

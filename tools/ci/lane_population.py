@@ -395,7 +395,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/operations': '15040abe211409768691f0d230632b86e2e672cd995bb32fc187df9b6c5a6061',
     'gitvane-gpui/management': '263b4d9e22473fc3393bdb51ec94a4bd333575c51d847146d58dc6af7acfc76f',
     'gitvane-gpui/context_menu': '3c07a14e6be13a04a3c4c225fac21cd2ad141e8d1defc7405c463460252889f5',
-    'gitvane-gpui/repository_settings': '9e93a8d7e1ecd9eee6d5d19a709f2784b064ee59dde935e14b35960a9bcf3178',
+    'gitvane-gpui/repository_settings': 'd170f89f945961436f7ad0ffea806721d6f9ee4fd8932fdbe5b44073871f8906',
     'gitvane-gpui/no_inline_banners': '7b15449890c0833cc49ce67f9201e24de771ad5caa121ad91319bb6096c1fceb',
     'gitvane-gpui/splitter_paint': 'f0be1325e51286afbaab870838f0e034d53eaae931569a5669811961a5b3f5d0',
 }

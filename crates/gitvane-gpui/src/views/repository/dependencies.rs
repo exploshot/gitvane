@@ -17,7 +17,7 @@ use crate::messages::MessageSeverity;
 use crate::model::{
     DependencyAction, DependencyConfigDialog, DependencyInsightsModel, DependencySettled, epoch_day,
 };
-use crate::molecules::DetailsAction;
+use crate::molecules::{DetailsAction, dependency_banner};
 use crate::organisms::{
     FocusTrap, dependency_config_dialog, dependency_detail_pane, modal_frame_sized,
 };
@@ -127,6 +127,13 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> ActionHandler<DependencyAction> {
         Self::bind(&cx.entity(), Self::dependency_action)
+    }
+
+    pub(super) fn dependency_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let slot = self.shown_slot();
+        let path = self.dependency_path().filter(|_| slot == DiffSlot::History)?;
+        let view = self.dependencies_in(slot).banner_view(path)?;
+        Some(dependency_banner(&view, &self.dependency_handler(cx)))
     }
 
     pub(super) fn dependency_detail_pane(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {

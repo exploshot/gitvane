@@ -69,6 +69,13 @@ pub struct DependencyRowView {
     pub summary: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyBannerView {
+    pub status: DependencyStatus,
+    pub summary: String,
+    pub online: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DependencyAction {
     CloseDetail,
@@ -800,6 +807,13 @@ impl DependencyInsightsModel {
             .filter(|_| !self.summary_failure_reported)?;
         self.summary_failure_reported = true;
         Some(lines)
+    }
+
+    pub fn banner_view(&self, path: &str) -> Option<DependencyBannerView> {
+        let summary = self.summary.as_ref()?;
+        let file = summary.files.iter().find(|file| file.path == path)?;
+        let (status, line) = file_state(file);
+        Some(DependencyBannerView { status, summary: line, online: summary.online })
     }
 
     pub fn changed_rows(&self) -> Vec<DependencyRowView> {

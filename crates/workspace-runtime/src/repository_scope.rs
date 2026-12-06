@@ -828,7 +828,6 @@ impl RepositoryScope {
                 if grant.source == GrantSource::LinkedWorktree {
                     let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
                     git_pointer_metadata(&canonical)?;
-                    listed_worktree(&canonical)?;
                 }
                 Ok(grant)
             }

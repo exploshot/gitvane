@@ -137,13 +137,13 @@ fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
     v_flex()
         .child(
             modal_bar()
-                .child(div().w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).flex_none().child(text_input(
+                .flex_wrap()
+                .child(div().flex_1().min_w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).child(text_input(
                     WORKTREES_FIND_ID,
                     props.model.query(),
                     copy::WORKTREES_FIND_PLACEHOLDER,
                     edit_action(on_action, WorktreeModalAction::Query),
                 )))
-                .child(div().flex_1())
                 .child(button(
                     ButtonKind::Secondary,
                     WORKTREES_PRUNE_ID,
@@ -274,7 +274,13 @@ fn body(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
 }
 
 fn grid_row() -> Div {
-    div().flex().items_center().gap_3().h(px(theme::WORKTREES_ROW_HEIGHT_PX)).px_3().text_xs()
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_3_PX))
+        .h(px(theme::WORKTREES_ROW_HEIGHT_PX))
+        .px(px(theme::SPACE_3_PX))
+        .text_xs()
 }
 
 fn column_header() -> Div {
@@ -329,7 +335,7 @@ fn group_header(group: WorktreeGroup, count: usize) -> AnyElement {
     let palette = theme::palette();
     grid_row()
         .id(worktrees_header_id(group.slug()))
-        .gap_2()
+        .gap(px(theme::SPACE_2_PX))
         .text_color(rgb(palette.text_muted))
         .child(status_dot(group.color()))
         .child(group.label())
@@ -351,13 +357,13 @@ fn entry_actions(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> Div {
     let removable = entry.remove_refusal.is_none();
     div()
         .absolute()
-        .right_3()
+        .right(px(theme::SPACE_3_PX))
         .flex()
         .items_center()
-        .gap_1()
-        .bg(rgb(theme::palette().surface_raised))
-        .opacity(theme::REVEAL_HIDDEN_OPACITY)
-        .group_hover(ROW_GROUP, |hover| hover.opacity(theme::REVEAL_VISIBLE_OPACITY))
+        .gap(px(theme::SPACE_1_PX))
+        .bg(rgb(theme::palette().wash_hover))
+        .invisible()
+        .group_hover(ROW_GROUP, |hover| hover.visible())
         .child(button(
             ButtonKind::Ghost,
             worktrees_action_id(index, WORKTREE_ACTION_OPEN),
@@ -450,7 +456,8 @@ fn entry_row(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> AnyElement 
         .child(
             fixed_column(theme::WORKTREES_BRANCH_WIDTH_PX)
                 .truncate()
-                .child(mono_text(entry.branch.clone(), palette.text_faint)),
+                .text_color(rgb(palette.text_faint))
+                .child(entry.branch.clone()),
         )
         .child(changes_cell(entry))
         .child(entry_actions(entry, on_action))

@@ -190,9 +190,7 @@ pub use insight_charts::{
 pub use inspection_row::inspection_row;
 pub use inspector_field_row::{inspector_field_row, inspector_mono_field_row, labelled_row};
 pub use issue_hovercard::{card_sections, issue_hovercard, issue_hovercard_loading};
-pub use issue_row::{
-    IssueMenu, IssueRowStyle, issue_headings, issue_row, priority_pill, state_pill,
-};
+pub use issue_row::{IssueMenu, IssueRowStyle, issue_headings, issue_row};
 pub use issue_text::{IssueHover, IssueOpen, issue_links, issue_ranges, issue_text};
 pub use log_box::{LogLine, log_box};
 pub use managed_row::{managed_row, value_row};

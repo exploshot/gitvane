@@ -75,7 +75,7 @@ fn state_tone(category: TrackerStateCategory) -> BadgeTone {
     }
 }
 
-pub fn state_pill(issue: &TrackerIssuePreview) -> Div {
+fn state_pill(issue: &TrackerIssuePreview) -> Div {
     match &issue.state {
         Some(state) => {
             badge(SharedString::from(state.name.clone()), state_tone(issue.state_category))
@@ -84,7 +84,7 @@ pub fn state_pill(issue: &TrackerIssuePreview) -> Div {
     }
 }
 
-pub fn priority_pill(issue: &TrackerIssuePreview) -> Div {
+fn priority_pill(issue: &TrackerIssuePreview) -> Div {
     match &issue.priority {
         Some(priority) => div()
             .flex()

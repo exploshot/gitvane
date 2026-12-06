@@ -171,6 +171,7 @@ mod review_drafts;
 pub(crate) mod review_hotspots;
 
 const COMMIT_LIST_PAGE_LIMIT: u32 = 50;
+const HEAD_REVISION: &str = "HEAD";
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
@@ -491,6 +492,16 @@ async fn read_listing<T: Send + 'static>(
     extract: fn(ReadResult) -> Result<T>,
 ) -> Listing<T> {
     Listing::from_read(read_retried(session, path, operation, extract).await)
+}
+
+async fn resolve_head(session: &Arc<DashboardSession>, path: &Path) -> Result<String> {
+    session
+        .load(
+            path.to_path_buf(),
+            ReadOperation::ResolveRevision { revision: HEAD_REVISION.to_owned() },
+        )
+        .await?
+        .into_resolve_revision()
 }
 
 async fn read_worktree_listing(
@@ -1750,6 +1761,11 @@ impl RepositoryRuntime {
             )
             .await
         })
+    }
+
+    pub fn head_oid(&self, path: PathBuf) -> RuntimeFuture<String> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { resolve_head(&session, &path).await })
     }
 
     pub fn submodule_history(

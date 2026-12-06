@@ -1,6 +1,3 @@
-use gitvane_core::dashboard_pull_requests::{
-    DashboardPullRequestCounts, DashboardPullRequestFilter,
-};
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, Svg, div, px, rgb};
 
@@ -11,12 +8,11 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     MULTIPLAN_NEW_ID, MULTIPLAN_SWITCH_PREFIX, MULTIPLAN_TAB_ID, PR_NAV_SELECTOR,
-    PR_SAVED_SCROLL_ID, SAVED_NEW_VIEW_ID, SAVED_SAVE_CURRENT_ID, prefixed_id,
-    pull_request_filter_id, saved_row_action_id, saved_row_selector,
+    PR_SAVED_SCROLL_ID, SAVED_NEW_VIEW_ID, SAVED_SAVE_CURRENT_ID, prefixed_id, saved_row_action_id,
+    saved_row_selector,
 };
 use crate::model::{
     MultiplanChoice, SavedAction, SavedField, SavedKind, SavedPullRequests, SavedRow, ViewMove,
-    filter_label,
 };
 use crate::molecules::{STASH_ROW_GROUP, group_heading, stash_row_actions};
 use crate::organisms::SavedHandler;
@@ -25,15 +21,12 @@ use gpui_base::v_flex;
 
 pub struct PullRequestNavView<'a> {
     pub width_px: f32,
-    pub counts: Option<DashboardPullRequestCounts>,
-    pub filter: DashboardPullRequestFilter,
     pub multiplan_selected: bool,
     pub programmes: Vec<MultiplanChoice>,
     pub saved: &'a SavedPullRequests,
 }
 
 pub struct PullRequestNavHandlers<'a> {
-    pub on_filter: &'a dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
     pub on_multiplan: ClickHandler,
     pub on_compose: ClickHandler,
     pub on_programme: &'a dyn Fn(&str) -> ClickHandler,
@@ -71,26 +64,6 @@ fn node(spec: Node, on_click: Option<ClickHandler>) -> Stateful<Div> {
         .children(count.map(count_badge));
     let enabled = on_click.is_some();
     control_chrome(pressable(frame, id, on_click), enabled).debug_selector(move || selector)
-}
-
-fn inbox(view: &PullRequestNavView<'_>, handlers: &PullRequestNavHandlers<'_>) -> Div {
-    let active = (!view.multiplan_selected).then_some(view.filter);
-    v_flex().child(group_heading(copy::PR_NAV_INBOX, None)).children(
-        DashboardPullRequestFilter::ORDERED.into_iter().map(|filter| {
-            let handler = (handlers.on_filter)(filter);
-            node(
-                Node {
-                    id: pull_request_filter_id(filter),
-                    label: SharedString::from(filter_label(filter)),
-                    count: view.counts.map(|counts| counts.of(filter).to_string()),
-                    selected: active == Some(filter),
-                    cursor: false,
-                    leading: None,
-                },
-                Some(handler),
-            )
-        }),
-    )
 }
 
 fn programmes(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) -> Div {
@@ -233,7 +206,6 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
     let filters =
         saved_section(SavedKind::Filter, copy::PR_NAV_FILTERS, saved, Some(add_filter), on_action);
     let views = saved_section(SavedKind::View, copy::PR_NAV_VIEWS, saved, add_view, on_action);
-    let inbox = inbox(&view, &handlers);
     let programme_list = programmes(&view, handlers);
     surface(SurfaceVariant::Island)
         .flex_none()
@@ -249,7 +221,6 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
                 .p_2()
                 .size_full()
                 .overflow_y_scroll()
-                .child(inbox)
                 .child(programme_list)
                 .children(filters)
                 .children(views),

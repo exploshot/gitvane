@@ -5,17 +5,20 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     ButtonKind, ClickHandler, button, count_badge, input_field, muted_text, press, press_if,
-    secondary_button,
+    secondary_button, section_title,
 };
 use crate::copy;
 use crate::element_ids::{
     PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_SCROLL_ID,
     PR_PLAN_STACK_ID, PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, pull_request_filter_chip_id,
+    pull_request_filter_id,
 };
 use crate::model::{
-    FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestRowView,
+    FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestRowView, filter_label,
 };
-use crate::molecules::{ChipFlags, DropdownAlign, dropdown_host, empty_state, filter_chip};
+use crate::molecules::{
+    ChipFlags, DropdownAlign, Segment, dropdown_host, empty_state, filter_chip, segmented_control,
+};
 use crate::organisms::{BrowserGroup, pull_request_browser};
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
@@ -142,6 +145,8 @@ fn filters_control(
 }
 
 struct Toolbar<'a> {
+    title: Div,
+    segments: Div,
     search: &'a Entity<InputState>,
     syncing: bool,
     on_sync: ClickHandler,
@@ -150,10 +155,12 @@ struct Toolbar<'a> {
 }
 
 fn toolbar(inputs: Toolbar<'_>) -> Div {
-    let Toolbar { search, syncing, on_sync, on_plan_stack, filters } = inputs;
+    let Toolbar { title, segments, search, syncing, on_sync, on_plan_stack, filters } = inputs;
     h_flex()
-        .justify_end()
         .gap_2()
+        .child(title)
+        .child(div().flex_1())
+        .child(segments)
         .child(div().id(PR_SEARCH_ID).w(px(theme::PR_SEARCH_WIDTH_PX)).child(input_field(search)))
         .child(filters)
         .child(button(
@@ -168,6 +175,31 @@ fn toolbar(inputs: Toolbar<'_>) -> Div {
             if syncing { copy::PR_SYNCING } else { copy::PR_REFRESH },
             press_if(!syncing, move |event, window, cx| on_sync(event, window, cx)),
         ))
+}
+
+fn title(view: Option<&PullRequestCardView>) -> Div {
+    h_flex()
+        .gap_2()
+        .child(section_title(copy::PR_CARD_TITLE))
+        .children(view.map(|view| count_badge(view.counts.of(view.filter).to_string())))
+}
+
+fn state_segments(
+    view: Option<&PullRequestCardView>,
+    on_filter: &dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
+) -> Div {
+    segmented_control(
+        DashboardPullRequestFilter::ORDERED
+            .into_iter()
+            .map(|filter| Segment {
+                id: pull_request_filter_id(filter),
+                label: filter_label(filter).into(),
+                active: view.is_some_and(|view| view.filter == filter),
+                focus: None,
+                on_click: Some(on_filter(filter)),
+            })
+            .collect(),
+    )
 }
 
 pub fn pull_request_centre(
@@ -190,6 +222,10 @@ pub fn pull_request_centre(
         scroll,
         multiplan_body,
     } = handlers;
+    let card = match state {
+        PullRequestCardState::Ready(view) => Some(view),
+        _ => None,
+    };
     let (body, active) = match state {
         PullRequestCardState::Hidden => return None,
         PullRequestCardState::Loading | PullRequestCardState::Unavailable => (div(), 0),
@@ -218,6 +254,8 @@ pub fn pull_request_centre(
         ),
         None => frame
             .child(toolbar(Toolbar {
+                title: title(card),
+                segments: state_segments(card, on_filter),
                 search,
                 syncing,
                 on_sync,

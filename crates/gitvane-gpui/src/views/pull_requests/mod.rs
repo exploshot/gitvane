@@ -840,17 +840,11 @@ impl Render for PullRequestPanel {
             pull_request_nav(
                 PullRequestNavView {
                     width_px: self.nav.width(),
-                    counts: match &self.state {
-                        PullRequestCardState::Ready(card) => Some(card.counts),
-                        _ => None,
-                    },
-                    filter: self.filter,
                     multiplan_selected: self.multiplan.selected,
                     programmes: self.multiplan.choices(),
                     saved: &self.saved,
                 },
                 PullRequestNavHandlers {
-                    on_filter: &on_filter,
                     on_multiplan: on_panel(Self::open_multiplan),
                     on_compose: on_panel(Self::compose_multiplan),
                     on_programme: &on_programme,

@@ -1,5 +1,4 @@
 pub const PR_CARD_TITLE: &str = "Pull requests";
-pub const PR_NAV_INBOX: &str = "Inbox";
 pub const PR_NAV_PROGRAMMES: &str = "Programmes";
 pub const PR_NAV_FILTERS: &str = "Filters";
 pub const PR_NAV_VIEWS: &str = "Views";

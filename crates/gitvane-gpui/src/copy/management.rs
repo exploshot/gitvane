@@ -54,7 +54,6 @@ pub const LEASE_BREAK: &str = "Stop agent";
 pub const LEASE_UNCONFIRMED: &str = "Agent lease status could not be confirmed";
 pub const WORKTREE_EMPTY: &str = "This repository has no worktrees";
 
-pub const STASH_SAVE: &str = "Save stash";
 pub const STASH_INCLUDE_UNTRACKED: &str = "Include untracked files";
 pub const STASH_MESSAGE_PLACEHOLDER: &str = "Stash message";
 pub const STASH_APPLY: &str = "Apply";

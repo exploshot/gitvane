@@ -8,11 +8,9 @@ use workspace_runtime::message_insights::ticket_key;
 use workspace_runtime::mutations::MutationOperation;
 
 use super::coupling::Notice;
-use super::management::{ManagementPlan, stash_plan};
 use crate::copy;
 use crate::messages::MessageSeverity;
 
-const STASH_INCLUDE_UNTRACKED: bool = true;
 const PARAGRAPH_BREAK: &str = "\n\n";
 pub const SUMMARY_LIMIT: usize = 72;
 
@@ -20,20 +18,6 @@ pub const SUMMARY_LIMIT: usize = 72;
 pub enum ComposerAction {
     Commit,
     CommitAndPush,
-    Stash,
-}
-
-impl ComposerAction {
-    pub fn creates_commit(self) -> bool {
-        self != Self::Stash
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ComposerTab {
-    #[default]
-    Commit,
-    Stash,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -80,36 +64,18 @@ pub struct ComposerModel {
     author_name: String,
     author_email: String,
     field: ComposerField,
-    tab: ComposerTab,
     options_open: bool,
     push_after: bool,
     skip_hooks: bool,
-    stash_title: String,
-    stash_description: String,
 }
 
 impl ComposerModel {
     pub fn summary(&self) -> &str {
-        match self.tab {
-            ComposerTab::Commit => &self.summary,
-            ComposerTab::Stash => &self.stash_title,
-        }
+        &self.summary
     }
 
     pub fn description(&self) -> &str {
-        match self.tab {
-            ComposerTab::Commit => &self.description,
-            ComposerTab::Stash => &self.stash_description,
-        }
-    }
-
-    pub fn tab(&self) -> ComposerTab {
-        self.tab
-    }
-
-    pub fn set_tab(&mut self, tab: ComposerTab) {
-        self.tab = tab;
-        self.field = ComposerField::Summary;
+        &self.description
     }
 
     pub fn options_open(&self) -> bool {
@@ -140,18 +106,6 @@ impl ComposerModel {
         SUMMARY_LIMIT as i64 - self.summary.chars().count() as i64
     }
 
-    pub fn stash_plan(&self) -> ManagementPlan {
-        stash_plan(&self.stash_message(), STASH_INCLUDE_UNTRACKED)
-    }
-
-    fn stash_message(&self) -> String {
-        [self.stash_title.trim(), self.stash_description.trim()]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(PARAGRAPH_BREAK)
-    }
-
     pub fn commit_summary(&self) -> &str {
         &self.summary
     }
@@ -165,13 +119,11 @@ impl ComposerModel {
     }
 
     pub fn set_active_text(&mut self, text: String) {
-        match (self.field, self.tab) {
-            (ComposerField::Summary, ComposerTab::Commit) => self.summary = text,
-            (ComposerField::Summary, ComposerTab::Stash) => self.stash_title = text,
-            (ComposerField::Description, ComposerTab::Commit) => self.description = text,
-            (ComposerField::Description, ComposerTab::Stash) => self.stash_description = text,
-            (ComposerField::AuthorName, _) => self.author_name = text,
-            (ComposerField::AuthorEmail, _) => self.author_email = text,
+        match self.field {
+            ComposerField::Summary => self.summary = text,
+            ComposerField::Description => self.description = text,
+            ComposerField::AuthorName => self.author_name = text,
+            ComposerField::AuthorEmail => self.author_email = text,
         }
     }
 
@@ -308,14 +260,6 @@ impl ComposerModel {
         })
     }
 
-    pub fn reset_stash(&mut self) {
-        self.stash_title.clear();
-        self.stash_description.clear();
-        if self.tab == ComposerTab::Stash {
-            self.field = ComposerField::Summary;
-        }
-    }
-
     pub fn reset_commit(&mut self) {
         self.summary.clear();
         self.description.clear();
@@ -323,16 +267,12 @@ impl ComposerModel {
         self.amend_head = None;
         self.author_editing = false;
         self.clear_author();
-        if self.tab == ComposerTab::Commit {
-            self.field = ComposerField::Summary;
-        }
+        self.field = ComposerField::Summary;
     }
 
     fn is_blank(&self) -> bool {
         self.summary.is_empty()
             && self.description.is_empty()
-            && self.stash_title.is_empty()
-            && self.stash_description.is_empty()
             && !self.amend
             && !self.author_editing
     }

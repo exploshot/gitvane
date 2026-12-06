@@ -86,7 +86,7 @@ use crate::model::{
     tracker_index, unavailable_line, watch_start_effect, with_saved_views, worktree_rows,
     worktree_status_targets, worktree_unavailable_line,
 };
-use crate::model::{ComposerAction, ComposerTab, Unavailable};
+use crate::model::{ComposerAction, Unavailable};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
@@ -2862,8 +2862,7 @@ impl RepositoryView {
         if !self.release_source(cx) {
             return;
         }
-        let commit = action.is_some_and(ComposerAction::creates_commit);
-        if let Some(plan) = self.shown_mut().start(plan, commit) {
+        if let Some(plan) = self.shown_mut().start(plan, action.is_some()) {
             self.spawn_mutation(plan, action, cx);
         }
     }
@@ -2926,10 +2925,6 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            Some(ComposerAction::Stash) => {
-                self.composer.reset_stash();
-                self.reload(cx);
-            }
             Some(action) => {
                 self.composer.reset_commit();
                 self.reload(cx);
@@ -2994,7 +2989,6 @@ impl RepositoryView {
     }
 
     fn focus_commit(&mut self, cx: &mut Context<Self>) {
-        self.composer.set_tab(ComposerTab::Commit);
         self.close_panels();
         self.switcher_menu = None;
         self.show_subview(RepositorySubview::History, cx);
@@ -3499,20 +3493,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn submit_stash(&mut self, cx: &mut Context<Self>) {
-        let stash = self.composer.stash_plan();
-        let plan = WorkingMutation {
-            job: stash.job,
-            failure: stash.failure,
-            operations: vec![stash.operation],
-            follow: None,
-        };
-        self.run_mutation(plan, Some(ComposerAction::Stash), cx);
-        cx.notify();
-    }
-
     fn submit_commit(&mut self, cx: &mut Context<Self>) {
-        self.composer.set_tab(ComposerTab::Commit);
         let action = if self.composer.push_after() {
             ComposerAction::CommitAndPush
         } else {
@@ -3757,7 +3738,7 @@ impl RepositoryView {
             entity.update(cx, |this, cx| {
                 this.composer.focus(field);
                 this.composer.set_active_text(text);
-                if field == ComposerField::Summary && this.composer.tab() == ComposerTab::Commit {
+                if field == ComposerField::Summary {
                     this.load_commit_prefix(cx);
                 }
                 cx.notify();
@@ -3842,11 +3823,9 @@ impl RepositoryView {
         let identity = self.identity.as_ref().map(|identity| {
             SharedString::from(copy::identity_line(&identity.name, &identity.email))
         });
-        let tabs = entity.clone();
         let options = entity.clone();
         let push_after = entity.clone();
         let skip_hooks = entity.clone();
-        let stash = entity.clone();
         let toggle_author = entity.clone();
         let amend = entity.clone();
         let retarget = entity.clone();
@@ -3863,8 +3842,6 @@ impl RepositoryView {
             description,
             author,
             &CommitComposer {
-                tab: self.composer.tab(),
-                stash_blocked: self.shown().mutating(),
                 options_open: self.composer.options_open(),
                 push_after: self.composer.push_after(),
                 skip_hooks: self.composer.skip_hooks(),
@@ -3884,9 +3861,6 @@ impl RepositoryView {
                     .map(|prefix| SharedString::from(copy::composer_suggestion_line(prefix))),
             },
             ComposerHandlers {
-                on_tab: Rc::new(move |tab, _, cx| {
-                    tabs.update(cx, |view, cx| view.edit_composer(cx, |c| c.set_tab(tab)))
-                }),
                 on_options: Box::new(move |_, _, cx| {
                     options.update(cx, |view, cx| {
                         view.edit_composer(cx, ComposerModel::toggle_options)
@@ -3901,9 +3875,6 @@ impl RepositoryView {
                     skip_hooks.update(cx, |view, cx| {
                         view.edit_composer(cx, ComposerModel::toggle_skip_hooks)
                     })
-                }),
-                on_stash: Box::new(move |_, _, cx| {
-                    stash.update(cx, |view, cx| view.submit_stash(cx))
                 }),
                 on_author: Box::new(move |_, _, cx| {
                     toggle_author.update(cx, |view, cx| view.toggle_author(cx))

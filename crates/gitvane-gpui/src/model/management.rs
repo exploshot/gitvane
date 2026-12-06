@@ -92,7 +92,7 @@ impl ManagementTab {
             Self::Stashes => (
                 STASH_FIELDS,
                 Some(copy::STASH_INCLUDE_UNTRACKED),
-                copy::STASH_SAVE,
+                copy::ACTION_STASH_CHANGES,
                 ManagementAction::SaveStash,
             ),
             Self::Remotes => (REMOTE_FIELDS, None, copy::REMOTE_ADD, ManagementAction::AddRemote),

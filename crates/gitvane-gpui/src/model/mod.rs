@@ -184,7 +184,7 @@ pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use compare_form::{CompareField, CompareForm};
 pub use composer::{
     AmendState, CommitDrafts, CommitMoment, ComposerAction, ComposerField, ComposerModel,
-    ComposerRefusal, ComposerTab, commit_prefix, message_notices,
+    ComposerRefusal, commit_prefix, message_notices,
 };
 pub use conflicts::{
     ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine,

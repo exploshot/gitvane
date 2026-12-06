@@ -122,7 +122,6 @@ impl ConnectionFailure {
                 | Self::RateLimited
                 | Self::ServerUnavailable
                 | Self::EmptyResponse
-                | Self::MalformedResponse
                 | Self::Routing
                 | Self::Unclassified
         )
@@ -323,12 +322,6 @@ pub fn classify_conditional_response(
     }
     if expectation == BodyExpectation::Json && status == StatusCode::OK && body.is_empty() {
         return Some(ConnectionFailure::EmptyResponse);
-    }
-    if expectation == BodyExpectation::Json
-        && status == StatusCode::OK
-        && serde_json::from_slice::<serde::de::IgnoredAny>(body).is_err()
-    {
-        return Some(ConnectionFailure::MalformedResponse);
     }
     classify_response(status, headers, body)
 }

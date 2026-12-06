@@ -1684,7 +1684,12 @@ impl ApiClient {
                 self.check_status_as(&checked_url, &attempted.response, call)?;
                 let rate_limit =
                     RateLimit::from_headers(&attempted.response.headers, || self.clock.now())?;
-                let value = self.decode_response(&attempted.response, &checked_url, operation)?;
+                let value = self
+                    .decode_response(&attempted.response, &checked_url, operation)
+                    .map_err(|error| GraphQlFailure {
+                        error,
+                        exhausted_on: Some(ConnectionFailure::MalformedResponse),
+                    })?;
                 validate_graphql_envelope(
                     &value,
                     operation,
@@ -1899,10 +1904,7 @@ impl ApiClient {
                     return Ok(Attempted::clean(response, delivery));
                 }
                 Ok(RetryDecision::GiveUp { reason }) => {
-                    let mut detail = if matches!(
-                        failure,
-                        ConnectionFailure::EmptyResponse | ConnectionFailure::MalformedResponse
-                    ) {
+                    let mut detail = if failure == ConnectionFailure::EmptyResponse {
                         format!("{}; {}", failure.detail(), reason.detail())
                     } else {
                         reason.detail().to_string()

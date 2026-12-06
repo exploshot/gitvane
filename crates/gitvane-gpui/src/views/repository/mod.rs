@@ -1404,13 +1404,20 @@ impl RepositoryView {
         &self,
         data: &RepositoryData,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    ) -> Option<(SharedString, Div)> {
         let path = data.submodule_id_path(self.selected.as_deref()?)?;
         let inspector = self.management.submodule_inspector()?;
         if self.graph_selected.is_some() || inspector.path != path {
             return None;
         }
-        Some(submodule_inspector(&inspector, &self.management_handler(cx)))
+        let title = match Path::new(&path).file_name() {
+            Some(name) => name.to_string_lossy().into_owned(),
+            None => path.to_owned(),
+        };
+        Some((
+            SharedString::from(title),
+            submodule_inspector(&inspector, &self.management_handler(cx)),
+        ))
     }
 
     fn select_listed_worktree(&mut self, path: Option<String>, cx: &mut Context<Self>) -> bool {
@@ -5081,17 +5088,12 @@ impl RepositoryView {
             })
         };
         let on_intent = Self::bind(&cx.entity(), Self::detail_intent);
-        let detail = if let Some(inspector) = self.shown_submodule_inspector(data, cx) {
-            inspector_panel(
-                &self.inspector,
-                copy::DETAIL_TITLE,
-                &on_intent,
-                inspector.into_any_element(),
-            )
+        let detail = if let Some((title, inspector)) = self.shown_submodule_inspector(data, cx) {
+            inspector_panel(&self.inspector, title, &on_intent, inspector.into_any_element())
         } else if self.shows_working_column() {
             inspector_panel(
                 &self.inspector,
-                copy::DETAIL_TITLE,
+                self.working_title(),
                 &on_intent,
                 self.status_column(cx).into_any_element(),
             )

@@ -241,7 +241,7 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
 
 pub fn inspector_panel(
     layout: &SplitLayout,
-    title: &'static str,
+    title: impl Into<SharedString>,
     on_intent: &IntentAction,
     body: AnyElement,
 ) -> Div {

@@ -12,6 +12,8 @@ pub const REPO_PR_SYNC_FAILED_STATUS: &str = "Pull request sync did not complete
 pub const REPO_PR_SYNC_UNSUPPORTED: &str = "This provider does not support pull request sync.";
 pub const REPO_PR_NUMBER_INVALID: &str = "provider returned a non-positive pull request number";
 pub const REPO_PR_SYNC: &str = "Sync";
+pub const REPO_PR_STALE_REMOTE_CODE: &str = "stale-remote";
+pub const REPO_PR_TRUNCATED_CODE: &str = "truncated";
 pub const REPO_PR_AMBIGUOUS: &str = "Multiple provider repositories match this checkout";
 pub const REPO_PR_AMBIGUOUS_PREFIX: &str = "Candidate repositories: ";
 pub const REPO_PR_AMBIGUOUS_SEPARATOR: &str = ", ";
@@ -257,5 +259,3 @@ pub fn pr_view_refused(qualifier: &str) -> String {
 pub fn pr_views_not_shown(names: &[String]) -> String {
     format!("{PR_VIEW_NOT_SHOWN_PREFIX}{}", names.join(PR_VIEW_NOT_SHOWN_SEPARATOR))
 }
-pub const REPO_PR_STALE_REMOTE_CODE: &str = "stale-remote";
-pub const REPO_PR_TRUNCATED_CODE: &str = "truncated";

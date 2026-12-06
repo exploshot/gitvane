@@ -501,6 +501,13 @@ impl PullRequestPanel {
         Ok(self.runtime.repositories()?.repository_ci_insights(repository, row.number))
     }
 
+    fn report_ci_failure(&self, error: &Error, cx: &mut Context<Self>) {
+        let key = MessageKey::bare(copy::PR_CI_GROUP, MessageKind::PullRequestNotice);
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed(key, copy::REPO_PR_CI_FAILED, Some(failure_detail(error)), cx)
+        });
+    }
+
     fn load_ci(&mut self, cx: &mut Context<Self>) {
         self.ci = None;
         let Some(row) = self.selected_row() else {
@@ -511,9 +518,7 @@ impl PullRequestPanel {
         let loading = match loading {
             Ok(loading) => loading,
             Err(error) => {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_error(copy::REPO_PR_CI_FAILED, &error, cx)
-                });
+                self.report_ci_failure(&error, cx);
                 return;
             }
         };
@@ -531,9 +536,7 @@ impl PullRequestPanel {
                     Ok(insights) => panel.ci = Some(CiInsightsBody::from_insights(insights)),
                     Err(error) => {
                         panel.ci = None;
-                        panel.messages.update(cx, |messages, cx| {
-                            messages.push_error(copy::REPO_PR_CI_FAILED, &error, cx)
-                        });
+                        panel.report_ci_failure(&error, cx);
                     }
                 }
             },

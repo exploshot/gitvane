@@ -47,12 +47,16 @@ impl RepositoryView {
     ) {
         match action {
             RepositoryPullRequestsAction::Sync => {
-                if let Some(repository) = self.repository_pull_requests.begin_sync() {
-                    self.sync_repository_pull_requests(
+                if self.repository_pull_requests.syncing() {
+                    return;
+                }
+                match self.repository_pull_requests.begin_sync() {
+                    Some(repository) => self.sync_repository_pull_requests(
                         repository,
                         ProviderRequestMode::Interactive,
                         cx,
-                    );
+                    ),
+                    None => self.load_repository_pull_requests(true, cx),
                 }
             }
             RepositoryPullRequestsAction::Select(number) => {

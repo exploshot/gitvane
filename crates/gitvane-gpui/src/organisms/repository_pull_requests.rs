@@ -365,20 +365,20 @@ fn body_content(
 }
 
 fn sync_control(
-    freshness: &FreshnessView,
+    freshness: Option<&FreshnessView>,
     now_seconds: i64,
     label: &'static str,
     syncing: bool,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     let palette = theme::palette();
-    let dot = freshness.indicator.map(|indicator| {
+    let dot = freshness.and_then(|freshness| freshness.indicator).map(|indicator| {
         status_dot(match indicator {
             SyncIndicator::Stale => palette.warning,
             SyncIndicator::Failed => palette.danger,
         })
     });
-    let tooltip = match freshness.fetched_at {
+    let tooltip = match freshness.and_then(|freshness| freshness.fetched_at) {
         Some(fetched) => copy::repo_pr_synced(&updated_ago(now_seconds, fetched)),
         None => copy::REPO_PR_NEVER_SYNCED.to_owned(),
     };
@@ -405,9 +405,13 @@ pub fn repository_pull_requests_panel(
     let sync_label = if view.syncing { copy::PR_SYNCING } else { copy::REPO_PR_SYNC };
     panel_frame(REPO_PR_PANEL_SELECTOR)
         .child(h_flex().justify_between().child(section_title(copy::REPO_PR_OPEN)).child(
-            h_flex().gap_2().children(freshness.map(|freshness| {
-                sync_control(freshness, view.now_seconds, sync_label, view.syncing, on_action)
-            })),
+            h_flex().gap_2().child(sync_control(
+                freshness,
+                view.now_seconds,
+                sync_label,
+                view.syncing,
+                on_action,
+            )),
         ))
         .child(match view.body {
             Some(body) => body_content(body, view, search, on_action),

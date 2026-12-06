@@ -24,6 +24,7 @@ pub const PR_POLL_GROUP: &str = "pull-request-updates";
 pub const PR_HIDDEN_COUNT_GROUP: &str = "pull-request-hidden-count";
 pub const PR_HIDDEN_COUNT_FAILED: &str = "Could not count pull requests hidden by the filter";
 pub const PR_NOTICE_GROUP: &str = "pull-request-notice";
+pub const PR_CI_GROUP: &str = "pull-request-ci";
 pub const PR_LOAD_GROUP: &str = "pull-request-load";
 pub const JOB_SYNCING_PULL_REQUESTS: &str = "Syncing pull requests";
 pub const JOB_RESTORING_PROVIDER_ACCOUNTS: &str = "Restoring provider accounts";

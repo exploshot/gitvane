@@ -388,11 +388,21 @@ fn file_title(file: &DiffFile) -> String {
     path_title(&file.old_path, &file.new_path)
 }
 
+fn file_entry(file: &DiffFile) -> FileEntry {
+    FileEntry {
+        title: SharedString::from(file_title(file)),
+        path: SharedString::from(current_path(&file.old_path, &file.new_path)),
+        status: StatusCode::from(file.status),
+        stats: file_stats(file),
+        stats_reason: None,
+    }
+}
+
 fn file_stats(file: &DiffFile) -> FileStats {
     if file.binary {
         return FileStats::Binary;
     }
-    let count = |origin| {
+    let count = |origin: DiffLineOrigin| {
         let lines = file.hunks.iter().flat_map(|hunk| &hunk.lines);
         lines.filter(|line| line.origin == origin).count() as u32
     };
@@ -647,6 +657,7 @@ pub struct DiffModel {
     anchoring: Anchoring,
     status: DiffStatus,
     files: Vec<DiffFile>,
+    entries: Vec<FileEntry>,
     rows: Vec<DiffRow>,
     images: HashMap<String, ImagePreview>,
     subject: Option<String>,
@@ -674,6 +685,7 @@ impl Default for DiffModel {
             anchoring: Anchoring::default(),
             status: DiffStatus::Idle,
             files: Vec::new(),
+            entries: Vec::new(),
             rows: Vec::new(),
             images: HashMap::new(),
             subject: None,
@@ -866,6 +878,7 @@ impl DiffModel {
         self.status = status;
         self.subject = None;
         self.files.clear();
+        self.entries.clear();
         self.set_rows(Vec::new());
         self.revealed = None;
         self.refresh_marked();
@@ -891,6 +904,7 @@ impl DiffModel {
                 self.contexts = files.iter().map(initial_gaps).collect();
                 let rows = self.laid_out(&files);
                 self.set_rows(rows);
+                self.entries = files.iter().map(file_entry).collect();
                 self.files = files;
                 self.refresh_marked();
                 self.chosen.clear();
@@ -1173,20 +1187,8 @@ impl DiffModel {
         })
     }
 
-    pub fn file_entries(&self) -> Vec<FileEntry> {
-        self.files
-            .iter()
-            .map(|file| {
-                let title = SharedString::from(file_title(file));
-                FileEntry {
-                    path: SharedString::from(current_path(&file.old_path, &file.new_path)),
-                    title,
-                    status: StatusCode::from(file.status),
-                    stats: file_stats(file),
-                    stats_reason: None,
-                }
-            })
-            .collect()
+    pub fn file_entries(&self) -> &[FileEntry] {
+        &self.entries
     }
 
     pub fn len(&self) -> usize {

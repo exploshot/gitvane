@@ -1939,7 +1939,7 @@ impl RepositoryView {
     fn diff_file_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let on_select: ActionHandler<usize> = Self::bind(&cx.entity(), Self::select_compare_file);
         div().id(COMPARE_FILES_ID).overflow_y_scroll().child(file_selector(
-            &self.diff.file_entries(),
+            self.diff.file_entries(),
             self.compare_file,
             compare_file_id,
             std::convert::identity,

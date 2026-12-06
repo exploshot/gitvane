@@ -9,7 +9,7 @@ use shared_errors::Error;
 use shared_types::{SubmoduleCheckout, SubmoduleHead};
 use std::collections::HashMap;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 const LIST_COMMAND: &str = "submodule.list";
@@ -166,7 +166,7 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
             let operation =
                 ReadOperation::SubmoduleHistory { submodule_path, head: head.clone(), limit };
             let result = target.read(operation).await?;
-            expect_read!(&result, LogPage { page, .. }, LOG_COMMAND);
+            expect_variant!(&result, ReadResult::LogPage { page, .. }, LOG_COMMAND);
             let mut text = views::log(page, &HashMap::new(), None);
             if page.has_more || page.truncation.is_some() {
                 text.push_str(MORE_HISTORY);

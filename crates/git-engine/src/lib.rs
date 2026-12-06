@@ -300,8 +300,9 @@ pub use remotes::{
 };
 pub use repository::{
     RepositoryMetadata, configure_repository_selection, discover_repository_root,
-    linked_worktree_registration_intact, repository_identity, repository_metadata, status_relative_paths, take_read_open_time,
-    with_repository_binding, worktree_metadata_directory,
+    linked_worktree_registration_intact, repository_identity, repository_metadata,
+    status_relative_paths, take_read_open_time, with_repository_binding,
+    worktree_metadata_directory,
 };
 #[cfg(unix)]
 pub use repository::{

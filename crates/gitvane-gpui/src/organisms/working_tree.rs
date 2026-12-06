@@ -234,8 +234,6 @@ pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) 
         WorkingStatus::Unavailable(reason) => {
             notice(copy::WORKING_UNAVAILABLE, Some(unavailable_line(reason)))
         }
-        WorkingStatus::Ready if props.model.filtered_out() => notice(copy::WORKING_NO_MATCH, None),
-        WorkingStatus::Ready if props.model.is_empty() => notice(copy::WORKING_CLEAN, None),
         WorkingStatus::Ready => {
             v_flex().flex_1().min_h_0().children(sections(props, actions)).into_any_element()
         }

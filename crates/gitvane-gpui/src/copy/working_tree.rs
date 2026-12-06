@@ -1,6 +1,5 @@
 pub const WORKING_TITLE: &str = "Working tree";
 pub const WORKTREE_TITLE_SEPARATOR: &str = " · ";
-pub const WORKING_CLEAN: &str = "Working tree clean";
 pub const WORKING_UNAVAILABLE: &str = "Working tree unavailable";
 pub const JOB_LOADING_WORKING: &str = "Loading working tree";
 pub const JOB_LOADING_WORKTREE_STATUS: &str = "Loading worktree status";
@@ -24,7 +23,6 @@ pub const ACTION_UNSTAGE_ALL: &str = "Unstage all";
 pub const ACTION_STAGE_FILTERED: &str = "Stage filtered";
 pub const ACTION_UNSTAGE_FILTERED: &str = "Unstage filtered";
 pub const WORKING_FILTER_PLACEHOLDER: &str = "Filter files";
-pub const WORKING_NO_MATCH: &str = "No files match the filter";
 pub const JOB_IGNORING: &str = "Ignoring file";
 pub const IGNORE_FAILED: &str = "Could not ignore the file";
 pub const COMPOSER_BUSY: &str = "Another change is still running";

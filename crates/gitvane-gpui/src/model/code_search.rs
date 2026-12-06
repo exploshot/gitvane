@@ -38,10 +38,8 @@ pub enum CodeSearchEffect {
 
 #[derive(Debug)]
 pub struct CodeSearchModel {
-    open: bool,
-    mode: HistorySearchMode,
+    scoped: bool,
     pattern: String,
-    path: String,
     status: CodeSearchStatus,
     hits: Vec<HistorySearchHit>,
     gate: LoadGate,
@@ -50,10 +48,8 @@ pub struct CodeSearchModel {
 impl Default for CodeSearchModel {
     fn default() -> Self {
         Self {
-            open: false,
-            mode: HistorySearchMode::Occurrences,
+            scoped: false,
             pattern: String::new(),
-            path: String::new(),
             status: CodeSearchStatus::Idle,
             hits: Vec::new(),
             gate: LoadGate::default(),
@@ -62,28 +58,18 @@ impl Default for CodeSearchModel {
 }
 
 impl CodeSearchModel {
-    pub fn is_open(&self) -> bool {
-        self.open
+    pub fn is_scoped(&self) -> bool {
+        self.scoped
     }
 
-    pub fn toggle(&mut self) {
-        self.open = !self.open;
+    pub fn toggle_scope(&mut self) {
+        self.scoped = !self.scoped;
+        self.reset_results();
     }
 
     pub fn close(&mut self) {
-        self.open = false;
-    }
-
-    pub fn mode(&self) -> HistorySearchMode {
-        self.mode
-    }
-
-    pub fn set_mode(&mut self, mode: HistorySearchMode) {
-        self.mode = mode;
-    }
-
-    pub fn pattern(&self) -> &str {
-        &self.pattern
+        self.scoped = false;
+        self.reset_results();
     }
 
     pub fn edit(&mut self, pattern: String) {
@@ -92,16 +78,6 @@ impl CodeSearchModel {
             if self.pattern.is_empty() {
                 self.reset_results();
             }
-        }
-    }
-
-    pub fn path(&self) -> &str {
-        &self.path
-    }
-
-    pub fn edit_path(&mut self, path: String) {
-        if path.len() <= theme::CODE_SEARCH_MAX_PATH_BYTES {
-            self.path = path;
         }
     }
 
@@ -138,11 +114,10 @@ impl CodeSearchModel {
         }
         self.status = CodeSearchStatus::Searching;
         self.hits.clear();
-        let path = self.path.trim();
         let request = HistorySearchRequest {
-            mode: self.mode,
+            mode: HistorySearchMode::Occurrences,
             pattern: self.pattern.trim().to_owned(),
-            path: (!path.is_empty()).then(|| path.to_owned()),
+            path: None,
         };
         Some((self.gate.begin(), request))
     }

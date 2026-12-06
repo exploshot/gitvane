@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, Keystroke, SharedString, div, px};
+use gpui::{Div, Keystroke, SharedString, Stateful, div, px};
 
 use crate::atoms::{ClickHandler, IconButtonKind, IconName, icon_button, search_counter};
 use crate::copy;
@@ -29,6 +29,7 @@ pub fn find_key(keystroke: &Keystroke) -> Option<FindKey> {
 
 pub fn find_bar(
     input: Div,
+    scope: Stateful<Div>,
     counter: SharedString,
     stepping: bool,
     handlers: FindBarHandlers,
@@ -45,6 +46,7 @@ pub fn find_bar(
         .rounded(px(theme::CENTRE_TAB_RADIUS_PX))
         .bg(palette.accent_bg.rgba())
         .child(input)
+        .child(scope)
         .child(search_counter(counter))
         .child(icon_button(
             FIND_PREVIOUS_ID,

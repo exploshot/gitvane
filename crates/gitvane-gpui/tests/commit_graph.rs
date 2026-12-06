@@ -156,16 +156,15 @@ fn a_blank_pattern_never_starts_a_code_search() {
     assert!(search.begin(true).is_none());
     assert_eq!(search.status(), CodeSearchStatus::Idle);
     search.edit(" needle ".to_owned());
-    search.set_mode(HistorySearchMode::ChangedLines);
     let (_, request) = search.begin(true).unwrap();
     assert_eq!(request.pattern, "needle");
-    assert_eq!(request.mode, HistorySearchMode::ChangedLines);
+    assert_eq!(request.mode, HistorySearchMode::Occurrences);
     assert_eq!(search.status(), CodeSearchStatus::Searching);
     assert!(search.begin(true).is_none());
 }
 
 #[test]
-fn code_search_requires_a_ready_history_and_sends_the_trimmed_path() {
+fn code_search_requires_a_ready_history() {
     let mut search = CodeSearchModel::default();
     search.edit("needle".to_owned());
     assert!(!search.can_search(false));
@@ -173,11 +172,6 @@ fn code_search_requires_a_ready_history_and_sends_the_trimmed_path() {
     assert_eq!(search.status(), CodeSearchStatus::Idle);
     let (_, request) = search.begin(true).unwrap();
     assert_eq!(request.path, None);
-    let mut search = CodeSearchModel::default();
-    search.edit("needle".to_owned());
-    search.edit_path("  src/lib.rs ".to_owned());
-    let (_, request) = search.begin(true).unwrap();
-    assert_eq!(request.path.as_deref(), Some("src/lib.rs"));
 }
 
 #[test]
@@ -215,12 +209,13 @@ fn code_search_results_map_to_a_status_and_stale_runs_are_dropped() {
 fn a_pattern_over_the_byte_bound_is_refused() {
     let mut search = CodeSearchModel::default();
     search.edit("a".repeat(theme::CODE_SEARCH_MAX_PATTERN_BYTES));
-    assert_eq!(search.pattern().len(), theme::CODE_SEARCH_MAX_PATTERN_BYTES);
-    search.edit("a".repeat(theme::CODE_SEARCH_MAX_PATTERN_BYTES + 1));
-    assert_eq!(search.pattern().len(), theme::CODE_SEARCH_MAX_PATTERN_BYTES);
-    assert!(!search.is_open());
-    search.toggle();
-    assert!(search.is_open());
+    assert!(search.can_search(true));
+    search.edit("b".repeat(theme::CODE_SEARCH_MAX_PATTERN_BYTES + 1));
+    let (_, request) = search.begin(true).unwrap();
+    assert_eq!(request.pattern.len(), theme::CODE_SEARCH_MAX_PATTERN_BYTES);
+    assert!(!search.is_scoped());
+    search.toggle_scope();
+    assert!(search.is_scoped());
 }
 
 fn expired() -> Error {

@@ -102,7 +102,6 @@ pub fn stash_drop_question(reference: &str) -> String {
 }
 pub const HISTORY_ACTIONS: &str = "History actions";
 pub const HISTORY_ACTIONS_LABEL: &str = "Actions";
-pub const CODE_SEARCH_LABEL: &str = "Search";
 pub const COMPARE_ACTION: &str = "Compare";
 pub const COMPARE_FORM_ACTION: &str = "Compare revisions…";
 pub const COMPARE_LOAD: &str = "Load";
@@ -135,13 +134,8 @@ pub const REPOSITORY_PATH_UNNAMED: &str = "The repository path has no directory 
 pub fn compare_subject(old: &str, new: &str) -> String {
     format!("{old}..{new}")
 }
-pub const CODE_SEARCH_PLACEHOLDER: &str = "String or regex";
-pub const CODE_SEARCH_PATH_PLACEHOLDER: &str = "Path filter";
 pub const SEARCH_FIELD_CLEAR: &str = "Clear";
-pub const CODE_SEARCH_RUN: &str = "Search";
-pub const CODE_SEARCH_MODE_STRING: &str = "String (-S)";
-pub const CODE_SEARCH_MODE_REGEX: &str = "Changed lines (-G)";
-pub const CODE_SEARCH_IDLE: &str = "Search the code history";
+pub const CODE_SEARCH_SCOPE: &str = "Code history";
 pub const CODE_SEARCH_EMPTY: &str = "No matching commits";
 pub const CODE_SEARCH_FOUND: &str = "Matching commits";
 pub const CODE_SEARCH_TRUNCATED: &str = "Search stopped at its commit or result bound";

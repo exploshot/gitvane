@@ -5,11 +5,10 @@ use super::{RepositoryView, switcher_spec};
 use crate::atoms::{SearchInput, counted_input_field, input_field};
 use crate::copy;
 use crate::element_ids::{
-    CODE_SEARCH_INPUT_ID, CODE_SEARCH_PATH_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID,
-    CONTEXT_PROMPT_ID, DEPENDENCIES_SEARCH_ID, GRAPH_FIND_ID, INSIGHTS_FROM_ID,
-    INSIGHTS_THROUGH_ID, ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
-    JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
-    SIDEBAR_FILTER_ID, STACK_INPUT_ID, SWITCHER_SEARCH_ID, WORKING_FILTER_ID,
+    COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, CONTEXT_PROMPT_ID, DEPENDENCIES_SEARCH_ID,
+    GRAPH_FIND_ID, INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID, ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID,
+    JIRA_COMMENT_INPUT_ID, JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, REPO_PR_FACET_FILTER_ID,
+    REPO_PR_SEARCH_ID, SIDEBAR_FILTER_ID, STACK_INPUT_ID, SWITCHER_SEARCH_ID, WORKING_FILTER_ID,
 };
 use crate::model::CompareField;
 
@@ -50,26 +49,11 @@ pub(super) const SEARCHES: [SearchSpec; 20] = [
         placeholder: Some(copy::HISTORY_FIND_PLACEHOLDER),
         read: |view| view.find.query(),
         write: |view, text, _, cx| {
+            view.code_search.edit(text.clone());
             view.find.set_query(text);
-            view.step_find(true, cx);
-        },
-    },
-    SearchSpec {
-        id: CODE_SEARCH_INPUT_ID,
-        placeholder: Some(copy::CODE_SEARCH_PLACEHOLDER),
-        read: |view| view.code_search.pattern(),
-        write: |view, text, _, cx| {
-            view.code_search.edit(text);
-            cx.notify();
-        },
-    },
-    SearchSpec {
-        id: CODE_SEARCH_PATH_ID,
-        placeholder: Some(copy::CODE_SEARCH_PATH_PLACEHOLDER),
-        read: |view| view.code_search.path(),
-        write: |view, text, _, cx| {
-            view.code_search.edit_path(text);
-            cx.notify();
+            if !view.code_search.is_scoped() {
+                view.step_find(true, cx);
+            }
         },
     },
     SearchSpec {

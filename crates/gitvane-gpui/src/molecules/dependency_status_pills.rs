@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div};
 
-use crate::atoms::{BadgeTone, meta_text, outline_badge, outline_chip, tinted_badge};
+use crate::atoms::{BadgeTone, ChipSize, meta_text, outline_badge, outline_chip, tinted_badge};
 use crate::copy;
 use crate::model::{DependencyStatus, SeverityBand, StatusNote, severity_style};
 use crate::theme;
@@ -41,6 +41,8 @@ pub fn dependency_status_pills(
         .items_center()
         .gap_2()
         .child(pill)
-        .children(marker.map(|(text, tone)| outline_chip(SharedString::from(text.clone()), tone)))
+        .children(marker.map(|(text, tone)| {
+            outline_chip(SharedString::from(text.clone()), tone, ChipSize::Compact)
+        }))
         .children(update)
 }

@@ -170,16 +170,24 @@ pub fn soft_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
         .child(label.into())
 }
 
-pub fn outline_chip(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChipSize {
+    Regular,
+    Compact,
+}
+
+pub fn outline_chip(label: impl Into<SharedString>, tone: BadgeTone, size: ChipSize) -> Div {
     frame_with(tone.tinted_colors(
         theme::DEPENDENCY_CHIP_BORDER_PERCENT,
         theme::DEPENDENCY_CHIP_BACKGROUND_PERCENT,
     ))
-    .h(px(theme::DEPENDENCY_PILL_HEIGHT_PX))
-    .px(px(theme::DEPENDENCY_CHIP_PADDING_X_PX))
+    .when(size == ChipSize::Compact, |chip| {
+        chip.h(px(theme::DEPENDENCY_PILL_HEIGHT_PX))
+            .px(px(theme::DEPENDENCY_CHIP_PADDING_X_PX))
+            .font_weight(FontWeight::NORMAL)
+    })
     .rounded(px(theme::RADIUS_SM_PX))
     .text_size(px(theme::DEPENDENCY_CHIP_TEXT_PX))
-    .font_weight(FontWeight::NORMAL)
     .font_family(theme::MONO_FONT_FAMILY)
     .child(label.into())
 }

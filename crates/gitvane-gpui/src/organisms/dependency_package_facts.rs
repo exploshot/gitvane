@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use super::dependency_policy_form::{PolicyHost, dependency_policy_form, kind_segments};
 use crate::atoms::{
-    ActionHandler, caps_title, meta_text, mono_text, muted_text, outline_chip, ring_dot,
+    ActionHandler, ChipSize, caps_title, meta_text, mono_text, muted_text, outline_chip, ring_dot,
 };
 use crate::copy;
 use crate::model::{
@@ -96,12 +96,9 @@ fn timeline_entry(entry: &TimelineEntryView) -> AnyElement {
         .child(mono_text(SharedString::from(entry.version.clone()), palette.text_secondary))
         .children(entry.released.clone().map(|date| mono_text(date, palette.text_faint)))
         .children(entry.age_days.map(|days| meta_text(copy::dependency_age_ago(days))))
-        .children(
-            entry
-                .tags
-                .iter()
-                .map(|(label, tone)| outline_chip(SharedString::from(label.clone()), *tone)),
-        )
+        .children(entry.tags.iter().map(|(label, tone)| {
+            outline_chip(SharedString::from(label.clone()), *tone, ChipSize::Compact)
+        }))
         .into_any_element()
 }
 

@@ -4,7 +4,7 @@ use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 use super::dependency_package_facts::{comparison_section, dependency_package_facts, lines};
 use super::dependency_policy_form::PolicyHost;
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, action_click, badge, icon_button, meta_text,
+    ActionHandler, ChipSize, IconButtonKind, IconName, action_click, badge, icon_button, meta_text,
     mono_text, muted_text, outline_chip, press, pressable,
 };
 use crate::copy;
@@ -62,7 +62,7 @@ fn sub_row(row: &DependencyInventoryRowView) -> Div {
         .mt_1()
         .text_size(px(theme::DEPENDENCY_TABLE_TEXT_PX))
         .text_color(rgb(palette.text_muted))
-        .child(outline_chip(row.ecosystem, row.ecosystem_tone))
+        .child(outline_chip(row.ecosystem, row.ecosystem_tone, ChipSize::Compact))
         .child(relation)
         .child(mono_text(SharedString::from(row.manifest.clone()), palette.text_muted))
 }

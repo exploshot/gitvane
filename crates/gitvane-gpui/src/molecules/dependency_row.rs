@@ -6,9 +6,9 @@ use gpui::{AnyElement, Div, FontWeight, MouseButton, SharedString, Stateful, div
 use shared_types::PolicyKind;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, action_click, badge, count_badge,
-    hover_reveal, icon_button, icon_sized, meta_text, mono_text, outline_chip, press, press_if,
-    pressable, ring_dot,
+    ActionHandler, BadgeTone, ChipSize, IconButtonKind, IconName, IconSize, action_click, badge,
+    count_badge, hover_reveal, icon_button, icon_sized, meta_text, mono_text, outline_chip, press,
+    press_if, pressable, ring_dot,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -160,9 +160,11 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
                 .child(dot)
                 .child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
         }
-        DependencyColumn::Ecosystem => {
-            frame.child(div().flex().child(outline_chip(row.ecosystem, row.ecosystem_tone)))
-        }
+        DependencyColumn::Ecosystem => frame.child(div().flex().child(outline_chip(
+            row.ecosystem,
+            row.ecosystem_tone,
+            ChipSize::Compact,
+        ))),
         DependencyColumn::Manifest => {
             frame.child(mono_text(SharedString::from(row.manifest.clone()), palette.text_muted))
         }

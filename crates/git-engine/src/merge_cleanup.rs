@@ -90,7 +90,8 @@ const GITDIR_FILE_INVALID: &str = "initialized submodule has an unreadable gitdi
 const CHECKOUT_REQUIRED: &str = "linked worktree has no checkout directory";
 const SUBMODULE_GIT_ENTRY: &str = ".git";
 const REV_PARSE_HEAD: [&str; 2] = ["rev-parse", "HEAD"];
-const UNPUSHED_WORK: [&str; 6] = ["rev-list", "-n1", "--exclude=refs/tags/*", "--all", "--not", "--remotes"];
+const UNPUSHED_WORK: [&str; 6] =
+    ["rev-list", "-n1", "--exclude=refs/tags/*", "--all", "--not", "--remotes"];
 const SUBMODULE_STATUS: [&str; 4] = ["status", PORCELAIN, UNTRACKED_ALL, IGNORE_SUBMODULES];
 const STATUS_CONFIG: &str = "status.showUntrackedFiles=all";
 const CONFIG: &str = "-c";

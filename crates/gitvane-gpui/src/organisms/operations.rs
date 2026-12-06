@@ -213,7 +213,7 @@ fn case_notice(file: &ConflictFile) -> Div {
 fn hunk_navigation(file: &ConflictFile, on_action: &ActionHandler<OperationAction>) -> Div {
     let position = file.hunk_position();
     let position_label = match position {
-        Some((current, total)) => copy::hunk_position(current, total),
+        Some((current, total)) => copy::diff_change_position(current, total),
         None => copy::CONFLICT_WHOLE_FILE.to_owned(),
     };
     hunk_stepper(

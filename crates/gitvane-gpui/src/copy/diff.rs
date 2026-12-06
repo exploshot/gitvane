@@ -32,9 +32,6 @@ pub const ENCODING_UTF16_LE: &str = "UTF-16 LE";
 pub const ENCODING_UTF16_BE: &str = "UTF-16 BE";
 pub const ENCODING_UNKNOWN: &str = "Unknown encoding";
 
-pub fn hunk_position(position: usize, total: usize) -> String {
-    format!("Hunk {position} of {total}")
-}
 pub fn diff_change_position(position: usize, total: usize) -> String {
     format!("Change {position} of {total}")
 }

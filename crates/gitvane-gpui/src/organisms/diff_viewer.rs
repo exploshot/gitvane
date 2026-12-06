@@ -504,7 +504,7 @@ fn view_switch(props: &DiffViewer, layout: DiffLayout, on_layout: &LayoutAction)
     let model = props.model;
     let inspecting = props.tools.is_some_and(|tools| tools.inspection.is_open());
     let diff_active = !inspecting && model.mode() == DiffMode::Diff;
-    let on_mode = props.tools.map(|tools| tools.on_mode);
+    let on_mode = props.tools.map(|tools| tools.on_mode).filter(|_| !diff_active);
     let file_segment = props.tools.map(|tools| {
         let on_mode = Rc::clone(tools.on_mode);
         view_segment(

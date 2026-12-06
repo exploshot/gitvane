@@ -381,11 +381,6 @@ impl RepositoryView {
                 }
             }
             DependencyAction::CloseDetail => self.history_deps_mut().dismiss_selection(),
-            DependencyAction::Scan => {
-                if let Some(selection) = self.history_deps_mut().reload_selection() {
-                    self.load_dependency_selection(selection, true, cx);
-                }
-            }
             DependencyAction::OpenOrigin => {
                 let commit = self.history_deps().origin_commit().map(str::to_owned);
                 if let Some(commit) = commit {
@@ -417,7 +412,8 @@ impl RepositoryView {
                 (PolicyChange::Remove, copy::DEPENDENCY_POLICY_REMOVE_FAILED),
                 cx,
             ),
-            DependencyAction::SyncCorpus
+            DependencyAction::Scan
+            | DependencyAction::SyncCorpus
             | DependencyAction::OpenSettings
             | DependencyAction::OpenConfig
             | DependencyAction::CloseConfig

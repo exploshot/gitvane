@@ -1973,11 +1973,6 @@ impl DependencyInsightsModel {
         Some(DependencySelection { generation, origin_generation, manifest, identity, head, base })
     }
 
-    pub fn reload_selection(&mut self) -> Option<DependencySelection> {
-        let key = self.inventory.selected.as_ref()?.key;
-        self.select_package(key)
-    }
-
     pub fn dismiss_selection(&mut self) {
         self.inventory.compare_selected = None;
         self.inventory.drop_selection();

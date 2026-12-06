@@ -38,7 +38,7 @@ impl PillColors {
         Self {
             text: palette.text_faint,
             border: rgb(palette.border),
-            background: theme::tint(palette.border, 0).rgba(),
+            background: theme::tint(palette.border, theme::QUIET_PILL_BACKGROUND_PERCENT).rgba(),
         }
     }
 }

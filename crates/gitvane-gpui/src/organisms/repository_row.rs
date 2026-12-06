@@ -130,7 +130,7 @@ fn title_line(row: &RowView, blocked: bool) -> Div {
         .when(blocked, |line| line.opacity(theme::DISABLED_OPACITY))
         .child(div().min_w_0().truncate().text_sm().child(SharedString::from(row.title.clone())))
         .children(branch_chip(row))
-        .children(row.host.clone().map(|host| badge(host, BadgeTone::Neutral, ChipSize::Regular)))
+        .children(row.host.clone().map(|host| badge(host, BadgeTone::Neutral)))
         .children(operation_badge(row))
         .children(row.actions.current.then(|| {
             div()

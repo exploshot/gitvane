@@ -501,7 +501,7 @@ impl AppShell {
                 self.footer.update(cx, |_, cx| cx.notify());
                 for view in self.tabs.tabs().iter().filter_map(OpenRepository::view) {
                     view.update(cx, |view, cx| {
-                        view.refresh_graph_hover(cx);
+                        view.refresh_graph_hover();
                         cx.notify()
                     })
                 }

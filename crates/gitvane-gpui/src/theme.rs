@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use gpui::{App, BoxShadow, FontFeatures, Global, Rgba, WindowAppearance, point, px, rgb, rgba};
+use gpui::{App, BoxShadow, FontFeatures, Rgba, WindowAppearance, point, px, rgb, rgba};
 use shared_types::durable::{
     AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX,
     GraphHoverLineage, SurfaceDensity,
@@ -124,6 +124,7 @@ pub struct Palette {
     pub warning_soft: Tint,
     pub row_divider: Tint,
     pub density: SurfaceDensity,
+    pub hover_lineage: GraphHoverLineage,
     pub row_padding_y_px: f32,
     pub status_bar_padding_x_px: f32,
     pub font_size_px: f32,
@@ -230,6 +231,7 @@ const DARK: Palette = Palette {
     warning_soft: tint(DARK_AMBER, LOG_WARNING_SOFT_DARK_PERCENT),
     row_divider: tint(0x1a1e27, ROW_DIVIDER_PERCENT),
     density: SurfaceDensity::Comfortable,
+    hover_lineage: GraphHoverLineage::Ancestors,
     row_padding_y_px: ROW_PADDING_COMFORTABLE_PX,
     status_bar_padding_x_px: STATUS_BAR_PADDING_X_COMFORTABLE_PX,
     font_size_px: DEFAULT_UI_FONT_SIZE_PX as f32,
@@ -383,6 +385,7 @@ pub fn resolve(appearance: &AppearanceSettings, system_dark: bool) -> Palette {
     };
     Palette {
         density: appearance.density,
+        hover_lineage: appearance.graph_hover_lineage,
         row_padding_y_px: row_padding(appearance.density),
         status_bar_padding_x_px: status_bar_padding(appearance.density),
         font_size_px: f32::from(appearance.font_size_px),
@@ -409,16 +412,7 @@ pub fn apply(appearance: &AppearanceSettings, cx: &mut App) {
     let resolved = resolve(appearance, system_dark);
     CURRENT.with(|current| current.set(resolved));
     crate::theme_bridge::sync(&resolved, cx);
-    cx.set_global(ConfiguredHoverLineage(appearance.graph_hover_lineage));
     cx.refresh_windows();
-}
-
-struct ConfiguredHoverLineage(GraphHoverLineage);
-
-impl Global for ConfiguredHoverLineage {}
-
-pub fn hover_lineage(cx: &App) -> GraphHoverLineage {
-    cx.try_global::<ConfiguredHoverLineage>().map_or_else(GraphHoverLineage::default, |set| set.0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

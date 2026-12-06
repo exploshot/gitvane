@@ -45,10 +45,7 @@ impl DashboardView {
                         copy::DASHBOARD_FETCH_ALL,
                         press_if(
                             !refreshing,
-                            cx.listener(|this, _: &ClickEvent, _, _| {
-                                this.user_refresh = true;
-                                this.runtime.refresh();
-                            }),
+                            cx.listener(|this, _: &ClickEvent, _, _| this.user_refresh()),
                         ),
                     ))
                     .child(button(

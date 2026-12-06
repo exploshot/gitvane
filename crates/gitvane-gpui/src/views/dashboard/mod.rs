@@ -387,6 +387,11 @@ impl DashboardView {
         self.runtime.refresh();
     }
 
+    pub fn user_refresh(&mut self) {
+        self.user_refresh = true;
+        self.runtime.refresh();
+    }
+
     pub fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();

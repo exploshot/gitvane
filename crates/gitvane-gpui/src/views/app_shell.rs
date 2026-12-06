@@ -2260,11 +2260,9 @@ impl Render for AppShell {
                     this.toggle_shortcuts(window, cx)
                 }),
             )
-            .on_action(
-                cx.listener(|this, _: &RefreshRepositories, _, cx| {
-                    this.dashboard.read(cx).refresh()
-                }),
-            )
+            .on_action(cx.listener(|this, _: &RefreshRepositories, _, cx| {
+                this.dashboard.update(cx, |dashboard, _| dashboard.user_refresh())
+            }))
             .on_action(cx.listener(|this, _: &FindInHistory, _, cx| {
                 this.review_or(ReviewAction::OpenCheckLogFind, cx, |this, cx| {
                     this.repository_shortcut(RepositoryShortcut::FocusFind, cx)

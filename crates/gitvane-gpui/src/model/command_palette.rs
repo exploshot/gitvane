@@ -50,6 +50,7 @@ pub const PALETTE_RESULT_LIMIT: usize = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteAction {
     Settings,
+    RepositorySettings,
     Dashboard,
     Repository,
     BranchForm,
@@ -73,7 +74,13 @@ const fn action(
     ActionSpec { action, key, label, needs_repository }
 }
 
-const ACTIONS: [ActionSpec; 10] = [
+const ACTIONS: [ActionSpec; 11] = [
+    action(
+        PaletteAction::RepositorySettings,
+        "action-repository-settings",
+        copy::PALETTE_ACTION_REPOSITORY_SETTINGS,
+        true,
+    ),
     action(PaletteAction::Dashboard, "action-dashboard", copy::PALETTE_ACTION_DASHBOARD, false),
     action(
         PaletteAction::Surface(RepositorySurface::PullRequests),

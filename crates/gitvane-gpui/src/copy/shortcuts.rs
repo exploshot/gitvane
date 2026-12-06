@@ -31,6 +31,7 @@ pub const PALETTE_SECTION_REPOSITORIES: &str = "Repositories";
 pub const PALETTE_SECTION_REFS: &str = "Branches and tags";
 pub const PALETTE_SECTION_PULL_REQUESTS: &str = "Pull requests";
 pub const PALETTE_ACTION_SETTINGS: &str = "Open Settings";
+pub const PALETTE_ACTION_REPOSITORY_SETTINGS: &str = "Repository: Settings";
 pub const PALETTE_ACTION_DASHBOARD: &str = "Go to the dashboard";
 pub const PALETTE_ACTION_REPOSITORY: &str = "Go to the repository";
 pub const PALETTE_ACTION_PULL_REQUESTS: &str = "Go to Pull requests";

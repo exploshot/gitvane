@@ -1191,6 +1191,9 @@ impl AppShell {
         let source_was_open = std::mem::take(&mut self.source_menu_open);
         let account_was_open = std::mem::take(&mut self.account_menu_open);
         match action {
+            ChromeAction::Select(ShellPage::Settings) => {
+                self.run_action(PaletteAction::Settings, cx)
+            }
             ChromeAction::Select(page) => self.select_page(page, cx),
             ChromeAction::SelectTab(index) => self.select_tab(index, cx),
             ChromeAction::CloseTab(index) => self.close_tab(index, cx),
@@ -1890,7 +1893,10 @@ impl AppShell {
 
     fn run_action(&mut self, action: PaletteAction, cx: &mut Context<Self>) {
         match action {
-            PaletteAction::Settings => self.open_settings(SettingsDestination::Repository, cx),
+            PaletteAction::Settings => self.open_settings(SettingsDestination::Global, cx),
+            PaletteAction::RepositorySettings => {
+                self.open_settings(SettingsDestination::Repository, cx)
+            }
             PaletteAction::Dashboard => self.select_page(ShellPage::Dashboard, cx),
             PaletteAction::Repository => self.select_page(ShellPage::Workspace, cx),
             PaletteAction::BranchForm => {

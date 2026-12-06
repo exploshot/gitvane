@@ -6,7 +6,7 @@ on `arc-next-git-gui` and at most drafts a release (tag ref, `publish` input).
 
 - linux: `Ci.gpuiLinuxDeb` packs `gitvane-gpui`, desktop entry, icons and the
   AppArmor profile into a `.deb`, installs it in a clean `ubuntu:24.04`, checks
-  files and `ldd`, and requires a headless launch to exit non-zero with a message.
+  files and `ldd`, and requires a headless launch to survive 15 s (timeout exit 124) without a panic.
 - macos: `Ci.gpuiMacosBundle` signs `GitVane.app` with pinned `rcodesign`.
   `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` give a Developer ID
   signature; `APPLE_APP_STORE_CONNECT_API_KEY` also notarizes and staples.

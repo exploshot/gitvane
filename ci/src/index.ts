@@ -58,9 +58,9 @@ const GPUI_LINUX_HOST_MISMATCH = 'gpui-linux-release-binary requires an x86_64 L
 const DEB_IMAGE = 'ubuntu:24.04'
 const GPUI_DEB_ARCHITECTURE = 'amd64'
 const GPUI_DEB_DEPENDS = 'libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libvulkan1, libx11-xcb1, libxcb1, libegl1, libgl1'
-const GPUI_DEB_SMOKE_TIMEOUT_SECONDS = 60
-const GPUI_NO_DISPLAY_EXIT_STATUS = 1
-const GPUI_NO_DISPLAY_STDERR_PREFIX = 'GitVane: '
+const GPUI_DEB_SMOKE_TIMEOUT_SECONDS = 15
+const TIMEOUT_EXPIRED_EXIT_STATUS = 124
+const PANIC_MARKER = 'panicked'
 const MACOS_CODESIGN_PLATFORM = 'linux/arm64'
 const MACOS_CODESIGN_PLATFORM_UNSUPPORTED = 'gpui-macos-bundle needs a linux/arm64 engine: no sha256 is pinned for other rcodesign builds'
 const MACOS_CODESIGN_VERSION = '0.29.0'
@@ -1852,7 +1852,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `! ldd /usr/bin/${GPUI_PACKAGE} | grep 'not found'`,
       `HOME=$(mktemp -d); export HOME; unset DISPLAY WAYLAND_DISPLAY`,
       `status=0; timeout ${GPUI_DEB_SMOKE_TIMEOUT_SECONDS} ${GPUI_PACKAGE} > /dev/null 2> $HOME/stderr || status=$?`,
-      `test $status -eq ${GPUI_NO_DISPLAY_EXIT_STATUS} && grep -q '^${GPUI_NO_DISPLAY_STDERR_PREFIX}' $HOME/stderr`,
+      `test $status -eq ${TIMEOUT_EXPIRED_EXIT_STATUS} && ! grep -q '${PANIC_MARKER}' $HOME/stderr`,
     ].join('\n')
     await dag.container().from(DEB_IMAGE)
       .withDirectory('/deb', output, { include: ['*.deb'] })

@@ -24,10 +24,11 @@ use crate::element_ids::{
     review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
-    AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
-    GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
-    ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav, ReviewThread,
-    ReviewThreadState, ReviewThreadsStatus, ThreadUi, grouped_threads, updated_ago,
+    AnalysisState, CheckRun, CiInsightsBody, ComparisonView, DraftPhase, DraftRecovery,
+    DraftRecoveryAction, GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck,
+    ReviewCheckState, ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer,
+    ReviewStackNav, ReviewThread, ReviewThreadState, ReviewThreadsStatus, ThreadUi,
+    grouped_threads, updated_ago,
 };
 use crate::molecules::{
     CentreTabView, DraftEditor, ThreadAction, ThreadFace, changed_file_row, draft_editor,
@@ -35,7 +36,10 @@ use crate::molecules::{
     thread_header,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
-use crate::organisms::{ci_insights_content, danger_tint_panel, discard_confirmation};
+use crate::organisms::{
+    RepositoryPullRequestsHandler, ci_insights_content, danger_tint_panel, discard_confirmation,
+    preview_comparison_panel,
+};
 use crate::shortcuts::{REVIEW_NEXT_THREAD_KEY, REVIEW_PREVIOUS_THREAD_KEY};
 use crate::theme;
 use gpui_base::v_flex;
@@ -74,6 +78,7 @@ pub struct ReviewSide<'a> {
     pub analysis_state: &'a AnalysisState,
     pub stack: &'a ReviewStackNav,
     pub ownership: &'a OwnershipRows,
+    pub comparison: Option<(&'a ComparisonView, &'a RepositoryPullRequestsHandler)>,
 }
 
 fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
@@ -783,7 +788,9 @@ pub fn review_side_pane(
 ) -> Div {
     let scroller = div().id(REVIEW_SIDE_BODY_ID).flex_1().min_h_0().overflow_y_scroll();
     let content = match props.tab {
-        ReviewSideTab::Overview => scroller.child(overview),
+        ReviewSideTab::Overview => scroller.child(overview).children(
+            props.comparison.map(|(view, handler)| preview_comparison_panel(view, handler)),
+        ),
         ReviewSideTab::Threads => {
             scroller.flex().flex_col().gap_3().p_3().track_scroll(props.scroll).children(
                 threads_rows(props, on_action).into_iter().map(|row| div().flex_none().child(row)),

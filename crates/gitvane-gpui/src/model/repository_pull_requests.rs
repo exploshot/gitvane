@@ -827,7 +827,10 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn comparison_view(&self) -> Option<ComparisonView> {
-        let number = self.selected?;
+        self.comparison_view_for(self.selected?)
+    }
+
+    pub fn comparison_view_for(&self, number: u64) -> Option<ComparisonView> {
         self.comparison.view(number, self.preview.target(number)?)
     }
 

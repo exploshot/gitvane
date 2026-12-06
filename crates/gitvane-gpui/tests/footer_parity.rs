@@ -5,9 +5,9 @@ use gitvane_gpui::element_ids::{
     FOOTER_JOBS_SELECTOR, FOOTER_PROFILE_WRITER_SELECTOR, FOOTER_SHORTCUTS_SELECTOR,
     JOBS_PANEL_SELECTOR, MESSAGE_TOAST_SELECTOR, NAV_BACK_ID, NAV_FORWARD_ID,
     SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_MODAL_SELECTOR, SOURCE_MENU_ID,
-    SOURCE_OPEN_ID, STATUS_BAR_SELECTOR, TAB_DASHBOARD_ID, TAB_MENU_ID, TAB_NEW_ID,
-    TOAST_DETAILS_TEXT_ID, TOAST_MORE_ID, job_row_selector, shortcut_row_selector, tab_close_id,
-    tab_local_selector, toast_details_selector, toast_dismiss_selector,
+    SOURCE_OPEN_ID, STATUS_BAR_SELECTOR, TAB_DASHBOARD_ID, TAB_MENU_ID, TOAST_DETAILS_TEXT_ID,
+    TOAST_MORE_ID, job_row_selector, shortcut_row_selector, tab_close_id, tab_local_selector,
+    toast_details_selector, toast_dismiss_selector,
 };
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
@@ -456,8 +456,7 @@ fn opening_settings_without_an_attached_view_reports_to_the_message_centre() {
     assert_eq!(summaries, vec![copy::SETTINGS_UNAVAILABLE.to_owned()]);
 }
 
-const CHROME_CONTROLS: [&str; 5] =
-    [NAV_BACK_ID, NAV_FORWARD_ID, TAB_NEW_ID, SOURCE_OPEN_ID, SOURCE_MENU_ID];
+const CHROME_CONTROLS: [&str; 4] = [NAV_BACK_ID, NAV_FORWARD_ID, SOURCE_OPEN_ID, SOURCE_MENU_ID];
 
 #[test]
 

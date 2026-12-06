@@ -80,7 +80,6 @@ pub const SEARCH_TRIGGER_ID: &str = "search-trigger";
 pub const TAB_DASHBOARD_ID: &str = "tab-dashboard";
 const TAB_REPOSITORY_PREFIX: &str = "tab-repository-";
 const TAB_CLOSE_PREFIX: &str = "tab-close-";
-pub const TAB_NEW_ID: &str = "tab-new";
 pub const TAB_MENU_ID: &str = "tab-menu";
 const TAB_MENU_REPOSITORY_PREFIX: &str = "tab-menu-repository-";
 const TAB_MENU_SELECTED_PREFIX: &str = "tab-menu-selected-";

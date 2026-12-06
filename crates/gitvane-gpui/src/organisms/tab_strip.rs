@@ -14,9 +14,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     NAV_BACK_ID, NAV_FORWARD_ID, SEARCH_TRIGGER_ID, SOURCE_CLONE_ID, SOURCE_MENU_ID,
-    SOURCE_OPEN_ID, SOURCE_REMOTE_ID, TAB_DASHBOARD_ID, TAB_MENU_ID, TAB_NEW_ID,
-    TAB_STRIP_SCROLL_ID, TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_menu_selected_selector,
-    tab_repository_id,
+    SOURCE_OPEN_ID, SOURCE_REMOTE_ID, TAB_DASHBOARD_ID, TAB_MENU_ID, TAB_STRIP_SCROLL_ID,
+    TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_menu_selected_selector, tab_repository_id,
 };
 use crate::model::{ChromeAction, ShellEntry, TabStatus, WindowControlAction};
 use crate::molecules::{
@@ -331,13 +330,6 @@ pub fn tab_strip(
         .child(window_drag_exempt(navigation(&props, on_action)))
         .children(overflow.map(window_drag_exempt))
         .child(strip)
-        .child(window_drag_exempt(icon_button(
-            TAB_NEW_ID,
-            IconName::Plus,
-            copy::TAB_NEW,
-            IconButtonKind::Chrome,
-            press_if(!props.opening, action_click(on_action, ChromeAction::OpenRepository)),
-        )))
         .child(window_drag_exempt(search_trigger(props.search_hint.clone())))
         .child(window_drag_exempt(open_button(props.source_menu_open, props.opening, on_action)))
         .children(

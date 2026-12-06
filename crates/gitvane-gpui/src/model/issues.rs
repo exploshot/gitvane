@@ -182,7 +182,8 @@ pub enum IssuesAction {
     SelectIssue(usize),
     CloseDetail,
     LoadTransitions,
-    ApplyTransition(usize),
+    ChooseTransition(usize),
+    ApplyTransition,
     PostComment,
     LinkPullRequest,
 }
@@ -192,7 +193,7 @@ impl IssuesAction {
         matches!(
             self,
             Self::LoadTransitions
-                | Self::ApplyTransition(_)
+                | Self::ApplyTransition
                 | Self::PostComment
                 | Self::LinkPullRequest
         )
@@ -393,6 +394,7 @@ pub struct IssuesModel {
     cursor: Option<IssueTarget>,
     selected: Option<IssueTarget>,
     transitions: Vec<JiraTransition>,
+    transition_choice: usize,
     comment: String,
     pull_request_url: String,
     pull_request_title: String,
@@ -1004,6 +1006,7 @@ impl IssuesModel {
         let reopened = target == self.selected && !matches!(self.description, Description::Idle);
         self.selected = target;
         self.transitions.clear();
+        self.transition_choice = 0;
         self.comment.clear();
         self.clear_pull_request();
         if reopened { None } else { self.describe() }
@@ -1100,11 +1103,22 @@ impl IssuesModel {
     pub fn set_transitions(&mut self, target: &IssueTarget, transitions: Vec<JiraTransition>) {
         if self.selected.as_ref() == Some(target) {
             self.transitions = transitions;
+            self.transition_choice = 0;
         }
     }
 
-    pub fn transition_id(&self, index: usize) -> Option<String> {
-        self.transitions.get(index).map(|transition| transition.id.clone())
+    pub fn transition_choice(&self) -> usize {
+        self.transition_choice
+    }
+
+    pub fn choose_transition(&mut self, index: usize) {
+        if index < self.transitions.len() {
+            self.transition_choice = index;
+        }
+    }
+
+    pub fn chosen_transition_id(&self) -> Option<String> {
+        self.transitions.get(self.transition_choice).map(|transition| transition.id.clone())
     }
 
     pub fn comment(&self) -> &str {
@@ -1142,6 +1156,7 @@ impl IssuesModel {
 
     pub fn clear_transitions(&mut self) {
         self.transitions.clear();
+        self.transition_choice = 0;
     }
 
     pub fn comment_body(&self) -> Option<String> {

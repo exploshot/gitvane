@@ -9,17 +9,18 @@ use shared_types::{JiraTransition, TrackerIssuePreview};
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
-    icon_button, muted_text, press, press_if, scrolled_rows, secondary_button, section_title,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
+    markdown_text, muted_text, press, press_if, scrolled_rows, secondary_button, section_title,
     text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_SELECTOR,
-    ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR,
-    ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID, ISSUES_SCOPE_ID, ISSUES_SORT_ID,
-    ISSUES_SOURCE_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID,
-    issue_action_id, issue_row_id, issues_state_id, jira_transition_id,
+    ISSUE_DESCRIPTION_ID, ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_SCROLL_ID,
+    ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR,
+    ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID,
+    ISSUES_SCOPE_ID, ISSUES_SORT_ID, ISSUES_SOURCE_ID, JIRA_APPLY_TRANSITION_ID, JIRA_COMMENT_ID,
+    JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id,
+    issues_state_id, jira_transition_id,
 };
 use crate::model::{
     CardView, IssueEntry, IssueRow, IssueSort, IssueStateFilter, IssueView, IssuesAction,
@@ -28,16 +29,13 @@ use crate::model::{
 use crate::molecules::{
     IssueMenu, IssueRowStyle, action_row, card_sections, centred_empty_state, empty_state,
     filter_tabs, hovercard_host, issue_headings, issue_hovercard, issue_row, keyed_hover,
-    panel_frame, priority_pill, state_pill,
+    panel_frame,
 };
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
 
 pub type IssuesHandler = ActionHandler<IssuesAction>;
 pub type IssueContext = IssueMenu;
-
-const PILL_FIELDS: [&str; 3] =
-    [copy::ISSUE_FIELD_TYPE, copy::ISSUE_FIELD_STATE, copy::ISSUES_COLUMN_PRIORITY];
 
 pub struct IssueCard<'a> {
     pub index: usize,
@@ -60,6 +58,7 @@ pub struct IssueDetail<'a> {
     pub view: &'a IssueView,
     pub issue: &'a TrackerIssuePreview,
     pub transitions: &'a [JiraTransition],
+    pub chosen_transition: usize,
     pub jira: JiraInputs,
 }
 
@@ -154,6 +153,7 @@ fn issue_table(
 fn jira_section(
     index: usize,
     transitions: &[JiraTransition],
+    chosen: usize,
     inputs: JiraInputs,
     on_action: &IssuesHandler,
 ) -> Div {
@@ -172,15 +172,27 @@ fn jira_section(
             copy::JIRA_LOAD_TRANSITIONS,
             press_if(!busy, action_click(on_action, IssuesAction::LoadTransitions)),
         ))
-        .child(div().flex().flex_wrap().gap_2().children(transitions.iter().enumerate().map(
-            |(index, transition)| {
-                text_action(
-                    jira_transition_id(index),
-                    transition.name.clone(),
-                    press_if(!busy, action_click(on_action, IssuesAction::ApplyTransition(index))),
-                )
-            },
-        )))
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_1()
+                .children(filter_tabs(
+                    transitions.iter().enumerate(),
+                    |(position, _)| position == chosen,
+                    jira_transition_id,
+                    |(_, transition)| transition.name.clone(),
+                    on_action,
+                    |(position, _)| IssuesAction::ChooseTransition(position),
+                    &[],
+                ))
+                .children((!transitions.is_empty()).then(|| {
+                    secondary_button(
+                        JIRA_APPLY_TRANSITION_ID,
+                        copy::JIRA_APPLY_TRANSITION,
+                        press_if(!busy, action_click(on_action, IssuesAction::ApplyTransition)),
+                    )
+                })),
+        )
         .child(comment)
         .child(text_action(
             JIRA_COMMENT_ID,
@@ -197,10 +209,9 @@ fn jira_section(
 }
 
 fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Stateful<Div> {
-    let IssueDetail { index, view, issue, transitions, jira } = detail;
+    let IssueDetail { index, view, issue, transitions, chosen_transition, jira } = detail;
     let palette = theme::palette();
-    let mut card = CardView::tracker(view, issue);
-    card.sections.retain(|(label, _)| !PILL_FIELDS.contains(label));
+    let card = CardView::tracker(view, issue);
     v_flex()
         .id(ISSUE_DETAIL_SCROLL_ID)
         .debug_selector(|| ISSUE_DETAIL_SELECTOR.to_owned())
@@ -251,21 +262,15 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Stateful<Div>
                     press(action_click(on_action, IssuesAction::StartWork(index))),
                 )),
         )
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_1()
-                .children(
-                    issue.issue_type.as_ref().map(|kind| {
-                        badge(SharedString::from(kind.name.clone()), BadgeTone::Neutral)
-                    }),
-                )
-                .child(state_pill(issue))
-                .child(priority_pill(issue)),
+        .children(
+            view.description.as_ref().map(|text| {
+                div().text_sm().child(markdown_text(ISSUE_DESCRIPTION_ID, text.clone()))
+            }),
         )
-        .children(view.description.as_ref().map(|text| muted_text(text.clone())))
         .child(card_sections(&card))
-        .children(view.jira.then(|| jira_section(index, transitions, jira, on_action)))
+        .children(
+            view.jira.then(|| jira_section(index, transitions, chosen_transition, jira, on_action)),
+        )
 }
 
 fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler) -> Div {

@@ -83,11 +83,12 @@ impl RepositoryView {
                 Some(JiraIssueAction::Transitions),
                 cx,
             ),
-            IssuesAction::ApplyTransition(index) => self.start_jira(
+            IssuesAction::ChooseTransition(index) => self.issues.choose_transition(index),
+            IssuesAction::ApplyTransition => self.start_jira(
                 copy::JOB_APPLYING_JIRA_TRANSITION,
                 copy::JIRA_TRANSITION_FAILED,
                 Some((copy::JIRA_TRANSITIONED, IssuesModel::clear_transitions)),
-                self.issues.transition_id(index).map(JiraIssueAction::Transition),
+                self.issues.chosen_transition_id().map(JiraIssueAction::Transition),
                 cx,
             ),
             IssuesAction::PostComment => self.start_jira(
@@ -506,6 +507,7 @@ impl RepositoryView {
                 view,
                 issue,
                 transitions: self.issues.transitions(),
+                chosen_transition: self.issues.transition_choice(),
                 jira,
             }),
         };

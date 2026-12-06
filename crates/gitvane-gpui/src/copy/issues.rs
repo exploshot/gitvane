@@ -156,3 +156,4 @@ pub fn provider_card_checks(success: i64, failure: i64, neutral: i64, pending: i
 pub fn provider_card_link(id: &str, title: &str) -> String {
     format!("{id}{}{title}", super::DETAIL_SEPARATOR)
 }
+pub const JIRA_APPLY_TRANSITION: &str = "Transition";

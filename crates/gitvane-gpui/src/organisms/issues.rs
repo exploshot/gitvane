@@ -276,52 +276,42 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Stateful<Div>
 
 fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler) -> Div {
     let IssuesPanel { states, state, sort, source, scope, show_source, .. } = *props;
-    v_flex()
+    h_flex()
         .gap_2()
-        .child(
-            h_flex()
-                .justify_between()
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(section_title(copy::ISSUES_HEADING))
-                        .children(count.map(|total| muted_text(copy::issues_shown(total)))),
-                )
-                .child(refresh_button(
-                    ISSUES_REFRESH_ID,
-                    action_click(on_action, IssuesAction::Refresh),
-                )),
-        )
-        .child(
-            h_flex()
-                .gap_2()
-                .children(filter_tabs(
-                    states.iter().copied(),
-                    |option| option == state,
-                    issues_state_id,
-                    IssueStateFilter::label,
-                    on_action,
-                    IssuesAction::SetState,
-                    &[],
-                ))
-                .child(secondary_button(
-                    ISSUES_SCOPE_ID,
-                    scope,
-                    action_click(on_action, IssuesAction::CycleScope),
-                ))
-                .children(show_source.then(|| {
-                    secondary_button(
-                        ISSUES_SOURCE_ID,
-                        source,
-                        action_click(on_action, IssuesAction::CycleSource),
-                    )
-                }))
-                .child(secondary_button(
-                    ISSUES_SORT_ID,
-                    sort.label(),
-                    action_click(on_action, IssuesAction::CycleSort),
-                )),
-        )
+        .flex_wrap()
+        .items_center()
+        .child(section_title(copy::ISSUES_HEADING))
+        .children(count.map(|total| muted_text(copy::issues_shown(total))))
+        .children(filter_tabs(
+            states.iter().copied(),
+            |option| option == state,
+            issues_state_id,
+            IssueStateFilter::label,
+            on_action,
+            IssuesAction::SetState,
+            &[],
+        ))
+        .child(secondary_button(
+            ISSUES_SCOPE_ID,
+            scope,
+            action_click(on_action, IssuesAction::CycleScope),
+        ))
+        .children(show_source.then(|| {
+            secondary_button(
+                ISSUES_SOURCE_ID,
+                source,
+                action_click(on_action, IssuesAction::CycleSource),
+            )
+        }))
+        .child(secondary_button(
+            ISSUES_SORT_ID,
+            sort.label(),
+            action_click(on_action, IssuesAction::CycleSort),
+        ))
+        .child(div().ml_auto().child(refresh_button(
+            ISSUES_REFRESH_ID,
+            action_click(on_action, IssuesAction::Refresh),
+        )))
 }
 
 pub fn issues_panel(

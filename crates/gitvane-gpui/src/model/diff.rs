@@ -13,7 +13,7 @@ use shared_types::{
 };
 use workspace_runtime::mutations::MutationOperation;
 
-use super::detail::StatusCode;
+use super::detail::{FileEntry, FileStats, LineCounts, StatusCode};
 use crate::copy;
 use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, refusal};
 use crate::model::diff_range::{LineRange, RangeGesture, RangeSource};
@@ -388,6 +388,30 @@ fn file_title(file: &DiffFile) -> String {
     path_title(&file.old_path, &file.new_path)
 }
 
+fn file_entry(file: &DiffFile) -> FileEntry {
+    FileEntry {
+        title: SharedString::from(file_title(file)),
+        path: SharedString::from(current_path(&file.old_path, &file.new_path)),
+        status: StatusCode::from(file.status),
+        stats: file_stats(file),
+        stats_reason: None,
+    }
+}
+
+fn file_stats(file: &DiffFile) -> FileStats {
+    if file.binary {
+        return FileStats::Binary;
+    }
+    let count = |origin: DiffLineOrigin| {
+        let lines = file.hunks.iter().flat_map(|hunk| &hunk.lines);
+        lines.filter(|line| line.origin == origin).count() as u32
+    };
+    FileStats::Ready(LineCounts {
+        additions: count(DiffLineOrigin::Addition),
+        deletions: count(DiffLineOrigin::Deletion),
+    })
+}
+
 fn line_text(line: &DiffLine) -> &str {
     line.content.trim_end_matches(['\r', '\n'])
 }
@@ -633,6 +657,7 @@ pub struct DiffModel {
     anchoring: Anchoring,
     status: DiffStatus,
     files: Vec<DiffFile>,
+    entries: Vec<FileEntry>,
     rows: Vec<DiffRow>,
     images: HashMap<String, ImagePreview>,
     subject: Option<String>,
@@ -660,6 +685,7 @@ impl Default for DiffModel {
             anchoring: Anchoring::default(),
             status: DiffStatus::Idle,
             files: Vec::new(),
+            entries: Vec::new(),
             rows: Vec::new(),
             images: HashMap::new(),
             subject: None,
@@ -852,6 +878,7 @@ impl DiffModel {
         self.status = status;
         self.subject = None;
         self.files.clear();
+        self.entries.clear();
         self.set_rows(Vec::new());
         self.revealed = None;
         self.refresh_marked();
@@ -877,6 +904,7 @@ impl DiffModel {
                 self.contexts = files.iter().map(initial_gaps).collect();
                 let rows = self.laid_out(&files);
                 self.set_rows(rows);
+                self.entries = files.iter().map(file_entry).collect();
                 self.files = files;
                 self.refresh_marked();
                 self.chosen.clear();
@@ -1157,6 +1185,10 @@ impl DiffModel {
             DiffRow::File(header) => Some(&header.title),
             _ => None,
         })
+    }
+
+    pub fn file_entries(&self) -> &[FileEntry] {
+        &self.entries
     }
 
     pub fn len(&self) -> usize {

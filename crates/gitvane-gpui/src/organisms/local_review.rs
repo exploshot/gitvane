@@ -474,7 +474,7 @@ fn tree(
         .children(view.files.is_none().then(|| skeleton_column(theme::REVIEW_SKELETON_FILES)))
         .children(view.files.as_ref().filter(|titles| !titles.is_empty()).map(|titles| {
             file_selector(
-                titles.iter(),
+                titles,
                 view.selected_file,
                 local_review_file_id,
                 LocalReviewAction::SelectFile,

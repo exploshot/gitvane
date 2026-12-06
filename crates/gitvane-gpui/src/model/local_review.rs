@@ -1,4 +1,3 @@
-use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::{
     LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalPullRequestRecord,
@@ -6,6 +5,7 @@ use shared_types::{
 };
 use workspace_runtime::local_agent_review::ReviewCancel;
 
+use super::detail::FileEntry;
 use super::provider_review::ReviewAvailability;
 use super::rebase::short_oid;
 use super::repository::LoadGate;
@@ -151,7 +151,7 @@ pub struct LocalReviewView<'a> {
     pub check_line: String,
     pub checks: Vec<CheckRowView>,
     pub threads: Vec<ThreadView>,
-    pub files: Option<Vec<SharedString>>,
+    pub files: Option<Vec<FileEntry>>,
     pub selected_file: Option<usize>,
     pub head: &'a str,
     pub target: &'a str,
@@ -470,7 +470,7 @@ impl LocalReviewModel {
             })
     }
 
-    pub fn view(&self, files: Option<Vec<SharedString>>) -> Option<LocalReviewView<'_>> {
+    pub fn view(&self, files: Option<Vec<FileEntry>>) -> Option<LocalReviewView<'_>> {
         let snapshot = self.snapshot.as_ref()?;
         Some(LocalReviewView {
             header: format!(

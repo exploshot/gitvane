@@ -1938,16 +1938,14 @@ impl RepositoryView {
 
     fn diff_file_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let on_select: ActionHandler<usize> = Self::bind(&cx.entity(), Self::select_compare_file);
-        div().id(COMPARE_FILES_ID).overflow_y_scroll().px(px(theme::PANEL_PADDING_X_PX)).child(
-            file_selector(
-                self.diff.file_titles(),
-                self.compare_file,
-                compare_file_id,
-                std::convert::identity,
-                &on_select,
-                None,
-            ),
-        )
+        div().id(COMPARE_FILES_ID).overflow_y_scroll().child(file_selector(
+            self.diff.file_entries(),
+            self.compare_file,
+            compare_file_id,
+            std::convert::identity,
+            &on_select,
+            None,
+        ))
     }
 
     fn load_detail(&mut self, sha: &str, cx: &mut Context<Self>) {

@@ -1,5 +1,5 @@
 use std::io::{BufRead, Read};
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -68,6 +68,7 @@ pub enum Rejection {
     PathNotAbsolute,
     PathTraversal,
     PathNotPng,
+    PathOutsideBridge,
     PathTooLong,
     ElementIdInvalid,
     TextInvalid,
@@ -82,19 +83,19 @@ pub enum Rejection {
 }
 
 impl Request {
-    pub fn parse(line: &[u8]) -> Result<Self, Rejection> {
+    pub fn parse(line: &[u8], bridge_directory: &Path) -> Result<Self, Rejection> {
         if line.len() > MAX_LINE_BYTES {
             return Err(Rejection::LineTooLong);
         }
         let request: Self = serde_json::from_slice(line)
             .map_err(|error| Rejection::MalformedRequest { detail: error.to_string() })?;
-        request.validate()?;
+        request.validate(bridge_directory)?;
         Ok(request)
     }
 
-    fn validate(&self) -> Result<(), Rejection> {
+    fn validate(&self, bridge_directory: &Path) -> Result<(), Rejection> {
         match self {
-            Self::Screenshot { path } => validate_screenshot_path(path),
+            Self::Screenshot { path } => validate_screenshot_path(path, bridge_directory),
             Self::State => Ok(()),
             Self::Act { action } => action.validate(),
         }
@@ -127,7 +128,7 @@ fn visible_ascii_within(value: &str, limit: usize, rejection: Rejection) -> Resu
     valid.then_some(()).ok_or(rejection)
 }
 
-pub fn validate_screenshot_path(path: &std::path::Path) -> Result<(), Rejection> {
+pub fn validate_screenshot_path(path: &Path, bridge_directory: &Path) -> Result<(), Rejection> {
     if path.as_os_str().len() > MAX_PATH_BYTES {
         return Err(Rejection::PathTooLong);
     }
@@ -136,6 +137,9 @@ pub fn validate_screenshot_path(path: &std::path::Path) -> Result<(), Rejection>
     }
     if path.components().any(|component| matches!(component, Component::ParentDir)) {
         return Err(Rejection::PathTraversal);
+    }
+    if !path.starts_with(bridge_directory) {
+        return Err(Rejection::PathOutsideBridge);
     }
     let is_png = path.extension().is_some_and(|extension| extension == SCREENSHOT_EXTENSION);
     is_png.then_some(()).ok_or(Rejection::PathNotPng)

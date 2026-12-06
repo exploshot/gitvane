@@ -1,33 +1,36 @@
-#[path = "../src/qa_bridge/protocol.rs"]
-mod protocol;
-
 use std::io::Cursor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use protocol::{
+use gitvane_gpui::qa_bridge::protocol::{
     Action, MAX_ELEMENT_ID_BYTES, MAX_KEY_BYTES, MAX_LINE_BYTES, MAX_TEXT_CHARS, Page, ReadFailure,
     Rejection, Request, read_request_line, validate_screenshot_path,
 };
 
+const BRIDGE: &str = "/data/qa-bridge";
+
+fn bridge() -> &'static Path {
+    Path::new(BRIDGE)
+}
+
 fn rejection(line: &str) -> Rejection {
-    Request::parse(line.as_bytes()).expect_err("request must be rejected")
+    Request::parse(line.as_bytes(), bridge()).expect_err("request must be rejected")
 }
 
 #[test]
 fn parses_each_command() {
     let parsed = [
         r#"{"command":"state"}"#,
-        r#"{"command":"screenshot","path":"/tmp/a.png"}"#,
+        r#"{"command":"screenshot","path":"/data/qa-bridge/a.png"}"#,
         r#"{"command":"act","action":"select_tab","index":2}"#,
         r#"{"command":"act","action":"open_page","page":"pull_requests"}"#,
         r#"{"command":"act","action":"click","element_id":"rail-dashboard"}"#,
         r#"{"command":"act","action":"type_text","text":"hello"}"#,
         r#"{"command":"act","action":"press_key","key":"cmd-k"}"#,
     ]
-    .map(|line| Request::parse(line.as_bytes()).expect("valid request"));
+    .map(|line| Request::parse(line.as_bytes(), bridge()).expect("valid request"));
     assert_eq!(parsed.len(), 7);
     assert_eq!(parsed[0], Request::State);
-    assert_eq!(parsed[1], Request::Screenshot { path: PathBuf::from("/tmp/a.png") });
+    assert_eq!(parsed[1], Request::Screenshot { path: PathBuf::from("/data/qa-bridge/a.png") });
     assert_eq!(parsed[2], Request::Act { action: Action::SelectTab { index: 2 } });
     assert_eq!(parsed[3], Request::Act { action: Action::OpenPage { page: Page::PullRequests } });
 }
@@ -89,23 +92,33 @@ fn rejects_oversized_and_control_fields() {
 
 #[test]
 fn screenshot_paths_are_validated() {
-    let accepted = ["/tmp/shot.png", "/Users/dev/out/a.png"];
+    let accepted = ["/data/qa-bridge/shot.png", "/data/qa-bridge/sub/a.png"];
     let rejected = [
         ("relative.png", Rejection::PathNotAbsolute),
         ("./shot.png", Rejection::PathNotAbsolute),
-        ("/tmp/../etc/shot.png", Rejection::PathTraversal),
-        ("/tmp/shot.txt", Rejection::PathNotPng),
-        ("/tmp/shot", Rejection::PathNotPng),
+        ("/data/qa-bridge/../etc/shot.png", Rejection::PathTraversal),
+        ("/data/qa-bridge/shot.txt", Rejection::PathNotPng),
+        ("/tmp/shot.png", Rejection::PathOutsideBridge),
+        ("/data/qa-bridgex/shot.png", Rejection::PathOutsideBridge),
+        ("/data/qa-bridge/shot", Rejection::PathNotPng),
     ];
-    assert_eq!(accepted.len() + rejected.len(), 7);
+    assert_eq!(accepted.len() + rejected.len(), 9);
     for path in accepted {
-        assert_eq!(validate_screenshot_path(&PathBuf::from(path)), Ok(()), "{path}");
+        assert_eq!(validate_screenshot_path(&PathBuf::from(path), bridge()), Ok(()), "{path}");
     }
     for (path, expected) in rejected {
-        assert_eq!(validate_screenshot_path(&PathBuf::from(path)), Err(expected), "{path}");
+        assert_eq!(
+            validate_screenshot_path(&PathBuf::from(path), bridge()),
+            Err(expected),
+            "{path}"
+        );
     }
-    let long = format!("/{}.png", "a".repeat(protocol::MAX_PATH_BYTES));
-    assert_eq!(validate_screenshot_path(&PathBuf::from(long)), Err(Rejection::PathTooLong));
+    let long =
+        format!("{BRIDGE}/{}.png", "a".repeat(gitvane_gpui::qa_bridge::protocol::MAX_PATH_BYTES));
+    assert_eq!(
+        validate_screenshot_path(&PathBuf::from(long), bridge()),
+        Err(Rejection::PathTooLong)
+    );
 }
 
 #[test]

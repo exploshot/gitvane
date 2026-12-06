@@ -270,7 +270,10 @@ fn main() {
             Ok(_window) => {
                 #[cfg(feature = "qa-bridge")]
                 if let Err(error) = gitvane_gpui::qa_bridge::start(_window, &qa_data_dir, cx) {
-                    tracing::warn!(%error, "qa bridge did not start");
+                    if let Err(lost) = _window.update(cx, |shell, _, cx| shell.qa_report(error, cx))
+                    {
+                        tracing::warn!(%lost, "qa bridge failure could not be reported");
+                    }
                 }
                 cx.activate(true)
             }

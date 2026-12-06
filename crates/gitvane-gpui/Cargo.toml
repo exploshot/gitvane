@@ -156,6 +156,7 @@ path = "tests/watch_refresh.rs"
 [[test]]
 name = "qa_bridge_protocol"
 path = "tests/qa_bridge_protocol.rs"
+required-features = ["qa-bridge"]
 
 [dependencies]
 chrono = { workspace = true }

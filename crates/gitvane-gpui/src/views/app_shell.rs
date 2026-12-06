@@ -2471,6 +2471,10 @@ impl AppShell {
         known
     }
 
+    pub fn qa_report(&self, error: Error, cx: &mut Context<Self>) {
+        self.report(crate::qa_bridge::BRIDGE_UNAVAILABLE, error, cx);
+    }
+
     pub fn qa_open_page(&mut self, page: ShellPage, cx: &mut Context<Self>) {
         self.select_page(page, cx);
     }

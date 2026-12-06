@@ -44,6 +44,8 @@ impl From<ShellPage> for Page {
     }
 }
 
+pub const BRIDGE_UNAVAILABLE: &str = "QA bridge did not start";
+
 pub fn start(window: WindowHandle<AppShell>, data_dir: &Path, cx: &mut App) -> Result<()> {
     let mut jobs = socket::serve(data_dir)?;
     cx.spawn(async move |cx: &mut AsyncApp| {

@@ -1242,19 +1242,34 @@ impl ReviewView {
         let jobs = self.jobs.clone();
         let messages = self.messages.clone();
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let mut shown = None;
             while updates.changed().await.is_ok() {
                 let latest = *updates.borrow_and_update();
                 let Some(update) = latest else { continue };
-                let (done, total) = match (update.files_done, update.files_total) {
-                    (Some(done), Some(total)) => (done, Some(total)),
+                let (done, total) = match update {
+                    ReviewRepositoryProgress {
+                        stacks_done: Some(done),
+                        stacks_total: Some(total),
+                        ..
+                    }
+                    | ReviewRepositoryProgress {
+                        files_done: Some(done),
+                        files_total: Some(total),
+                        ..
+                    } => (done, Some(total)),
                     _ => (0, None),
                 };
+                let label = copy::constellation_job_label(update.phase, update.stage);
                 let reported = jobs.update(cx, |jobs, cx| {
                     if settled.get() {
                         return Ok(());
                     }
+                    if shown != Some(label) {
+                        jobs.revise(job, label, Vec::new(), cx)?;
+                    }
                     jobs.report(job, done, total, cx)
                 });
+                shown = Some(label);
                 if let Err(error) = reported {
                     deliver_from_task(&messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
                     return;

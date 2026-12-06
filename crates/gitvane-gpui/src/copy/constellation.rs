@@ -1,6 +1,25 @@
-use shared_types::ReviewRelationKind;
+use shared_types::{ReviewAnalysisStage, ReviewRelationKind, ReviewRepositoryPhase};
 
 pub const JOB_LOADING_CONSTELLATION: &str = "Analysing the review";
+
+pub fn constellation_job_label(
+    phase: ReviewRepositoryPhase,
+    stage: Option<ReviewAnalysisStage>,
+) -> &'static str {
+    match (phase, stage) {
+        (ReviewRepositoryPhase::Resolving, _) => "Analysing the review: resolving the pull request",
+        (ReviewRepositoryPhase::PreparingRepository, _) => {
+            "Analysing the review: preparing the repository"
+        }
+        (ReviewRepositoryPhase::Complete, _) => JOB_LOADING_CONSTELLATION,
+        (_, Some(ReviewAnalysisStage::Grouping)) => "Analysing the review: ordering changes",
+        (_, Some(ReviewAnalysisStage::BuildingStacks)) => "Analysing the review: building stacks",
+        (_, Some(ReviewAnalysisStage::Saving)) => "Analysing the review: saving stacks",
+        (_, Some(ReviewAnalysisStage::ProcessingFiles) | None) => {
+            "Analysing the review: reading changed files"
+        }
+    }
+}
 pub const CONSTELLATION_LOAD_FAILED: &str = "Could not load the review analysis";
 pub const REVIEW_MODE_FILES: &str = "Files";
 pub const REVIEW_MODE_CONSTELLATION: &str = "Constellation";

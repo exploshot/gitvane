@@ -22,8 +22,8 @@ mod conflict_pane;
 mod constellation_card;
 mod context_gap;
 mod dashboard_panel;
-mod dependency_facet_row;
 mod dependency_banner;
+mod dependency_facet_row;
 mod dependency_hovercard;
 mod dependency_policy_card;
 mod dependency_policy_row;
@@ -143,8 +143,8 @@ pub use context_gap::{GapAction, context_gap};
 pub use dashboard_panel::{
     PanelHeader, PanelState, dashboard_panel, dashboard_row, panel, panel_title, skeleton,
 };
-pub use dependency_facet_row::{dependency_facet_chip, dependency_facet_row};
 pub use dependency_banner::dependency_banner;
+pub use dependency_facet_row::{dependency_facet_chip, dependency_facet_row};
 pub use dependency_hovercard::{
     DetailsAction, dependency_entry, dependency_hovercard, dependency_status_icon,
 };

@@ -41,7 +41,6 @@ pub const DEPENDENCY_ONLINE_ENABLED_HINT: &str =
     "Online release lookup is enabled for public registry dependencies only.";
 pub const DEPENDENCY_ONLINE_DISABLED_HINT: &str =
     "Online scan and release lookup are off. Advisory matching stays local.";
-pub const DEPENDENCY_BANNER_SCAN: &str = "Scan public dependencies online";
 pub const DEPENDENCY_SETTINGS: &str = "Dependency settings";
 pub const DEPENDENCY_REFRESH: &str = "Refresh";
 pub const DEPENDENCY_SCAN: &str = "Analyze online";

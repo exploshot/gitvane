@@ -31,7 +31,7 @@ pub fn dependency_banner(
         icon_button(
             DEPENDENCY_BANNER_SCAN_ID,
             IconName::ScanSearch,
-            copy::DEPENDENCY_BANNER_SCAN,
+            copy::DEPENDENCY_SCAN,
             IconButtonKind::Compact,
             press(action_click(on_action, DependencyAction::Scan)),
         )

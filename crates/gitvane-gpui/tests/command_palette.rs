@@ -4,12 +4,12 @@ use gitvane_gpui::element_ids::{
 };
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    CommandPalette, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
-    RefRowKind, RefRowView, RowView, palette_entries,
+    CommandPalette, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget, RefRowKind,
+    RefRowView, RowView, palette_entries,
 };
 use gitvane_gpui::shortcuts::{
-    FETCH_REPOSITORY_ID, OPEN_COMMAND_PALETTE_ID, Platform, REFRESH_REPOSITORY_ID,
-    ShortcutRegistry, UnstageSelected,
+    FETCH_REPOSITORY_ID, OPEN_COMMAND_PALETTE_ID, OPEN_SETTINGS_ID, Platform,
+    REFRESH_REPOSITORY_ID, ShortcutRegistry, UnstageSelected,
 };
 use gitvane_gpui::views::AppShell;
 use gpui::{Entity, Keystroke, TestAppContext, VisualTestContext};
@@ -20,7 +20,6 @@ mod idle_support;
 mod shell_support;
 mod support;
 
-const SETTINGS_ROW_KEY: &str = "action-settings";
 const DASHBOARD_ROW_KEY: &str = "action-dashboard";
 const MINUS: &str = "-";
 
@@ -205,9 +204,11 @@ fn enter_dispatches_the_active_entry_and_closes_the_palette() {
     mounted.cx.simulate_input(copy::PALETTE_ACTION_SETTINGS);
     mounted.redraw();
     let entries = mounted.entries();
-    let actions = entries.iter().filter(|entry| entry.key == SETTINGS_ROW_KEY).collect::<Vec<_>>();
-    assert_eq!(actions.len(), 1);
-    assert_eq!(actions[0].target, PaletteTarget::Action(PaletteAction::Settings));
+    let commands = entries.iter().filter(|entry| entry.key == OPEN_SETTINGS_ID).collect::<Vec<_>>();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].target, PaletteTarget::Command(OPEN_SETTINGS_ID));
+    let labels = entries.iter().filter(|entry| entry.label == copy::PALETTE_ACTION_SETTINGS);
+    assert_eq!(labels.count(), 1);
     mounted.press("enter");
     assert!(!mounted.palette_open());
     assert_eq!(mounted.message_count(), 1);

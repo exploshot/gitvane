@@ -73,16 +73,8 @@ const fn action(
     ActionSpec { action, key, label, needs_repository }
 }
 
-const ACTIONS: [ActionSpec; 12] = [
-    action(PaletteAction::Settings, "action-settings", copy::PALETTE_ACTION_SETTINGS, false),
+const ACTIONS: [ActionSpec; 9] = [
     action(PaletteAction::Dashboard, "action-dashboard", copy::PALETTE_ACTION_DASHBOARD, false),
-    action(PaletteAction::Repository, "action-repository", copy::PALETTE_ACTION_REPOSITORY, true),
-    action(
-        PaletteAction::Surface(RepositorySurface::PullRequests),
-        "action-pull-requests",
-        copy::PALETTE_ACTION_PULL_REQUESTS,
-        true,
-    ),
     action(
         PaletteAction::Surface(RepositorySurface::Issues),
         "action-issues",

@@ -3546,12 +3546,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    pub fn shortcut(
-        &mut self,
-        shortcut: RepositoryShortcut,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn shortcut(&mut self, shortcut: RepositoryShortcut, cx: &mut Context<Self>) {
         if !matches!(self.state, RepositoryState::Ready(_)) {
             return;
         }

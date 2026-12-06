@@ -1756,17 +1756,12 @@ impl AppShell {
         self.footer.update(cx, |footer, cx| footer.watch_profile_writer(cx));
     }
 
-    fn repository_shortcut(
-        &mut self,
-        shortcut: RepositoryShortcut,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn repository_shortcut(&mut self, shortcut: RepositoryShortcut, cx: &mut Context<Self>) {
         if self.navigation.page() != ShellPage::Workspace {
             return;
         }
         if let Some(view) = self.repository_view() {
-            view.update(cx, |view, cx| view.shortcut(shortcut, window, cx));
+            view.update(cx, |view, cx| view.shortcut(shortcut, cx));
         }
     }
 
@@ -1774,7 +1769,7 @@ impl AppShell {
         shortcut: RepositoryShortcut,
         cx: &mut Context<Self>,
     ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
-        cx.listener(move |this, _: &A, window, cx| this.repository_shortcut(shortcut, window, cx))
+        cx.listener(move |this, _: &A, _, cx| this.repository_shortcut(shortcut, cx))
     }
 
     fn review_or(
@@ -1805,9 +1800,9 @@ impl AppShell {
         shortcut: RepositoryShortcut,
         cx: &mut Context<Self>,
     ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
-        cx.listener(move |this, _: &A, window, cx| match this.shown_review() {
+        cx.listener(move |this, _: &A, _, cx| match this.shown_review() {
             Some(_) => this.review_or(review.clone(), cx, |_, cx| cx.propagate()),
-            None => this.repository_shortcut(shortcut, window, cx),
+            None => this.repository_shortcut(shortcut, cx),
         })
     }
 
@@ -2264,9 +2259,9 @@ impl Render for AppShell {
                     this.dashboard.read(cx).refresh()
                 }),
             )
-            .on_action(cx.listener(|this, _: &FindInHistory, window, cx| {
+            .on_action(cx.listener(|this, _: &FindInHistory, _, cx| {
                 this.review_or(ReviewAction::OpenCheckLogFind, cx, |this, cx| {
-                    this.repository_shortcut(RepositoryShortcut::FocusFind, window, cx)
+                    this.repository_shortcut(RepositoryShortcut::FocusFind, cx)
                 })
             }))
             .on_action(Self::shortcut_listener::<ToggleBlame>(RepositoryShortcut::ToggleBlame, cx))

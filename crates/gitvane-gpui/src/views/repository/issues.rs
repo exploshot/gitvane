@@ -189,7 +189,7 @@ impl RepositoryView {
         }
     }
 
-    fn observe_issue_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn observe_issue_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.issues_activation.is_some() {
             return;
         }

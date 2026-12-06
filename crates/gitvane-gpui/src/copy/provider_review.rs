@@ -212,3 +212,6 @@ pub const REVIEW_PATCH_SUFFIX: &str = ".patch";
 pub const JOB_EXPORTING_PATCH: &str = "Saving patch";
 pub const REVIEW_PATCH_EXPORT_FAILED: &str = "Could not save the patch";
 pub const REVIEW_CREDENTIAL_PENDING: &str = "Waiting for keychain";
+pub const REVIEW_LINK_REPOSITORY: &str = "Link local repository";
+pub const REVIEW_REANALYZE: &str = "Reanalyze";
+pub const REVIEW_DRAFTS_SAVED: &str = "Saved";

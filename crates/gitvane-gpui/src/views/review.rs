@@ -2383,6 +2383,13 @@ impl ReviewView {
                     cx.write_to_clipboard(ClipboardItem::new_string(request.web_url.clone()));
                 }
             }
+            ReviewAction::LinkRepository => cx.emit(ReviewEvent::OpenRepository),
+            ReviewAction::Reanalyze => {
+                self.overflow_open = false;
+                if !self.constellation.loading() {
+                    self.start_constellation(cx);
+                }
+            }
             ReviewAction::Preview => self.preview(cx),
             ReviewAction::ConfirmInstallPreviewRuntime => self.install_preview_runtime(cx),
             ReviewAction::CancelInstallPreviewRuntime => self.install_confirm = false,
@@ -2913,6 +2920,8 @@ impl Render for ReviewView {
                     .then_some(copy::REVIEW_PATCH_UNLINKED)
                     .or(self.model.patch_block()),
                 credential_pending: self.credential_pending,
+                link_available: self.repository_unlinked(),
+                analysis_busy: self.constellation.loading(),
                 verdicts: &verdicts,
                 side: ReviewSide {
                     tab: self.model.side_tab(),

@@ -18,13 +18,14 @@ use crate::element_ids::{
     REVIEW_BACK_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID, REVIEW_COPY_OID_MENU_ID,
     REVIEW_DESCRIPTION_EMPTY_SELECTOR, REVIEW_DESCRIPTION_ID, REVIEW_DESCRIPTION_OVERFLOW_ID,
     REVIEW_DESCRIPTION_TOGGLE_ID, REVIEW_DETAILS_FETCHED_ID, REVIEW_DETAILS_MERGEABILITY_ID,
-    REVIEW_DETAILS_SELECTOR, REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR,
-    REVIEW_LOADING_SELECTOR, REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID,
-    REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY,
-    REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR,
-    REVIEW_SELECT_FILE_SELECTOR, REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR,
-    REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id,
-    verdict_id,
+    REVIEW_DETAILS_SELECTOR, REVIEW_DRAFTS_SAVED_ID, REVIEW_FILES_EMPTY_SELECTOR,
+    REVIEW_HEADER_SELECTOR, REVIEW_LINK_REPOSITORY_ID, REVIEW_LOADING_SELECTOR,
+    REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID,
+    REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY,
+    REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REANALYZE_ID, REVIEW_REFRESH_ID,
+    REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID,
+    REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_PREFIX, review_directory_id,
+    review_file_id, verdict_id,
 };
 use crate::model::{
     BranchSide, DraftRecoveryAction, FileStats, LineCounts, PillView, ReviewAvailability,
@@ -49,6 +50,8 @@ pub enum ReviewAction {
     OpenProvider,
     CopyOid,
     CopyLink,
+    LinkRepository,
+    Reanalyze,
     Preview,
     ConfirmInstallPreviewRuntime,
     CancelInstallPreviewRuntime,
@@ -147,6 +150,8 @@ pub struct ReviewWorkspace<'a> {
     pub preview_hover: Option<&'a CardHover>,
     pub patch_block: Option<&'static str>,
     pub credential_pending: bool,
+    pub link_available: bool,
+    pub analysis_busy: bool,
     pub verdicts: &'a [VerdictControl],
     pub totals: LineCounts,
     pub side: ReviewSide<'a>,
@@ -211,6 +216,12 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
         (REVIEW_COPY_LINK_ID, copy::REVIEW_COPY_LINK, has_link, ReviewAction::CopyLink),
         (REVIEW_OPEN_PROVIDER_ID, copy::REPO_PR_OPEN_BROWSER, has_link, ReviewAction::OpenProvider),
         (REVIEW_REFRESH_ID, copy::REVIEW_REFRESH, !props.loading, ReviewAction::Refresh),
+        (
+            REVIEW_REANALYZE_ID,
+            copy::REVIEW_REANALYZE,
+            ready(props) && !props.analysis_busy,
+            ReviewAction::Reanalyze,
+        ),
     ];
     let panel = props.overflow_open.then(|| {
         v_flex()
@@ -378,16 +389,32 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         .h(px(theme::REVIEW_HEADER_META_HEIGHT_PX))
         .child(muted_text(SharedString::from(props.repository.to_owned())));
     match props.header {
-        Some(header) => row.child(
-            control_button(
-                REVIEW_COPY_OID_ID,
-                IconName::Copy,
-                Some(SharedString::from(header.head_short.clone())),
-                copy::REVIEW_COPY_OID.into(),
-                press(action_click(on_action, ReviewAction::CopyOid)),
+        Some(header) => row
+            .child(
+                control_button(
+                    REVIEW_COPY_OID_ID,
+                    IconName::Copy,
+                    Some(SharedString::from(header.head_short.clone())),
+                    copy::REVIEW_COPY_OID.into(),
+                    press(action_click(on_action, ReviewAction::CopyOid)),
+                )
+                .debug_selector(|| REVIEW_COPY_OID_ID.to_owned()),
             )
-            .debug_selector(|| REVIEW_COPY_OID_ID.to_owned()),
-        ),
+            .children(props.link_available.then(|| {
+                control_button(
+                    REVIEW_LINK_REPOSITORY_ID,
+                    IconName::ExternalLink,
+                    Some(copy::REVIEW_LINK_REPOSITORY.into()),
+                    copy::REVIEW_LINK_REPOSITORY.into(),
+                    press(action_click(on_action, ReviewAction::LinkRepository)),
+                )
+                .debug_selector(|| REVIEW_LINK_REPOSITORY_ID.to_owned())
+            }))
+            .children((!props.side.pending.is_empty()).then(|| {
+                badge(copy::REVIEW_DRAFTS_SAVED, BadgeTone::Neutral)
+                    .id(REVIEW_DRAFTS_SAVED_ID)
+                    .hint(copy::REVIEW_DRAFTS_HINT)
+            })),
         None => row,
     }
 }

@@ -235,7 +235,7 @@ pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     submodule.init(false).map_err(|error| git_err(SUBMODULE_INIT_OPERATION, error))
 }
 
-fn refusal_text(reason: SubmoduleRefusal) -> &'static str {
+pub fn submodule_refusal_text(reason: SubmoduleRefusal) -> &'static str {
     match reason {
         SubmoduleRefusal::PathEscapesWorktree => "the path escapes the worktree",
         SubmoduleRefusal::PathIsSymlink => "the path is a symbolic link",
@@ -1073,7 +1073,10 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         }
         SubmodulePresence::Refused { reason } => {
             return Err(Error::Validation {
-                reason: format!("{SUBMODULE_WORKTREE_REFUSED_REASON}: {}", refusal_text(reason)),
+                reason: format!(
+                    "{SUBMODULE_WORKTREE_REFUSED_REASON}: {}",
+                    submodule_refusal_text(reason)
+                ),
             });
         }
         SubmodulePresence::Missing | SubmodulePresence::Empty => {}
@@ -1571,9 +1574,9 @@ fn validated_gitdir(
         Ok(metadata) => metadata,
         Err(_) => return Ok(Err(SubmoduleRefusal::GitdirUnreadable)),
     };
-    let common = match parent.commondir().canonicalize() {
-        Ok(common) => common,
-        Err(_) => return Ok(Err(SubmoduleRefusal::GitdirUnreadable)),
+    let module_roots = match module_roots(parent) {
+        Ok(roots) => roots,
+        Err(reason) => return Ok(Err(reason)),
     };
     let target = if metadata.is_dir() {
         child_workdir.join(GIT_DIRECTORY)
@@ -1598,7 +1601,7 @@ fn validated_gitdir(
     } else {
         return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
     };
-    let target = match owned_git_directory(&target, child_workdir, &common) {
+    let target = match owned_git_directory(&target, child_workdir, &module_roots) {
         Ok(target) => target,
         Err(reason) => return Ok(Err(reason)),
     };
@@ -1619,10 +1622,11 @@ fn validated_gitdir(
             if value.is_empty() || value.chars().any(char::is_control) {
                 return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
             }
-            config_root = match owned_git_directory(&target.join(value), child_workdir, &common) {
-                Ok(root) => root,
-                Err(reason) => return Ok(Err(reason)),
-            };
+            config_root =
+                match owned_git_directory(&target.join(value), child_workdir, &module_roots) {
+                    Ok(root) => root,
+                    Err(reason) => return Ok(Err(reason)),
+                };
         }
         Located::Absent => {}
         Located::Symlink | Located::Refused | Located::Unreadable => {
@@ -1661,7 +1665,7 @@ fn validated_gitdir(
 fn owned_git_directory(
     path: &Path,
     child: &Path,
-    common: &Path,
+    module_roots: &[PathBuf],
 ) -> Result<PathBuf, SubmoduleRefusal> {
     let mut normalized = PathBuf::new();
     for component in path.components() {
@@ -1677,16 +1681,18 @@ fn owned_git_directory(
             Component::Prefix(_) => return Err(SubmoduleRefusal::GitdirEscapesRepository),
         }
     }
-    let modules = common.join(SUBMODULE_MODULES_DIR);
+    let owning_modules = module_roots
+        .iter()
+        .find(|modules| normalized.starts_with(modules) && normalized != **modules);
     let root = if normalized.starts_with(child) && normalized != child {
         child
-    } else if normalized.starts_with(&modules) && normalized != modules {
+    } else if let Some(modules) = owning_modules {
         let canonical_modules =
             modules.canonicalize().map_err(|_| SubmoduleRefusal::GitdirEscapesRepository)?;
-        if canonical_modules != modules {
+        if canonical_modules != *modules {
             return Err(SubmoduleRefusal::GitdirEscapesRepository);
         }
-        &modules
+        modules.as_path()
     } else {
         return Err(SubmoduleRefusal::GitdirEscapesRepository);
     };
@@ -1710,14 +1716,25 @@ fn child_gitdir_contained(parent: &Repository, child: &Repository, child_workdir
     if gitdir.starts_with(child_workdir) {
         return true;
     }
-    let Ok(common) = parent.commondir().canonicalize() else {
+    let Ok(roots) = module_roots(parent) else {
         return false;
     };
-    let modules = common.join(SUBMODULE_MODULES_DIR);
-    match modules.canonicalize() {
-        Ok(canonical) => canonical == modules && gitdir.starts_with(&canonical),
+    roots.iter().any(|modules| match modules.canonicalize() {
+        Ok(canonical) => canonical == *modules && gitdir.starts_with(&canonical),
         Err(_) => false,
-    }
+    })
+}
+
+fn module_roots(parent: &Repository) -> Result<Vec<PathBuf>, SubmoduleRefusal> {
+    [parent.commondir(), parent.path()]
+        .into_iter()
+        .map(|directory| {
+            directory
+                .canonicalize()
+                .map(|canonical| canonical.join(SUBMODULE_MODULES_DIR))
+                .map_err(|_| SubmoduleRefusal::GitdirUnreadable)
+        })
+        .collect()
 }
 
 fn child_head(child: &Repository) -> Result<SubmoduleHead, SubmoduleOpenFailure> {

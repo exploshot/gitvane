@@ -10,9 +10,9 @@ use shared_types::{
     RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
     StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead,
     SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
-    SubmodulePresence, SubmoduleUrlScheme, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
-    SubtreePullRequest, SubtreePushRequest, Worktree, WorktreeRemoveWithBranchRequest,
-    WorktreeUnavailableReason,
+    SubmodulePresence, SubmoduleRefusal, SubmoduleUrlScheme, SubtreeAddRequest, SubtreeEntry,
+    SubtreeListing, SubtreePullRequest, SubtreePushRequest, Worktree,
+    WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -1674,13 +1674,13 @@ fn stash_row((index, stash): (usize, &StashEntry)) -> ManagementRow {
     }
 }
 
-fn presence_line(presence: &SubmodulePresence) -> &'static str {
+fn presence_line(presence: &SubmodulePresence) -> String {
     match presence {
-        SubmodulePresence::Missing => copy::SUBMODULE_MISSING,
-        SubmodulePresence::Empty => copy::SUBMODULE_EMPTY_DIRECTORY,
-        SubmodulePresence::NotARepository => copy::SUBMODULE_NOT_REPOSITORY,
-        SubmodulePresence::Present => copy::SUBMODULE_PRESENT,
-        SubmodulePresence::Refused { .. } => copy::SUBMODULE_REFUSED,
+        SubmodulePresence::Missing => copy::SUBMODULE_MISSING.to_owned(),
+        SubmodulePresence::Empty => copy::SUBMODULE_EMPTY_DIRECTORY.to_owned(),
+        SubmodulePresence::NotARepository => copy::SUBMODULE_NOT_REPOSITORY.to_owned(),
+        SubmodulePresence::Present => copy::SUBMODULE_PRESENT.to_owned(),
+        SubmodulePresence::Refused { reason } => refused_line(*reason),
     }
 }
 
@@ -1718,13 +1718,17 @@ fn dirty_line(dirty: &SubmoduleDirty) -> String {
     }
 }
 
-fn checkout_line(checkout: &SubmoduleCheckout) -> &'static str {
+fn refused_line(reason: SubmoduleRefusal) -> String {
+    field_line(copy::SUBMODULE_REFUSED, git_engine::submodule_refusal_text(reason))
+}
+
+fn checkout_line(checkout: &SubmoduleCheckout) -> String {
     match checkout {
-        SubmoduleCheckout::Missing => copy::SUBMODULE_MISSING,
-        SubmoduleCheckout::NotARepository => copy::SUBMODULE_NOT_REPOSITORY,
-        SubmoduleCheckout::Refused { .. } => copy::SUBMODULE_REFUSED,
-        SubmoduleCheckout::Unreadable { .. } => copy::SUBMODULE_UNREADABLE,
-        SubmoduleCheckout::Available { .. } => copy::SUBMODULE_AVAILABLE,
+        SubmoduleCheckout::Missing => copy::SUBMODULE_MISSING.to_owned(),
+        SubmoduleCheckout::NotARepository => copy::SUBMODULE_NOT_REPOSITORY.to_owned(),
+        SubmoduleCheckout::Refused { reason } => refused_line(*reason),
+        SubmoduleCheckout::Unreadable { .. } => copy::SUBMODULE_UNREADABLE.to_owned(),
+        SubmoduleCheckout::Available { .. } => copy::SUBMODULE_AVAILABLE.to_owned(),
     }
 }
 
@@ -1739,7 +1743,7 @@ fn submodule_row(index: usize, entry: &SubmoduleEntry) -> ManagementRow {
             Some(name)
                 .filter(|name| *name != entry.path)
                 .into_iter()
-                .chain([presence_line(&entry.presence).to_owned()])
+                .chain([presence_line(&entry.presence)])
                 .chain(pin_lines(&entry.head_pin, &entry.index_pin)),
         ),
         actions: vec![(ManagementAction::InspectSubmodule(index), copy::SUBMODULE_INSPECT)],

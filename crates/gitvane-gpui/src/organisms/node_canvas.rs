@@ -33,7 +33,7 @@ use shared_types::DiffLine;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanvasAction {
-    Wheel { delta_x: f32, delta_y: f32, at: Point2 },
+    Wheel { delta_x: f32, delta_y: f32 },
     Pinch { delta: f32, at: Point2 },
     Zoom { direction: isize, at: Point2 },
     DragBegin(Point2),
@@ -61,7 +61,7 @@ pub type CanvasHandler = ActionHandler<CanvasAction>;
 
 pub fn pan_zoom_action(canvas: &mut PanZoom, action: CanvasAction) -> Option<CanvasAction> {
     match action {
-        CanvasAction::Wheel { delta_x, delta_y, .. } => canvas.wheel(delta_x, delta_y),
+        CanvasAction::Wheel { delta_x, delta_y } => canvas.wheel(delta_x, delta_y),
         CanvasAction::Pinch { delta, at } => canvas.pinch(delta, at),
         CanvasAction::Zoom { direction, at } => canvas.zoom_step(direction, at),
         CanvasAction::DragBegin(point) => canvas.begin_drag(point),
@@ -628,15 +628,14 @@ fn canvas_frame(
         move |event: &gpui::ScrollEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
             let delta = event.delta.pixel_delta(px(theme::CANVAS_WHEEL_LINE_PX));
             let (delta_x, delta_y) = (f32::from(delta.x), f32::from(delta.y));
-            let at = local(&bounds, event.position);
             handler(
                 if event.modifiers.secondary(cx) {
                     CanvasAction::Pinch {
                         delta: (-delta_y * theme::CANVAS_WHEEL_ZOOM_PER_PX).exp() - 1.0,
-                        at,
+                        at: local(&bounds, event.position),
                     }
                 } else {
-                    CanvasAction::Wheel { delta_x, delta_y, at }
+                    CanvasAction::Wheel { delta_x, delta_y }
                 },
                 cx,
             );

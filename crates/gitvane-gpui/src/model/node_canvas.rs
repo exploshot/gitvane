@@ -13,7 +13,6 @@ pub const ZOOM_MAX_SCALE: f32 = 2.0;
 pub const ZOOM_STEP_FACTOR: f32 = 1.25;
 pub const CLAMP_VISIBLE_PX: f32 = 96.0;
 pub const CULL_MARGIN_PX: f32 = 480.0;
-pub const WHEEL_ZOOM_STEP_PX: f32 = 80.0;
 pub const MINIMAP_WIDTH_PX: f32 = 200.0;
 pub const MINIMAP_HEIGHT_PX: f32 = 140.0;
 pub const MINIMAP_MARGIN_PX: f32 = 16.0;
@@ -467,7 +466,6 @@ struct Resize {
 pub struct CanvasInteraction {
     drag: Option<Drag>,
     resize: Option<Resize>,
-    wheel: f32,
 }
 
 impl CanvasInteraction {
@@ -501,16 +499,6 @@ impl CanvasInteraction {
         self.resize = None;
         let drag = self.drag.take()?;
         (!drag.moved).then_some(drag.start)
-    }
-
-    pub fn wheel_zoom(&mut self, delta_y: f32) -> Option<isize> {
-        self.wheel += delta_y;
-        if self.wheel.abs() < WHEEL_ZOOM_STEP_PX {
-            return None;
-        }
-        let direction = if self.wheel < 0.0 { 1 } else { -1 };
-        self.wheel = 0.0;
-        Some(direction)
     }
 }
 

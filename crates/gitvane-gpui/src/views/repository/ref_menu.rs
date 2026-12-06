@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui::{AsyncApp, Context, KeyDownEvent, WeakEntity};
+use gpui::{App, AsyncApp, Context, KeyDownEvent, WeakEntity};
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
@@ -22,10 +22,11 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn refresh_graph_hover(&mut self) {
+    pub(crate) fn refresh_graph_hover(&mut self, cx: &App) {
         if self.graph_hover.is_some() {
+            let mode = theme::hover_lineage(cx);
             self.graph_hover =
-                self.graph_hover_target.as_deref().and_then(|sha| self.graph.hover_for(sha));
+                self.graph_hover_target.as_deref().and_then(|sha| self.graph.hover_for(sha, mode));
         }
     }
 
@@ -43,8 +44,9 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.graph_hover_epoch == epoch {
+                        let mode = theme::hover_lineage(cx);
                         view.graph_hover =
-                            target.as_deref().and_then(|sha| view.graph.hover_for(sha));
+                            target.as_deref().and_then(|sha| view.graph.hover_for(sha, mode));
                         cx.notify();
                     }
                 });

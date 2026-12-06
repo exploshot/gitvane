@@ -412,6 +412,7 @@ enum SettingsKey {
     AppearanceFontSizePx,
     AppearanceScalePercent,
     AppearanceContentWidth,
+    AppearanceGraphHoverLineage,
     DiffLayout,
     ReviewOrder,
     DependencyOfflineOnly,
@@ -458,6 +459,7 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.appearance.fontSizePx", SettingsKey::AppearanceFontSizePx),
     ("app.appearance.scalePercent", SettingsKey::AppearanceScalePercent),
     ("app.appearance.contentWidth", SettingsKey::AppearanceContentWidth),
+    ("app.appearance.graphHoverLineage", SettingsKey::AppearanceGraphHoverLineage),
     ("app.diffLayout", SettingsKey::DiffLayout),
     ("app.reviewOrder", SettingsKey::ReviewOrder),
     ("app.dependencyInsights.offlineOnly", SettingsKey::DependencyOfflineOnly),
@@ -552,6 +554,9 @@ impl SettingsKey {
             Self::AppearanceFontSizePx => setting_value(&settings.app.appearance.font_size_px),
             Self::AppearanceScalePercent => setting_value(&settings.app.appearance.scale_percent),
             Self::AppearanceContentWidth => setting_value(&settings.app.appearance.content_width),
+            Self::AppearanceGraphHoverLineage => {
+                setting_value(&settings.app.appearance.graph_hover_lineage)
+            }
             Self::DiffLayout => setting_value(&settings.app.diff_layout),
             Self::ReviewOrder => setting_value(&settings.app.review_order),
             Self::DependencyOfflineOnly => {
@@ -740,6 +745,10 @@ impl SettingsKey {
             }
             Self::AppearanceContentWidth => {
                 settings.app.appearance.content_width =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::AppearanceGraphHoverLineage => {
+                settings.app.appearance.graph_hover_lineage =
                     serde_json::from_value(string()).map_err(|_| invalid())?
             }
             Self::DiffLayout => {

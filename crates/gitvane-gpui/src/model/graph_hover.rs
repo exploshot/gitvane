@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use shared_types::GraphHoverLineage;
+
 #[derive(Debug, Clone)]
 pub struct GraphHover {
     pub sha: String,
@@ -8,11 +10,23 @@ pub struct GraphHover {
     lineage: Rc<HashSet<usize>>,
     exempt: Option<usize>,
     exempt_worktree: Option<usize>,
+    mode: GraphHoverLineage,
 }
 
 impl GraphHover {
     pub fn new(sha: String, target: usize, lineage: HashSet<usize>) -> Self {
-        Self { sha, target, lineage: Rc::new(lineage), exempt: None, exempt_worktree: None }
+        Self {
+            sha,
+            target,
+            lineage: Rc::new(lineage),
+            exempt: None,
+            exempt_worktree: None,
+            mode: GraphHoverLineage::default(),
+        }
+    }
+
+    pub fn in_mode(self, mode: GraphHoverLineage) -> Self {
+        Self { mode, ..self }
     }
 
     pub fn exempting(&self, row: usize) -> Self {
@@ -32,6 +46,10 @@ impl GraphHover {
     }
 
     pub fn dims_worktree(&self, head: usize) -> bool {
-        self.exempt_worktree != Some(head) && (self.dims(head) || self.target < head)
+        let unrelated = match self.mode {
+            GraphHoverLineage::Ancestors => self.target != head,
+            GraphHoverLineage::Descendants | GraphHoverLineage::Both => self.target < head,
+        };
+        self.exempt_worktree != Some(head) && (self.dims(head) || unrelated)
     }
 }

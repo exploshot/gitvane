@@ -1,8 +1,9 @@
 use std::cell::Cell;
 
-use gpui::{App, BoxShadow, FontFeatures, Rgba, WindowAppearance, point, px, rgb, rgba};
+use gpui::{App, BoxShadow, FontFeatures, Global, Rgba, WindowAppearance, point, px, rgb, rgba};
 use shared_types::durable::{
-    AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX, SurfaceDensity,
+    AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX,
+    GraphHoverLineage, SurfaceDensity,
 };
 
 const BASE_REM_PX: f32 = 16.0;
@@ -408,7 +409,16 @@ pub fn apply(appearance: &AppearanceSettings, cx: &mut App) {
     let resolved = resolve(appearance, system_dark);
     CURRENT.with(|current| current.set(resolved));
     crate::theme_bridge::sync(&resolved, cx);
+    cx.set_global(ConfiguredHoverLineage(appearance.graph_hover_lineage));
     cx.refresh_windows();
+}
+
+struct ConfiguredHoverLineage(GraphHoverLineage);
+
+impl Global for ConfiguredHoverLineage {}
+
+pub fn hover_lineage(cx: &App) -> GraphHoverLineage {
+    cx.try_global::<ConfiguredHoverLineage>().map_or_else(GraphHoverLineage::default, |set| set.0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

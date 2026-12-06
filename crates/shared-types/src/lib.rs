@@ -364,9 +364,9 @@ pub use durable::{
     AgentCli, AgentNetworkPolicy, AgentSettingsStatus, AgentsSettings, AppSettings,
     AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
     BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout, GeneralSettings,
-    IsolationBackendPreference, KeyboardSettings, PerformanceSettings, SandboxingSettings,
-    StoreIdentity, SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab,
-    WorktreeSettings,
+    GraphHoverLineage, IsolationBackendPreference, KeyboardSettings, PerformanceSettings,
+    SandboxingSettings, StoreIdentity, SurfaceDensity, WorkspaceReview, WorkspaceSession,
+    WorkspaceTab, WorktreeSettings,
 };
 
 pub use signing::{

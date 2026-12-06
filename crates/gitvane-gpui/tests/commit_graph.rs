@@ -49,9 +49,9 @@ use shared_errors::Error;
 use shared_types::durable::DEFAULT_GRAPH_NODE_LIMIT;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
-    BranchRef, CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage,
-    HistorySearchHit, HistorySearchMode, HistorySearchOutcome, RefKind, Signature, Worktree,
-    WorktreeUnavailableReason,
+    BranchRef, CommitNode, GraphCursor, GraphHoverLineage, GraphLayoutEdge, GraphLayoutRow,
+    GraphPage, HistorySearchHit, HistorySearchMode, HistorySearchOutcome, RefKind, Signature,
+    Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RailStyle, RowRail};
@@ -1430,8 +1430,19 @@ fn open_page(count: usize) -> GraphRows {
 #[test]
 fn hovering_keeps_only_the_ancestors_and_descendants() {
     let rows = open_page(6);
-    assert_eq!(rows.lineage_rows(&sha(2)).unwrap(), HashSet::from([0, 1, 2, 3, 4, 5]));
-    assert!(rows.lineage_rows(&sha(99)).is_none());
+    assert_eq!(
+        rows.lineage_rows(&sha(2), GraphHoverLineage::Both).unwrap(),
+        HashSet::from([0, 1, 2, 3, 4, 5])
+    );
+    assert_eq!(
+        rows.lineage_rows(&sha(2), GraphHoverLineage::Ancestors).unwrap(),
+        HashSet::from([2, 3, 4, 5])
+    );
+    assert_eq!(
+        rows.lineage_rows(&sha(2), GraphHoverLineage::Descendants).unwrap(),
+        HashSet::from([0, 1, 2])
+    );
+    assert!(rows.lineage_rows(&sha(99), GraphHoverLineage::Both).is_none());
     let mut fork = page(SNAPSHOT, 0, 6, false);
     fork.nodes[1].parents = vec![sha(3)];
     fork.layout[1].edges[0].parent_sha = sha(3);
@@ -1440,18 +1451,32 @@ fn hovering_keeps_only_the_ancestors_and_descendants() {
     fork.layout[5].edges = Vec::new();
     let mut rows = GraphRows::default();
     rows.append(fork, HUGE_HISTORY).unwrap();
-    assert_eq!(rows.lineage_rows(&sha(2)).unwrap(), HashSet::from([2, 3, 4, 5]));
-    assert_eq!(rows.lineage_rows(&sha(1)).unwrap(), HashSet::from([0, 1, 3, 4, 5]));
+    assert_eq!(
+        rows.lineage_rows(&sha(2), GraphHoverLineage::Both).unwrap(),
+        HashSet::from([2, 3, 4, 5])
+    );
+    assert_eq!(
+        rows.lineage_rows(&sha(1), GraphHoverLineage::Both).unwrap(),
+        HashSet::from([0, 1, 3, 4, 5])
+    );
+    assert_eq!(
+        rows.lineage_rows(&sha(1), GraphHoverLineage::Ancestors).unwrap(),
+        HashSet::from([1, 3, 4, 5])
+    );
+    assert_eq!(
+        rows.lineage_rows(&sha(1), GraphHoverLineage::Descendants).unwrap(),
+        HashSet::from([0, 1])
+    );
 }
 
 #[test]
 fn the_lineage_spans_every_loaded_row_beyond_the_old_node_limit() {
     let count = 6000;
     let rows = open_page(count);
-    let middle = rows.lineage_rows(&sha(3000)).unwrap();
+    let middle = rows.lineage_rows(&sha(3000), GraphHoverLineage::Both).unwrap();
     assert_eq!(middle.len(), count);
     assert!(middle.contains(&0) && middle.contains(&(count - 1)));
-    let tip = rows.lineage_rows(&sha(0)).unwrap();
+    let tip = rows.lineage_rows(&sha(0), GraphHoverLineage::Both).unwrap();
     assert_eq!(tip.len(), count);
 }
 
@@ -1506,9 +1531,9 @@ fn a_hover_dims_every_row_outside_its_lineage() {
 #[test]
 fn the_model_builds_a_hover_for_a_loaded_commit_only() {
     let model = loaded(6);
-    let hover = model.hover_for(&sha(2)).unwrap();
+    let hover = model.hover_for(&sha(2), GraphHoverLineage::Both).unwrap();
     assert_eq!(hover.sha, sha(2));
-    assert!(model.hover_for(&sha(99)).is_none());
+    assert!(model.hover_for(&sha(99), GraphHoverLineage::Both).is_none());
 }
 
 #[test]

@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
 use shared_errors::{Error, Result};
-use shared_types::{CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage};
+use shared_types::{
+    CommitNode, GraphCursor, GraphHoverLineage, GraphLayoutEdge, GraphLayoutRow, GraphPage,
+};
 
 const SNAPSHOT_MOVED: &str = "history page belongs to another snapshot";
 const NODE_LIMIT_EXCEEDED: &str = "history page exceeds the node limit";
@@ -190,21 +192,25 @@ impl GraphRows {
         self.scanned.take()
     }
 
-    pub fn lineage_rows(&self, sha: &str) -> Option<HashSet<usize>> {
+    pub fn lineage_rows(&self, sha: &str, mode: GraphHoverLineage) -> Option<HashSet<usize>> {
         let target = self.index_of(sha)?;
         let mut lineage = HashSet::from([target]);
-        for row in target..self.layout.len() {
-            if lineage.contains(&row) {
-                lineage.extend(self.parent_rows(row));
+        if mode != GraphHoverLineage::Descendants {
+            for row in target..self.layout.len() {
+                if lineage.contains(&row) {
+                    lineage.extend(self.parent_rows(row));
+                }
             }
         }
-        let mut descendants = HashSet::from([target]);
-        for row in (0..target).rev() {
-            if self.parent_rows(row).any(|parent| descendants.contains(&parent)) {
-                descendants.insert(row);
+        if mode != GraphHoverLineage::Ancestors {
+            let mut descendants = HashSet::from([target]);
+            for row in (0..target).rev() {
+                if self.parent_rows(row).any(|parent| descendants.contains(&parent)) {
+                    descendants.insert(row);
+                }
             }
+            lineage.extend(descendants);
         }
-        lineage.extend(descendants);
         let open_rows: HashSet<usize> =
             self.open_edges().map(|(child_row, _)| child_row - self.origin).collect();
         if lineage.iter().any(|row| open_rows.contains(row)) {

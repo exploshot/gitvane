@@ -500,7 +500,10 @@ impl AppShell {
                 cx.set_global(registry);
                 self.footer.update(cx, |_, cx| cx.notify());
                 for view in self.tabs.tabs().iter().filter_map(OpenRepository::view) {
-                    view.update(cx, |_, cx| cx.notify())
+                    view.update(cx, |view, cx| {
+                        view.refresh_graph_hover(cx);
+                        cx.notify()
+                    })
                 }
             }
             Err(error) => self.report(copy::SHORTCUTS_BINDINGS_REJECTED, error, cx),

@@ -43,6 +43,15 @@ pub enum DiffLayout {
     Split,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GraphHoverLineage {
+    #[default]
+    Ancestors,
+    Descendants,
+    Both,
+}
+
 pub const MIN_UI_FONT_SIZE_PX: u8 = 12;
 pub const MAX_UI_FONT_SIZE_PX: u8 = 18;
 pub const DEFAULT_UI_FONT_SIZE_PX: u8 = 13;
@@ -76,6 +85,7 @@ pub struct AppearanceSettings {
     #[serde(default = "default_interface_scale_percent")]
     pub scale_percent: u16,
     pub content_width: ContentWidth,
+    pub graph_hover_lineage: GraphHoverLineage,
 }
 
 impl Default for AppearanceSettings {
@@ -87,6 +97,7 @@ impl Default for AppearanceSettings {
             font_size_px: DEFAULT_UI_FONT_SIZE_PX,
             scale_percent: DEFAULT_INTERFACE_SCALE_PERCENT,
             content_width: ContentWidth::default(),
+            graph_hover_lineage: GraphHoverLineage::default(),
         }
     }
 }

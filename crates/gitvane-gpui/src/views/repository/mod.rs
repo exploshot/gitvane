@@ -1016,7 +1016,7 @@ impl RepositoryView {
         let shown_before = self.graph.display_len();
         let effect = self.graph.apply(generation, outcome);
         self.drop_retired_rows(cx);
-        self.refresh_graph_hover();
+        self.refresh_graph_hover(cx);
         match effect {
             PageEffect::Restart => self.restart_history(cx),
             PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
@@ -4121,7 +4121,7 @@ impl RepositoryView {
             Ok((sha, RevealOutcome::Window(range))) if self.release_source(cx) => {
                 let effect = self.graph.show_window(range);
                 self.drop_retired_rows(cx);
-                self.refresh_graph_hover();
+                self.refresh_graph_hover(cx);
                 match effect {
                     PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
                         self.report_history_failure(detail, cx)

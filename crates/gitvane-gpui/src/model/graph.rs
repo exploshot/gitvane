@@ -9,8 +9,8 @@ use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::durable::{DEFAULT_GRAPH_NODE_LIMIT, DEFAULT_GRAPH_PAGE_SIZE};
 use shared_types::{
-    BranchRef, CommitNode, CommitRange, GraphCursor, GraphPage, GraphSeedFilter, Signature,
-    Worktree,
+    BranchRef, CommitNode, CommitRange, GraphCursor, GraphHoverLineage, GraphPage, GraphSeedFilter,
+    Signature, Worktree,
 };
 use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RailStyle, RowRail};
 use workspace_runtime::history_reveal::page_from_range;
@@ -252,10 +252,10 @@ impl GraphModel {
         self.rows.lane_count()
     }
 
-    pub fn hover_for(&self, sha: &str) -> Option<GraphHover> {
-        let lineage = self.rows.lineage_rows(sha)?;
+    pub fn hover_for(&self, sha: &str, mode: GraphHoverLineage) -> Option<GraphHover> {
+        let lineage = self.rows.lineage_rows(sha, mode)?;
         let target = self.rows.index_of(sha)?;
-        Some(GraphHover::new(sha.to_owned(), target, lineage))
+        Some(GraphHover::new(sha.to_owned(), target, lineage).in_mode(mode))
     }
 
     pub fn len(&self) -> usize {

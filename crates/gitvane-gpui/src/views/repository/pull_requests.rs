@@ -402,9 +402,6 @@ impl RepositoryView {
 
     pub(super) fn load_more_pull_requests_when_scrolled(&mut self, cx: &mut Context<Self>) {
         let offset = f32::from(self.pull_requests_scroll.offset().y);
-        if offset >= 0.0 {
-            return;
-        }
         self.repository_pull_requests.rearm_search_on_scroll(offset);
         let total = self.repository_pull_requests.visible_count();
         let row_height_px = PrDensity::current().row_height_px();

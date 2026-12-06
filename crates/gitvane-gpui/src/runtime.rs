@@ -1801,23 +1801,18 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let head = resolve_head(&session, &path).await?;
-            let operation = ReadOperation::LogPage {
-                request: GraphPageRequest {
-                    seed_filter: Some(GraphSeedFilter { hidden_refs: vec![head], solo_ref: None }),
-                    pinned_sha: None,
-                    cursor: None,
-                    limit: COMMIT_LIST_PAGE_LIMIT,
-                },
-                positive_refs: vec![sha],
-                filter: git_engine::LogFilter::default(),
-                graph: false,
-                oneline: false,
-                cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
-            };
-            let page = session.load(path, operation).await?.into_log_page()?;
-            let more = page.has_more || page.truncation.is_some();
-            Ok((page.nodes, more))
+            let seed_filter = Some(GraphSeedFilter { hidden_refs: vec![head], solo_ref: None });
+            first_commit_page(&session, path, seed_filter, sha).await
         })
+    }
+
+    pub fn submodule_history(
+        &self,
+        path: PathBuf,
+        head: String,
+    ) -> RuntimeFuture<(Vec<CommitNode>, bool)> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { first_commit_page(&session, path, None, head).await })
     }
 
     pub fn commit_patch(&self, path: PathBuf, commit_oid: String) -> RuntimeFuture<String> {
@@ -3609,4 +3604,28 @@ impl RepositoryRuntime {
             run_blocking(WATCH_OPERATION, move || hub.subscribe(&path)).await
         })
     }
+}
+
+async fn first_commit_page(
+    session: &Arc<DashboardSession>,
+    path: PathBuf,
+    seed_filter: Option<GraphSeedFilter>,
+    positive_ref: String,
+) -> Result<(Vec<CommitNode>, bool)> {
+    let operation = ReadOperation::LogPage {
+        request: GraphPageRequest {
+            seed_filter,
+            pinned_sha: None,
+            cursor: None,
+            limit: COMMIT_LIST_PAGE_LIMIT,
+        },
+        positive_refs: vec![positive_ref],
+        filter: git_engine::LogFilter::default(),
+        graph: false,
+        oneline: false,
+        cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+    };
+    let page = session.load(path, operation).await?.into_log_page()?;
+    let more = page.has_more || page.truncation.is_some();
+    Ok((page.nodes, more))
 }

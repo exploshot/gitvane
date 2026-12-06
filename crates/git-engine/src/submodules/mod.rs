@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use git2::build::CheckoutBuilder;
 use git2::{
     Config, ConfigLevel, ErrorCode, FetchOptions, Index, ObjectType, Oid, Remote, RemoteCallbacks,
     Repository, RepositoryOpenFlags, Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree,
@@ -58,6 +59,8 @@ const NOT_CONFIGURED_REASON: &str = "submodule is not declared in .gitmodules";
 const SUBMODULE_INIT_OPERATION: &str = "submodule_init";
 const SUBMODULE_SYNC_OPERATION: &str = "submodule_sync";
 const SUBMODULE_UPDATE_OPERATION: &str = "submodule_update";
+const SUBMODULE_CHECKOUT_OPERATION: &str = "submodule_checkout";
+const SUBMODULE_COMMIT_INVALID_REASON: &str = "submodule commit id is not a valid object id";
 const SUBMODULE_REMOVE_OPERATION: &str = "submodule_remove";
 const SUBMODULE_URL_MISSING_REASON: &str = "submodule has no configured URL";
 const SUBMODULE_DIRTY_REASON: &str = "submodule has uncommitted changes";
@@ -297,6 +300,32 @@ pub fn sync_submodule_url(repo_path: &str, path: &str) -> Result<(), Error> {
     // see NGG-193: git2's sync() only overwrites an existing config entry.
     submodule.init(false).map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))?;
     submodule.sync().map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))
+}
+
+pub fn checkout_submodule_commit(
+    repo_path: &str,
+    path: &str,
+    commit_oid: &str,
+) -> Result<(), Error> {
+    let repository = open_repository(repo_path)?;
+    let workdir = canonical_workdir(&repository)?;
+    let Some(exact) = normalized_path(path) else {
+        return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
+    };
+    let name = configured_name(&repository, &workdir, &exact, SUBMODULE_CHECKOUT_OPERATION)?;
+    require_owned_child_gitdir(&repository, &workdir, &exact)?;
+    let oid = Oid::from_str(commit_oid)
+        .map_err(|_| Error::Validation { reason: SUBMODULE_COMMIT_INVALID_REASON.to_owned() })?;
+    let child = repository
+        .find_submodule(&name)
+        .and_then(|submodule| submodule.open())
+        .map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
+    let commit =
+        child.find_commit(oid).map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
+    child
+        .checkout_tree(commit.as_object(), Some(CheckoutBuilder::new().safe()))
+        .map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
+    child.set_head_detached(oid).map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))
 }
 
 pub fn update_submodule_to_recorded_commit<F>(

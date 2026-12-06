@@ -119,6 +119,7 @@ mod stack_lanes;
 mod stack_operation;
 mod stack_plan;
 mod stash_preview;
+mod submodule_history;
 mod tab_drag;
 mod tab_model;
 mod text_flow;
@@ -497,6 +498,7 @@ pub use stack_plan::{
     PlanSourceKind, SaveNext, StackPlanAction, StackPlanModel, StackPlanView,
 };
 pub use stash_preview::{StashCommand, StashPart, StashPreview};
+pub use submodule_history::{SubmoduleHistory, SubmoduleHistoryState, SubmoduleModalAction};
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
 pub use text_flow::{HOffset, RowHeights, TextFlow, WrappedText, char_count};

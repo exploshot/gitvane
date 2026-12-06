@@ -1065,3 +1065,62 @@ fn purge_multiline_fields_are_everything_but_the_confirmation() {
     let multiline: Vec<bool> = fields.iter().map(|field| field.multiline()).collect();
     assert_eq!(multiline, vec![true, true, true, false]);
 }
+
+const OTHER_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
+
+fn history_node(sha: &str) -> shared_types::CommitNode {
+    let author = shared_types::Signature {
+        name: "Ada".to_owned(),
+        email: "ada@example.test".to_owned(),
+        timestamp: 0,
+        offset_minutes: 0,
+    };
+    shared_types::CommitNode {
+        sha: sha.to_owned(),
+        parents: Vec::new(),
+        committer: author.clone(),
+        author,
+        summary: "subject".to_owned(),
+        body: None,
+    }
+}
+
+#[test]
+fn submodule_checkout_targets_the_selected_commit_after_confirmation() {
+    let mut model = submodule_model(SubmodulePresence::Present);
+    model.set_inspection(available_inspection());
+    model.history_mut().set(vec![history_node(OID), history_node(OTHER_OID)], false);
+    assert!(!model.can_checkout(0));
+    model.request_submodule_checkout(0);
+    assert!(model.confirmation(&[]).is_none());
+    assert!(model.history_mut().select(0));
+    assert!(!model.can_checkout(0));
+    assert!(model.history_mut().select(1));
+    assert!(model.can_checkout(0));
+    model.request_submodule_checkout(0);
+    assert_eq!(
+        model.confirmation(&[]).map(|text| text.title),
+        Some(copy::CHECKOUT_SUBMODULE_TITLE)
+    );
+    match model.confirm(&[]).map(|plan| plan.operation) {
+        Some(MutationOperation::CheckoutSubmoduleCommit { commit_oid, .. }) => {
+            assert_eq!(commit_oid, OTHER_OID)
+        }
+        other => panic!("unexpected plan {other:?}"),
+    }
+}
+
+#[test]
+fn refused_submodule_inspection_shows_the_reason_text() {
+    let mut model = submodule_model(SubmodulePresence::Present);
+    model.set_inspection(SubmoduleInspection {
+        entry: submodule_entry(SubmodulePresence::Present),
+        checkout: SubmoduleCheckout::Refused {
+            reason: shared_types::SubmoduleRefusal::PathIsSymlink,
+        },
+    });
+    let reason = model.submodule_inspector().expect("inspector").unavailable.expect("reason");
+    assert!(reason.contains(git_engine::submodule_refusal_text(
+        shared_types::SubmoduleRefusal::PathIsSymlink
+    )));
+}

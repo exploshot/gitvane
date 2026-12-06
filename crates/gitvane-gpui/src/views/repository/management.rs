@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{App, ClipboardItem, Context, Div, div};
 use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
-use workspace_runtime::mutations::MutationResult;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 use super::{LEASES_MESSAGE_GROUP, LoadKind, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::ActionHandler;
@@ -18,7 +18,7 @@ use crate::model::{
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
-    management_toolbar, submodule_inspector,
+    management_toolbar,
 };
 use crate::runtime::RuntimeFuture;
 use gpui_base::v_flex;
@@ -116,6 +116,9 @@ impl RepositoryView {
             }
             ManagementAction::RemoveSubmodule(index) => {
                 self.management.request_submodule_removal(index)
+            }
+            ManagementAction::CheckoutSubmoduleCommit(index) => {
+                self.management.request_submodule_checkout(index)
             }
             ManagementAction::OpenSubmodule(index) => {
                 if let Some(workdir) = self.management.submodule_workdir(index) {
@@ -291,7 +294,11 @@ impl RepositoryView {
             reading,
             cx,
             move |this, outcome, cx| match outcome {
-                Ok(inspection) => this.management.set_inspection(inspection),
+                Ok(inspection) => {
+                    this.management.set_inspection(inspection);
+                    this.submodule_modal.open();
+                    this.load_submodule_history(cx);
+                }
                 Err(error) => {
                     let retry = this.retry_action(copy::RETRY, cx, move |view, cx| {
                         view.inspect_submodule(path.clone(), cx)
@@ -392,6 +399,14 @@ impl RepositoryView {
     fn spawn_management_batch(&mut self, batch: ManagementBatch, cx: &mut Context<Self>) {
         let ManagementBatch { operations, skip_labels, job, failure } = batch;
         self.release_shown_stash(&operations);
+        let reinspect = operations.iter().any(|operation| {
+            matches!(
+                operation,
+                MutationOperation::CheckoutSubmoduleCommit { .. }
+                    | MutationOperation::UpdateSubmoduleToRecordedCommit { .. }
+                    | MutationOperation::InitSubmodule { .. }
+            )
+        });
         let working = self.runtime.mutate_each(self.path.clone(), operations);
         self.ref_mutations += 1;
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
@@ -447,6 +462,11 @@ impl RepositoryView {
                 view.management.clear_drafts();
             }
             view.reload(cx);
+            if let Some(path) =
+                view.management.inspected_path().map(str::to_owned).filter(|_| reinspect)
+            {
+                view.inspect_submodule(path, cx);
+            }
             if let Some(tab) = view.management.tab().filter(|tab| *tab != ManagementTab::Worktrees)
             {
                 view.load_management(tab, cx);
@@ -471,9 +491,7 @@ impl RepositoryView {
             .base_label()
             .filter(|_| tab == ManagementTab::BranchHealth)
             .map(|label| health_base_picker(label, self.management.base_choices(), &handler));
-        let form = self.management_form(cx).or_else(|| {
-            (tab == ManagementTab::Submodules).then(|| self.submodule_inspector(&handler)).flatten()
-        });
+        let form = self.management_form(cx);
         let form = match picker {
             Some(picker) => Some(v_flex().min_w_0().gap_2().child(picker).children(form)),
             None => form,
@@ -482,16 +500,10 @@ impl RepositoryView {
             tab,
             &self.management.body(&data.stashes),
             form,
-            self.management.confirmation(&data.stashes),
+            self.management.confirmation(&data.stashes).filter(|_| !self.submodule_modal_open()),
             &self.management.consequence_view(),
             &handler,
         ))
-    }
-
-    pub(super) fn submodule_inspector(&self, handler: &ManagementHandler) -> Option<Div> {
-        self.management
-            .submodule_inspector()
-            .map(|inspector| submodule_inspector(&inspector, handler))
     }
 
     fn form_spec(&self) -> Option<ManagementInput> {

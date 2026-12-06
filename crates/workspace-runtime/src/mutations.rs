@@ -334,6 +334,10 @@ pub enum MutationOperation {
     RemoveSubmodule {
         submodule_path: String,
     },
+    CheckoutSubmoduleCommit {
+        submodule_path: String,
+        commit_oid: String,
+    },
 
     AddSubtree {
         request: SubtreeAddRequest,
@@ -447,6 +451,7 @@ pub enum MutationResult {
     SyncSubmoduleUrl(()),
     UpdateSubmoduleToRecordedCommit(()),
     RemoveSubmodule(()),
+    CheckoutSubmoduleCommit(()),
 
     AddSubtree(SubtreeEntry),
     PullSubtree(SubtreeEntry),
@@ -584,6 +589,7 @@ impl MutationOperation {
             Self::SyncSubmoduleUrl { .. } => "sync_submodule_url",
             Self::UpdateSubmoduleToRecordedCommit { .. } => "update_submodule_to_recorded_commit",
             Self::RemoveSubmodule { .. } => "remove_submodule",
+            Self::CheckoutSubmoduleCommit { .. } => "checkout_submodule_commit",
             Self::AddSubtree { .. } => "add_subtree",
             Self::PullSubtree { .. } => "pull_subtree",
             Self::PushSubtree { .. } => "push_subtree",
@@ -693,6 +699,7 @@ impl MutationResult {
         into_sync_submodule_url => SyncSubmoduleUrl: (),
         into_update_submodule_to_recorded_commit => UpdateSubmoduleToRecordedCommit: (),
         into_remove_submodule => RemoveSubmodule: (),
+        into_checkout_submodule_commit => CheckoutSubmoduleCommit: (),
         into_add_subtree => AddSubtree: SubtreeEntry,
         into_pull_subtree => PullSubtree: SubtreeEntry,
         into_push_subtree => PushSubtree: SubtreePushOutcome,
@@ -812,6 +819,10 @@ impl MutationResult {
                     MutationOperation::UpdateSubmoduleToRecordedCommit { .. },
                 )
                 | (Self::RemoveSubmodule(_), MutationOperation::RemoveSubmodule { .. })
+                | (
+                    Self::CheckoutSubmoduleCommit(_),
+                    MutationOperation::CheckoutSubmoduleCommit { .. },
+                )
                 | (Self::AddSubtree(_), MutationOperation::AddSubtree { .. })
                 | (Self::PullSubtree(_), MutationOperation::PullSubtree { .. })
                 | (Self::PushSubtree(_), MutationOperation::PushSubtree { .. })
@@ -1518,6 +1529,14 @@ fn dispatch_mutation(
                 Path::new(&submodule_path),
             )?;
             git_engine::remove_submodule(path, &submodule_path).map(MutationResult::RemoveSubmodule)
+        }
+        MutationOperation::CheckoutSubmoduleCommit { submodule_path, commit_oid } => {
+            crate::subproject_path::validate_subproject_path(
+                Path::new(path),
+                Path::new(&submodule_path),
+            )?;
+            git_engine::checkout_submodule_commit(path, &submodule_path, &commit_oid)
+                .map(MutationResult::CheckoutSubmoduleCommit)
         }
         MutationOperation::AddSubtree { request } => git_engine::add_subtree_with_remote(
             path,

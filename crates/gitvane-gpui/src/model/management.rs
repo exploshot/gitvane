@@ -6,13 +6,13 @@ use shared_errors::Error;
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchContentVerdict, BranchCreateRequest,
     BranchHealthReason, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
-    BranchHygieneVerdict, BranchRef, BranchRemovalRequest, DestructiveOperation, RefKind,
-    RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
+    BranchHygieneVerdict, BranchRef, BranchRemovalRequest, CommitNode, DestructiveOperation,
+    RefKind, RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
     StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead,
-    SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
-    SubmodulePresence, SubmoduleRefusal, SubmoduleUrlScheme, SubtreeAddRequest, SubtreeEntry,
-    SubtreeListing, SubtreePullRequest, SubtreePushRequest, Worktree,
-    WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason,
+    SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
+    SubmoduleOpenFailure, SubmodulePin, SubmodulePresence, SubmoduleRefusal, SubmoduleUrlScheme,
+    SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest, SubtreePushRequest,
+    Worktree, WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -21,6 +21,7 @@ use super::consequence::{ConsequenceRead, ConsequenceView};
 use super::context_menu::ContextTarget;
 use super::form_focus::FieldFocus;
 use super::rebase::short_oid;
+use super::submodule_history::SubmoduleHistory;
 use crate::copy;
 use crate::element_ids;
 
@@ -184,6 +185,7 @@ pub enum ManagementAction {
     UpdateSubmodule(usize),
     RemoveSubmodule(usize),
     OpenSubmodule(usize),
+    CheckoutSubmoduleCommit(usize),
     CloseInspection,
     CopyOid(usize),
     PullSubtree(usize),
@@ -229,6 +231,11 @@ pub struct SubmoduleInspectorView {
     pub subtitle: String,
     pub fields: Vec<InspectorField>,
     pub actions: Vec<(ManagementAction, &'static str)>,
+    pub head_pin: Option<String>,
+    pub index_pin: Option<String>,
+    pub checked_out: Option<String>,
+    pub unavailable: Option<String>,
+    pub checkout_index: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -407,6 +414,7 @@ enum Pending {
     RemoveBranch(usize),
     RemoveSelectedBranches,
     RemoveSubmodule(usize),
+    CheckoutSubmoduleCommit(usize),
     RemoveRemote(usize),
 }
 
@@ -423,6 +431,7 @@ pub struct ManagementModel {
     leases_reading: bool,
     submodules: Option<Listing<SubmoduleListing>>,
     inspection: Option<SubmoduleInspection>,
+    history: SubmoduleHistory,
     subtrees: Option<Listing<SubtreeListing>>,
     hygiene: Option<BranchHygieneReport>,
     health: HealthControls,
@@ -618,10 +627,65 @@ impl ManagementModel {
 
     pub fn set_inspection(&mut self, inspection: SubmoduleInspection) {
         self.inspection = Some(inspection);
+        self.history = SubmoduleHistory::default();
     }
 
     pub fn close_inspection(&mut self) {
         self.inspection = None;
+        self.history = SubmoduleHistory::default();
+        if matches!(
+            self.pending,
+            Some(Pending::CheckoutSubmoduleCommit(_) | Pending::RemoveSubmodule(_))
+        ) {
+            self.pending = None;
+        }
+    }
+
+    pub fn history(&self) -> &SubmoduleHistory {
+        &self.history
+    }
+
+    pub fn history_mut(&mut self) -> &mut SubmoduleHistory {
+        &mut self.history
+    }
+
+    pub fn submodule_history_target(&self) -> Option<(String, String)> {
+        let inspection = self.inspection.as_ref()?;
+        match &inspection.checkout {
+            SubmoduleCheckout::Available { workdir_path, head, .. } => {
+                Some((workdir_path.clone(), head_oid(head)?.to_owned()))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn apply_history(&mut self, path: &str, nodes: Vec<CommitNode>, more: bool) {
+        if self.inspected_path() == Some(path) {
+            self.history.set(nodes, more);
+        }
+    }
+
+    pub fn fail_history(&mut self, path: &str) {
+        if self.inspected_path() == Some(path) {
+            self.history.fail();
+        }
+    }
+
+    pub fn inspected_path(&self) -> Option<&str> {
+        self.inspection.as_ref().map(|inspection| inspection.entry.path.as_str())
+    }
+
+    fn checkout_target(&self, index: usize) -> Option<String> {
+        let (open, _, checkout) = self.inspected()?;
+        let SubmoduleCheckout::Available { head, .. } = checkout else {
+            return None;
+        };
+        let oid = &self.history.selected()?.sha;
+        (open == index && head_oid(head) != Some(oid.as_str())).then(|| oid.clone())
+    }
+
+    pub fn can_checkout(&self, index: usize) -> bool {
+        self.checkout_target(index).is_some()
     }
 
     pub fn submodule_inspector(&self) -> Option<SubmoduleInspectorView> {
@@ -867,6 +931,7 @@ impl ManagementModel {
             | Pending::RemoveBranch(_)
             | Pending::RemoveSelectedBranches
             | Pending::RemoveSubmodule(_)
+            | Pending::CheckoutSubmoduleCommit(_)
             | Pending::RemoveRemote(_) => false,
         }
     }
@@ -900,6 +965,12 @@ impl ManagementModel {
 
     pub fn request_submodule_removal(&mut self, index: usize) {
         self.pending = Some(Pending::RemoveSubmodule(index));
+    }
+
+    pub fn request_submodule_checkout(&mut self, index: usize) {
+        if self.checkout_target(index).is_some() {
+            self.pending = Some(Pending::CheckoutSubmoduleCommit(index));
+        }
     }
 
     pub fn request_branch_removal(&mut self, index: usize) {
@@ -991,6 +1062,15 @@ impl ManagementModel {
                 confirm: copy::ACTION_REMOVE,
                 subject: copy::remove_submodule_subject(&self.submodule_path(index)?),
             }),
+            Pending::CheckoutSubmoduleCommit(index) => Some(ManagementConfirmation {
+                title: copy::CHECKOUT_SUBMODULE_TITLE,
+                warning: copy::CHECKOUT_SUBMODULE_WARNING,
+                confirm: copy::SUBMODULE_CHECKOUT_COMMIT,
+                subject: copy::checkout_submodule_subject(
+                    &self.submodule_path(index)?,
+                    &short_oid(&self.checkout_target(index)?),
+                ),
+            }),
             Pending::RemoveRemote(index) => {
                 let remote = self.remotes.get(index)?;
                 Some(ManagementConfirmation {
@@ -1060,6 +1140,9 @@ impl ManagementModel {
             Pending::RemoveRemote(index) => self.remotes.get(index).map(remove_remote_plan),
             Pending::RemoveSubmodule(index) => {
                 self.submodule_plan(ManagementAction::RemoveSubmodule(index))
+            }
+            Pending::CheckoutSubmoduleCommit(index) => {
+                self.submodule_plan(ManagementAction::CheckoutSubmoduleCommit(index))
             }
         }
     }
@@ -1170,6 +1253,18 @@ impl ManagementModel {
                     operation: MutationOperation::RemoveSubmodule { submodule_path },
                     job: copy::JOB_REMOVING_SUBMODULE,
                     failure: copy::SUBMODULE_REMOVE_FAILED,
+                })
+            }
+            ManagementAction::CheckoutSubmoduleCommit(index) => {
+                let submodule_path = self.submodule_path(index)?;
+                let commit_oid = self.checkout_target(index)?;
+                Some(ManagementPlan {
+                    operation: MutationOperation::CheckoutSubmoduleCommit {
+                        submodule_path,
+                        commit_oid,
+                    },
+                    job: copy::JOB_CHECKING_OUT_SUBMODULE,
+                    failure: copy::SUBMODULE_CHECKOUT_FAILED,
                 })
             }
             ManagementAction::Open(_)
@@ -1395,12 +1490,10 @@ impl ManagementModel {
             None | Some(Listing::Pending) => ManagementBody::Loading,
             Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBMODULES_UNAVAILABLE),
             Some(Listing::Listed(listing)) => {
-                let open = self.inspected().map(|(index, _, _)| index);
                 let entries = listing
                     .entries
                     .iter()
                     .enumerate()
-                    .filter(|(index, _)| Some(*index) != open)
                     .map(|(index, entry)| submodule_row(index, entry));
                 let issues = listing.issues.iter().map(|issue| ManagementRow {
                     label: copy::SUBMODULE_ISSUE.to_owned(),
@@ -1684,6 +1777,22 @@ fn presence_line(presence: &SubmodulePresence) -> String {
     }
 }
 
+fn open_failure_reason(reason: SubmoduleOpenFailure) -> &'static str {
+    match reason {
+        SubmoduleOpenFailure::NotAGitRepository => copy::SUBMODULE_FAILURE_NOT_REPOSITORY,
+        SubmoduleOpenFailure::Bare => copy::SUBMODULE_FAILURE_BARE,
+        SubmoduleOpenFailure::HeadUnreadable => copy::SUBMODULE_FAILURE_HEAD,
+        SubmoduleOpenFailure::IndexUnreadable => copy::SUBMODULE_FAILURE_INDEX,
+    }
+}
+
+fn head_oid(head: &SubmoduleHead) -> Option<&str> {
+    match head {
+        SubmoduleHead::Unborn => None,
+        SubmoduleHead::Detached { oid } | SubmoduleHead::Branch { oid, .. } => Some(oid),
+    }
+}
+
 fn pin_lines(head: &SubmodulePin, index: &SubmoduleIndexPin) -> Vec<String> {
     let head_value = pin_field(copy::SUBMODULE_FIELD_HEAD_PIN, head).value;
     match (head, index) {
@@ -1727,7 +1836,10 @@ fn checkout_line(checkout: &SubmoduleCheckout) -> String {
         SubmoduleCheckout::Missing => copy::SUBMODULE_MISSING.to_owned(),
         SubmoduleCheckout::NotARepository => copy::SUBMODULE_NOT_REPOSITORY.to_owned(),
         SubmoduleCheckout::Refused { reason } => refused_line(*reason),
-        SubmoduleCheckout::Unreadable { .. } => copy::SUBMODULE_UNREADABLE.to_owned(),
+        SubmoduleCheckout::Unreadable { reason } => copy::submodule_state_with_reason(
+            copy::SUBMODULE_UNREADABLE,
+            open_failure_reason(*reason),
+        ),
         SubmoduleCheckout::Available { .. } => copy::SUBMODULE_AVAILABLE.to_owned(),
     }
 }
@@ -1913,6 +2025,23 @@ fn inspector_view(
         subtitle,
         fields: inspector_fields(entry, checkout),
         actions: inspector_actions(index, entry, checkout),
+        head_pin: match &entry.head_pin {
+            SubmodulePin::Pinned { oid } => Some(oid.clone()),
+            _ => None,
+        },
+        index_pin: match &entry.index_pin {
+            SubmoduleIndexPin::Staged { oid } => Some(oid.clone()),
+            _ => None,
+        },
+        checked_out: match checkout {
+            SubmoduleCheckout::Available { head, .. } => head_oid(head).map(str::to_owned),
+            _ => None,
+        },
+        unavailable: match checkout {
+            SubmoduleCheckout::Available { .. } => None,
+            _ => Some(checkout_line(checkout)),
+        },
+        checkout_index: index,
     }
 }
 

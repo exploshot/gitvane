@@ -88,6 +88,14 @@ pub const REMOVE_SUBMODULE_TITLE: &str = "Remove this submodule?";
 pub const REMOVE_SUBMODULE_WARNING: &str =
     "The local checkout and configuration entries are removed. Parent history is not rewritten.";
 
+pub fn checkout_submodule_subject(path: &str, short_oid: &str) -> String {
+    format!("{path} \u{2192} {short_oid}")
+}
+
+pub fn submodule_state_with_reason(state: &str, reason: &str) -> String {
+    format!("{state}: {reason}")
+}
+
 pub fn remove_submodule_subject(path: &str) -> String {
     format!("{ACTION_REMOVE} {path}")
 }
@@ -137,7 +145,26 @@ pub fn declared_name(name: &str) -> String {
     format!("{SUBMODULE_DECLARED_NAME}: {name}")
 }
 
-pub const SUBMODULE_INSPECTION_NOTE: &str = "Inspection only \u{b7} active workspace unchanged";
+pub const SUBMODULE_MODAL_CLOSE: &str = "Close";
+pub const SUBMODULE_MODAL_FIND_PLACEHOLDER: &str = "Find by message, author or hash";
+pub const SUBMODULE_HISTORY_LOADING: &str = "Loading submodule history";
+pub const SUBMODULE_HISTORY_FAILED_LINE: &str = "The submodule history could not be loaded";
+pub const SUBMODULE_HISTORY_NO_COMMITS: &str = "This submodule has no commits";
+pub const SUBMODULE_HISTORY_NO_MATCH: &str = "No commit matches the filter";
+pub const SUBMODULE_BADGE_CHECKED_OUT: &str = "Checked out";
+pub const SUBMODULE_BADGE_HEAD_PIN: &str = "HEAD pin";
+pub const SUBMODULE_BADGE_INDEX_PIN: &str = "Index pin";
+pub const SUBMODULE_CHECKOUT_COMMIT: &str = "Check out commit";
+pub const SUBMODULE_CHECKOUT_FAILED: &str = "Could not check out the submodule commit";
+pub const SUBMODULE_HISTORY_FAILED: &str = "Could not load the submodule history";
+pub const JOB_CHECKING_OUT_SUBMODULE: &str = "Checking out submodule commit";
+pub const JOB_LOADING_SUBMODULE_HISTORY: &str = "Loading submodule history";
+pub const CHECKOUT_SUBMODULE_TITLE: &str = "Check out this commit?";
+pub const CHECKOUT_SUBMODULE_WARNING: &str = "The submodule is detached at this commit. The parent repository records the change as an unstaged update.";
+pub const SUBMODULE_FAILURE_NOT_REPOSITORY: &str = "it is not a Git repository";
+pub const SUBMODULE_FAILURE_BARE: &str = "it is a bare repository";
+pub const SUBMODULE_FAILURE_HEAD: &str = "its HEAD could not be read";
+pub const SUBMODULE_FAILURE_INDEX: &str = "its index could not be read";
 pub const SUBMODULE_SCHEME_HTTPS: &str = "HTTPS";
 pub const SUBMODULE_SCHEME_HTTP: &str = "HTTP";
 pub const SUBMODULE_SCHEME_SSH: &str = "SSH";

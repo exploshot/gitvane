@@ -109,7 +109,7 @@ use crate::organisms::{
     WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
     commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
     modal_frame, repository_loading_body, repository_recovery, repository_sidebar,
-    repository_toolbar_actions, source_editor, stash_page, step_hunk, submodule_inspector,
+    repository_toolbar_actions, source_editor, stash_page, step_hunk,
     working_tree,
 };
 use crate::pull_requests::now_seconds;
@@ -166,6 +166,7 @@ mod sidebar_layout;
 mod stack;
 mod stack_plan;
 mod tracked;
+mod submodule_modal;
 mod worktrees_modal;
 use tracked::LoadKind;
 mod workers;
@@ -374,6 +375,7 @@ pub struct RepositoryView {
     pull_requests_focus: FocusHandle,
     management_focus: FocusHandle,
     worktrees_modal: worktrees_modal::WorktreesModalState,
+    submodule_modal: submodule_modal::SubmoduleModalState,
     workers: workers::WorkersState,
     _watching: Option<Task<()>>,
 }
@@ -566,6 +568,7 @@ impl RepositoryView {
             pull_requests_focus: cx.focus_handle(),
             management_focus: cx.focus_handle(),
             worktrees_modal: worktrees_modal::WorktreesModalState::new(cx),
+            submodule_modal: submodule_modal::SubmoduleModalState::new(cx),
             workers: workers::WorkersState::new(),
             _watching: None,
         };
@@ -1398,26 +1401,6 @@ impl RepositoryView {
             self.inspector.toggle();
         }
         self.management_action(ManagementAction::InspectSubmodule(index), cx);
-    }
-
-    fn shown_submodule_inspector(
-        &self,
-        data: &RepositoryData,
-        cx: &mut Context<Self>,
-    ) -> Option<(SharedString, Div)> {
-        let path = data.submodule_id_path(self.selected.as_deref()?)?;
-        let inspector = self.management.submodule_inspector()?;
-        if self.graph_selected.is_some() || inspector.path != path {
-            return None;
-        }
-        let title = match Path::new(&path).file_name() {
-            Some(name) => name.to_string_lossy().into_owned(),
-            None => path.to_owned(),
-        };
-        Some((
-            SharedString::from(title),
-            submodule_inspector(&inspector, &self.management_handler(cx)),
-        ))
     }
 
     fn select_listed_worktree(&mut self, path: Option<String>, cx: &mut Context<Self>) -> bool {
@@ -5098,9 +5081,7 @@ impl RepositoryView {
             })
         };
         let on_intent = Self::bind(&cx.entity(), Self::detail_intent);
-        let detail = if let Some((title, inspector)) = self.shown_submodule_inspector(data, cx) {
-            inspector_panel(&self.inspector, title, &on_intent, inspector.into_any_element())
-        } else if self.shows_working_column() {
+        let detail = if self.shows_working_column() {
             inspector_panel(
                 &self.inspector,
                 self.working_title(),
@@ -5430,6 +5411,7 @@ impl Render for RepositoryView {
         self.composer_focus = None;
         self.settle_context_focus(window, cx);
         self.worktrees_modal.take_focus(window, cx);
+        self.submodule_modal.take_focus(window, cx);
         let surface_open = self.surface_open();
         if surface_open && !self.surface_was_open {
             window.focus(&self.root_focus, cx);
@@ -5494,6 +5476,7 @@ impl Render for RepositoryView {
                 .children(self.dependency_config_modal(cx))
                 .children(self.workers_modal(cx))
                 .children(self.worktrees_modal(cx))
+                .children(self.submodule_modal(cx))
                 .children(self.context_panel(window, cx));
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());

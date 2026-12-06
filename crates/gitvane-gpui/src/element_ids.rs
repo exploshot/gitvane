@@ -1281,15 +1281,23 @@ pub const MANAGEMENT_CLOSE_ID: &str = "management-close";
 pub const MANAGEMENT_REFRESH_ID: &str = "management-refresh";
 pub const MANAGEMENT_SUBTREE_FORM_ID: &str = "management-subtree-form";
 pub const MANAGEMENT_SUBTREES_INCOMPLETE_ID: &str = "management-subtrees-incomplete";
-pub const SUBMODULE_INSPECTOR_SELECTOR: &str = "submodule-inspector";
-pub const SUBMODULE_INSPECTOR_CLOSE_ID: &str = "submodule-inspector-close";
-const SUBMODULE_INSPECTOR_COPY_PREFIX: &str = "submodule-inspector-copy-";
-const SUBMODULE_INSPECTOR_ACTION_PREFIX: &str = "submodule-inspector-action-";
-pub fn submodule_inspector_copy_id(field: usize) -> SharedString {
-    SharedString::from(format!("{SUBMODULE_INSPECTOR_COPY_PREFIX}{field}"))
+pub const SUBMODULE_MODAL_SELECTOR: &str = "submodule-modal";
+pub const SUBMODULE_MODAL_EMPTY_SELECTOR: &str = "submodule-modal-empty";
+pub const SUBMODULE_MODAL_CLOSE_ID: &str = "submodule-modal-close";
+pub const SUBMODULE_MODAL_FIND_ID: &str = "submodule-modal-find";
+pub const SUBMODULE_MODAL_LIST_ID: &str = "submodule-modal-list";
+pub const SUBMODULE_MODAL_CHECKOUT_ID: &str = "submodule-modal-checkout";
+const SUBMODULE_MODAL_COPY_PREFIX: &str = "submodule-modal-copy-";
+const SUBMODULE_MODAL_ACTION_PREFIX: &str = "submodule-modal-action-";
+const SUBMODULE_MODAL_ROW_PREFIX: &str = "submodule-modal-row-";
+pub fn submodule_modal_copy_id(field: usize) -> SharedString {
+    SharedString::from(format!("{SUBMODULE_MODAL_COPY_PREFIX}{field}"))
 }
-pub fn submodule_inspector_action_id(slug: &str) -> SharedString {
-    SharedString::from(format!("{SUBMODULE_INSPECTOR_ACTION_PREFIX}{slug}"))
+pub fn submodule_modal_action_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{SUBMODULE_MODAL_ACTION_PREFIX}{slug}"))
+}
+pub fn submodule_modal_row_id(index: usize) -> SharedString {
+    SharedString::from(format!("{SUBMODULE_MODAL_ROW_PREFIX}{index}"))
 }
 const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
 pub const MANAGEMENT_OPTION_ID: &str = "management-option";

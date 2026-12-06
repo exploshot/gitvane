@@ -7,7 +7,7 @@ use crate::element_ids::AGENT_RUNS_EMPTY_SELECTOR;
 use crate::theme;
 
 pub fn empty_state(
-    line: &'static str,
+    line: impl Into<SharedString>,
     detail: Option<&'static str>,
     selector: impl Into<String>,
 ) -> Div {
@@ -18,7 +18,7 @@ pub fn empty_state(
         .flex()
         .flex_col()
         .gap_1()
-        .child(div().child(SharedString::from(line)))
+        .child(div().child(line.into()))
         .children(detail.map(muted_text))
 }
 

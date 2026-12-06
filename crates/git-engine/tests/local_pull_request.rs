@@ -1315,14 +1315,36 @@ fn corruption_display_text_carries_no_debug_artefacts() {
         LocalPullRequestCorruption::InconsistentId,
         LocalPullRequestCorruption::InconsistentPredecessor,
     ];
-    let mut checked = 0;
+    let mut covered: Vec<usize> = corruptions.iter().map(corruption_variant).collect();
+    covered.sort_unstable();
+    covered.dedup();
+    assert_eq!(covered, (0..CORRUPTION_VARIANTS).collect::<Vec<_>>());
     for corruption in &corruptions {
         let text = corruption.to_string();
         assert!(!text.is_empty());
         assert!(!text.contains(['{', '}']), "{text}");
         assert!(!text.contains("::"), "{text}");
         assert!(!text.chars().any(|character| character.is_ascii_uppercase()), "{text}");
-        checked += 1;
     }
-    assert_eq!(checked, corruptions.len());
+}
+
+const CORRUPTION_VARIANTS: usize = 14;
+
+fn corruption_variant(corruption: &LocalPullRequestCorruption) -> usize {
+    match corruption {
+        LocalPullRequestCorruption::MalformedReference { .. } => 0,
+        LocalPullRequestCorruption::SymbolicReference { .. } => 1,
+        LocalPullRequestCorruption::MissingTarget { .. } => 2,
+        LocalPullRequestCorruption::MissingObject { .. } => 3,
+        LocalPullRequestCorruption::WrongObjectKind { .. } => 4,
+        LocalPullRequestCorruption::ObjectTooLarge { .. } => 5,
+        LocalPullRequestCorruption::InvalidTreeShape => 6,
+        LocalPullRequestCorruption::InvalidManifest => 7,
+        LocalPullRequestCorruption::UnsupportedSchema { .. } => 8,
+        LocalPullRequestCorruption::UnsupportedState => 9,
+        LocalPullRequestCorruption::BrokenParentLayout => 10,
+        LocalPullRequestCorruption::MissingComparisonCommit { .. } => 11,
+        LocalPullRequestCorruption::InconsistentId => 12,
+        LocalPullRequestCorruption::InconsistentPredecessor => 13,
+    }
 }

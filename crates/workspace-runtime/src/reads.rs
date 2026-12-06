@@ -1631,19 +1631,21 @@ fn dispatch_read(
                 return Err(Error::Validation { reason: SUBMODULE_NOT_CHECKED_OUT.to_owned() });
             };
             let pages = graph_pages(services)?;
-            let page = log_page(
-                &workdir_path,
-                &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor: None, limit },
-                git_engine::LogPageSelection {
-                    positive_refs: &[head],
-                    filter: &git_engine::LogFilter::default(),
-                    graph: false,
-                },
-                pages,
-                git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
-                environment,
-                checkpoint,
-            )?;
+            let page = git_engine::with_child_repository_binding(&workdir_path, || {
+                log_page(
+                    &workdir_path,
+                    &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor: None, limit },
+                    git_engine::LogPageSelection {
+                        positive_refs: &[head],
+                        filter: &git_engine::LogFilter::default(),
+                        graph: false,
+                    },
+                    pages,
+                    git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+                    environment,
+                    checkpoint,
+                )
+            })?;
             Ok(ReadResult::LogPage { page, text: None })
         }
         ReadOperation::Subtrees {} => {

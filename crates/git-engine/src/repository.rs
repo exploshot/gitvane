@@ -987,19 +987,30 @@ thread_local! {
     static READ_OPEN_TIME: Cell<Duration> = const { Cell::new(Duration::ZERO) };
 }
 
+struct RestoreBinding(Option<RepositoryBinding>);
+
+impl Drop for RestoreBinding {
+    fn drop(&mut self) {
+        REPOSITORY_BINDING.with(|binding| {
+            binding.replace(self.0.take());
+        });
+    }
+}
+
+pub fn with_child_repository_binding<T>(
+    child_workdir: &str,
+    operation: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let _restore = RestoreBinding(REPOSITORY_BINDING.with(|binding| binding.replace(None)));
+    let metadata = repository_metadata(child_workdir)?;
+    with_repository_binding(Path::new(child_workdir), &metadata, operation)
+}
+
 pub fn with_repository_binding<T>(
     workdir: &Path,
     metadata: &RepositoryMetadata,
     operation: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
-    struct Restore(Option<RepositoryBinding>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            REPOSITORY_BINDING.with(|binding| {
-                binding.replace(self.0.take());
-            });
-        }
-    }
     let resolved_workdir =
         workdir.canonicalize().map_err(|error| repository_directory_error(workdir, error))?;
     let workdir_identity = directory_identity(workdir)?;
@@ -1014,7 +1025,7 @@ pub fn with_repository_binding<T>(
         workdir_identity,
         metadata: metadata.clone(),
     };
-    let restore = Restore(REPOSITORY_BINDING.with(|binding| binding.replace(Some(current))));
+    let restore = RestoreBinding(REPOSITORY_BINDING.with(|binding| binding.replace(Some(current))));
     let result = operation();
     drop(restore);
     result

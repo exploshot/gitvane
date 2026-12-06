@@ -75,15 +75,6 @@ pub enum DiffMode {
     File,
 }
 
-impl DiffMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Diff => copy::DIFF_MODE_DIFF,
-            Self::File => copy::DIFF_MODE_FILE,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffStatus {
     Idle,
@@ -1224,11 +1215,19 @@ impl DiffModel {
             .map(|(index, _)| index)
     }
 
-    pub fn file_paths_at(&self, top: usize) -> Option<FilePaths<'_>> {
+    fn file_index_at(&self, top: usize) -> Option<usize> {
         let end = top.min(self.rows.len().checked_sub(1)?);
         let file =
             self.rows.get(..=end)?.iter().filter(|row| matches!(row, DiffRow::File(_))).count();
-        let index = file.checked_sub(1)?;
+        file.checked_sub(1)
+    }
+
+    pub fn file_stats_at(&self, top: usize) -> Option<FileStats> {
+        Some(self.entries.get(self.file_index_at(top)?)?.stats)
+    }
+
+    pub fn file_paths_at(&self, top: usize) -> Option<FilePaths<'_>> {
+        let index = self.file_index_at(top)?;
         let (old, new) = (self.old_path(index), self.new_path(index));
         let current = new.or(old)?;
         let name_start = current.rfind(PATH_SEPARATOR).map_or(0, |at| at + PATH_SEPARATOR.len());

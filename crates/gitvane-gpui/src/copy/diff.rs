@@ -7,12 +7,11 @@ pub const IMAGE_LOAD_FAILED: &str = "Could not load the image";
 pub const DIFF_IDLE: &str = "Select a commit to see its changes";
 pub const DIFF_TOO_LARGE: &str = "This diff is too large to display";
 pub const DIFF_NO_CHANGES: &str = "This commit has no file changes";
-pub const DIFF_LAYOUT_UNIFIED: &str = "Unified";
+pub const DIFF_LAYOUT_UNIFIED: &str = "Inline";
 pub const DIFF_LAYOUT_SPLIT: &str = "Split";
 pub const DIFF_FILE_UNAVAILABLE: &str =
     "The selected changed file is no longer available. Refresh the file list.";
-pub const DIFF_MODE_FILE: &str = "File View";
-pub const DIFF_MODE_DIFF: &str = "Diff View";
+pub const DIFF_MODE_FILE: &str = "File";
 pub const DIFF_WRAP: &str = "Wrap";
 pub const DIFF_IGNORE_WHITESPACE: &str = "Ignore whitespace";
 pub const JOB_LOADING_FILE_VIEW: &str = "Loading file";
@@ -25,8 +24,8 @@ pub const HUNK_DISCARD: &str = "Discard hunk";
 pub const HUNK_REVERT: &str = "Revert hunk";
 pub const DIFF_FOCUS: &str = "Expand diff";
 pub const DIFF_CLOSE: &str = "Close diff";
-pub const HUNK_PREVIOUS: &str = "Prev hunk";
-pub const HUNK_NEXT: &str = "Next hunk";
+pub const HUNK_PREVIOUS: &str = "Previous change";
+pub const HUNK_NEXT: &str = "Next change";
 pub const ENCODING_UTF8: &str = "UTF-8";
 pub const ENCODING_UTF8_BOM: &str = "UTF-8 BOM";
 pub const ENCODING_UTF16_LE: &str = "UTF-16 LE";
@@ -35,6 +34,9 @@ pub const ENCODING_UNKNOWN: &str = "Unknown encoding";
 
 pub fn hunk_position(position: usize, total: usize) -> String {
     format!("Hunk {position} of {total}")
+}
+pub fn diff_change_position(position: usize, total: usize) -> String {
+    format!("Change {position} of {total}")
 }
 pub const PANE_LAYOUT_LOAD_FAILED: &str = "Could not restore the saved diff pane layout";
 pub const PANE_LAYOUT_SAVE_FAILED: &str = "Could not save the diff pane layout";

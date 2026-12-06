@@ -535,7 +535,6 @@ pub const DIFF_FOCUS_ID: &str = "diff-focus";
 pub const DIFF_CLOSE_ID: &str = "diff-close";
 pub const DIFF_EDIT_ID: &str = "diff-edit";
 pub const DIFF_MODE_FILE_ID: &str = "diff-mode-file";
-pub const DIFF_MODE_DIFF_ID: &str = "diff-mode-diff";
 pub const DIFF_BLAME_ID: &str = "diff-blame";
 pub const DIFF_HISTORY_ID: &str = "diff-history";
 pub const DIFF_WHITESPACE_ID: &str = "diff-whitespace";

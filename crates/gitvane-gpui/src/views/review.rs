@@ -81,7 +81,7 @@ const LOCAL_REVIEW_FILES_FALLBACK: &str =
 #[derive(Clone, Copy)]
 enum Advance {
     File(usize),
-    Card(usize),
+    Card { unit: usize, from: Option<usize> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1076,7 +1076,7 @@ impl ReviewView {
         };
         let changes = marks.card_changes(&node.nodes, &file_sections);
         let advance =
-            (marking && self.constellation.selected() == Some(unit)).then_some(Advance::Card(unit));
+            marking.then_some(Advance::Card { unit, from: self.constellation.selected() });
         self.save_marks(scope, changes, advance, cx);
     }
 
@@ -1117,7 +1117,7 @@ impl ReviewView {
                     self.select(next, cx);
                 }
             }
-            Some(Advance::Card(unit)) if self.constellation.selected() == Some(unit) => {
+            Some(Advance::Card { unit, from }) if self.constellation.selected() == from => {
                 let marks = self.model.marks();
                 self.constellation.advance_past(unit, |nodes| marks.progress(nodes).complete());
             }
@@ -1330,10 +1330,7 @@ impl ReviewView {
 
     fn canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
         match action {
-            CanvasAction::Wheel { delta_x, delta_y, at } if delta_y.abs() >= delta_x.abs() => {
-                self.constellation.wheel(delta_y, at)
-            }
-            CanvasAction::Wheel { .. } => {}
+            CanvasAction::Wheel { delta_x, delta_y } => self.constellation.pan((delta_x, delta_y)),
             CanvasAction::Pinch { delta, at } => self.constellation.pinch(delta, at),
             CanvasAction::Zoom { direction, at } => self.constellation.zoom_step(direction, at),
             CanvasAction::DragBegin(point) => self.constellation.begin_drag(point),

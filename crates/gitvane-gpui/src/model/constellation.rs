@@ -988,12 +988,6 @@ impl ConstellationSession {
         self.zoom_to(self.zoom * (1.0 + delta), pointer);
     }
 
-    pub fn wheel(&mut self, delta_y: f32, pointer: Point2) {
-        if let Some(direction) = self.interaction.wheel_zoom(delta_y) {
-            self.zoom_step(direction, pointer);
-        }
-    }
-
     pub fn begin_drag(&mut self, point: Point2) {
         self.interaction.begin(point);
     }
@@ -1164,9 +1158,13 @@ impl ConstellationSession {
     }
 
     pub fn advance_past(&mut self, unit: usize, complete: impl Fn(&[ReviewNodeId]) -> bool) {
-        let Some(constellation) = self.constellation() else {
+        let AnalysisState::Ready(constellation) = &mut self.state else {
             return;
         };
+        let reviewed = constellation.nodes().get(unit).is_some_and(|node| complete(&node.nodes));
+        if let Some(rows) = constellation.card_rows.get_mut(&unit) {
+            rows.reviewed |= reviewed;
+        }
         let order = constellation.order();
         let Some(position) = order.iter().position(|candidate| *candidate == unit) else {
             return;

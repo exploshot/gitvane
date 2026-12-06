@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::ops::Range;
-use std::time::{Duration, Instant};
 
 use git_engine::{LocalPullRequest, LocalPullRequestState};
 use gitvane_core::pull_request_teams::ConnectionViewerTeams;
@@ -34,8 +33,8 @@ use super::pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
 };
 use super::pull_requests::{
-    PillView, PullRequestBarAction, PullRequestRowView, TeamScope, ViewerSignals, author_picture,
-    author_text, change_pill, row_detail, row_head, updated_ago,
+    PillView, PullRequestBarAction, PullRequestHeaderMenu, PullRequestRowView, TeamScope,
+    ViewerSignals, author_picture, author_text, change_pill, row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -44,7 +43,6 @@ use crate::element_ids::REPO_PR_ROW_PREFIX;
 use crate::theme;
 
 pub const SEARCH_WALK_MAX_PAGES: u32 = 8;
-const MILLIS_PER_SECOND_F64: f64 = 1000.0;
 
 fn search_budget(query: &PrListQuery) -> u32 {
     if query.narrows_beyond_state() { SEARCH_WALK_MAX_PAGES } else { 0 }
@@ -350,10 +348,10 @@ pub enum RepositoryPullRequestsAction {
     PickSuggestion(String),
     CloseSuggestions,
     ReplaceToken { span: Range<usize>, original: String, fix: String },
-    RemoveTerm { span: Range<usize>, original: String },
     SetQuery(String),
     SelectView(String, ViewScope),
     SetFacetMenu(Option<PrFacet>),
+    SetHeaderMenu(Option<PullRequestHeaderMenu>),
     ToggleFacet(FacetKey, String),
     Preview(PreviewSide, PreviewAction),
     Comparison(ComparisonAction),
@@ -423,7 +421,6 @@ pub struct RepositoryPullRequestsModel {
     preview: PreviewModel,
     comparison: PreviewComparison,
     filter: PullRequestFilter,
-    match_elapsed: Duration,
     matched_count: usize,
     suggestions: Vec<Suggestion>,
     suggestions_open: bool,
@@ -431,6 +428,7 @@ pub struct RepositoryPullRequestsModel {
     query_cursor: usize,
     caret_request: Option<usize>,
     facet_open: Option<PrFacet>,
+    header_menu: Option<PullRequestHeaderMenu>,
     facet_filter: String,
     facet_options: Vec<FacetOption>,
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
@@ -455,25 +453,12 @@ impl RepositoryPullRequestsModel {
         &self.filter
     }
 
-    pub fn match_millis(&self) -> f64 {
-        self.match_elapsed.as_secs_f64() * MILLIS_PER_SECOND_F64
-    }
-
     pub fn matched_count(&self) -> usize {
         self.matched_count
     }
 
-    pub fn total_count(&self) -> usize {
-        match &self.body {
-            Some(RepositoryPullRequestsBody::Linked(view)) => view.rows.len(),
-            _ => 0,
-        }
-    }
-
-    fn measure_match(&mut self) {
-        let started = Instant::now();
+    fn refresh_matched_count(&mut self) {
         self.matched_count = self.visible_count();
-        self.match_elapsed = started.elapsed();
     }
 
     pub fn set_query(&mut self, query: String) {
@@ -487,7 +472,7 @@ impl RepositoryPullRequestsModel {
         self.search_pages_left = search_budget(&self.filter.parsed);
         self.page_failed = false;
         self.filter.query = query;
-        self.measure_match();
+        self.refresh_matched_count();
         self.retain_selection();
         self.recount_segments();
         self.refresh_facet();
@@ -599,6 +584,14 @@ impl RepositoryPullRequestsModel {
         }
     }
 
+    pub fn header_menu(&self) -> Option<PullRequestHeaderMenu> {
+        self.header_menu
+    }
+
+    pub fn set_header_menu(&mut self, menu: Option<PullRequestHeaderMenu>) {
+        self.header_menu = menu;
+    }
+
     pub fn facet_open(&self) -> Option<PrFacet> {
         self.facet_open
     }
@@ -673,7 +666,7 @@ impl RepositoryPullRequestsModel {
         self.search_pages_left = search_budget(&self.filter.parsed);
         self.page_failed = false;
         self.refresh_counts();
-        self.measure_match();
+        self.refresh_matched_count();
         if !changed {
             self.retain_selection();
         }
@@ -966,7 +959,7 @@ impl RepositoryPullRequestsModel {
         self.preview.extend_targets(targets);
         self.comparison.bases.extend(bases);
         self.refresh_counts();
-        self.measure_match();
+        self.refresh_matched_count();
         Ok(())
     }
 
@@ -1072,7 +1065,7 @@ impl RepositoryPullRequestsModel {
         });
         self.search_pages_left = search_budget(&self.filter.parsed);
         self.refresh_counts();
-        self.measure_match();
+        self.refresh_matched_count();
         self.retain_selection();
         Ok(())
     }
@@ -1253,7 +1246,7 @@ impl RepositoryPullRequestsModel {
         view.has_more = has_more(page);
         view.truncated |= page.truncated;
         self.refresh_counts();
-        self.measure_match();
+        self.refresh_matched_count();
         Ok(())
     }
 

@@ -114,8 +114,6 @@ pub const REPO_PR_STATE_LOCKED: &str = "Locked";
 pub const REPO_PR_NO_MATCH: &str = "No pull requests match";
 pub const REPO_PR_CLEAR_FILTERS: &str = "Clear filters";
 pub const REPO_PR_SHOW_OPEN_ONLY: &str = "Show open only";
-pub const PR_QUERY_CLEAR_ALL: &str = "Clear all";
-pub const PR_QUERY_NO_FILTERS: &str = "No extra filters…";
 pub const REPO_PR_COUNT_PARTIAL_SUFFIX: &str = "+";
 pub const REPO_PR_VIEWER_UNAVAILABLE: &str =
     "Could not read provider accounts; review filters are unavailable";
@@ -206,9 +204,6 @@ pub const AVATAR_REFUSED: &str =
 pub const AVATAR_INVALID_IMAGE: &str = "the picture is not a valid image";
 pub const REPO_PR_SELF_REVIEWED: &str = "self-reviewed";
 pub const REPO_PR_UPDATED_PREFIX: &str = "upd ";
-pub fn repo_pr_results(matched: usize, total: usize, millis: f64) -> String {
-    format!("{matched} of {total} · matched in {millis:.1} ms · local index")
-}
 pub const REPO_PR_SECTION_ASSIGNEES: &str = "Assignees";
 pub const PR_FACET_ASSIGNED_TO_YOU: &str = "Assigned to you";
 pub const PR_FACET_CI_SUCCESS: &str = "Passing";
@@ -245,7 +240,13 @@ pub const PR_VIEW_FAILING_CI_NAME: &str = "Failing CI";
 pub const PR_VIEW_FAILING_CI_QUERY: &str = "ci:failure";
 pub const PR_VIEW_ALL_NAME: &str = "All";
 pub const PR_VIEW_ALL_QUERY: &str = "";
-pub const PR_VIEW_SAVE: &str = "+ Save view";
+pub const PR_VIEW_SAVE: &str = "Save view";
+pub fn pr_counted_label(label: &str, count: &str) -> String {
+    format!("{label} {count}")
+}
+pub const PR_HEADER_MORE: &str = "More";
+pub const PR_HEADER_SCOPE_TITLE: &str = "View";
+pub const REPO_PR_SCOPE_CUSTOM: &str = "Custom";
 pub const PR_VIEW_REMOVE: &str = "\u{d7}";
 pub const PR_VIEW_REFUSED_PREFIX: &str = "A saved view cannot hold this qualifier: ";
 pub const PR_VIEW_EMPTY_QUERY: &str = "Enter a filter before saving a view.";

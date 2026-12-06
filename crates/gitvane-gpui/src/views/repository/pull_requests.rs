@@ -29,14 +29,13 @@ use crate::model::{
 };
 use crate::molecules::{QueryBoxActions, pr_query_box};
 use crate::organisms::{
-    PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView, ResultsLine,
-    pr_facet_bar, pr_view_bar, pull_request_detail, pull_request_detail_empty,
-    pull_request_detail_pane, repository_pull_requests_panel,
+    PullRequestDetail, RepositoryHeaderInputs, RepositoryPullRequestsHandler,
+    RepositoryPullRequestsView, pull_request_detail, pull_request_detail_empty,
+    pull_request_detail_pane, repository_pull_request_header, repository_pull_requests_panel,
 };
 use crate::pull_requests::ProviderRequestMode;
 use crate::pull_requests::now_seconds;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
-use gpui_base::v_flex;
 use providers::avatar::AvatarOrigin;
 
 impl RepositoryView {
@@ -45,6 +44,9 @@ impl RepositoryView {
         action: RepositoryPullRequestsAction,
         cx: &mut Context<Self>,
     ) {
+        if !matches!(action, RepositoryPullRequestsAction::SetHeaderMenu(_)) {
+            self.repository_pull_requests.set_header_menu(None);
+        }
         match action {
             RepositoryPullRequestsAction::Sync => {
                 if self.repository_pull_requests.syncing() {
@@ -127,12 +129,13 @@ impl RepositoryView {
             RepositoryPullRequestsAction::ReplaceToken { span, original, fix } => {
                 self.replace_pull_request_token(span, &original, &fix, cx);
             }
-            RepositoryPullRequestsAction::RemoveTerm { span, original } => {
-                self.replace_pull_request_token(span, &original, "", cx);
-            }
             RepositoryPullRequestsAction::SetQuery(query) => self.set_pull_request_query(query, cx),
             RepositoryPullRequestsAction::CloseSuggestions => {
                 self.repository_pull_requests.close_suggestions();
+            }
+            RepositoryPullRequestsAction::SetHeaderMenu(menu) => {
+                self.repository_pull_requests.set_facet_menu(None);
+                self.repository_pull_requests.set_header_menu(menu);
             }
             RepositoryPullRequestsAction::SetFacetMenu(facet) => {
                 self.repository_pull_requests.set_facet_menu(facet);
@@ -744,11 +747,6 @@ impl RepositoryView {
                 local_form: model.local_form(),
                 filter: model.filter(),
                 density: PrDensity::current(),
-                results: ResultsLine {
-                    matched: model.matched_count(),
-                    total: model.total_count(),
-                    millis: model.match_millis(),
-                },
                 scroll: &self.pull_requests_scroll,
                 now_seconds,
                 branches: branches
@@ -757,34 +755,26 @@ impl RepositoryView {
                     .map(|branch| branch.name.as_str())
                     .collect(),
             },
-            v_flex()
-                .gap_2()
-                .child(pr_query_box(
-                    self.search_field(REPO_PR_SEARCH_ID),
+            repository_pull_request_header(
+                RepositoryHeaderInputs {
                     model,
-                    QueryBoxActions {
-                        pick: RepositoryPullRequestsAction::PickSuggestion,
-                        dismiss: RepositoryPullRequestsAction::CloseSuggestions,
-                        replace: |span, original, fix| RepositoryPullRequestsAction::ReplaceToken {
-                            span,
-                            original,
-                            fix,
+                    search: pr_query_box(
+                        self.search_field(REPO_PR_SEARCH_ID),
+                        model,
+                        QueryBoxActions {
+                            pick: RepositoryPullRequestsAction::PickSuggestion,
+                            dismiss: RepositoryPullRequestsAction::CloseSuggestions,
+                            replace: |span, original, fix| {
+                                RepositoryPullRequestsAction::ReplaceToken { span, original, fix }
+                            },
                         },
-                        remove: |span, original| RepositoryPullRequestsAction::RemoveTerm {
-                            span,
-                            original,
-                        },
-                        clear: RepositoryPullRequestsAction::SetQuery(String::new()),
-                    },
-                    &handler,
-                ))
-                .child(pr_view_bar(model, &handler))
-                .child(pr_facet_bar(
-                    model,
-                    self.search_field(REPO_PR_FACET_FILTER_ID),
-                    (&self.toolbar_focus, &**cx),
-                    &handler,
-                )),
+                        &handler,
+                    ),
+                    filter_input: self.search_field(REPO_PR_FACET_FILTER_ID),
+                    now_seconds,
+                },
+                &handler,
+            ),
             &handler,
         )
         .track_focus(&self.pull_requests_focus)

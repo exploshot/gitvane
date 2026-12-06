@@ -289,6 +289,9 @@ pub const PR_NAV_SPLIT_HANDLE_ID: &str = "pull-request-nav-split-handle";
 pub const PR_NAV_SELECTOR: &str = "pull-request-nav";
 pub const PR_SYNC_ACTION_ID: &str = "pull-request-sync";
 pub const PR_FILTERS_ID: &str = "pull-request-filters";
+pub const PR_HEADER_OVERFLOW_ID: &str = "pull-request-header-overflow";
+pub const PR_HEADER_SCOPE_ID: &str = "pull-request-header-scope";
+pub const PR_HEADER_SORT_ID: &str = "pull-request-header-sort";
 pub const PR_FILTER_POPOVER_SELECTOR: &str = "pull-request-filter-popover";
 pub const PR_FILTER_DRAFTS_ID: &str = "pull-request-filter-drafts";
 pub const PR_FILTER_CLEAR_ID: &str = "pull-request-filter-clear";
@@ -1469,10 +1472,6 @@ pub fn repo_pr_facet_option_id(facet: usize, option: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_FACET_PREFIX}{facet}-option-{option}"))
 }
 
-pub fn repo_pr_query_chip_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REPO_PR_QUERY_CHIP_PREFIX}{index}"))
-}
-
 pub fn local_pull_request_row_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_LOCAL_ROW_PREFIX}{index}"))
 }
@@ -2334,9 +2333,6 @@ pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
 pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
 pub const REPO_PR_QUERY_SUGGESTIONS_ID: &str = "repo-pr-query-suggestions";
 pub const REPO_PR_QUERY_FIX_ID: &str = "repo-pr-query-fix";
-pub const REPO_PR_QUERY_CLEAR_ID: &str = "repo-pr-query-clear";
-pub const REPO_PR_QUERY_NO_FILTERS_SELECTOR: &str = "repo-pr-query-no-filters";
-const REPO_PR_QUERY_CHIP_PREFIX: &str = "repo-pr-query-chip-";
 pub const REPO_PR_CLEAR_FILTERS_ID: &str = "repo-pr-clear-filters";
 pub const REPO_PR_SHOW_OPEN_ONLY_ID: &str = "repo-pr-show-open-only";
 const REPO_PR_QUERY_SUGGESTION_PREFIX: &str = "repo-pr-query-suggestion-";
@@ -2372,7 +2368,6 @@ pub const REPO_PR_ASIDE_SELECTOR: &str = "repo-pr-aside";
 pub const REPO_PR_DETAIL_ID: &str = "repo-pr-detail";
 pub const REPO_PR_DETAIL_SCROLL_ID: &str = "repo-pr-detail-scroll";
 const REPO_PR_STATE_PREFIX: &str = "repo-pr-state-";
-pub const REPO_PR_RESULTS_SELECTOR: &str = "repo-pr-results";
 pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";
 pub const REPO_PR_NOTICE_SELECTOR: &str = "repo-pr-notice";
 pub const REPO_PR_LOCAL_SELECTOR: &str = "repo-pr-local";

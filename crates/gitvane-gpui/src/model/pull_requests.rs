@@ -841,3 +841,9 @@ pub fn state_pill(state: &PrQueryState) -> PillView {
     };
     PillView::new(label, tone)
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullRequestHeaderMenu {
+    Scope,
+    Overflow,
+}

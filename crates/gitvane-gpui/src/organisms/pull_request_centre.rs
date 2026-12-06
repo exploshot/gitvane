@@ -1,31 +1,31 @@
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, Entity, MouseDownEvent, ScrollHandle, Window, div, px, rgb};
+use gpui::{AnyElement, Div, Entity, ScrollHandle, SharedString, div, rgb};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, button, count_badge, input_field, muted_text, press, press_if,
-    secondary_button, section_title,
+    ButtonKind, ClickHandler, button, input_field, muted_text, press_if, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
-    PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_SCROLL_ID,
-    PR_PLAN_STACK_ID, PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, pull_request_filter_chip_id,
-    pull_request_filter_id,
+    PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HEADER_SCOPE_ID, PR_HIDDEN_COUNT_SELECTOR,
+    PR_MULTIPLAN_SCROLL_ID, PR_PLAN_STACK_ID, PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID,
+    pull_request_filter_chip_id, pull_request_filter_id,
 };
 use crate::model::{
-    FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestRowView, filter_label,
+    FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestHeaderMenu,
+    PullRequestRowView, filter_label,
 };
 use crate::molecules::{
-    ChipFlags, DropdownAlign, Segment, dropdown_host, empty_state, filter_chip, segmented_control,
+    ChipFlags, DropdownAlign, OverflowItem, SwitcherChoice, SwitcherPanel, choice_row, empty_state,
+    filter_chip, switcher_panel,
 };
-use crate::organisms::{BrowserGroup, pull_request_browser};
+use crate::organisms::{
+    BrowserGroup, DismissHandler, HeaderDropdown, HeaderOverflow, PullRequestHeader,
+    pull_request_browser, pull_request_header,
+};
 use crate::theme;
-use gpui_base::{h_flex, v_flex};
-
-const FILTER_POPOVER_WIDTH_PX: f32 = 520.0;
-
-pub type DismissHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+use gpui_base::v_flex;
 
 pub struct PullRequestCentreHandlers<'a> {
     pub on_filter: &'a dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
@@ -33,6 +33,9 @@ pub struct PullRequestCentreHandlers<'a> {
     pub on_plan_stack: ClickHandler,
     pub on_filters: ClickHandler,
     pub on_dismiss_filters: DismissHandler,
+    pub on_menu: &'a dyn Fn(PullRequestHeaderMenu) -> ClickHandler,
+    pub on_dismiss_menu: &'a dyn Fn() -> DismissHandler,
+    pub menu: Option<PullRequestHeaderMenu>,
     pub on_chip: &'a dyn Fn(FilterChipTarget) -> ClickHandler,
     pub filters_panel: Option<AnyElement>,
     pub on_row: &'a dyn Fn(&PullRequestRowView) -> ClickHandler,
@@ -41,6 +44,19 @@ pub struct PullRequestCentreHandlers<'a> {
     pub selected: Option<&'a str>,
     pub scroll: &'a ScrollHandle,
     pub multiplan_body: Option<AnyElement>,
+}
+
+struct HeaderParts<'a> {
+    on_filter: &'a dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
+    on_sync: ClickHandler,
+    on_plan_stack: ClickHandler,
+    on_filters: ClickHandler,
+    on_dismiss_filters: DismissHandler,
+    filters_panel: Option<AnyElement>,
+    on_menu: &'a dyn Fn(PullRequestHeaderMenu) -> ClickHandler,
+    on_dismiss_menu: &'a dyn Fn() -> DismissHandler,
+    menu: Option<PullRequestHeaderMenu>,
+    search: &'a Entity<InputState>,
 }
 
 struct ListInputs<'a> {
@@ -122,84 +138,100 @@ fn ready(
         .child(list(view, inputs, on_filter, on_row))
 }
 
-fn filters_control(
-    active: usize,
-    on_filters: ClickHandler,
-    panel: Option<AnyElement>,
-    on_dismiss: DismissHandler,
-) -> Div {
-    let trigger = h_flex()
-        .gap_1()
-        .child(secondary_button(PR_FILTERS_ID, copy::PR_NAV_FILTERS, move |event, window, cx| {
-            on_filters(event, window, cx)
-        }))
-        .children((active > 0).then(|| count_badge(active.to_string())));
-    dropdown_host(
-        PR_FILTERS_ID,
-        trigger,
-        panel,
-        FILTER_POPOVER_WIDTH_PX,
-        DropdownAlign::End,
-        on_dismiss,
-    )
+fn scope_panel(
+    view: Option<&PullRequestCardView>,
+    on_filter: &dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
+) -> SwitcherPanel {
+    SwitcherPanel {
+        title: copy::PR_HEADER_SCOPE_TITLE,
+        search: None,
+        rows: DashboardPullRequestFilter::ORDERED
+            .into_iter()
+            .map(|filter| {
+                let label = SharedString::from(filter_label(filter));
+                choice_row(SwitcherChoice {
+                    id: pull_request_filter_id(filter),
+                    leading: None,
+                    title: label.clone(),
+                    detail: None,
+                    tooltip: label,
+                    meta: view.map(|view| SharedString::from(view.counts.of(filter).to_string())),
+                    highlighted: view.is_some_and(|view| view.filter == filter),
+                    on_click: on_filter(filter),
+                })
+            })
+            .collect(),
+        empty: copy::PR_FACET_EMPTY,
+        footer: Vec::new(),
+    }
 }
 
-struct Toolbar<'a> {
-    title: Div,
-    segments: Div,
-    search: &'a Entity<InputState>,
+fn header(
+    card: Option<&PullRequestCardView>,
     syncing: bool,
-    on_sync: ClickHandler,
-    on_plan_stack: ClickHandler,
-    filters: Div,
-}
-
-fn toolbar(inputs: Toolbar<'_>) -> Div {
-    let Toolbar { title, segments, search, syncing, on_sync, on_plan_stack, filters } = inputs;
-    h_flex()
-        .gap_2()
-        .child(title)
-        .child(div().flex_1())
-        .child(segments)
-        .child(div().id(PR_SEARCH_ID).w(px(theme::PR_SEARCH_WIDTH_PX)).child(input_field(search)))
-        .child(filters)
-        .child(button(
-            ButtonKind::Secondary,
-            PR_PLAN_STACK_ID,
-            copy::STACK_ACTION_PLAN,
-            press(move |event, window, cx| on_plan_stack(event, window, cx)),
-        ))
-        .child(button(
+    active: usize,
+    parts: HeaderParts<'_>,
+) -> Div {
+    let HeaderParts {
+        on_filter,
+        on_sync,
+        on_plan_stack,
+        on_filters,
+        on_dismiss_filters,
+        filters_panel,
+        on_menu,
+        on_dismiss_menu,
+        menu,
+        search,
+    } = parts;
+    pull_request_header(PullRequestHeader {
+        title: copy::PR_CARD_TITLE,
+        count: card.map(|view| view.counts.of(view.filter)),
+        search: div().id(PR_SEARCH_ID).child(input_field(search)).into_any_element(),
+        sync: button(
             ButtonKind::Secondary,
             PR_SYNC_ACTION_ID,
             if syncing { copy::PR_SYNCING } else { copy::PR_REFRESH },
             press_if(!syncing, move |event, window, cx| on_sync(event, window, cx)),
-        ))
-}
-
-fn title(view: Option<&PullRequestCardView>) -> Div {
-    h_flex()
-        .gap_2()
-        .child(section_title(copy::PR_CARD_TITLE))
-        .children(view.map(|view| count_badge(view.counts.of(view.filter).to_string())))
-}
-
-fn state_segments(
-    view: Option<&PullRequestCardView>,
-    on_filter: &dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
-) -> Div {
-    segmented_control(
-        DashboardPullRequestFilter::ORDERED
-            .into_iter()
-            .map(|filter| Segment {
-                id: pull_request_filter_id(filter),
-                label: filter_label(filter).into(),
-                active: view.is_some_and(|view| view.filter == filter),
-                focus: None,
-                on_click: Some(on_filter(filter)),
-            })
-            .collect(),
-    )
+        )
+        .into_any_element(),
+        overflow: HeaderOverflow {
+            items: vec![OverflowItem {
+                id: SharedString::from(PR_PLAN_STACK_ID),
+                label: SharedString::from(copy::STACK_ACTION_PLAN),
+                selected: None,
+                on_click: on_plan_stack,
+            }],
+            open: menu == Some(PullRequestHeaderMenu::Overflow),
+            on_toggle: on_menu(PullRequestHeaderMenu::Overflow),
+            on_dismiss: on_dismiss_menu(),
+        },
+        scope: HeaderDropdown {
+            id: PR_HEADER_SCOPE_ID,
+            label: SharedString::from(
+                card.map_or(copy::PR_CARD_TITLE, |view| filter_label(view.filter)),
+            ),
+            badge: None,
+            align: DropdownAlign::Start,
+            width_px: theme::MENU_WIDTH_PX,
+            panel: (menu == Some(PullRequestHeaderMenu::Scope))
+                .then(|| scope_panel(card, on_filter)),
+            on_toggle: on_menu(PullRequestHeaderMenu::Scope),
+            on_dismiss: on_dismiss_menu(),
+        },
+        states: None,
+        filters: HeaderDropdown {
+            id: PR_FILTERS_ID,
+            label: SharedString::from(copy::PR_NAV_FILTERS),
+            badge: Some(active),
+            align: DropdownAlign::Start,
+            width_px: theme::PR_FILTER_POPOVER_WIDTH_PX,
+            panel: filters_panel,
+            on_toggle: on_filters,
+            on_dismiss: on_dismiss_filters,
+        },
+        sort: None,
+    })
 }
 
 pub fn pull_request_centre(
@@ -213,6 +245,9 @@ pub fn pull_request_centre(
         on_plan_stack,
         on_filters,
         on_dismiss_filters,
+        on_menu,
+        on_dismiss_menu,
+        menu,
         on_chip,
         filters_panel,
         on_row,
@@ -253,15 +288,23 @@ pub fn pull_request_centre(
                 .child(multiplan),
         ),
         None => frame
-            .child(toolbar(Toolbar {
-                title: title(card),
-                segments: state_segments(card, on_filter),
-                search,
+            .child(header(
+                card,
                 syncing,
-                on_sync,
-                on_plan_stack,
-                filters: filters_control(active, on_filters, filters_panel, on_dismiss_filters),
-            }))
+                active,
+                HeaderParts {
+                    on_filter,
+                    on_sync,
+                    on_plan_stack,
+                    on_filters,
+                    on_dismiss_filters,
+                    filters_panel,
+                    on_menu,
+                    on_dismiss_menu,
+                    menu,
+                    search,
+                },
+            ))
             .child(body),
     })
 }

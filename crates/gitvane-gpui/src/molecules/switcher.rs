@@ -174,7 +174,7 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
     .into_any_element()
 }
 
-fn panel_element(panel: SwitcherPanel) -> AnyElement {
+pub fn switcher_panel(panel: SwitcherPanel) -> AnyElement {
     let SwitcherPanel { title, search, rows, empty, footer } = panel;
     let body = if rows.is_empty() {
         vec![
@@ -226,5 +226,5 @@ pub fn switcher_dropdown(
     width_px: f32,
     on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    dropdown_host(id, trigger, panel.map(panel_element), width_px, align, on_dismiss)
+    dropdown_host(id, trigger, panel.map(switcher_panel), width_px, align, on_dismiss)
 }

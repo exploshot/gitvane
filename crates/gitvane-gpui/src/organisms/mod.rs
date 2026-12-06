@@ -61,12 +61,14 @@ mod provider_review;
 mod pull_request_browser;
 mod pull_request_centre;
 mod pull_request_detail;
+mod pull_request_header;
 mod pull_request_nav;
 mod pull_request_preview_panel;
 mod pull_request_states;
 mod release;
 mod remote_worker_panel;
 mod repository_commands;
+mod repository_pull_request_header;
 mod repository_pull_requests;
 mod repository_recovery;
 mod repository_row;
@@ -181,10 +183,13 @@ pub use provider_review::{
     ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, VerdictControl, review_workspace,
 };
 pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
-pub use pull_request_centre::{DismissHandler, PullRequestCentreHandlers, pull_request_centre};
+pub use pull_request_centre::{PullRequestCentreHandlers, pull_request_centre};
 pub use pull_request_detail::{
     PullRequestDetail, detail_frame, pull_request_detail, pull_request_detail_empty,
     pull_request_detail_pane,
+};
+pub use pull_request_header::{
+    DismissHandler, HeaderDropdown, HeaderOverflow, PullRequestHeader, pull_request_header,
 };
 pub use pull_request_nav::{PullRequestNavHandlers, PullRequestNavView, pull_request_nav};
 pub use pull_request_preview_panel::pr_preview_panel;
@@ -198,9 +203,9 @@ pub use repository_commands::{
     CommandHandler, CommandPanelState, MenuHandler, RemoteHandler, ToolbarHandler, ToolbarHandlers,
     ToolbarState, repository_toolbar_actions,
 };
+pub use repository_pull_request_header::{RepositoryHeaderInputs, repository_pull_request_header};
 pub use repository_pull_requests::{
-    RepositoryPullRequestsHandler, RepositoryPullRequestsView, ResultsLine, pr_facet_bar,
-    pr_view_bar, repository_pull_requests_panel,
+    RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
 };
 pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recovery};
 pub use repository_row::repository_row;

@@ -163,7 +163,7 @@ pub use empty_state::{
     agent_no_repository, centred_empty_state, centred_notice_state, empty_state, icon_empty_state,
     searched_empty_state,
 };
-pub use facet_dropdown::{FacetDropdown, FacetOptionItem, facet_dropdown};
+pub use facet_dropdown::{FacetOptionItem, facet_option_row};
 pub use file_selector::{RowContext, file_selector};
 pub use filter_chip::{ChipFlags, filter_chip};
 pub use filter_row::filter_tabs;
@@ -254,7 +254,7 @@ pub use stat_tile::stat_panel;
 pub use suggestion_block::suggestion_block;
 pub use switcher::{
     Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, focus_segment, segmented_control,
-    switcher_button, switcher_dropdown, switcher_item_id,
+    switcher_button, switcher_dropdown, switcher_item_id, switcher_panel,
 };
 pub use thread_comment::{ThreadFace, thread_header};
 pub use timeline_row::timeline_rows;

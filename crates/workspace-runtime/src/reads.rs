@@ -44,6 +44,7 @@ use shared_types::MessageInsights;
 const STARTUP_TARGET: &str = "gitvane::startup";
 const RANGE_READ_EVENT: &str = "history_range_read";
 const MILLIS_PER_SECOND: f64 = 1000.0;
+const SUBMODULE_NOT_CHECKED_OUT: &str = "submodule is not checked out";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const GRAPH_CACHE_UNAVAILABLE: &str = "graph cache service is unavailable for this read";
 const GRAPH_PAGES_UNAVAILABLE: &str = "graph page service is unavailable for this read";
@@ -218,6 +219,11 @@ pub enum ReadOperation {
     Submodules {},
     SubmoduleInspection {
         submodule_path: String,
+    },
+    SubmoduleHistory {
+        submodule_path: String,
+        request: GraphPageRequest,
+        head: String,
     },
     Subtrees {},
     Stashes {},
@@ -554,6 +560,7 @@ impl ReadOperation {
             Self::WorktreeStates { .. } => "get_worktree_states",
             Self::Submodules { .. } => "list_submodules",
             Self::SubmoduleInspection { .. } => "inspect_submodule",
+            Self::SubmoduleHistory { .. } => "get_submodule_history",
             Self::Subtrees { .. } => "list_subtrees",
             Self::Stashes { .. } => "list_stashes",
             Self::HistoryPurges { .. } => "list_history_purges",
@@ -703,7 +710,9 @@ impl ReadOperation {
             }
             Self::ArchiveTree { .. } | Self::GrepTree { .. } => GitOperationKind::HeavyRead,
             Self::FileBlame { .. } => GitOperationKind::BackgroundRead,
-            Self::GraphPage { .. } | Self::LogPage { .. } => GitOperationKind::IndexedRead,
+            Self::GraphPage { .. } | Self::LogPage { .. } | Self::SubmoduleHistory { .. } => {
+                GitOperationKind::IndexedRead
+            }
             Self::GraphRefsPage { .. } => GitOperationKind::Read,
             Self::Changelog { .. } => GitOperationKind::HeavyRead,
             Self::HistorySearch { .. } => GitOperationKind::BackgroundRead,
@@ -939,6 +948,7 @@ impl ReadResult {
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
                 | (Self::GraphRefsPage(_), ReadOperation::GraphRefsPage { .. })
                 | (Self::LogPage { .. }, ReadOperation::LogPage { .. })
+                | (Self::LogPage { .. }, ReadOperation::SubmoduleHistory { .. })
                 | (Self::HistorySearch(_), ReadOperation::HistorySearch { .. })
                 | (Self::LocalReviewSnapshot(_), ReadOperation::LocalReviewSnapshot { .. })
                 | (Self::LocalReviewDiff(_), ReadOperation::LocalReviewDiff { .. })
@@ -1602,6 +1612,35 @@ fn dispatch_read(
         ReadOperation::SubmoduleInspection { submodule_path } => {
             git_engine::inspect_submodule(path, &submodule_path, checkpoint)
                 .map(ReadResult::SubmoduleInspection)
+        }
+        ReadOperation::SubmoduleHistory { submodule_path, request, head } => {
+            crate::subproject_path::validate_subproject_path(
+                Path::new(path),
+                Path::new(&submodule_path),
+            )?;
+            let shared_types::SubmoduleCheckout::Available { workdir_path, .. } =
+                git_engine::inspect_submodule(path, &submodule_path, checkpoint)?.checkout
+            else {
+                return Err(Error::Validation { reason: SUBMODULE_NOT_CHECKED_OUT.to_owned() });
+            };
+            let pages = services
+                .graph_pages
+                .as_ref()
+                .ok_or_else(|| Error::Ipc { detail: GRAPH_PAGES_UNAVAILABLE.to_string() })?;
+            let page = log_page(
+                &workdir_path,
+                &request,
+                git_engine::LogPageSelection {
+                    positive_refs: &[head],
+                    filter: &git_engine::LogFilter::default(),
+                    graph: false,
+                },
+                pages,
+                git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+                environment,
+                checkpoint,
+            )?;
+            Ok(ReadResult::LogPage { page, text: None })
         }
         ReadOperation::Subtrees {} => {
             git_engine::list_subtrees(path, checkpoint).map(ReadResult::Subtrees)

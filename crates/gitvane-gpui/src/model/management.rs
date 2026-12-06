@@ -653,12 +653,9 @@ impl ManagementModel {
         &mut self.history
     }
 
-    pub fn submodule_history_target(&self) -> Option<(String, String)> {
-        let inspection = self.inspection.as_ref()?;
-        match &inspection.checkout {
-            SubmoduleCheckout::Available { workdir_path, head, .. } => {
-                Some((workdir_path.clone(), head_oid(head)?.to_owned()))
-            }
+    pub fn submodule_history_head(&self) -> Option<String> {
+        match &self.inspection.as_ref()?.checkout {
+            SubmoduleCheckout::Available { head, .. } => Some(head_oid(head)?.to_owned()),
             _ => None,
         }
     }

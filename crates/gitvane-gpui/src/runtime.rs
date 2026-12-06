@@ -1771,10 +1771,20 @@ impl RepositoryRuntime {
     pub fn submodule_history(
         &self,
         path: PathBuf,
+        submodule_path: String,
         head: String,
     ) -> RuntimeFuture<(Vec<CommitNode>, bool)> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move { first_commit_page(&session, path, None, head).await })
+        run_on(&self.handle, async move {
+            let operation = ReadOperation::SubmoduleHistory {
+                submodule_path,
+                request: commit_page_request(None),
+                head,
+            };
+            let page = session.load(path, operation).await?.into_log_page()?;
+            let more = page.has_more || page.truncation.is_some();
+            Ok((page.nodes, more))
+        })
     }
 
     pub fn commit_patch(&self, path: PathBuf, commit_oid: String) -> RuntimeFuture<String> {
@@ -3568,6 +3578,10 @@ impl RepositoryRuntime {
     }
 }
 
+fn commit_page_request(seed_filter: Option<GraphSeedFilter>) -> GraphPageRequest {
+    GraphPageRequest { seed_filter, pinned_sha: None, cursor: None, limit: COMMIT_LIST_PAGE_LIMIT }
+}
+
 async fn first_commit_page(
     session: &Arc<DashboardSession>,
     path: PathBuf,
@@ -3575,12 +3589,7 @@ async fn first_commit_page(
     positive_ref: String,
 ) -> Result<(Vec<CommitNode>, bool)> {
     let operation = ReadOperation::LogPage {
-        request: GraphPageRequest {
-            seed_filter,
-            pinned_sha: None,
-            cursor: None,
-            limit: COMMIT_LIST_PAGE_LIMIT,
-        },
+        request: commit_page_request(seed_filter),
         positive_refs: vec![positive_ref],
         filter: git_engine::LogFilter::default(),
         graph: false,

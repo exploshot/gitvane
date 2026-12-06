@@ -330,6 +330,7 @@ impl ReadOperation {
             | Self::WorktreeStates { .. }
             | Self::Submodules { .. }
             | Self::SubmoduleInspection { .. }
+            | Self::SubmoduleHistory { .. }
             | Self::Subtrees { .. }
             | Self::CommitIdentity { .. }
             | Self::CommitPatch { .. }

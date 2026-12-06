@@ -37,10 +37,10 @@ impl RepositoryView {
         let Some(path) = self.management.inspected_path().map(str::to_owned) else {
             return;
         };
-        let Some((workdir, head)) = self.management.submodule_history_target() else {
+        let Some(head) = self.management.submodule_history_head() else {
             return;
         };
-        let reading = self.runtime.submodule_history(self.path.join(workdir), head);
+        let reading = self.runtime.submodule_history(self.path.clone(), path.clone(), head);
         self.spawn_tracked(
             copy::JOB_LOADING_SUBMODULE_HISTORY,
             reading,

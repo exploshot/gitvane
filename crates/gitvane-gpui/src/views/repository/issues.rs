@@ -58,16 +58,17 @@ impl RepositoryView {
                 }
             }
             IssuesAction::SetSort(sort) => self.issues.set_sort(sort),
-            IssuesAction::SetSource(source) => {
+            IssuesAction::SetSource(source) if source != self.issues.source() => {
                 self.issues.set_source(source);
                 if let Some((generation, cursor)) = self.issues.begin_provider() {
                     self.load_provider_issues(generation, cursor, cx);
                 }
             }
-            IssuesAction::SetScope(filter) => {
+            IssuesAction::SetScope(filter) if filter != self.issues.filter() => {
                 self.issues.set_scope(filter);
                 self.refresh_issues(cx);
             }
+            IssuesAction::SetSource(_) | IssuesAction::SetScope(_) => {}
             IssuesAction::SelectIssue(index) => {
                 self.issue_card.dismiss();
                 if let Some((generation, target)) = self.issues.select(index) {

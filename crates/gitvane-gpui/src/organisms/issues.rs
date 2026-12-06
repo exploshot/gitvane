@@ -27,9 +27,9 @@ use crate::model::{
     IssueView, IssuesAction, IssuesBody,
 };
 use crate::molecules::{
-    IssueMenu, IssueRowStyle, Segment, action_row, card_sections, centred_empty_state, empty_state,
-    filter_tabs, hovercard_host, issue_headings, issue_hovercard, issue_row, keyed_hover,
-    panel_frame, segmented_control,
+    IssueMenu, IssueRowStyle, Segment, action_row, card_sections, centred_empty_state,
+    choice_segments, empty_state, filter_tabs, hovercard_host, issue_headings, issue_hovercard,
+    issue_row, keyed_hover, panel_frame,
 };
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
@@ -274,29 +274,6 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Stateful<Div>
         )
 }
 
-fn choice_control<T: Copy + PartialEq>(
-    choices: impl IntoIterator<Item = T>,
-    current: T,
-    id: fn(usize) -> SharedString,
-    label: fn(T) -> &'static str,
-    action: fn(T) -> IssuesAction,
-    on_action: &IssuesHandler,
-) -> Div {
-    segmented_control(
-        choices
-            .into_iter()
-            .enumerate()
-            .map(|(index, choice)| Segment {
-                id: id(index),
-                label: label(choice).into(),
-                active: choice == current,
-                focus: None,
-                on_click: press(action_click(on_action, action(choice))),
-            })
-            .collect(),
-    )
-}
-
 fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler) -> Div {
     let IssuesPanel { states, state, sort, source, scope, show_source, .. } = *props;
     h_flex()
@@ -314,7 +291,8 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
             IssuesAction::SetState,
             &[],
         ))
-        .child(choice_control(
+        .child(muted_text(copy::ISSUES_SCOPE_HEADING))
+        .child(choice_segments(
             IssueFilter::CHOICES,
             scope,
             issues_scope_id,
@@ -323,17 +301,19 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
             on_action,
         ))
         .children(show_source.then(|| {
-            choice_control(
-                IssueOrigin::CHOICES,
-                source,
-                issues_source_id,
-                IssueOrigin::label,
-                IssuesAction::SetSource,
-                on_action,
+            h_flex().gap_2().items_center().child(muted_text(copy::ISSUES_SOURCE_HEADING)).child(
+                choice_segments(
+                    IssueOrigin::CHOICES,
+                    source,
+                    issues_source_id,
+                    IssueOrigin::label,
+                    IssuesAction::SetSource,
+                    on_action,
+                ),
             )
         }))
         .child(muted_text(copy::ISSUES_SORT_HEADING))
-        .child(choice_control(
+        .child(choice_segments(
             IssueSort::CHOICES,
             sort,
             issues_sort_id,

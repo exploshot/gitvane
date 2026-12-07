@@ -230,8 +230,10 @@ pub fn pull_request_centre(
         _ => None,
     };
     let (body, active) = match state {
-        PullRequestCardState::Hidden => return None,
-        PullRequestCardState::Loading | PullRequestCardState::Unavailable => (div(), 0),
+        PullRequestCardState::Hidden if multiplan_body.is_none() => return None,
+        PullRequestCardState::Hidden
+        | PullRequestCardState::Loading
+        | PullRequestCardState::Unavailable => (div(), 0),
         PullRequestCardState::Ready(view) => {
             let inputs = ListInputs { query, selected, scroll };
             (ready(view, &inputs, on_action, on_row), view.chips.len())

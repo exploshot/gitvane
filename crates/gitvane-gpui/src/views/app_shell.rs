@@ -207,6 +207,7 @@ pub struct AppShell {
     last_repository: Option<PathBuf>,
     review_origins: HashMap<TabKey, ReviewOrigin>,
     session_save_failed: bool,
+    local_pull_requests_generation: u64,
     window_observers: Option<(Subscription, Subscription, Subscription)>,
     drafts: Rc<RefCell<CommitDrafts>>,
     navigation: ShellNavigation,
@@ -292,6 +293,7 @@ impl AppShell {
             last_repository: None,
             review_origins: HashMap::new(),
             session_save_failed: false,
+            local_pull_requests_generation: 0,
             window_observers: None,
             drafts: Rc::default(),
             navigation: ShellNavigation::new(),
@@ -746,6 +748,8 @@ impl AppShell {
         let Some(runtime) = self.repository_runtime.clone() else {
             return;
         };
+        self.local_pull_requests_generation += 1;
+        let generation = self.local_pull_requests_generation;
         let loads: Vec<_> = self
             .repository_tabs()
             .filter(|(open, _)| open.view().is_some())
@@ -756,10 +760,14 @@ impl AppShell {
             .collect();
         let work = async move {
             let mut groups = Vec::new();
+            let mut failures = Vec::new();
             for (path, label, load) in loads {
-                groups.extend(LocalPullRequestGroup::of(path, label, &load.await?));
+                match load.await {
+                    Ok(loaded) => groups.extend(LocalPullRequestGroup::of(path, label, &loaded)),
+                    Err(error) => failures.push((label, error)),
+                }
             }
-            Ok(groups)
+            Ok((groups, failures))
         };
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
@@ -769,13 +777,27 @@ impl AppShell {
             Some(copy::JOB_LOADING_LOCAL_PRS),
             work,
             cx,
-            |shell, outcome, cx| match outcome {
-                Ok(groups) => {
-                    if let Some(panel) = shell.dashboard.read(cx).pull_request_panel().cloned() {
-                        panel.update(cx, |panel, cx| panel.set_local_pull_requests(groups, cx));
+            move |shell, outcome, cx| {
+                if shell.local_pull_requests_generation != generation {
+                    return;
+                }
+                let (groups, failures) = match outcome {
+                    Ok(loaded) => loaded,
+                    Err(error) => return shell.report(copy::PR_LOCAL_LOAD_FAILED, error, cx),
+                };
+                for (label, error) in failures {
+                    let reason = copy::local_pull_requests_failure(&label, &error);
+                    shell.report(copy::PR_LOCAL_LOAD_FAILED, Error::Validation { reason }, cx);
+                }
+                match shell.dashboard.read(cx).pull_request_panel().cloned() {
+                    Some(panel) => {
+                        panel.update(cx, |panel, cx| panel.set_local_pull_requests(groups, cx))
+                    }
+                    None => {
+                        let reason = copy::PR_LOCAL_PANEL_MISSING.to_owned();
+                        shell.report(copy::PR_LOCAL_LOAD_FAILED, Error::Validation { reason }, cx)
                     }
                 }
-                Err(error) => shell.report(copy::PR_LOCAL_LOAD_FAILED, error, cx),
             },
         );
     }

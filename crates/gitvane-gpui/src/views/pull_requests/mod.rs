@@ -896,15 +896,17 @@ impl Render for PullRequestPanel {
         let hidden = matches!(self.state, PullRequestCardState::Hidden);
         let centre = match &self.state {
             PullRequestCardState::Loading => Some(pull_request_loading_card()),
-            PullRequestCardState::Hidden => Some(pull_request_no_account(Box::new(
-                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(AccountsSettingsRequested)),
-            ))),
+            PullRequestCardState::Hidden if !self.local_selected => {
+                Some(pull_request_no_account(Box::new(
+                    cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(AccountsSettingsRequested)),
+                )))
+            }
             _ => pull_request_centre(&self.state, self.syncing, handlers),
         };
         let forms = (centre.is_some() && !loading && !hidden)
             .then(|| saved_forms(&self.saved, &on_action))
             .flatten();
-        let nav = (centre.is_some() && !hidden).then(|| {
+        let nav = centre.is_some().then(|| {
             let on_programme = |id: &str| on_keyed(Self::open_programme, id);
             pull_request_nav(
                 PullRequestNavView {
@@ -912,6 +914,7 @@ impl Render for PullRequestPanel {
                     multiplan_selected: self.multiplan.selected,
                     local_selected: self.local_selected,
                     local_count: local_pull_request_count(&self.local_groups),
+                    local_only: hidden,
                     programmes: self.multiplan.choices(),
                     saved: &self.saved,
                 },

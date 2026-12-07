@@ -24,6 +24,7 @@ pub struct PullRequestNavView<'a> {
     pub multiplan_selected: bool,
     pub local_selected: bool,
     pub local_count: usize,
+    pub local_only: bool,
     pub programmes: Vec<MultiplanChoice>,
     pub saved: &'a SavedPullRequests,
 }
@@ -225,11 +226,14 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
         )
     });
     let filters =
-        saved_section(SavedKind::Filter, copy::PR_NAV_FILTERS, saved, Some(add_filter), on_action);
-    let views = saved_section(SavedKind::View, copy::PR_NAV_VIEWS, saved, add_view, on_action);
+        saved_section(SavedKind::Filter, copy::PR_NAV_FILTERS, saved, Some(add_filter), on_action)
+            .filter(|_| !view.local_only);
+    let views = saved_section(SavedKind::View, copy::PR_NAV_VIEWS, saved, add_view, on_action)
+        .filter(|_| !view.local_only);
     let PullRequestNavHandlers { on_multiplan, on_local, on_compose, on_programme, .. } = handlers;
     let local = local_bucket(&view, on_local);
-    let programme_list = programmes(&view, on_multiplan, on_compose, on_programme);
+    let programme_list =
+        (!view.local_only).then(|| programmes(&view, on_multiplan, on_compose, on_programme));
     surface(SurfaceVariant::Island)
         .flex_none()
         .h_full()
@@ -245,7 +249,7 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
                 .size_full()
                 .overflow_y_scroll()
                 .child(local)
-                .child(programme_list)
+                .children(programme_list)
                 .children(filters)
                 .children(views),
         )

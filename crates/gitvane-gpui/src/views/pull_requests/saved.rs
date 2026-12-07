@@ -234,6 +234,7 @@ impl PullRequestPanel {
             Some(filter) => {
                 self.inbox_filter = filter;
                 self.multiplan.selected = false;
+                self.local_selected = false;
                 self.saved.set_applied(Some((kind, id.to_owned())));
                 if kind == SavedKind::View {
                     self.saved.move_cursor_to(id);

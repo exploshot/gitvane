@@ -3,8 +3,8 @@ use gpui::{Div, ScrollHandle, SharedString, Stateful, div};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, mono_text,
-    muted_text, press, press_if, pressable, scrolled_rows, section_title, status_dot, text_action,
-    text_input, virtual_list,
+    muted_text, press, press_if, scrolled_rows, section_title, status_dot, text_action, text_input,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,8 +19,8 @@ use crate::model::{
     RepositoryPullRequestsBody, SyncIndicator, open_only_query, updated_ago,
 };
 use crate::molecules::{
-    PullRequestRowOptions, SelectState, empty_state, labeled_input, panel_frame, pull_request_row,
-    select_row,
+    PullRequestRowOptions, SelectState, empty_state, labeled_input, local_pull_request_row,
+    panel_frame, pull_request_row, select_row,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme;
@@ -75,27 +75,11 @@ fn local_row(
     row: &LocalRowView,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Stateful<Div> {
-    let id = local_pull_request_row_id(index);
-    let selector = id.clone();
-    pressable(
-        local_row_body(row),
-        id,
+    local_pull_request_row(
+        local_pull_request_row_id(index),
+        row,
         press(action_click(on_action, RepositoryPullRequestsAction::OpenLocal(row.id.clone()))),
     )
-    .debug_selector(move || selector.to_string())
-}
-
-fn local_row_body(row: &LocalRowView) -> Div {
-    v_flex()
-        .gap_1()
-        .py_1()
-        .child(div().child(SharedString::from(row.title.clone())))
-        .child(muted_text(SharedString::from(row.reference.clone())))
-        .child(muted_text(SharedString::from(format!(
-            "{}{}",
-            copy::REPO_PR_LOCAL_REVISION,
-            row.revision
-        ))))
 }
 
 fn branch_select(

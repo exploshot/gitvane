@@ -58,6 +58,7 @@ mod inspector_field_row;
 mod issue_hovercard;
 mod issue_row;
 mod issue_text;
+mod local_pull_request_row;
 mod log_box;
 mod managed_row;
 mod menu_row;
@@ -192,6 +193,7 @@ pub use inspector_field_row::{inspector_field_row, inspector_mono_field_row, lab
 pub use issue_hovercard::{card_sections, issue_hovercard, issue_hovercard_loading};
 pub use issue_row::{IssueMenu, IssueRowStyle, issue_headings, issue_row};
 pub use issue_text::{IssueHover, IssueOpen, issue_links, issue_text};
+pub use local_pull_request_row::local_pull_request_row;
 pub use log_box::{LogLine, log_box};
 pub use managed_row::{managed_row, value_row};
 pub use menu_row::{

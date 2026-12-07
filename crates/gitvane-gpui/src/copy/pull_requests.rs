@@ -218,3 +218,14 @@ pub fn saved_chip_label(negated: bool, field: &str, value: &str) -> String {
     let prefix = if negated { "Not " } else { "" };
     format!("{prefix}{field}: {value}")
 }
+pub const PR_NAV_LOCAL: &str = "Local";
+pub const PR_LOCAL_EMPTY: &str = "No local pull requests in the open repositories.";
+pub const PR_LOCAL_LOAD_FAILED: &str = "Could not load local pull requests";
+pub const PR_LOCAL_REPOSITORY_CLOSED: &str =
+    "The repository of this local pull request is no longer open";
+pub const JOB_LOADING_LOCAL_PRS: &str = "Loading local pull requests";
+pub const PR_LOCAL_PANEL_MISSING: &str = "The pull requests view is not available";
+
+pub fn local_pull_requests_failure(repository: &str, error: &shared_errors::Error) -> String {
+    format!("{repository}: {error}")
+}

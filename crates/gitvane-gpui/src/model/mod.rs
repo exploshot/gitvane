@@ -67,6 +67,7 @@ mod layer_form;
 mod live_effect;
 mod load_gate;
 mod local_pull_request_form;
+mod local_pull_requests;
 mod local_review;
 mod managed;
 mod management;
@@ -324,6 +325,7 @@ pub use load_gate::Begin;
 pub use local_pull_request_form::{
     LocalPullRequestDraft, LocalPullRequestField, LocalPullRequestForm,
 };
+pub use local_pull_requests::{LocalPullRequestGroup, local_pull_request_count};
 pub use local_review::{
     AgentReviewDigest, AgentSuggestionRow, CheckRowView, CheckSeverity, LocalReviewAction,
     LocalReviewField, LocalReviewMeta, LocalReviewModel, LocalReviewSnapshot, LocalReviewTab,

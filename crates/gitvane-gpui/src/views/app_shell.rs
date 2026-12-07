@@ -21,18 +21,18 @@ use crate::copy;
 use crate::element_ids::{
     KEY_ENTER, KEY_ESCAPE, SHELL_STAGE_SELECTOR, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID,
 };
-use crate::jobs::track;
+use crate::jobs::{spawn_tracked, track};
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
-    ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
-    RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice, RepositoryDisplay,
-    RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewTarget, RunDraft,
-    SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
-    SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey, TabModel,
-    TabRect, TabStatus, palette_entries, repository_display, shell_entries, unavailable_line,
-    unavailable_reason,
+    LocalPullRequestGroup, ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
+    PaletteTarget, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
+    RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewTarget,
+    RunDraft, SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation,
+    ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey,
+    TabModel, TabRect, TabStatus, palette_entries, repository_display, shell_entries,
+    unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -59,9 +59,10 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentsView, DashboardEvent, DashboardView,
-    FeedbackView, PlanStackRequested, ProviderAccountsChanged, PullRequestPanel,
-    RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent,
-    ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
+    FeedbackView, LocalPullRequestRequested, PlanStackRequested, ProviderAccountsChanged,
+    PullRequestPanel, RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView,
+    ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
+    StatusFooter,
 };
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
@@ -206,6 +207,7 @@ pub struct AppShell {
     last_repository: Option<PathBuf>,
     review_origins: HashMap<TabKey, ReviewOrigin>,
     session_save_failed: bool,
+    local_pull_requests_generation: u64,
     window_observers: Option<(Subscription, Subscription, Subscription)>,
     drafts: Rc<RefCell<CommitDrafts>>,
     navigation: ShellNavigation,
@@ -291,6 +293,7 @@ impl AppShell {
             last_repository: None,
             review_origins: HashMap::new(),
             session_save_failed: false,
+            local_pull_requests_generation: 0,
             window_observers: None,
             drafts: Rc::default(),
             navigation: ShellNavigation::new(),
@@ -381,6 +384,10 @@ impl AppShell {
                     RepositoryAction::Clone => this.open_source_dialog(SourceKind::Clone, cx),
                 }
                 cx.notify();
+            })
+            .detach();
+            cx.subscribe(&panel, |this, _, event: &LocalPullRequestRequested, cx| {
+                this.open_local_pull_request(&event.path, event.id.clone(), cx)
             })
             .detach();
             cx.subscribe(&panel, |this, _, event: &ReviewRequested, cx| {
@@ -732,6 +739,79 @@ impl AppShell {
         }
         self.navigation.select(page);
         self.show_page(cx);
+        if page == ShellPage::PullRequests {
+            self.load_local_pull_requests(cx);
+        }
+    }
+
+    fn load_local_pull_requests(&mut self, cx: &mut Context<Self>) {
+        let Some(runtime) = self.repository_runtime.clone() else {
+            return;
+        };
+        self.local_pull_requests_generation += 1;
+        let generation = self.local_pull_requests_generation;
+        let loads: Vec<_> = self
+            .repository_tabs()
+            .filter(|(open, _)| open.view().is_some())
+            .map(|(open, path)| {
+                let load = runtime.repository_pull_requests(path.to_path_buf(), None);
+                (path.to_path_buf(), open.label.to_string(), load)
+            })
+            .collect();
+        let work = async move {
+            let mut groups = Vec::new();
+            let mut failures = Vec::new();
+            for (path, label, load) in loads {
+                match load.await {
+                    Ok(loaded) => groups.extend(LocalPullRequestGroup::of(path, label, &loaded)),
+                    Err(error) => failures.push((label, error)),
+                }
+            }
+            Ok((groups, failures))
+        };
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        let messages = self.messages.clone();
+        spawn_tracked(
+            jobs,
+            messages,
+            Some(copy::JOB_LOADING_LOCAL_PRS),
+            work,
+            cx,
+            move |shell, outcome, cx| {
+                if shell.local_pull_requests_generation != generation {
+                    return;
+                }
+                let (groups, failures) = match outcome {
+                    Ok(loaded) => loaded,
+                    Err(error) => return shell.report(copy::PR_LOCAL_LOAD_FAILED, error, cx),
+                };
+                for (label, error) in failures {
+                    let reason = copy::local_pull_requests_failure(&label, &error);
+                    shell.report(copy::PR_LOCAL_LOAD_FAILED, Error::Validation { reason }, cx);
+                }
+                match shell.dashboard.read(cx).pull_request_panel().cloned() {
+                    Some(panel) => {
+                        panel.update(cx, |panel, cx| panel.set_local_pull_requests(groups, cx))
+                    }
+                    None => {
+                        let reason = copy::PR_LOCAL_PANEL_MISSING.to_owned();
+                        shell.report(copy::PR_LOCAL_LOAD_FAILED, Error::Validation { reason }, cx)
+                    }
+                }
+            },
+        );
+    }
+
+    fn open_local_pull_request(&mut self, path: &Path, id: String, cx: &mut Context<Self>) {
+        let opened = self.tabs.index_of_path(path).and_then(|index| {
+            self.tabs.get(index).and_then(OpenRepository::view).cloned().map(|view| (index, view))
+        });
+        let Some((index, view)) = opened else {
+            let error = Error::Validation { reason: copy::PR_LOCAL_REPOSITORY_CLOSED.to_owned() };
+            return self.report(copy::PR_LOCAL_LOAD_FAILED, error, cx);
+        };
+        self.select_tab(index, cx);
+        view.update(cx, |view, cx| view.open_local_review(id, cx));
     }
 
     fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {

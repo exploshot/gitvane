@@ -2890,9 +2890,13 @@ impl MicroVmSession {
 
     pub fn record_egress_denial(&self, host: EgressHost, reason: EgressDenyReason) -> Result<()> {
         let _guard = lock(&self.inner.event_lock, &self.inner.description.session_id)?;
-        if self.inner.stopping.load(Ordering::Acquire)
-            || self.inner.event_tx.capacity() <= OUTPUT_EVENT_RESERVATION
-        {
+        if self.inner.stopping.load(Ordering::Acquire) {
+            return Err(failed(MicroVmStage::Egress, &self.inner.description.session_id));
+        }
+        if self.inner.absorb_egress_after_exit(true)? {
+            return Ok(());
+        }
+        if self.inner.event_tx.capacity() <= OUTPUT_EVENT_RESERVATION {
             return Err(failed(MicroVmStage::Egress, &self.inner.description.session_id));
         }
         let sequence = self.inner.next_sequence()?;
@@ -3162,19 +3166,19 @@ impl MicroVmSession {
                             Ok(exit) => exit,
                             Err(error) => break Err(error),
                         };
-                        if !matches!(
-                            exit.as_ref(),
+                        let recorded = match exit.as_ref() {
                             Some(
-                                GuestExit::HostRejected { .. }
-                                    | GuestExit::SubscriptionRefreshFailed
-                                    | GuestExit::Refused { .. }
-                            )
-                        ) {
-                            *exit = Some(if residue {
-                                GuestExit::Failed { stage: MicroVmStage::Stream }
-                            } else {
-                                outcome
-                            });
+                                recorded @ (GuestExit::HostRejected { .. }
+                                | GuestExit::SubscriptionRefreshFailed
+                                | GuestExit::Refused { .. }),
+                            ) => recorded.clone(),
+                            _ if residue => GuestExit::Failed { stage: MicroVmStage::Stream },
+                            _ => outcome,
+                        };
+                        *exit = Some(recorded.clone());
+                        drop(exit);
+                        if let Err(error) = inner.emit_exit_event(&recorded) {
+                            break Err(error);
                         }
                         break Ok(!residue);
                     }
@@ -3322,21 +3326,39 @@ impl SessionInner {
             .map_err(|_| failed(MicroVmStage::Stream, &self.description.session_id))
     }
 
+    fn absorb_egress_after_exit(&self, denied: bool) -> Result<bool> {
+        if !self.terminal_event.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        if denied {
+            record_host_failure(
+                self,
+                &refused(MicroVmStage::Egress, MicroVmRefusal::EgressDenied),
+                MicroVmStage::Egress,
+            )?;
+        }
+        Ok(true)
+    }
+
     async fn emit_egress(
         &self,
         decision: GatewayEgressDecision,
         flow: &EgressFlow,
     ) -> Result<bool> {
-        let permit = match tokio::time::timeout(EGRESS_EVENT_TIMEOUT, self.event_tx.reserve()).await
-        {
+        let denied = matches!(decision.verdict, GatewayEgressVerdict::Denied(_));
+        let reserved = tokio::time::timeout(EGRESS_EVENT_TIMEOUT, self.event_tx.reserve()).await;
+        let _guard = lock(&self.event_lock, &self.description.session_id)?;
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(failed(MicroVmStage::Egress, &self.description.session_id));
+        }
+        if self.absorb_egress_after_exit(denied)? {
+            return Ok(true);
+        }
+        let permit = match reserved {
             Ok(result) => {
                 result.map_err(|_| failed(MicroVmStage::Egress, &self.description.session_id))?
             }
             Err(_) => {
-                let _guard = lock(&self.event_lock, &self.description.session_id)?;
-                if self.stopping.load(Ordering::Acquire) {
-                    return Err(failed(MicroVmStage::Egress, &self.description.session_id));
-                }
                 let slot = lock(&flow.decision_slot, &self.description.session_id)?
                     .take()
                     .ok_or_else(|| failed(MicroVmStage::Egress, &self.description.session_id))?;
@@ -3349,10 +3371,6 @@ impl SessionInner {
                 return Ok(false);
             }
         };
-        let _guard = lock(&self.event_lock, &self.description.session_id)?;
-        if self.stopping.load(Ordering::Acquire) {
-            return Err(failed(MicroVmStage::Egress, &self.description.session_id));
-        }
         let sequence = self.next_sequence()?;
         let event = match decision.verdict {
             GatewayEgressVerdict::Allowed { status, elapsed_ms } => {
@@ -3368,6 +3386,9 @@ impl SessionInner {
 
     fn emit_socket_stalled(&self) -> Result<()> {
         let _guard = lock(&self.event_lock, &self.description.session_id)?;
+        if self.absorb_egress_after_exit(true)? {
+            return Ok(());
+        }
         let sequence = self.next_sequence()?;
         let host = EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?;
         let slot = lock(&self.socket_stalled_slot, &self.description.session_id)?
@@ -3383,6 +3404,9 @@ impl SessionInner {
 
     fn emit_flow_limit(&self) -> Result<()> {
         let _guard = lock(&self.event_lock, &self.description.session_id)?;
+        if self.absorb_egress_after_exit(true)? {
+            return Ok(());
+        }
         let sequence = self.next_sequence()?;
         let host = EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?;
         let event =
@@ -3403,7 +3427,7 @@ impl SessionInner {
         Ok(())
     }
 
-    fn emit_exit(&self, outcome: GuestExit) -> Result<()> {
+    fn emit_exit_event(&self, outcome: &GuestExit) -> Result<()> {
         let _event_guard = lock(&self.event_lock, &self.description.session_id)?;
         if !self.terminal_event.swap(true, Ordering::AcqRel) {
             let sequence = self.next_sequence()?;
@@ -3413,10 +3437,14 @@ impl SessionInner {
                     .ok_or_else(|| failed(MicroVmStage::Stream, &self.description.session_id))?;
                 slot.send(SessionEvent::Exited { sequence, outcome: outcome.clone() });
             }
-            self.status_tx
-                .send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(outcome)));
         }
         Ok(())
+    }
+
+    fn emit_exit(&self, outcome: GuestExit) -> Result<()> {
+        let event = self.emit_exit_event(&outcome);
+        self.status_tx.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(outcome)));
+        event
     }
 }
 
@@ -3693,7 +3721,8 @@ fn record_host_failure(inner: &SessionInner, error: &Error, stage: MicroVmStage)
             error.root_cause(),
             Error::MicroVmHostRejected { .. }
                 | Error::MicroVmRefused {
-                    reason: MicroVmRefusal::GuestProtocolVersionSkew { .. },
+                    reason: MicroVmRefusal::GuestProtocolVersionSkew { .. }
+                        | MicroVmRefusal::EgressDenied,
                     ..
                 }
         )

@@ -39,6 +39,7 @@ struct Entry<K, P> {
     page: P,
     fetched: i64,
     stored: i64,
+    probe_due: bool,
 }
 
 pub(crate) struct ProbeCache<K, P> {
@@ -73,12 +74,12 @@ impl<K: PartialEq, P: Clone> ProbeCache<K, P> {
             (entry.key == *key
                 && (0..MAX_CACHED_PAGE_AGE_SECONDS).contains(&now.saturating_sub(entry.stored))
                 && (0..MAX_HEAVY_FETCH_AGE_SECONDS).contains(&now.saturating_sub(entry.fetched)))
-            .then(|| (entry.marker, entry.page.clone(), entry.stored))
+            .then(|| (entry.marker, entry.page.clone(), entry.stored, entry.probe_due))
         });
-        let Some((marker, page, stored)) = cached else {
+        let Some((marker, page, stored, probe_due)) = cached else {
             return Ok(None);
         };
-        if now.saturating_sub(stored) < self.min_probe_interval_seconds {
+        if !probe_due && now.saturating_sub(stored) < self.min_probe_interval_seconds {
             return Ok(Some((self.unprobed)(page)));
         }
         match probe.await {
@@ -88,6 +89,7 @@ impl<K: PartialEq, P: Clone> ProbeCache<K, P> {
                     self.entries.lock().await.iter_mut().find(|entry| entry.key == *key)
                 {
                     entry.stored = renewed;
+                    entry.probe_due = false;
                 }
                 refresh(page, response).map(Some)
             }
@@ -106,8 +108,25 @@ impl<K: PartialEq, P: Clone> ProbeCache<K, P> {
         while entries.len() >= MAX_CACHED_PAGES || held + bytes > MAX_CACHED_PAGE_BYTES {
             held -= entries.remove(0).bytes;
         }
-        entries.push(Entry { key, marker, bytes, page, fetched: now, stored: now });
+        entries.push(Entry {
+            key,
+            marker,
+            bytes,
+            page,
+            fetched: now,
+            stored: now,
+            probe_due: false,
+        });
         Ok(())
+    }
+
+    pub(crate) async fn force_probe_where(&self, matches: impl Fn(&K) -> bool) {
+        self.entries
+            .lock()
+            .await
+            .iter_mut()
+            .filter(|entry| matches(&entry.key))
+            .for_each(|entry| entry.probe_due = true);
     }
 
     pub(crate) async fn forget_where(&self, matches: impl Fn(&K) -> bool) {

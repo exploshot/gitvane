@@ -169,7 +169,7 @@ pub struct DependencyRefsView {
     pub base: Option<String>,
     pub head: String,
     pub menu: Option<RefSide>,
-    pub choices: Vec<String>,
+    pub choices: Vec<(usize, String)>,
 }
 
 pub struct DeltaFilter<'a> {

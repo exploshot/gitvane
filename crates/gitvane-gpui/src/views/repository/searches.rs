@@ -5,10 +5,11 @@ use super::{RepositoryView, switcher_spec};
 use crate::atoms::{SearchInput, counted_input_field, input_field};
 use crate::copy;
 use crate::element_ids::{
-    COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, CONTEXT_PROMPT_ID, DEPENDENCIES_SEARCH_ID,
-    GRAPH_FIND_ID, INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID, ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID,
-    JIRA_COMMENT_INPUT_ID, JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, REPO_PR_FACET_FILTER_ID,
-    REPO_PR_SEARCH_ID, SIDEBAR_FILTER_ID, STACK_INPUT_ID, SWITCHER_SEARCH_ID, WORKING_FILTER_ID,
+    COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, CONTEXT_PROMPT_ID, DEPENDENCIES_REF_FILTER_ID,
+    DEPENDENCIES_SEARCH_ID, GRAPH_FIND_ID, INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID, ISSUES_INPUT_ID,
+    ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID, JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID,
+    REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID, SIDEBAR_FILTER_ID, STACK_INPUT_ID,
+    SWITCHER_SEARCH_ID, WORKING_FILTER_ID,
 };
 use crate::model::CompareField;
 
@@ -22,7 +23,7 @@ pub(super) struct SearchSpec {
     write: Write,
 }
 
-pub(super) const SEARCHES: [SearchSpec; 18] = [
+pub(super) const SEARCHES: [SearchSpec; 19] = [
     SearchSpec {
         id: COMPARE_OLD_INPUT_ID,
         placeholder: Some(copy::COMPARE_OLD_PLACEHOLDER),
@@ -154,6 +155,15 @@ pub(super) const SEARCHES: [SearchSpec; 18] = [
         read: |view| view.history_deps().query(),
         write: |view, text, _, cx| {
             view.edit_filters(|model| model.set_query(text));
+            cx.notify();
+        },
+    },
+    SearchSpec {
+        id: DEPENDENCIES_REF_FILTER_ID,
+        placeholder: Some(copy::DEPENDENCY_REF_FILTER_PLACEHOLDER),
+        read: |view| view.history_deps().ref_filter(),
+        write: |view, text, _, cx| {
+            view.history_deps_mut().set_ref_filter(text);
             cx.notify();
         },
     },

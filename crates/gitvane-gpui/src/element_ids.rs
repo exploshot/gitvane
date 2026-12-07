@@ -1787,6 +1787,7 @@ pub const DEPENDENCIES_LIST_ID: &str = "dependencies-list";
 pub const DEPENDENCIES_EMPTY_SELECTOR: &str = "dependencies-empty";
 pub const DEPENDENCIES_REF_BASE_SELECTOR: &str = "dependencies-ref-base";
 pub const DEPENDENCIES_REF_HEAD_SELECTOR: &str = "dependencies-ref-head";
+pub const DEPENDENCIES_REF_FILTER_ID: &str = "dependencies-ref-filter";
 pub const DEPENDENCIES_REF_SWAP_ID: &str = "dependencies-ref-swap";
 pub const DEPENDENCIES_DELTA_SUMMARY_SELECTOR: &str = "dependencies-delta-summary";
 pub const DEPENDENCIES_ORIGIN_ID: &str = "dependencies-origin";

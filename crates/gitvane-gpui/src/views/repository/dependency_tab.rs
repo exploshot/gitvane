@@ -16,8 +16,8 @@ use super::{DiffSlot, RepositoryState, RepositoryView};
 use crate::atoms::{scrolled_rows, scrolled_top, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCIES_SEARCH_ID, DEPENDENCIES_TABLE_ID, DEPENDENCY_POLICY_FORM_ID, KEY_DOWN, KEY_ENTER,
-    KEY_ESCAPE, KEY_UP,
+    DEPENDENCIES_REF_FILTER_ID, DEPENDENCIES_SEARCH_ID, DEPENDENCIES_TABLE_ID,
+    DEPENDENCY_POLICY_FORM_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP,
 };
 use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
@@ -324,8 +324,12 @@ impl RepositoryView {
                 self.load_dependency_compare(cx);
             }
             DependencyAction::SetRefMenu(menu) => {
+                let opening = menu.is_some();
                 let menu = menu.map(|side| (side, self.dependency_ref_choices()));
                 self.history_deps_mut().set_ref_menu(menu);
+                if opening {
+                    self.focus_search(DEPENDENCIES_REF_FILTER_ID, cx);
+                }
             }
             DependencyAction::PickRef(index) => match self.history_deps_mut().pick_ref(index) {
                 Some(RefSide::Base) => self.load_dependency_compare(cx),
@@ -581,6 +585,10 @@ impl RepositoryView {
                     comparing,
                     group_by_risk: model.grouping_by_risk(),
                     refs: model.refs_view(),
+                    ref_filter: self
+                        .searches
+                        .get(DEPENDENCIES_REF_FILTER_ID)
+                        .map(|search| search.state().clone()),
                     config_available: model.config_available(),
                 },
                 &handler,

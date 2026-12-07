@@ -1,31 +1,37 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, px};
+use gpui::{Div, Entity, SharedString, Stateful, div, px};
+use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
-    muted_text, press, press_if, toggle,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, IconSize, TooltipExt, action_click,
+    button, chevron_action, icon_button, input_field, muted_text, press, press_if, section_title,
+    toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_COMPARE_SWITCH_ID, DEPENDENCIES_CONFIG_OPEN_ID, DEPENDENCIES_GROUP_SWITCH_ID,
     DEPENDENCIES_REF_BASE_SELECTOR, DEPENDENCIES_REF_HEAD_SELECTOR, DEPENDENCIES_REF_SWAP_ID,
     DEPENDENCIES_REFRESH_ADVISORIES_ID, DEPENDENCIES_SCAN_MANIFESTS_ID,
-    DEPENDENCIES_SIDEBAR_SELECTOR,
+    DEPENDENCIES_SIDEBAR_SELECTOR, choice_id,
 };
 use crate::model::{
     DependencyAction, DependencyInventoryBody, DependencyInventoryView, DependencyRefsView, RefSide,
 };
 use crate::molecules::{
-    SelectState, dependency_facet_row, dependency_policy_row, labelled_row, select_row,
-    settings_group,
+    DropdownAlign, SwitcherPanel, dependency_facet_row, dependency_policy_row, labelled_row,
+    menu_row, open_on_arrows, settings_group, switcher_dropdown,
 };
 use crate::theme;
+use gpui_base::v_flex;
 
 pub struct DependencySidebar<'a> {
     pub view: &'a DependencyInventoryView,
     pub comparing: bool,
     pub group_by_risk: bool,
     pub refs: Option<DependencyRefsView>,
+    pub ref_filter: Option<Entity<InputState>>,
     pub config_available: bool,
 }
 
@@ -99,6 +105,7 @@ fn view_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
 fn ref_row(
     side: RefSide,
     refs: &DependencyRefsView,
+    filter: Option<&Entity<InputState>>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let (selector, label, value) = match side {
@@ -111,30 +118,63 @@ fn ref_row(
             Some(refs.head.as_str()),
         ),
     };
-    select_row(
+    let open = refs.menu == Some(side);
+    let value =
+        SharedString::from(value.map_or(copy::DEPENDENCY_REF_UNSET, |name| name).to_owned());
+    let trigger = chevron_action(
         selector,
-        label,
-        value.map_or_else(
-            || SharedString::from(copy::DEPENDENCY_REF_UNSET),
-            |name| SharedString::from(name.to_owned()),
-        ),
-        SelectState { open: refs.menu == Some(side), enabled: true },
-        move |open| DependencyAction::SetRefMenu(open.then_some(side)),
-        refs.choices
+        value.clone(),
+        (IconName::ChevronDown, IconSize::Chip, false),
+        press(action_click(on_action, DependencyAction::SetRefMenu((!open).then_some(side)))),
+    )
+    .hint(value);
+    let opener = Rc::clone(on_action);
+    let trigger = open_on_arrows(trigger, move |cx| {
+        opener(DependencyAction::SetRefMenu(Some(side)), cx);
+    });
+    let panel = filter.filter(|_| open).map(|filter| SwitcherPanel {
+        title: label,
+        search: Some(input_field(filter).into_any_element()),
+        rows: refs
+            .choices
             .iter()
-            .enumerate()
-            .map(|(index, name)| (name.clone(), DependencyAction::PickRef(index)))
+            .map(|(index, name)| {
+                menu_row(
+                    choice_id(selector, *index),
+                    SharedString::from(name.clone()),
+                    false,
+                    press(action_click(on_action, DependencyAction::PickRef(*index))),
+                )
+                .into_any_element()
+            })
             .collect(),
-        on_action,
+        empty: copy::DEPENDENCY_REF_EMPTY,
+        footer: Vec::new(),
+    });
+    let dismiss = Rc::clone(on_action);
+    v_flex().gap_1().debug_selector(|| selector.to_owned()).child(section_title(label)).child(
+        switcher_dropdown(
+            selector,
+            trigger,
+            panel,
+            DropdownAlign::Start,
+            theme::MENU_WIDTH_PX,
+            move |_, _, cx| dismiss(DependencyAction::SetRefMenu(None), cx),
+        )
+        .w_full(),
     )
 }
 
-fn refs_section(refs: &DependencyRefsView, on_action: &ActionHandler<DependencyAction>) -> Div {
+fn refs_section(
+    refs: &DependencyRefsView,
+    filter: Option<&Entity<InputState>>,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
     section(
         copy::DEPENDENCY_COMPARE_REFS,
         [
-            ref_row(RefSide::Base, refs, on_action),
-            ref_row(RefSide::Head, refs, on_action),
+            ref_row(RefSide::Base, refs, filter, on_action),
+            ref_row(RefSide::Head, refs, filter, on_action),
             div().child(icon_button(
                 DEPENDENCIES_REF_SWAP_ID,
                 IconName::GitCompareArrows,
@@ -230,7 +270,12 @@ pub fn dependency_sidebar(
         .id(DEPENDENCIES_SIDEBAR_SELECTOR)
         .overflow_y_scroll()
         .child(view_section(&props, on_action))
-        .children(props.refs.as_ref().map(|refs| refs_section(refs, on_action)))
+        .children(
+            props
+                .refs
+                .as_ref()
+                .map(|refs| refs_section(refs, props.ref_filter.as_ref(), on_action)),
+        )
         .children(facets_sections(props.view, on_action))
         .child(policies_section(props.view, on_action))
         .child(data_section(&props, on_action))

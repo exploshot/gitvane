@@ -1197,6 +1197,7 @@ struct InventoryState {
     group_toggles: BTreeSet<RiskGroup>,
     menu: Option<usize>,
     ref_menu: Option<(RefSide, Vec<String>)>,
+    ref_filter: String,
     compare_selected: Option<usize>,
     base: String,
     head: String,
@@ -1509,10 +1510,20 @@ impl DependencyInsightsModel {
     }
 
     pub fn set_ref_menu(&mut self, menu: Option<(RefSide, Vec<String>)>) {
+        self.inventory.ref_filter.clear();
         self.inventory.ref_menu = menu;
     }
 
+    pub fn ref_filter(&self) -> &str {
+        &self.inventory.ref_filter
+    }
+
+    pub fn set_ref_filter(&mut self, text: String) {
+        self.inventory.ref_filter = text;
+    }
+
     pub fn refs_view(&self) -> Option<DependencyRefsView> {
+        let needle = self.inventory.ref_filter.as_bytes();
         self.inventory.compare.then(|| DependencyRefsView {
             base: self.compare_base().map(str::to_owned),
             head: self.head_ref().to_owned(),
@@ -1520,8 +1531,11 @@ impl DependencyInsightsModel {
             choices: self
                 .inventory
                 .ref_menu
-                .as_ref()
-                .map_or_else(Vec::new, |(_, choices)| choices.clone()),
+                .iter()
+                .flat_map(|(_, choices)| choices.iter().enumerate())
+                .filter(|(_, name)| contains_ignoring_ascii_case(name, needle))
+                .map(|(index, name)| (index, name.clone()))
+                .collect(),
         })
     }
 
@@ -2292,4 +2306,12 @@ impl DependencyInsightsModel {
             }
         };
     }
+}
+
+fn contains_ignoring_ascii_case(haystack: &str, needle: &[u8]) -> bool {
+    needle.is_empty()
+        || haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
 }

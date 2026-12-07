@@ -117,12 +117,10 @@ pub fn chevron_action(
 ) -> Stateful<Div> {
     let accent = theme::palette().accent;
     let chevron = icon_sized(glyph, size, accent);
-    let body = div().flex().items_center().gap_1().text_sm().text_color(rgb(accent));
-    let body = if leading {
-        body.child(chevron).child(label.into())
-    } else {
-        body.child(label.into()).child(chevron)
-    };
+    let body = div().flex().items_center().gap_1().min_w_0().text_sm().text_color(rgb(accent));
+    let label = div().min_w_0().truncate().child(label.into());
+    let body =
+        if leading { body.child(chevron).child(label) } else { body.child(label).child(chevron) };
     pressable(body, id, on_click)
 }
 

@@ -92,6 +92,7 @@ pub mod settings_document;
 pub mod settings_watch;
 pub mod signing_rows;
 pub mod stack_mutation;
+mod stack_tip_watch;
 pub mod status_coalescer;
 pub mod structural_helper;
 pub mod subproject_path;

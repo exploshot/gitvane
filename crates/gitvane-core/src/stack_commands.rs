@@ -1466,11 +1466,22 @@ pub fn sync_stack_impl(
     store: Arc<store::SqlStore>,
     repo_path: String,
     mut stack: Stack,
+    adopted_rewrites: &[String],
     canonical: PathBuf,
     _job_context: &dyn StackJobContext,
 ) -> shared_errors::Result<Stack> {
     let repository_identity = restack_workspace(&canonical)?.repository_identity;
     verify_stack_repository_identity(&stack, &repository_identity, UPDATE_STACK_COMMAND)?;
+    if let Some(unknown) = adopted_rewrites
+        .iter()
+        .find(|branch| !stack.nodes.iter().any(|node| &node.branch_name == *branch))
+    {
+        return Err(Error::Stack {
+            reason: shared_errors::StackRejection::BranchTipMissing {
+                branch_name: unknown.clone(),
+            },
+        });
+    }
     let stack_id = stack.id.as_str().to_string();
     let expected =
         block_on(store.load_stack_with_import(stack_id.clone(), repository_identity.clone()))?
@@ -1498,7 +1509,14 @@ pub fn sync_stack_impl(
             }
             Err(error) => return Err(error),
         };
-        if !git_engine::CommitAncestry::is_ancestor(&repository, &node.tip_oid, &current_tip_oid)? {
+        let adopted = adopted_rewrites.contains(&node.branch_name);
+        if !adopted
+            && !git_engine::CommitAncestry::is_ancestor(
+                &repository,
+                &node.tip_oid,
+                &current_tip_oid,
+            )?
+        {
             return Err(Error::Stack {
                 reason: shared_errors::StackRejection::ExpectedTipMismatch {
                     branch_name: node.branch_name.clone(),

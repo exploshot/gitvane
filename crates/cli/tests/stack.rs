@@ -588,7 +588,7 @@ async fn sync_refuses_a_stack_changed_after_its_snapshot_was_loaded() {
     let repo_path = stacked.fixture.path.to_str().unwrap().to_owned();
     let canonical = stacked.fixture.path.canonicalize().unwrap();
     let error = tokio::task::spawn_blocking(move || {
-        sync_stack_impl(&STACK_SERVICES, store, repo_path, stale, canonical, &NoCancellation)
+        sync_stack_impl(&STACK_SERVICES, store, repo_path, stale, &[], canonical, &NoCancellation)
     })
     .await
     .unwrap()
@@ -633,6 +633,75 @@ fn sync_refuses_a_rewritten_stack_branch_tip() {
     assert_failure(&reply, "stack", "refused");
     assert!(reply["message"].as_str().unwrap().contains(&stacked.node_branch));
     assert_eq!(stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap(), rewritten_tip);
+}
+
+fn checkout_branch(fixture: &common::Fixture, branch_name: &str) {
+    fixture.repo.set_head(&format!("refs/heads/{branch_name}")).unwrap();
+    fixture.repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force())).unwrap();
+}
+
+#[test]
+fn restack_succeeds_after_gv_amends_a_stacked_branch() {
+    let stacked = stacked_fixture();
+    advance_trunk(&stacked.fixture, &stacked.trunk_branch);
+    checkout_branch(&stacked.fixture, &stacked.node_branch);
+    let (exit, amended) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["commit", "--amend", "-m", "amended feature"],
+    );
+    assert_eq!(exit, 0, "{amended}");
+    let amended_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
+    checkout_branch(&stacked.fixture, &stacked.trunk_branch);
+    let (exit, restack) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "restack", stacked.stack_id.as_str()],
+    );
+    assert_eq!(exit, 0, "{restack}");
+    assert_success(&restack, "stack.restack", "restack");
+    let restacked_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
+    assert_ne!(restacked_tip, amended_tip);
+}
+
+#[test]
+fn sync_adopts_a_reviewed_rewrite_only_when_the_branch_is_named() {
+    let stacked = stacked_fixture();
+    let rewritten_tip = commit_on_branch(
+        &stacked.fixture,
+        &stacked.node_branch,
+        stacked.fixture.head,
+        "rewrite feature",
+    );
+    let (exit, unnamed) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "sync", stacked.stack_id.as_str(), "--adopt-rewritten", "unrelated"],
+    );
+    assert_ne!(exit, 0, "{unnamed}");
+    let (exit, adopted) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &[
+            "stack",
+            "sync",
+            stacked.stack_id.as_str(),
+            "--adopt-rewritten",
+            stacked.node_branch.as_str(),
+        ],
+    );
+    assert_eq!(exit, 0, "{adopted}");
+    assert_success(&adopted, "stack.sync", "sync");
+    assert_eq!(adopted["result"]["data"]["id"], stacked.stack_id);
+    assert_eq!(adopted["result"]["data"]["nodes"][0]["tipOid"], rewritten_tip.to_string());
+    let advanced = advance_trunk(&stacked.fixture, &stacked.trunk_branch);
+    let (exit, restack) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "restack", stacked.stack_id.as_str()],
+    );
+    assert_eq!(exit, 0, "{restack}");
+    assert_ne!(stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap(), advanced);
 }
 
 #[test]

@@ -35,6 +35,8 @@ const UPDATE_ABOUT: &str = "Update a stack from a JSON payload";
 const RENAME_ABOUT: &str = "Rename a stack without replacing its branches or bindings";
 const DELETE_ABOUT: &str = "Delete a stack";
 const RECONCILE_ABOUT: &str = "Reconcile a stack against its current branch tips";
+const ADOPT_REWRITTEN_HELP: &str =
+    "Adopt the current, reviewed tip of this stack branch even though history was rewritten";
 const SYNC_ABOUT: &str = "Adopt fast-forwarded tips of a stack's branches";
 const PREVIEW_ABOUT: &str = "Preview restacking a stack onto its current bases";
 const SHOW_BEFORE_HELP: &str = "Show the current topology before the proposed topology";
@@ -255,6 +257,8 @@ pub enum StackCommand {
     Sync {
         #[arg(help = "Stack whose fast-forwarded tips to adopt", value_parser = crate::parse_text)]
         stack_id: String,
+        #[arg(long = "adopt-rewritten", value_name = "BRANCH", help = ADOPT_REWRITTEN_HELP, value_parser = crate::parse_text)]
+        adopt_rewritten: Vec<String>,
     },
     #[command(about = PREVIEW_ABOUT)]
     Preview {
@@ -574,7 +578,9 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         StackCommand::Rename { stack_id, name } => rename(local, stack_id, name).await,
         StackCommand::Delete { stack_id } => delete(local, stack_id).await,
         StackCommand::Reconcile { stack_id } => reconcile(local, stack_id).await,
-        StackCommand::Sync { stack_id } => sync(local, stack_id).await,
+        StackCommand::Sync { stack_id, adopt_rewritten } => {
+            sync(local, stack_id, adopt_rewritten).await
+        }
         StackCommand::Preview { stack_id, show_before, show_verdicts } => {
             preview(local, stack_id, show_before, show_verdicts).await
         }
@@ -948,7 +954,11 @@ async fn reconcile(local: &Local, stack_id: String) -> Result<Output, Failure> {
     Output::new(RECONCILE_COMMAND, &result, text)
 }
 
-async fn sync(local: &Local, stack_id: String) -> Result<Output, Failure> {
+async fn sync(
+    local: &Local,
+    stack_id: String,
+    adopt_rewritten: Vec<String>,
+) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let identity = identity_path(local)?;
     let store = open_store().await?;
@@ -960,6 +970,7 @@ async fn sync(local: &Local, stack_id: String) -> Result<Output, Failure> {
                 store,
                 repo_path,
                 stack,
+                &adopt_rewritten,
                 canonical,
                 &job_context,
             )

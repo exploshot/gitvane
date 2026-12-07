@@ -345,7 +345,7 @@ EXPECTED_NAME_DIGESTS = {
     'providers': '18f6ef2d20b823cc30d5abba1767abbe809e0c5a2528e8d6c48953200d44c2cc',
     'shared-errors': 'ca720818a0c0499d300c0212fd3e830830876ff0ec15ebee23fe2ed831b81699',
     'shared-types': '7a8a3e769fed8497da2237651d4635900957b0ce929772774fd2473c08aed5cc',
-    'gitvane-cli': '86c674a7136c5c7bc611b7ed000bc7dfaeb1d57de8e3b330dd804e5ee50076ca',
+    'gitvane-cli': '5c70a1675aab23a0120b54129dbebb4103038be4ccfb8d9e7f2eab8d386d255e',
     'workspace-runtime': 'ea6945912020444bcaf97163094f0892991fbc78a9454e7c2c95896c609c9ad0',
     'workspace-runtime+lease-test-support': '35389c154b800eaf332f9b151d65384bd6398b88dc7bc1071716f3e46fb7f268',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
@@ -403,7 +403,7 @@ MACOS_NAME_DIGESTS = {
     'git-engine': '2d60727d016ff934531e1c62dc821bed7eadc409077b433218206c534a009ba3',
     'agents': '4d77318ad6a5fc8088269efbc5e16cc37eaa6d38f6dfd6264cadbbe023dce245',
     'shared-types': '672c307012ac03fc0ec6e7833326bfffe3aeb29cddd9028f62527b52dd21704e',
-    'gitvane-cli': '2008592788087f6a858e3c4c8fc9ac02cb00144f0712a2846a17d18b1d3da218',
+    'gitvane-cli': '539b23fd2f4a745898af5141c418efaf36f2399bec393bdfdca78864acb9cd9f',
     'workspace-runtime': '77840e8c4ecacb818a9b90a7448769b389e4ddc9ed40469160572601f6661351',
     'workspace-runtime+lease-test-support': 'bfeb164e246911b2c082de9e1fdab9d414c090a7a92ef9b087d568e94fbaa4bc',
 }

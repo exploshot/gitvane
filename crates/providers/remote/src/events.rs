@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -83,6 +83,7 @@ struct InvalidationChannel {
 struct InvalidationState {
     queue: VecDeque<PendingInvalidation>,
     latest: BTreeMap<RemoteGrantId, RepositoryInvalidation>,
+    revoked: BTreeSet<RemoteGrantId>,
     resync_pending: bool,
     closed: bool,
 }
@@ -109,8 +110,11 @@ impl InvalidationReceiver {
         if state.closed || !state.resync_pending {
             return Err(transport("invalidation stream is not recoverable"));
         }
-        let mut grant_ids: Vec<RemoteGrantId> =
-            repositories.iter().map(|repository| repository.grant_id.clone()).collect();
+        let mut grant_ids: Vec<RemoteGrantId> = repositories
+            .iter()
+            .map(|repository| repository.grant_id.clone())
+            .filter(|grant_id| !state.revoked.contains(grant_id))
+            .collect();
         for grant_id in state.latest.keys() {
             if !grant_ids.contains(grant_id) {
                 grant_ids.push(grant_id.clone());
@@ -217,6 +221,9 @@ impl InvalidationSink {
     }
 
     fn enqueue(&self, state: &mut InvalidationState, mut event: PendingInvalidation) -> Result<()> {
+        if state.revoked.contains(&event.event.grant_id) {
+            return Ok(());
+        }
         event.event.sequence =
             next_invalidation_sequence(state.latest.get(&event.event.grant_id), event.event.epoch)?;
         event.event.validate()?;
@@ -309,6 +316,17 @@ impl InvalidationSink {
         let event =
             discontinuity_event(session_id, incarnation, grant_id, previous.as_ref(), kind)?;
         self.enqueue(&mut state, PendingInvalidation::new(event, async { Ok(()) }, || Ok(()))?)
+    }
+
+    pub fn forget_grant(&self, grant_id: &RemoteGrantId) -> Result<()> {
+        self.channel
+            .state
+            .lock()
+            .map(|mut state| {
+                state.latest.remove(grant_id);
+                state.revoked.insert(grant_id.clone());
+            })
+            .map_err(|_| transport("invalidation sink state unavailable"))
     }
 
     pub fn discontinue(&self) -> Result<()> {

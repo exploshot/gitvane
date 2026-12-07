@@ -161,6 +161,18 @@ const REJECTION_SEPARATOR: &str = "; ";
 const UNKNOWN_CHECKOUT_HOLDER: &str = "unknown";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitCause {
+    HookRejected,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RebaseCause {
+    CheckoutCollision,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportCause {
     Dns,
     Unreachable,
@@ -523,7 +535,7 @@ pub enum Error {
     StaleHunkSelection,
 
     #[error("rebase step '{step}' failed: {detail}")]
-    Rebase { step: String, detail: String },
+    Rebase { step: String, detail: String, cause: RebaseCause },
 
     #[error("a rebase is already in progress in this repository")]
     RebaseInProgress,
@@ -682,7 +694,7 @@ pub enum Error {
     CheckoutRefused { target: String },
 
     #[error("commit failed: {detail}")]
-    Commit { detail: String },
+    Commit { detail: String, cause: CommitCause },
     #[error("commit or tag signing failed: {detail}")]
     Signing { detail: String },
 

@@ -15,7 +15,7 @@ use std::{
 use git2::{Commit, Oid, Repository, Sort};
 #[cfg(unix)]
 use rustix::{fs::Access, io::Errno};
-use shared_errors::Error;
+use shared_errors::{Error, RebaseCause};
 use shared_types::{
     RebaseAction, RebaseAvailability, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
     RebaseRecoveryEntry, RebaseRecoveryListing, RebaseRecoveryPhase, RebaseRecoveryUnavailable,
@@ -942,8 +942,9 @@ fn finish_session(
     source: &Repository,
 ) -> Result<RebaseExecution, Error> {
     let execution = result.map_err(|error| match error {
-        Error::Rebase { step, detail } => Error::Rebase {
+        Error::Rebase { step, detail, cause } => Error::Rebase {
             step,
+            cause,
             detail: format!("{detail}; {RETAINED_SEQUENCER_HINT}: {}", path.display()),
         },
         other => other,
@@ -2952,7 +2953,10 @@ fn checkout_rebase_tree(
         if conflicting_paths.is_empty() {
             rebase_git_error(REBASE_CHECKOUT_STEP, error)
         } else {
-            rebase_error(REBASE_CHECKOUT_STEP, format!("{OVERWRITE_DETAIL}: {conflicting_paths:?}"))
+            checkout_collision_error(
+                REBASE_CHECKOUT_STEP,
+                format!("{OVERWRITE_DETAIL}: {conflicting_paths:?}"),
+            )
         }
     })
 }
@@ -3131,5 +3135,13 @@ fn rebase_git_error(operation: &'static str, error: git2::Error) -> Error {
 }
 
 fn rebase_error(operation: &'static str, detail: impl Into<String>) -> Error {
-    Error::Rebase { step: operation.to_string(), detail: detail.into() }
+    Error::Rebase { step: operation.to_string(), detail: detail.into(), cause: RebaseCause::Other }
+}
+
+fn checkout_collision_error(operation: &'static str, detail: impl Into<String>) -> Error {
+    Error::Rebase {
+        step: operation.to_string(),
+        detail: detail.into(),
+        cause: RebaseCause::CheckoutCollision,
+    }
 }

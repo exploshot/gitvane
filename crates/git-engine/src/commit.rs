@@ -1,6 +1,6 @@
 use git2::{ErrorCode, Repository, RepositoryState};
 use serde::Deserialize;
-use shared_errors::Error;
+use shared_errors::{CommitCause, Error};
 use shared_types::{CommitIdentity, CommitOutcome, CommitRequest, Signature};
 use std::collections::HashMap;
 use std::fs::File;
@@ -61,9 +61,9 @@ const SECONDS_PER_MINUTE: i64 = 60;
 pub fn current_author_signature(name: String, email: String) -> Result<Signature, Error> {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() })?;
-    let timestamp = i64::try_from(elapsed.as_secs())
-        .map_err(|_| Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() })?;
+        .map_err(|_| commit_error(LOCAL_AUTHOR_TIME))?;
+    let timestamp =
+        i64::try_from(elapsed.as_secs()).map_err(|_| commit_error(LOCAL_AUTHOR_TIME))?;
     author_signature_at(name, email, timestamp)
 }
 
@@ -75,11 +75,11 @@ pub fn author_signature_at(
     let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
     let result = unsafe { libc::localtime_r(&timestamp, local.as_mut_ptr()) };
     if result.is_null() {
-        return Err(Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() });
+        return Err(commit_error(LOCAL_AUTHOR_TIME));
     }
     let local = unsafe { local.assume_init() };
     let offset_minutes = i32::try_from(local.tm_gmtoff / SECONDS_PER_MINUTE)
-        .map_err(|_| Error::Commit { detail: LOCAL_AUTHOR_TIME.to_owned() })?;
+        .map_err(|_| commit_error(LOCAL_AUTHOR_TIME))?;
     let signature = Signature { name, email, timestamp, offset_minutes };
     validated_signature(&signature)?;
     Ok(signature)
@@ -276,17 +276,24 @@ fn write_commit(
     if !output.status.success() {
         let detail = bounded_failure_detail(&output.stdout, &output.stderr);
         let detail = if detail.is_empty() { COMMIT_FAILED.to_owned() } else { detail };
-        let (prefix, suffix) = match attribute_hook(trace.path()) {
+        let (prefix, suffix, hook_rejected) = match attribute_hook(trace.path()) {
             Ok(HookAttribution::Hook { name, code }) => {
-                (format!("{name} {HOOK_STATUS_LABEL} {code}: "), String::new())
+                (format!("{name} {HOOK_STATUS_LABEL} {code}: "), String::new(), true)
             }
-            Ok(HookAttribution::Unattributed) => (String::new(), String::new()),
-            Err(reason) => (String::new(), format!(" ({ATTRIBUTION_UNAVAILABLE_LABEL}: {reason})")),
+            Ok(HookAttribution::Unattributed) => (String::new(), String::new(), false),
+            Err(reason) => {
+                (String::new(), format!(" ({ATTRIBUTION_UNAVAILABLE_LABEL}: {reason})"), false)
+            }
         };
         let budget =
             MAX_ERROR_CHARS.saturating_sub(prefix.chars().count() + suffix.chars().count());
         let detail: String = printable(&detail).chars().take(budget).collect();
-        return Err(commit_error(&format!("{prefix}{detail}{suffix}")));
+        let message = format!("{prefix}{detail}{suffix}");
+        return Err(if hook_rejected {
+            hook_rejection_error(&message)
+        } else {
+            commit_error(&message)
+        });
     }
     let head = repo.head().map_err(|error| git_err("repo_head", error))?;
     let commit = head.peel_to_commit().map_err(|error| git_err("head_commit", error))?;
@@ -423,5 +430,9 @@ fn validated_signature(signature: &Signature) -> Result<git2::Signature<'static>
 }
 
 fn commit_error(detail: &str) -> Error {
-    Error::Commit { detail: detail.to_string() }
+    Error::Commit { detail: detail.to_string(), cause: CommitCause::Other }
+}
+
+fn hook_rejection_error(detail: &str) -> Error {
+    Error::Commit { detail: detail.to_string(), cause: CommitCause::HookRejected }
 }

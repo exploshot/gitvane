@@ -6,7 +6,7 @@ use std::{
 };
 
 use git2::{Oid, Repository, RepositoryState};
-use shared_errors::Error;
+use shared_errors::{Error, RebaseCause};
 use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 
 use crate::{
@@ -511,5 +511,5 @@ fn head_oid(repo: &Repository) -> Result<String, Error> {
 }
 
 fn rebase_error(detail: String) -> Error {
-    Error::Rebase { step: OPERATION.to_owned(), detail }
+    Error::Rebase { step: OPERATION.to_owned(), detail, cause: RebaseCause::Other }
 }

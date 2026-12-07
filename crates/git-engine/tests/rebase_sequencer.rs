@@ -186,7 +186,7 @@ fn assert_session_cleanup_rejected(
     let error = git_engine::cleanup_rebase_session(fixture_path(fixture), pause_for(input))
         .expect_err("invalid retained sequencer path must be rejected");
     match error {
-        Error::Rebase { step, detail } => {
+        Error::Rebase { step, detail, .. } => {
             assert_eq!(step, REBASE_EXECUTE_STEP, "unexpected rejecting rebase step");
             assert!(detail.contains(expected_detail), "unexpected rejection detail: {detail}");
         }

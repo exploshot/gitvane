@@ -1,6 +1,6 @@
 use crate::{
-    AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, Error,
-    FlowRejection, HistoryIndexRetry, MultiplanRejection, RemoteCloneRefusal,
+    AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, CommitCause,
+    Error, FlowRejection, HistoryIndexRetry, MultiplanRejection, RebaseCause, RemoteCloneRefusal,
     SettingsEditRejection, TransportCause,
 };
 
@@ -478,7 +478,8 @@ define_error_codes! {
     Error::WorktreeWipUnrelatedHistories => "worktree_wip_unrelated_histories", InvalidInput,
     Error::Staging { .. } => "staging", Internal,
     Error::StaleHunkSelection => "stale_hunk_selection", Conflict,
-    Error::Rebase { .. } => "rebase", Internal,
+    Error::Rebase { cause: RebaseCause::CheckoutCollision, .. } => "rebase_checkout_collision", Refused,
+    Error::Rebase { cause: RebaseCause::Other, .. } => "rebase", Internal,
     Error::RebaseInProgress => "rebase_in_progress", Refused,
     Error::RebasePlanEmpty => "rebase_plan_empty", InvalidInput,
     Error::RebasePlanCommitOutsideRange { .. } => "rebase_plan_commit_outside_range", InvalidInput,
@@ -510,7 +511,8 @@ define_error_codes! {
     Error::Ipc { .. } => "ipc", Internal,
     Error::SchedulerParallelismUnavailable { .. } => "scheduler_parallelism_unavailable", Internal,
     Error::CheckoutRefused { .. } => "checkout_refused", Refused,
-    Error::Commit { .. } => "commit", Internal,
+    Error::Commit { cause: CommitCause::HookRejected, .. } => "commit_hook_rejected", Refused,
+    Error::Commit { cause: CommitCause::Other, .. } => "commit", Internal,
     Error::Signing { .. } => "signing", Refused,
     Error::PushNonFastForward { .. } => "push_non_fast_forward", Conflict,
     Error::PushRejected { .. } => "push_rejected", Conflict,

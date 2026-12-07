@@ -36,7 +36,7 @@ pub fn find_bar(
     handlers: FindBarHandlers,
 ) -> Div {
     let trailing = h_flex()
-        .gap(px(theme::SPACE_2_PX))
+        .gap(px(theme::SPACE_HAIRLINE_PX))
         .child(search_counter(counter))
         .child(icon_button(
             FIND_PREVIOUS_ID,

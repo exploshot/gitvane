@@ -117,7 +117,7 @@ fn person_row(row: &PullRequestRowView) -> Option<Div> {
         div()
             .flex()
             .items_center()
-            .gap(px(theme::SPACE_9_PX))
+            .gap(px(theme::INLINE_GROUP_GAP_PX))
             .child(
                 avatar(initials(author), theme::AVATAR_DETAIL_PX).image(row.author_picture.clone()),
             )
@@ -134,7 +134,7 @@ fn person_row(row: &PullRequestRowView) -> Option<Div> {
                         column.child(
                             div()
                                 .truncate()
-                                .text_size(px(theme::TEXT_11_5_PX))
+                                .text_size(px(theme::TEXT_DETAIL_PX))
                                 .text_color(rgb(theme::palette().text_muted))
                                 .child(SharedString::from(meta)),
                         )

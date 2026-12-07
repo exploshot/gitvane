@@ -150,7 +150,7 @@ fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div 
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(theme::SPACE_2_PX))
+        .gap(px(theme::SPACE_HAIRLINE_PX))
         .child(icon_button(
             NAV_BACK_ID,
             IconName::ChevronLeft,
@@ -215,7 +215,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
             .items_center()
             .gap_2()
             .px_3()
-            .h(px(theme::CHROME_BUTTON_PX))
+            .h(px(theme::CONTROL_H_LG_PX))
             .bg(rgb(palette.surface_raised))
             .text_sm()
             .child(icon(IconName::Folder, palette.text_secondary))
@@ -230,7 +230,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
             .items_center()
             .justify_center()
             .w(px(theme::SPLIT_CHEVRON_WIDTH_PX))
-            .h(px(theme::CHROME_BUTTON_PX))
+            .h(px(theme::CONTROL_H_LG_PX))
             .bg(rgb(palette.surface_raised))
             .child(icon(IconName::ChevronDown, palette.text_secondary)),
         SOURCE_MENU_ID,
@@ -262,7 +262,7 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
                 .flex_shrink_1()
                 .min_w_0()
                 .w(px(theme::SEARCH_TRIGGER_WIDTH_PX))
-                .h(px(theme::CHROME_BUTTON_PX))
+                .h(px(theme::CONTROL_H_LG_PX))
                 .rounded(px(theme::RADIUS_MD_PX))
                 .bg(rgb(palette.surface_raised))
                 .text_sm()

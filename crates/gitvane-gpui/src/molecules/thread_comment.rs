@@ -40,7 +40,7 @@ pub fn intent_button(
 }
 
 pub fn row() -> Div {
-    h_flex().h(px(theme::DIFF_ROW_HEIGHT_PX)).items_center().gap_2().px_2()
+    h_flex().h(px(theme::ROW_H_DENSE_PX)).items_center().gap_2().px_2()
 }
 
 fn state_tone(state: ReviewThreadState) -> BadgeTone {

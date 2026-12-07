@@ -57,7 +57,7 @@ pub fn section_header(
         .flex_none()
         .items_center()
         .gap(px(theme::SPACE_6_PX))
-        .h(px(theme::SECTION_HEADER_HEIGHT_PX))
+        .h(px(theme::TABLE_HEADER_H_PX))
         .pl(px(theme::SPACE_8_PX))
         .pr(px(theme::SPACE_4_PX))
         .child(icon_sized(chevron, IconSize::Branch, theme::palette().text_muted))

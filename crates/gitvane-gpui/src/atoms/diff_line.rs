@@ -317,7 +317,7 @@ fn diff_line_row(
         .flex_1()
         .h_full()
         .when(flow.columns.is_some(), |row| {
-            row.items_start().line_height(px(theme::DIFF_ROW_HEIGHT_PX))
+            row.items_start().line_height(px(theme::ROW_H_DENSE_PX))
         })
         .when(flow.columns.is_none(), Styled::items_center)
         .whitespace_nowrap()

@@ -136,7 +136,7 @@ pub fn when_text(cell: Div, when: impl Into<SharedString>) -> Div {
 pub fn sha_text(cell: Div, sha: impl Into<SharedString>, selected: bool) -> Div {
     let palette = theme::palette();
     let color = if selected { palette.accent } else { palette.text_muted };
-    text_cell(cell, theme::TEXT_10_5_PX, color, sha).font_family(theme::MONO_FONT_FAMILY)
+    text_cell(cell, theme::TEXT_META_PX, color, sha).font_family(theme::MONO_FONT_FAMILY)
 }
 
 #[derive(Debug, Clone, Copy)]

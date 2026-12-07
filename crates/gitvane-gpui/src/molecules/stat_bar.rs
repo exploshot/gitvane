@@ -19,7 +19,7 @@ pub fn segment_bar(segments: &[(usize, u32)]) -> Div {
     div()
         .flex()
         .flex_none()
-        .gap(px(theme::SPACE_2_PX))
+        .gap(px(theme::SPACE_HAIRLINE_PX))
         .children(segments.iter().flat_map(|(count, color)| cells(*count, *color)))
 }
 
@@ -54,7 +54,7 @@ pub fn stat_summary(file_count: usize, counts: Option<LineCounts>) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(theme::SPACE_9_PX))
+        .gap(px(theme::INLINE_GROUP_GAP_PX))
         .px(px(theme::SPACE_16_PX))
         .py(px(theme::SPACE_12_PX))
         .border_y_1()

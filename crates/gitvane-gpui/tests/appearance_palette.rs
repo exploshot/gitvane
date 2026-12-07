@@ -123,8 +123,8 @@ fn alpha_tints_composite_over_the_diff_surface() {
 }
 
 const ISLAND_GAP_PX: f32 = 10.0;
-const ISLAND_RADIUS_PX: f32 = 10.0;
-const SURFACE_RADIUS_PX: f32 = 6.0;
+const RADIUS_LG_PX: f32 = 10.0;
+const RADIUS_MD_PX: f32 = 6.0;
 const MENU_PADDING_PX: f32 = 4.0;
 const ISLAND_COLOURS: [(AppearanceTheme, u32, u32); 2] =
     [(AppearanceTheme::Dark, 0x232733, 0x12141bf0), (AppearanceTheme::Light, 0xd6d9e0, 0xfffffff0)];
@@ -133,19 +133,19 @@ const SURFACE_TOKENS: [(AppearanceTheme, [SurfaceStyle; 3]); 2] = [
         AppearanceTheme::Dark,
         [
             SurfaceStyle {
-                radius_px: SURFACE_RADIUS_PX,
+                radius_px: RADIUS_MD_PX,
                 border: 0x1a1e27,
                 background: 0x12141bff,
                 padding_px: 0.0,
             },
             SurfaceStyle {
-                radius_px: ISLAND_RADIUS_PX,
+                radius_px: RADIUS_LG_PX,
                 border: 0x232733,
                 background: 0x12141bf0,
                 padding_px: 0.0,
             },
             SurfaceStyle {
-                radius_px: SURFACE_RADIUS_PX,
+                radius_px: RADIUS_MD_PX,
                 border: 0x232733,
                 background: 0x12141bff,
                 padding_px: MENU_PADDING_PX,
@@ -156,19 +156,19 @@ const SURFACE_TOKENS: [(AppearanceTheme, [SurfaceStyle; 3]); 2] = [
         AppearanceTheme::Light,
         [
             SurfaceStyle {
-                radius_px: SURFACE_RADIUS_PX,
+                radius_px: RADIUS_MD_PX,
                 border: 0xe3e5ea,
                 background: 0xffffffff,
                 padding_px: 0.0,
             },
             SurfaceStyle {
-                radius_px: ISLAND_RADIUS_PX,
+                radius_px: RADIUS_LG_PX,
                 border: 0xd6d9e0,
                 background: 0xfffffff0,
                 padding_px: 0.0,
             },
             SurfaceStyle {
-                radius_px: SURFACE_RADIUS_PX,
+                radius_px: RADIUS_MD_PX,
                 border: 0xd6d9e0,
                 background: 0xffffffff,
                 padding_px: MENU_PADDING_PX,
@@ -193,7 +193,7 @@ fn island_tokens_match_the_vue_values_in_both_themes() {
         assert_eq!(palette.island_background.bits(), background);
     }
     assert_eq!(gitvane_gpui::theme::ISLAND_GAP_PX, ISLAND_GAP_PX);
-    assert_eq!(gitvane_gpui::theme::ISLAND_RADIUS_PX, ISLAND_RADIUS_PX);
+    assert_eq!(gitvane_gpui::theme::RADIUS_LG_PX, RADIUS_LG_PX);
 }
 
 #[test]

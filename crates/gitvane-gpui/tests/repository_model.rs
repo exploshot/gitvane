@@ -1080,18 +1080,18 @@ fn the_sticky_section_is_the_last_header_above_the_viewport() {
     let expected = cases.len();
     let mut checked = 0;
     for (viewport_top, sticky) in cases {
-        assert_eq!(sticky_section(&tops, viewport_top, theme::SECTION_HEADER_HEIGHT_PX), sticky);
+        assert_eq!(sticky_section(&tops, viewport_top, theme::TABLE_HEADER_H_PX), sticky);
         checked += 1;
     }
     assert_eq!(checked, expected);
-    assert!(sticky_section(&[], 10.0, theme::SECTION_HEADER_HEIGHT_PX).is_none());
+    assert!(sticky_section(&[], 10.0, theme::TABLE_HEADER_H_PX).is_none());
 }
 
 #[test]
 fn the_next_section_pushes_the_sticky_header_up() {
-    let pushed = sticky_section(&[0.0, 100.0], 80.0, theme::SECTION_HEADER_HEIGHT_PX);
+    let pushed = sticky_section(&[0.0, 100.0], 80.0, theme::TABLE_HEADER_H_PX);
     assert_eq!(pushed, Some(StickySection { index: 0, offset_px: -8.0 }));
-    let clear = sticky_section(&[0.0, 100.0], 60.0, theme::SECTION_HEADER_HEIGHT_PX);
+    let clear = sticky_section(&[0.0, 100.0], 60.0, theme::TABLE_HEADER_H_PX);
     assert_eq!(clear, Some(StickySection { index: 0, offset_px: 0.0 }));
 }
 

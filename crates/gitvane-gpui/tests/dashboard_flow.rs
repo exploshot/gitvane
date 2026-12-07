@@ -1755,7 +1755,7 @@ struct TabHost {
 
 impl Render for TabHost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().w(gpui::px(400.0)).h(gpui::px(theme::CHROME_BUTTON_PX)).child(workspace_tab(
+        div().w(gpui::px(400.0)).h(gpui::px(theme::CONTROL_H_LG_PX)).child(workspace_tab(
             WorkspaceTab {
                 id: tab_repository_id(0),
                 icon: gitvane_gpui::atoms::IconName::Folder,
@@ -1878,7 +1878,7 @@ impl Render for ControlsHost {
         let recorded = Rc::clone(&self.recorded);
         let handler: WindowControlHandler =
             Rc::new(move |action, _, _| recorded.borrow_mut().push(action));
-        div().h(gpui::px(theme::CHROME_BUTTON_PX)).children(window_controls(
+        div().h(gpui::px(theme::CONTROL_H_LG_PX)).children(window_controls(
             Decorations::Client { tiling: Tiling::default() },
             self.maximized,
             &handler,

@@ -136,7 +136,7 @@ pub fn workspace_tab(
         .flex()
         .flex_1()
         .items_center()
-        .h(px(theme::CHROME_BUTTON_PX))
+        .h(px(theme::CONTROL_H_LG_PX))
         .min_w(px(theme::TAB_MIN_WIDTH_PX))
         .max_w(px(max_width))
         .rounded(px(theme::RADIUS_MD_PX))

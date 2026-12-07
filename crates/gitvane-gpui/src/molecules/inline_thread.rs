@@ -61,7 +61,7 @@ fn hunk_rows(block: &ThreadBlock) -> Vec<Div> {
         .into_iter()
         .flat_map(hunk_tail)
         .map(|line| {
-            div().h(px(theme::DIFF_ROW_HEIGHT_PX)).flex().child(diff_line(
+            div().h(px(theme::ROW_H_DENSE_PX)).flex().child(diff_line(
                 &[line.old_lineno, line.new_lineno],
                 Some(line.origin),
                 false,

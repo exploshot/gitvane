@@ -100,7 +100,7 @@ fn icon_sizes_follow_the_vue_scale() {
     for (step, size) in IconSize::ALL.into_iter().enumerate() {
         assert_eq!(size.px(), FIRST_SIZE_PX + step as f32);
     }
-    assert_eq!(IconSize::Nav.px(), theme::ICON_SIZE_PX);
+    assert_eq!(IconSize::Nav.px(), theme::ICON_MD_PX);
 }
 
 #[test]

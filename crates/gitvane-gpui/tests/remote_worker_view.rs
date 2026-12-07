@@ -798,7 +798,7 @@ fn the_wide_toolbar_island_holds_commit_and_icon_split_buttons_and_no_idle_opera
     assert!(support::bounds(window, toolbar_action_id(SLUG_NETWORK_MENU).to_string()).is_none());
     assert!(support::bounds(window, OPERATIONS_BAR_SELECTOR.to_owned()).is_none());
     assert!(support::bounds(window, MANAGEMENT_BAR_SELECTOR.to_owned()).is_none());
-    assert!(toolbar.size.height >= px(theme::TOOLBAR_HEIGHT_PX));
+    assert!(toolbar.size.height >= px(theme::CONTROL_H_LG_PX));
     drop(mounted.view);
 }
 

@@ -58,7 +58,7 @@ fn bulk_button(
     pressable(
         div()
             .px(px(theme::SPACE_8_PX))
-            .py(px(theme::SPACE_2_PX))
+            .py(px(theme::SPACE_HAIRLINE_PX))
             .rounded(px(theme::RADIUS_SM_PX))
             .border_1()
             .border_color(rgb(color))

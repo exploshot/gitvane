@@ -61,7 +61,7 @@ pub fn loading_body() -> Div {
         .child(
             div()
                 .flex_none()
-                .w(px(theme::STACK_RAIL_WIDTH_PX))
+                .w(px(theme::PANE_NAV_DEFAULT_PX))
                 .child(skeleton_rows(theme::STACK_RAIL_SKELETON_ROWS)),
         )
         .child(div().flex_1().min_w_0().child(skeleton_rows(theme::STACK_SKELETON_ROWS)))

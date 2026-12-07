@@ -97,7 +97,7 @@ fn frame_with(colors: PillColors) -> Div {
         .flex_none()
         .items_center()
         .h(px(theme::STATUS_PILL_HEIGHT_PX))
-        .px(px(theme::SPACE_7_PX))
+        .px(px(theme::CHIP_PADDING_X_PX))
         .rounded(px(theme::RADIUS_FULL_PX))
         .border_1()
         .border_color(colors.border)
@@ -125,7 +125,7 @@ pub fn chord_badges(tokens: impl IntoIterator<Item = SharedString>) -> Div {
 pub fn badge_scaled(label: impl Into<SharedString>, tone: BadgeTone, scale: f32) -> Div {
     badge(label, tone)
         .h(px(theme::STATUS_PILL_HEIGHT_PX * scale))
-        .px(px(theme::SPACE_7_PX * scale))
+        .px(px(theme::CHIP_PADDING_X_PX * scale))
         .rounded(px(theme::RADIUS_FULL_PX * scale))
         .text_size(px(theme::TYPE_CAPTION_PX * scale))
 }
@@ -166,7 +166,7 @@ pub fn soft_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
     frame_with(PillColors { text: color, border: background, background })
         .border_0()
         .h(px(theme::SOFT_BADGE_HEIGHT_PX))
-        .text_size(px(theme::TEXT_10_5_PX))
+        .text_size(px(theme::TEXT_META_PX))
         .child(label.into())
 }
 
@@ -187,7 +187,7 @@ pub fn outline_chip(label: impl Into<SharedString>, tone: BadgeTone, size: ChipS
             .font_weight(FontWeight::NORMAL)
     })
     .rounded(px(theme::RADIUS_SM_PX))
-    .text_size(px(theme::TEXT_10_5_PX))
+    .text_size(px(theme::TEXT_META_PX))
     .font_family(theme::MONO_FONT_FAMILY)
     .child(label.into())
 }

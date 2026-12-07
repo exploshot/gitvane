@@ -127,7 +127,7 @@ fn parents(card: &CommitCardView, on_copy: &HashAction) -> Div {
         div().text_color(rgb(palette.text_secondary)).child(copy::COMMIT_CARD_ROOT)
     } else {
         v_flex()
-            .gap(px(theme::SPACE_2_PX))
+            .gap(px(theme::SPACE_HAIRLINE_PX))
             .children(card.parents.iter().map(|parent| oid_line(parent, on_copy)))
     };
     field(copy::COMMIT_CARD_PARENTS).child(lines)
@@ -136,7 +136,7 @@ fn parents(card: &CommitCardView, on_copy: &HashAction) -> Div {
 fn refs(card: &CommitCardView, on_copy: &HashAction) -> Option<Div> {
     (!card.refs.is_empty()).then(|| {
         field(copy::COMMIT_CARD_REFS).child(
-            div().flex().flex_wrap().gap(px(theme::SPACE_5_PX)).children(card.refs.iter().map(
+            div().flex().flex_wrap().gap(px(theme::CHIP_GAP_PX)).children(card.refs.iter().map(
                 |entry| {
                     let action = std::rc::Rc::clone(on_copy);
                     let target = entry.id.clone();

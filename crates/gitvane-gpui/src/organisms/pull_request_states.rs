@@ -27,7 +27,7 @@ pub fn repository_loading_body() -> Div {
         let column = v_flex()
             .min_h_0()
             .p_3()
-            .rounded(px(theme::ISLAND_RADIUS_PX))
+            .rounded(px(theme::RADIUS_LG_PX))
             .bg(rgb(theme::composite(palette.background, palette.island_background)))
             .child(skeleton_rows(rows));
         match width {

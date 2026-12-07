@@ -245,7 +245,7 @@ fn three_repository_islands_are_inset_from_the_shell_and_separated_by_the_gap() 
     let stage = mounted.bounds(SHELL_STAGE_SELECTOR).expect("stage");
     let view = mounted.bounds(REPOSITORY_VIEW_SELECTOR).expect("view");
     let gap = gpui::px(theme::ISLAND_GAP_PX);
-    let split = gpui::px(theme::SPLIT_HIT_WIDTH_PX);
+    let split = gpui::px(theme::SPLIT_HIT_PX);
     let [sidebar, centre, inspector] = [islands[0], islands[1], islands[2]];
     assert_eq!(centre.left() - sidebar.right(), split);
     assert_eq!(inspector.left() - centre.right(), split);

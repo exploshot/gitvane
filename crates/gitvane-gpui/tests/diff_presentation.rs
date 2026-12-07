@@ -311,7 +311,7 @@ fn mount_closing(
     close: CloseAction,
 ) -> (Entity<DiffHost>, &mut VisualTestContext) {
     let scroll = ScrollHandle::new();
-    scroll.set_offset(point(px(0.0), px(-scrolled_rows * theme::DIFF_ROW_HEIGHT_PX)));
+    scroll.set_offset(point(px(0.0), px(-scrolled_rows * theme::ROW_H_DENSE_PX)));
     let (host, window) = cx.add_window_view(move |_, cx| {
         let close_focus = cx.focus_handle().tab_stop(true);
         DiffHost {
@@ -339,7 +339,7 @@ fn diff_rows_mount_at_the_vue_row_height() {
     let found = support::bounds(window, first_line());
     assert!(found.is_some(), "first diff line not mounted");
     if let Some(found) = found {
-        assert_eq!(f32::from(found.size.height), theme::DIFF_ROW_HEIGHT_PX);
+        assert_eq!(f32::from(found.size.height), theme::ROW_H_DENSE_PX);
     }
 }
 
@@ -353,7 +353,7 @@ fn a_scrolled_diff_pins_the_hunk_header_and_a_top_diff_does_not() {
     let pinned = support::bounds(scrolled, DIFF_PINNED_SELECTOR.to_owned());
     assert!(pinned.is_some(), "pinned header missing");
     if let Some(pinned) = pinned {
-        assert_eq!(f32::from(pinned.size.height), theme::DIFF_ROW_HEIGHT_PX);
+        assert_eq!(f32::from(pinned.size.height), theme::ROW_H_DENSE_PX);
     }
 }
 
@@ -420,7 +420,7 @@ fn hunk_header_rows_mount_at_the_vue_row_height() {
     let found = support::bounds(window, DIFF_HUNK_SELECTOR.to_owned());
     assert!(found.is_some(), "hunk header row not mounted");
     if let Some(found) = found {
-        assert_eq!(f32::from(found.size.height), theme::DIFF_ROW_HEIGHT_PX);
+        assert_eq!(f32::from(found.size.height), theme::ROW_H_DENSE_PX);
     }
 }
 

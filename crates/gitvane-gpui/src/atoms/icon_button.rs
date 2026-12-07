@@ -24,7 +24,7 @@ pub fn icon_button(
     let hoverable = on_click.is_some() && !matches!(kind, IconButtonKind::Toggle { .. });
     let (frame, color) = match kind {
         IconButtonKind::Chrome => (
-            div().size(px(theme::CHROME_BUTTON_PX)).rounded(px(theme::RADIUS_MD_PX)),
+            div().size(px(theme::CONTROL_H_LG_PX)).rounded(px(theme::RADIUS_MD_PX)),
             palette.text_secondary,
         ),
         IconButtonKind::Compact => (

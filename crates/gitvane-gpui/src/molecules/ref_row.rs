@@ -59,7 +59,7 @@ pub fn ref_row(
         .flex()
         .items_center()
         .gap(px(theme::SPACE_6_PX))
-        .h(px(theme::REF_ROW_HEIGHT_PX))
+        .h(px(theme::ROW_H_PX))
         .mx(px(theme::REF_ROW_INSET_PX))
         .pl(px(leading))
         .pr(px(theme::SPACE_8_PX))

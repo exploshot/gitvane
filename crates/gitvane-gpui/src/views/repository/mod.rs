@@ -1818,7 +1818,7 @@ impl RepositoryView {
             let header = stops.iter().find(|stop| stop.target == SidebarTarget::Section(kind));
             if let Some(header) = header {
                 let offset = self.sidebar_scroll.offset();
-                let top = -(header.row as f32 * theme::REF_ROW_HEIGHT_PX);
+                let top = -(header.row as f32 * theme::ROW_H_PX);
                 self.sidebar_scroll.set_offset(gpui::point(offset.x, px(top)));
             }
         }
@@ -4830,7 +4830,7 @@ impl RepositoryView {
             .justify_between()
             .gap(px(theme::SPACE_8_PX))
             .px(px(theme::SPACE_8_PX))
-            .min_h(px(theme::TOOLBAR_HEIGHT_PX))
+            .min_h(px(theme::CONTROL_H_LG_PX))
             .child(start)
             .child(self.toolbar_actions(compact, cx))
     }

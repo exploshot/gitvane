@@ -385,7 +385,7 @@ fn group_file_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<Any
         .iter()
         .map(|file| match file {
             GroupFile::Loaded(index, entry) => div()
-                .h(px(theme::REF_ROW_HEIGHT_PX))
+                .h(px(theme::ROW_H_PX))
                 .child(changed_file_row(
                     review_group_file_id(*index),
                     entry.path.clone(),
@@ -400,7 +400,7 @@ fn group_file_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<Any
                 .flex()
                 .items_center()
                 .gap_2()
-                .h(px(theme::REF_ROW_HEIGHT_PX))
+                .h(px(theme::ROW_H_PX))
                 .px(px(theme::SPACE_16_PX))
                 .text_sm()
                 .child(div().flex_1().min_w_0().truncate().child(SharedString::from(*path)))

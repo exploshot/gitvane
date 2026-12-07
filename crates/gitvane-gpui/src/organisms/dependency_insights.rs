@@ -159,7 +159,7 @@ fn footer(view: &DependencyInventoryView) -> Div {
         .border_t_1()
         .border_color(rgb(palette.panel_border))
         .bg(rgb(palette.panel_background))
-        .text_size(px(theme::TEXT_11_5_PX))
+        .text_size(px(theme::TEXT_DETAIL_PX))
         .text_color(rgb(palette.text_faint))
         .child(copy::dependency_footer_count(shown, view.packages))
         .child(div().ml_auto().child(copy::DEPENDENCY_KEYBOARD_HINT))
@@ -198,7 +198,7 @@ pub fn dependency_inventory_panel(
         .flex_1()
         .min_h_0()
         .child(toolbar)
-        .child(bar(theme::SPACE_7_PX).child(dependency_chips(view, on_action)))
+        .child(bar(theme::CHIP_PADDING_X_PX).child(dependency_chips(view, on_action)))
         .child(
             div()
                 .flex()

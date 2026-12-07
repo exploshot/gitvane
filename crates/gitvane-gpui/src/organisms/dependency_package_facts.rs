@@ -72,7 +72,7 @@ fn version_row(row: &VersionRowView) -> AnyElement {
         )
         .child(
             mono_text(SharedString::from(row.version.clone()), palette.text)
-                .text_size(px(theme::TEXT_11_5_PX)),
+                .text_size(px(theme::TEXT_DETAIL_PX)),
         )
         .children(row.age_days.map(|days| {
             div().text_color(rgb(palette.text_faint)).child(copy::dependency_age_ago(days))

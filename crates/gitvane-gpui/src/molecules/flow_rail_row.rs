@@ -25,7 +25,7 @@ pub fn flow_rail_row(
         .flex()
         .items_center()
         .gap(px(theme::SPACE_6_PX))
-        .min_h(px(theme::REF_ROW_HEIGHT_PX))
+        .min_h(px(theme::ROW_H_PX))
         .when(view.detail.is_some(), |row| row.py_1())
         .mx(px(theme::REF_ROW_INSET_PX))
         .px(px(theme::SPACE_8_PX))

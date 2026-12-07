@@ -125,7 +125,7 @@ fn empty_cell() -> Div {
 fn version_text(text: Option<&str>, color: u32) -> Div {
     match text {
         Some(text) => mono_text(SharedString::from(text.to_owned()), color)
-            .text_size(px(theme::TEXT_11_5_PX))
+            .text_size(px(theme::TEXT_DETAIL_PX))
             .font_features(theme::tabular_figures()),
         None => empty_cell(),
     }

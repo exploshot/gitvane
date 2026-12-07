@@ -10,7 +10,7 @@ pub fn side_card() -> Div {
         .min_w_0()
         .border_1()
         .border_color(rgb(palette.border))
-        .rounded(px(theme::SURFACE_RADIUS_PX))
+        .rounded(px(theme::RADIUS_MD_PX))
         .bg(rgb(palette.surface))
 }
 
@@ -19,10 +19,10 @@ pub fn callout() -> Div {
     v_flex()
         .gap_1()
         .px(px(theme::REVIEW_CALLOUT_PADDING_X_PX))
-        .py(px(theme::SPACE_9_PX))
+        .py(px(theme::INLINE_GROUP_GAP_PX))
         .border_1()
         .border_color(palette.accent_bg.rgba())
-        .rounded(px(theme::SURFACE_RADIUS_PX))
+        .rounded(px(theme::RADIUS_MD_PX))
         .bg(palette.accent_bg.rgba())
 }
 

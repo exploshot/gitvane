@@ -144,7 +144,7 @@ impl RenderOnce for ImageCompare {
         v_flex()
             .gap_1()
             .w_full()
-            .h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::DIFF_ROW_HEIGHT_PX))
+            .h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::ROW_H_DENSE_PX))
             .overflow_hidden()
             .p(px(theme::SPACE_8_PX))
             .bg(rgb(theme::palette().surface))

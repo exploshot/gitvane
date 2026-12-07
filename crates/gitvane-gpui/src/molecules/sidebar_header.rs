@@ -36,7 +36,7 @@ pub fn sidebar_header(
         .items_center()
         .gap(px(theme::SPACE_4_PX))
         .h(px(theme::SIDEBAR_HEADER_HEIGHT_PX))
-        .px(px(theme::SPACE_5_PX))
+        .px(px(theme::CHIP_GAP_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .child(icon_button(
@@ -103,7 +103,7 @@ pub fn sidebar_rail(
         .flex_none()
         .items_center()
         .gap(px(theme::SPACE_4_PX))
-        .py(px(theme::SPACE_5_PX))
+        .py(px(theme::CHIP_GAP_PX))
         .child(header_button(
             SIDEBAR_RAIL_HEAD_ID,
             IconName::GitBranch,

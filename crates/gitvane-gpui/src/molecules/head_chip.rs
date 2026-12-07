@@ -44,7 +44,7 @@ pub fn head_chip(
             div()
                 .flex()
                 .items_center()
-                .gap(px(theme::SPACE_5_PX))
+                .gap(px(theme::CHIP_GAP_PX))
                 .min_w_0()
                 .text_color(rgb(palette.teal))
                 .child(icon_sized(IconName::GitBranch, IconSize::Branch, palette.teal))

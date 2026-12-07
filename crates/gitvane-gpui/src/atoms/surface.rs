@@ -23,19 +23,19 @@ pub fn surface_style(variant: SurfaceVariant) -> SurfaceStyle {
     let palette = theme::palette();
     match variant {
         SurfaceVariant::Standard => SurfaceStyle {
-            radius_px: theme::SURFACE_RADIUS_PX,
+            radius_px: theme::RADIUS_MD_PX,
             border: palette.panel_border,
             background: theme::solid(palette.panel_background),
             padding_px: 0.0,
         },
         SurfaceVariant::Island => SurfaceStyle {
-            radius_px: theme::ISLAND_RADIUS_PX,
+            radius_px: theme::RADIUS_LG_PX,
             border: palette.island_border,
             background: palette.island_background.bits(),
             padding_px: 0.0,
         },
         SurfaceVariant::Menu => SurfaceStyle {
-            radius_px: theme::SURFACE_RADIUS_PX,
+            radius_px: theme::RADIUS_MD_PX,
             border: palette.border,
             background: theme::solid(palette.panel_background),
             padding_px: theme::MENU_PADDING_PX,

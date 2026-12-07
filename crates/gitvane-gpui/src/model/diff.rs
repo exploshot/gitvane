@@ -1007,7 +1007,7 @@ impl DiffModel {
     }
 
     pub fn row_heights(&self, list_px: f32) -> Rc<RowHeights> {
-        self.flow.heights(theme::DIFF_ROW_HEIGHT_PX, self.wrap_columns(list_px))
+        self.flow.heights(theme::ROW_H_DENSE_PX, self.wrap_columns(list_px))
     }
 
     pub fn max_hscroll(&self, list_px: f32) -> f32 {

@@ -161,7 +161,7 @@ fn branch_label(path: &str, branch: String) -> Div {
         .debug_selector(move || selector)
         .min_w_0()
         .truncate()
-        .text_size(px(theme::TEXT_10_5_PX))
+        .text_size(px(theme::TEXT_META_PX))
         .text_color(rgb(theme::palette().teal))
         .child(SharedString::from(branch))
 }

@@ -523,7 +523,7 @@ fn reviewed_check(reviewed: bool) -> Div {
 }
 
 fn tree_rows_in_window(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
-    let window = scrolled_rows(props.tree_scroll, props.rows.len(), theme::REF_ROW_HEIGHT_PX);
+    let window = scrolled_rows(props.tree_scroll, props.rows.len(), theme::ROW_H_PX);
     props
         .rows
         .iter()
@@ -564,8 +564,8 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             REVIEW_TREE_LIST_ID,
             props.tree_scroll,
             props.rows.len(),
-            scrolled_rows(props.tree_scroll, props.rows.len(), theme::REF_ROW_HEIGHT_PX),
-            theme::REF_ROW_HEIGHT_PX,
+            scrolled_rows(props.tree_scroll, props.rows.len(), theme::ROW_H_PX),
+            theme::ROW_H_PX,
             tree_rows_in_window(props, on_action),
         ))
 }
@@ -670,7 +670,7 @@ fn details(header: &ReviewHeader, totals: LineCounts) -> Div {
     let count = rows.len();
     let card = side_card().debug_selector(|| REVIEW_DETAILS_SELECTOR.to_owned()).children(
         rows.into_iter().enumerate().map(|(index, row)| {
-            row.px(px(theme::SPACE_10_PX)).py(px(theme::SPACE_5_PX)).when(index > 0, |row| {
+            row.px(px(theme::SPACE_10_PX)).py(px(theme::CHIP_GAP_PX)).when(index > 0, |row| {
                 row.border_t_1().border_color(rgb(theme::palette().panel_border))
             })
         }),
@@ -756,7 +756,7 @@ pub(super) fn status_bar(text: SharedString) -> Div {
         .px(px(theme::SPACE_16_PX))
         .border_t_1()
         .border_color(rgb(theme::palette().border))
-        .text_size(px(theme::TEXT_11_5_PX))
+        .text_size(px(theme::TEXT_DETAIL_PX))
         .text_color(rgb(theme::palette().text_muted))
         .gap(px(theme::SPACE_8_PX))
         .child(text)

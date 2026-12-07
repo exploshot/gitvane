@@ -1040,12 +1040,7 @@ async fn gv_remote_stage_normalises_dot_and_dot_slash_pathspecs_like_local() {
     );
 
     let dotted = gv_remote(root.path(), &["stage", "./new.txt"]).await;
-    if dotted["status"] != "success" {
-        daemon.0.kill().unwrap();
-        let mut stderr = String::new();
-        daemon.0.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
-        panic!("{dotted}\n{stderr}");
-    }
+    assert_eq!(dotted["status"], "success", "{dotted}");
     let staged: Vec<&str> = dotted["result"]["paths"]
         .as_array()
         .unwrap()

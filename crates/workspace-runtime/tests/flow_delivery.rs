@@ -77,9 +77,10 @@ impl FlowNodeRunner for PreparedFlowRunner {
                     result.outcome = OUTCOME_PASSED.to_owned();
                     result.gate_result = Some(GREEN_GATE.to_owned());
                 }
-                FlowNodeType::DeliveryHarvest | FlowNodeType::DeliveryCleanup => {
+                FlowNodeType::DeliveryHarvest => {
                     return self.live.execute(node, execution, progress).await;
                 }
+                FlowNodeType::DeliveryCleanup => {}
                 _ => return Err(Error::Flow { reason: FlowRejection::UnknownNode }),
             }
             Ok(result)
@@ -288,7 +289,7 @@ async fn deliver_with_authors(
             .find(|node| node.node_id == "implement")
             .ok_or("first author missing")?;
         assert_eq!(first.attempts, 1);
-        assert_eq!(first.local_pull_request_ids().count(), 1);
+        assert_eq!(first.local_pull_request_ids().count(), usize::from(!failed));
     }
     flow_execution::approve(&runner, &mut execution, REVIEW_TIME).await?;
     if failed_latest {

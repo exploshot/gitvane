@@ -745,6 +745,10 @@ impl gitvane_core::pull_request_inbox::PullRequestInboxSource for ScriptedInboxS
         })
     }
 
+    fn forget_cached_pages(&self) -> FakeFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn poll_signal(&self) -> FakeFuture<'_, providers::transport::conditional::InboxSignalPoll> {
         self.polls.fetch_add(1, Ordering::SeqCst);
         let signal = self.signal.clone();

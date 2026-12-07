@@ -23,6 +23,7 @@ use reqwest::{
     Method, Request, StatusCode, Url,
     header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION, USER_AGENT},
 };
+use serde::Deserialize;
 use serde_json::Value;
 use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::pull_request_inbox::{ConditionalValidatorRecord, PrInboxBucket};
@@ -249,7 +250,6 @@ const GRAPHQL_ERROR_NOT_FOUND: &str = "not_found";
 const GRAPHQL_ERROR_RATE_LIMITED: &str = "rate_limited";
 const GRAPHQL_RATE_LIMIT_FIELD: &str = "rateLimit";
 const GRAPHQL_RESET_AT_FIELD: &str = "resetAt";
-const GRAPHQL_COST_FIELD: &str = "cost";
 const GRAPHQL_RESET_AT_MALFORMED: &str = "; resetAt malformed";
 const TRANSPORT_OPERATION: &str = "transport";
 const GRAPHQL_ERROR_INVALID: &str = "invalid";
@@ -2481,18 +2481,34 @@ enum GraphQlReset {
     Bounded(i64),
 }
 
+#[derive(Deserialize)]
+struct CostEnvelope {
+    data: Option<CostData>,
+}
+
+#[derive(Deserialize)]
+struct CostData {
+    #[serde(rename = "rateLimit")]
+    rate_limit: Option<CostRateLimit>,
+}
+
+#[derive(Deserialize)]
+struct CostRateLimit {
+    cost: Option<Value>,
+}
+
 fn graphql_cost(call: SpendCall, body: &[u8]) -> HeaderReading {
     if call.graphql_operation.is_none() {
         return HeaderReading::Absent;
     }
-    let Ok(value) = serde_json::from_slice::<Value>(body) else {
-        return HeaderReading::Malformed;
+    let envelope = match serde_json::from_slice::<CostEnvelope>(body) {
+        Ok(envelope) => envelope,
+        Err(error) if error.is_data() => return HeaderReading::Malformed,
+        Err(_) => return HeaderReading::Absent,
     };
-    let Some(rate_limit) = value.get("data").and_then(|data| data.get(GRAPHQL_RATE_LIMIT_FIELD))
-    else {
-        return HeaderReading::Absent;
-    };
-    match rate_limit.get(GRAPHQL_COST_FIELD) {
+    let cost =
+        envelope.data.and_then(|data| data.rate_limit).and_then(|rate_limit| rate_limit.cost);
+    match cost {
         None | Some(Value::Null) => HeaderReading::Absent,
         Some(cost) => match cost.as_u64() {
             Some(points) => HeaderReading::Value(points),

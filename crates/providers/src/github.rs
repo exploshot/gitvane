@@ -36,6 +36,8 @@ use crate::{transport::is_cloud_github_api, wire};
 
 pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
 pub const NEXT_UNVERIFIED_GHES_VERSION: [u32; 2] = [3, 22];
+const NO_MIN_PROBE_INTERVAL_SECONDS: i64 = 0;
+const INBOX_MIN_PROBE_INTERVAL_SECONDS: i64 = 300;
 const GHES_REST_SUFFIX: &str = "/api/v3";
 const INVALID_GHES_ORIGINS: &str =
     "GitHub Enterprise API origin must match the web origin with /api/v3";
@@ -191,8 +193,16 @@ impl GithubAdapter {
             return Err(wire::rejected(INVALID_GHES_ORIGINS));
         }
         Ok(Self {
-            sync_pages: ProbeCache::new(Arc::clone(&client.clock)),
-            inbox_pages: ProbeCache::new(Arc::clone(&client.clock)),
+            sync_pages: ProbeCache::new(
+                Arc::clone(&client.clock),
+                NO_MIN_PROBE_INTERVAL_SECONDS,
+                |page| page,
+            ),
+            inbox_pages: ProbeCache::new(
+                Arc::clone(&client.clock),
+                INBOX_MIN_PROBE_INTERVAL_SECONDS,
+                PullRequestInboxPage::without_rate_limit,
+            ),
             client,
         })
     }

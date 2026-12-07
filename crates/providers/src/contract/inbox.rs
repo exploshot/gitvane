@@ -171,6 +171,10 @@ impl PullRequestInboxPage {
         Ok(Self { items, next, rate_limit })
     }
 
+    pub fn without_rate_limit(self) -> Self {
+        Self { rate_limit: RateLimit::default(), ..self }
+    }
+
     pub fn items(&self) -> &[PullRequestInboxItem] {
         &self.items
     }

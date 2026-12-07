@@ -44,11 +44,17 @@ struct Entry<K, P> {
 pub(crate) struct ProbeCache<K, P> {
     entries: Mutex<Vec<Entry<K, P>>>,
     clock: Arc<dyn Clock>,
+    min_probe_interval_seconds: i64,
+    unprobed: fn(P) -> P,
 }
 
 impl<K: PartialEq, P: Clone> ProbeCache<K, P> {
-    pub(crate) fn new(clock: Arc<dyn Clock>) -> Self {
-        Self { entries: Mutex::new(Vec::new()), clock }
+    pub(crate) fn new(
+        clock: Arc<dyn Clock>,
+        min_probe_interval_seconds: i64,
+        unprobed: fn(P) -> P,
+    ) -> Self {
+        Self { entries: Mutex::new(Vec::new()), clock, min_probe_interval_seconds, unprobed }
     }
 
     pub(crate) async fn unchanged_or_refetch<Probe, Refresh>(
@@ -67,11 +73,14 @@ impl<K: PartialEq, P: Clone> ProbeCache<K, P> {
             (entry.key == *key
                 && (0..MAX_CACHED_PAGE_AGE_SECONDS).contains(&now.saturating_sub(entry.stored))
                 && (0..MAX_HEAVY_FETCH_AGE_SECONDS).contains(&now.saturating_sub(entry.fetched)))
-            .then(|| (entry.marker, entry.page.clone()))
+            .then(|| (entry.marker, entry.page.clone(), entry.stored))
         });
-        let Some((marker, page)) = cached else {
+        let Some((marker, page, stored)) = cached else {
             return Ok(None);
         };
+        if now.saturating_sub(stored) < self.min_probe_interval_seconds {
+            return Ok(Some((self.unprobed)(page)));
+        }
         match probe.await {
             Ok(response) if change_marker(&response.value, connection) == marker => {
                 let renewed = self.clock.unix_seconds()?;

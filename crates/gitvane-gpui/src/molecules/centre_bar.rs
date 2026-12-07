@@ -5,7 +5,6 @@ use crate::atoms::{BadgeTone, TooltipExt, compact_tab, press, pressable};
 use crate::copy;
 use crate::element_ids::CENTRE_BAR_SELECTOR;
 use crate::theme;
-use gpui_base::v_flex;
 
 pub struct CentreTabView {
     pub id: &'static str,
@@ -80,13 +79,4 @@ pub fn centre_bar(lead: Vec<AnyElement>, actions: Vec<AnyElement>) -> Div {
                 .min_w_0()
                 .children(actions),
         )
-}
-
-pub fn labelled_action(control: impl IntoElement, label: &'static str) -> Div {
-    v_flex().flex_none().items_center().child(control).child(
-        div()
-            .text_size(px(theme::TYPE_CAPTION_PX))
-            .text_color(rgb(theme::palette().text_muted))
-            .child(label),
-    )
 }

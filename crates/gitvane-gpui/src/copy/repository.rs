@@ -99,7 +99,6 @@ pub fn stash_drop_question(reference: &str) -> String {
     format!("Drop {reference}?")
 }
 pub const HISTORY_ACTIONS: &str = "History actions";
-pub const HISTORY_ACTIONS_LABEL: &str = "Actions";
 pub const COMPARE_ACTION: &str = "Compare";
 pub const COMPARE_FORM_ACTION: &str = "Compare revisions…";
 pub const COMPARE_LOAD: &str = "Load";
@@ -110,10 +109,10 @@ pub const FIND_PREVIOUS: &str = "Previous match";
 pub const FIND_NEXT: &str = "Next match";
 pub const FIND_CLOSE: &str = "Clear find";
 
-pub fn history_loaded_commit_count(count: usize) -> String {
+pub fn history_loaded_commit_count(count: usize, grouped: &str) -> String {
     match count {
         1 => "1 commit loaded".to_owned(),
-        _ => format!("{count} commits loaded"),
+        _ => format!("{grouped} commits loaded"),
     }
 }
 

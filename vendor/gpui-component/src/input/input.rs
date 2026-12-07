@@ -21,7 +21,6 @@ use rust_i18n::t;
 
 use super::state::{TextInputState, sync_focused_input_registry};
 use super::{InputContentType, InputState, sync_native_content_type};
-use crate::ThemeStyled as _;
 
 /// Set when the platform draws the touch selection UI of a focused input.
 #[derive(Default)]
@@ -808,10 +807,6 @@ impl RenderOnce for Input {
             .items_center()
             .gap(gap_x)
             .refine_style(&self.style)
-            .when(
-                focused && self.appearance && self.bordered && self.focus_bordered,
-                |this| this.focus_ring_style(window, cx),
-            )
             .children(prefix.map(|p| {
                 div()
                     .when(presentation.is_disabled(), |this| this.opacity(0.5))

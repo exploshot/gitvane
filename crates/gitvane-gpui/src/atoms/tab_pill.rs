@@ -6,8 +6,10 @@ use crate::theme;
 
 pub fn tab_pill<E: Styled>(element: E, selected: bool) -> E {
     let element = element
+        .flex()
+        .items_center()
+        .min_h(px(theme::CONTROL_H_PX))
         .px_3()
-        .py_1()
         .rounded_md()
         .border_1()
         .border_color(rgb(if selected {

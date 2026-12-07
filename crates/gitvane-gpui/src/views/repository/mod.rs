@@ -29,10 +29,10 @@ use workspace_runtime::repository_watch_hub::HubSubscription;
 use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
-    SearchInput, SurfaceVariant, TextInput, flow_width_px, icon_button, icon_sized, jump_to_row,
-    keep_top, meta_text, muted_text, press, press_if, reveal_row, scrolled_rows, scrolled_top,
-    secondary_button, section_title, split_gutter, split_pane_handle, surface, text_action,
-    text_input, toolbar_divider, viewport_rows,
+    SearchInput, SurfaceVariant, TextInput, adorned_input_field, flow_width_px, icon_button,
+    icon_sized, jump_to_row, keep_top, meta_text, muted_text, press, press_if, reveal_row,
+    scrolled_rows, scrolled_top, secondary_button, section_title, split_gutter, split_pane_handle,
+    surface, text_action, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -59,6 +59,7 @@ use crate::jobs::{
     BackgroundJobs, JobOutcome, is_cancelled, is_scheduler_shutdown, is_superseded, track,
 };
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
+use crate::model::group_thousands;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette,
@@ -93,8 +94,8 @@ use crate::molecules::{
     DismissHandler, DropdownAlign, FindBarHandlers, FindKey, GapAction, InsightsToggleAction,
     OverflowItem, OverflowMenu, RowContext, Segment, Switcher, SwitcherChoice, SwitcherPanel,
     centre_bar, centre_tab, choice_row, dropdown_host, file_selector, find_bar, find_key,
-    hunk_actions, labelled_action, menu_row, mode_pill, overflow_menu, segmented_control,
-    switcher_button, switcher_dropdown, switcher_item_id, tab_track,
+    hunk_actions, menu_row, mode_pill, overflow_menu, segmented_control, switcher_button,
+    switcher_dropdown, switcher_item_id, tab_track,
 };
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchReveal,
@@ -3937,14 +3938,17 @@ impl RepositoryView {
         });
         let title = h_flex()
             .flex_none()
-            .items_baseline()
+            .items_center()
             .gap_2()
             .child(section_title(copy::VIEW_HISTORY))
-            .child(meta_text(copy::history_loaded_commit_count(self.graph.len())))
+            .child(meta_text(copy::history_loaded_commit_count(
+                self.graph.len(),
+                &group_thousands(self.graph.len() as u64),
+            )))
             .into_any_element();
         let actions = [find_panel.into_any_element()]
             .into_iter()
-            .chain([labelled_action(menu, copy::HISTORY_ACTIONS_LABEL).into_any_element()])
+            .chain([menu.into_any_element()])
             .chain(compare)
             .collect();
         centre_bar(vec![title], actions)
@@ -4853,27 +4857,31 @@ impl RepositoryView {
         } else {
             copy::find_counter(self.find_position(&found), found.len()).into()
         };
-        let find_input =
-            self.search_field(GRAPH_FIND_ID).flex_1().min_w_0().on_key_down(cx.listener(
-                |this, event: &KeyDownEvent, window, cx| match find_key(&event.keystroke) {
-                    Some(FindKey::Close) => {
-                        cx.stop_propagation();
-                        this.clear_find(window, cx)
+        let on_find_key = cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            match find_key(&event.keystroke) {
+                Some(FindKey::Close) => {
+                    cx.stop_propagation();
+                    this.clear_find(window, cx)
+                }
+                Some(FindKey::Step(forward)) => {
+                    cx.stop_propagation();
+                    if this.code_search.is_scoped() {
+                        this.run_code_search(cx)
+                    } else {
+                        this.step_find(forward, cx)
                     }
-                    Some(FindKey::Step(forward)) => {
-                        cx.stop_propagation();
-                        if this.code_search.is_scoped() {
-                            this.run_code_search(cx)
-                        } else {
-                            this.step_find(forward, cx)
-                        }
-                    }
-                    None => {}
-                },
-            ));
+                }
+                None => {}
+            }
+        });
         let find_panel = {
             find_bar(
-                find_input,
+                |trailing| {
+                    self.search_field_with(GRAPH_FIND_ID, |state| {
+                        adorned_input_field(state, trailing)
+                    })
+                    .on_key_down(on_find_key)
+                },
                 mode_pill(
                     CODE_SEARCH_SCOPE_ID,
                     copy::CODE_SEARCH_SCOPE,

@@ -6,8 +6,8 @@ use shared_types::{CommitRange, GraphCursor, GraphPage, GraphSeedFilter, History
 
 use crate::reads::{ReadOperation, ReadResult};
 
-pub const REVEAL_WINDOW_ROWS: u32 = 240;
-pub const REVEAL_LEAD_ROWS: u64 = 80;
+pub const REVEAL_WINDOW_ROWS: u32 = 64;
+pub const REVEAL_LEAD_ROWS: u64 = 16;
 pub const INDEX_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub const INDEX_PROGRESS_POLL_INTERVAL: Duration = Duration::from_millis(2);
 pub const INDEX_RETRY_LIMIT: u32 = 100;

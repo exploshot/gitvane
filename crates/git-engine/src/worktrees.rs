@@ -5049,11 +5049,13 @@ fn resolve_add_worktree_path(
             target
         }
     };
-    reject_conflicting_worktree_path(
-        &worktree_records(repo)?,
-        &target,
-        matches!(placement, AddPlacement::Public(WorktreePlacement::OutsideRepository)),
-    )?;
+    if !matches!(placement, AddPlacement::Agent(_)) {
+        reject_conflicting_worktree_path(
+            &worktree_records(repo)?,
+            &target,
+            matches!(placement, AddPlacement::Public(WorktreePlacement::OutsideRepository)),
+        )?;
+    }
     let gitdir = if repo.is_worktree() {
         let main = main_repository(repo)?;
         canonicalize_path(main.path(), ADD_OPERATION)?

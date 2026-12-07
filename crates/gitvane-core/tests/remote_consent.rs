@@ -665,6 +665,26 @@ async fn transport_config_without_loaded_artifacts_reports_rejections() {
     ));
 }
 
+#[tokio::test]
+async fn transport_config_with_unusable_known_hosts_refuses_to_resolve() {
+    let fixture = Fixture::new();
+    let config = RemoteTransportConfig {
+        known_hosts: Err("known_hosts is a symlink".to_owned()),
+        artifacts: vec![Arc::clone(&fixture.first_artifact)],
+        rejected_artifacts: Vec::new(),
+        artifact_search: Default::default(),
+        resource_dir: None,
+        client_version: ProtocolText::try_from(CLIENT_VERSION.to_owned()).unwrap(),
+        limits: TransportLimits::default(),
+        consent: Arc::new(fixture.rejecting_service(Vec::new(), Vec::new())),
+    };
+    let refusal = config.resolve().err().unwrap();
+    assert_eq!(
+        refusal.typed_code_class(),
+        ("ssh_directory", shared_errors::ErrorClass::Unavailable)
+    );
+}
+
 struct StagedFixture {
     shutdowns: Arc<AtomicUsize>,
 }

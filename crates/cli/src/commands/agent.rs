@@ -533,6 +533,10 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
     let Target::Local(local) = target else {
         return run_remote(command, target, json).await;
     };
+    Box::pin(run_local(command, local, json)).await
+}
+
+async fn run_local(command: RunCommand, local: &Local, json: bool) -> Result<Output, Failure> {
     if matches!(
         &command,
         RunCommand::Start { .. }

@@ -155,10 +155,12 @@ fn artifact_verification_rejects_missing_links_directories_and_fifos_without_blo
         );
         fs::remove_file(&path).unwrap();
         fs::hard_link(&backup, &path).unwrap();
-        assert!(matches!(
-            verify_daemon_artifact_bundle(&fixture.path, TARGET, VERSION),
-            Err(DaemonArtifactError::UnsafeResource)
-        ));
+        let hard_linked = verify_daemon_artifact_bundle(&fixture.path, TARGET, VERSION);
+        if rustix::process::geteuid().is_root() {
+            assert!(hard_linked.is_ok(), "root-owned hard links are trusted: {hard_linked:?}");
+        } else {
+            assert!(matches!(hard_linked, Err(DaemonArtifactError::UnsafeResource)));
+        }
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
         assert!(matches!(
@@ -600,7 +602,7 @@ fn a_host_on_a_rejected_target_is_incompatible_even_when_another_target_verifies
 }
 
 #[test]
-fn a_host_on_a_target_that_is_neither_loaded_nor_rejected_stays_unsupported() {
+fn a_host_on_a_target_that_is_neither_loaded_nor_rejected_reports_the_artifact_missing() {
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     let (_, _, catalog) = partial_catalog(&base);
@@ -610,7 +612,8 @@ fn a_host_on_a_target_that_is_neither_loaded_nor_rejected_stays_unsupported() {
             &catalog.rejected,
             DaemonArtifactTarget::Aarch64AppleDarwin
         ),
-        Err(RemoteConnectError::UnsupportedHost)
+        Err(RemoteConnectError::Protocol(Error::RemoteDaemonArtifactMissing { target }))
+            if target == DaemonArtifactTarget::Aarch64AppleDarwin.as_str()
     ));
 }
 

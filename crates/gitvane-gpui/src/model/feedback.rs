@@ -234,6 +234,11 @@ impl FeedbackForm {
         }
     }
 
+    pub fn remove_view(&mut self) {
+        self.attachments
+            .retain(|attachment| attachment.kind != FeedbackAttachmentKind::ViewScreenshot);
+    }
+
     pub fn remove_logs(&mut self) {
         self.attachments.retain(|attachment| attachment.kind != FeedbackAttachmentKind::Logs);
         self.log_lines.clear();

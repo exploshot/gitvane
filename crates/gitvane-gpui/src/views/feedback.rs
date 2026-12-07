@@ -21,8 +21,6 @@ use crate::picker::{file_options, picked_paths};
 use crate::runtime::run_on;
 use crate::theme;
 
-const VIEW_CAPTURE_FAILED: &str = "window capture";
-
 struct ViewCapture {
     width: u32,
     height: u32,
@@ -81,6 +79,8 @@ impl FeedbackView {
             return;
         }
         self.open = false;
+        self.capture_pending = false;
+        self.form.remove_view();
         cx.notify();
     }
 
@@ -373,7 +373,10 @@ impl Render for FeedbackView {
                         pixels: image.into_raw(),
                         scale_factor: window.scale_factor(),
                     })
-                    .map_err(|_| Error::FeedbackSnapshotFailed { reason: VIEW_CAPTURE_FAILED });
+                    .map_err(|error| {
+                        tracing::warn!(%error, "{}", copy::FEEDBACK_VIEW_CAPTURE_LOG);
+                        Error::FeedbackSnapshotFailed { reason: copy::FEEDBACK_VIEW_CAPTURE_REASON }
+                    });
                 self.attach_view(capture, cx);
             } else {
                 self.load_kinds(cx);

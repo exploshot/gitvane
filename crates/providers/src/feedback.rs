@@ -52,6 +52,7 @@ const WEBP_TYPE: &str = "image/webp";
 const LOG_TYPE: &str = "text/plain";
 const LOG_FILE_NAME: &str = "gitvane.log";
 const VIEW_SCALE_INVALID: &str = "window scale factor";
+const VIEW_WORKER_FAILED: &str = "encoding worker";
 const VIEW_ENCODE_FAILED: &str = "png encoding";
 const VIEW_FILE_NAME: &str = "gitvane-view.png";
 const MAX_RESPONSE_BYTES: usize = 131_072;
@@ -283,7 +284,18 @@ pub fn view_attachment(bytes: &[u8]) -> Result<FeedbackAttachment> {
     image_attachment(FeedbackAttachmentKind::ViewScreenshot, VIEW_FILE_NAME.to_owned(), bytes)
 }
 
-pub fn view_attachment_from_rgba(
+pub async fn view_attachment_from_rgba(
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    scale_factor: f32,
+) -> Result<FeedbackAttachment> {
+    tokio::task::spawn_blocking(move || encode_view_attachment(width, height, pixels, scale_factor))
+        .await
+        .map_err(|_| Error::FeedbackSnapshotFailed { reason: VIEW_WORKER_FAILED })?
+}
+
+fn encode_view_attachment(
     width: u32,
     height: u32,
     pixels: Vec<u8>,

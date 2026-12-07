@@ -40,7 +40,7 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "9303c771abf2acff2a96d706f69d9a82088c4770173a07cce88f0002431d887d"
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918)"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918)"
 
 [[crate]]
 name = "gpui-pre-apple"

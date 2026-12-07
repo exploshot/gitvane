@@ -36,13 +36,13 @@ pub fn image_from_file(path: &Path) -> Result<FeedbackAttachment> {
     )
 }
 
-pub fn view_from_rgba(
+pub async fn view_from_rgba(
     width: u32,
     height: u32,
     pixels: Vec<u8>,
     scale_factor: f32,
 ) -> Result<FeedbackAttachment> {
-    providers::feedback::view_attachment_from_rgba(width, height, pixels, scale_factor)
+    providers::feedback::view_attachment_from_rgba(width, height, pixels, scale_factor).await
 }
 
 pub fn log_preview() -> Result<FeedbackLogPreview> {

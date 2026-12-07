@@ -122,6 +122,7 @@ impl FeedbackView {
                             capture.pixels,
                             capture.scale_factor,
                         )
+                        .await
                     });
                     track(&jobs, &messages, copy::FEEDBACK_JOB_VIEW, work, cx).await
                 }

@@ -54,10 +54,10 @@ mod dashboard_session;
 mod dashboard_view;
 #[path = "../database_compatibility.rs"]
 mod database_compatibility;
-#[path = "../dependency_missing_path.rs"]
-mod dependency_missing_path;
 #[path = "../dependency_boundary.rs"]
 mod dependency_boundary;
+#[path = "../dependency_missing_path.rs"]
+mod dependency_missing_path;
 #[path = "../dispatch_backoff.rs"]
 mod dispatch_backoff;
 #[path = "../file_hotspots.rs"]

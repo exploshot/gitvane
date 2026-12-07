@@ -68,9 +68,7 @@ pub trait PullRequestInboxSource: TeamMembershipSource + Send + Sync {
 
     fn commit_signal(&self, pending: &[ValidatorCapture]) -> Result<(), Error>;
 
-    fn forget_cached_pages(&self) -> SourceFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
-    }
+    fn forget_cached_pages(&self) -> SourceFuture<'_, ()>;
 }
 
 pub struct ConnectionInboxSource {
@@ -111,7 +109,7 @@ impl PullRequestInboxSource for ConnectionInboxSource {
     }
 
     fn forget_cached_pages(&self) -> SourceFuture<'_, ()> {
-        Box::pin(async {
+        Box::pin(async move {
             self.connection.adapter.forget_cached_inbox_pages().await;
             Ok(())
         })

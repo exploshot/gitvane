@@ -454,6 +454,13 @@ impl Adapter {
         }
     }
 
+    pub async fn forget_cached_inbox_pages(&self) {
+        match self {
+            Self::GitHub(adapter) => adapter.forget_cached_inbox_pages().await,
+            Self::GitLab(_) => {}
+        }
+    }
+
     pub fn commit_inbox_signal(&self, pending: &[ValidatorCapture]) -> Result<(), Error> {
         match self {
             Self::GitHub(adapter) => adapter.commit_inbox_signal(pending),

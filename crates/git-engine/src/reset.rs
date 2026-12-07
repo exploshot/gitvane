@@ -13,6 +13,7 @@ use crate::{
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
     git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error},
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,
@@ -150,7 +151,7 @@ fn swap_tip(
     expected: Oid,
     target: Oid,
 ) -> Result<(), Error> {
-    let branch_ref = format!("refs/heads/{}", request.branch_name);
+    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name);
     repo.reference_matching(&branch_ref, target, true, expected, RESET_REFLOG).map_err(|err| {
         if matches!(err.code(), ErrorCode::Modified | ErrorCode::Locked) {
             refused(&request.branch_name, &request.target_oid, STALE_TIP.to_string())

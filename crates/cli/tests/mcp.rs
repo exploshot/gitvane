@@ -3329,11 +3329,12 @@ fn initialize_and_list_match_the_clap_tree() {
     assert!(actual.iter().all(|tool| tool["inputSchema"]["additionalProperties"] == false));
     assert!(actual.iter().all(|tool| tool["inputSchema"]["properties"]["argv"].is_null()));
     let status = actual.iter().find(|tool| tool["name"] == "status").unwrap();
-    assert_eq!(status["inputSchema"]["properties"], json!({}));
+    assert_eq!(status["inputSchema"]["properties"].as_object().unwrap().len(), 1);
+    assert_eq!(status["inputSchema"]["properties"]["short"]["type"], "boolean");
     let fetch = actual.iter().find(|tool| tool["name"] == "fetch").unwrap();
     assert_eq!(fetch["inputSchema"]["properties"]["remote_name"]["type"], "string");
     assert_eq!(fetch["inputSchema"]["properties"]["prune"]["type"], "boolean");
-    assert_eq!(fetch["inputSchema"]["required"], json!(["remote_name"]));
+    assert_eq!(fetch["inputSchema"]["required"], json!([]));
     let pull = actual.iter().find(|tool| tool["name"] == "pull").unwrap();
     assert_eq!(
         pull["inputSchema"]["properties"]["policy"]["enum"],

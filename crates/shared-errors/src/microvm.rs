@@ -174,6 +174,8 @@ pub enum MicroVmRefusal {
     SidecarDigestMismatch,
     UserNamespaceDenied,
     UnsafeWorktree,
+    ScratchRootMissing,
+    ScratchRootInvalid,
     ShareMountMismatch,
     InsufficientIsolation,
     SocketPathTooLong,
@@ -297,6 +299,8 @@ impl fmt::Display for MicroVmRefusal {
             Self::SidecarDigestMismatch => formatter.write_str("sidecar digest mismatch"),
             Self::UserNamespaceDenied => formatter.write_str("user namespace denied"),
             Self::UnsafeWorktree => formatter.write_str("unsafe worktree"),
+            Self::ScratchRootMissing => formatter.write_str("micro VM scratch root not configured"),
+            Self::ScratchRootInvalid => formatter.write_str("micro VM scratch root invalid"),
             Self::ShareMountMismatch => {
                 formatter.write_str("share mount does not match held worktree")
             }

@@ -591,7 +591,10 @@ fn mac_bundle_refuses_system_volume_scratch_without_external_setting() {
     fixture(&resource, &app_data);
     assert!(matches!(
         locate_fixture(&resource, &app_data),
-        Err(Error::MicroVmRefused { reason: shared_errors::MicroVmRefusal::UnsafeWorktree, .. })
+        Err(Error::MicroVmRefused {
+            reason: shared_errors::MicroVmRefusal::ScratchRootMissing,
+            ..
+        })
     ));
     assert!(!app_data.join("microvm-scratch").exists());
 }
@@ -878,7 +881,7 @@ fi
         ),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::UnsafeWorktree,
+            reason: MicroVmRefusal::ScratchRootInvalid,
         })
     ));
 }
@@ -901,7 +904,7 @@ fn bundle_accepts_only_a_private_bounded_external_scratch_root() {
             assert!(matches!(
                 located,
                 Err(Error::MicroVmRefused {
-                    reason: shared_errors::MicroVmRefusal::UnsafeWorktree,
+                    reason: shared_errors::MicroVmRefusal::ScratchRootInvalid,
                     ..
                 })
             ));

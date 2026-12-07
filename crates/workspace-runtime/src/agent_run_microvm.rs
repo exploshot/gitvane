@@ -832,8 +832,8 @@ impl MicroVmBundle {
         .with_base_view_lease(base_view_lease);
         artifacts.verify(architecture, &manifest_digest)?;
         let scratch_directory = scratch_directory(app_data_dir)?;
-        let scratch_root = ScratchRoot::new(scratch_directory)?;
-        verify_scratch(app_data_dir, &scratch_root)?;
+        let scratch_root = ScratchRoot::new(scratch_directory).map_err(scratch_root_invalid)?;
+        verify_scratch(app_data_dir, &scratch_root).map_err(scratch_root_invalid)?;
         Ok(Self {
             architecture,
             manifest_digest,
@@ -1170,7 +1170,7 @@ fn scratch_directory(app_data_dir: &Path) -> Result<PathBuf> {
     };
     let Some(raw) = configured else {
         #[cfg(target_os = "macos")]
-        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+        return Err(artifact_error(MicroVmRefusal::ScratchRootMissing));
         #[cfg(not(target_os = "macos"))]
         return secure_directory(app_data_dir.join(SCRATCH_DIRECTORY));
     };
@@ -1182,9 +1182,18 @@ fn scratch_directory(app_data_dir: &Path) -> Result<PathBuf> {
             matches!(component, std::path::Component::RootDir | std::path::Component::Normal(_))
         })
     {
-        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+        return Err(artifact_error(MicroVmRefusal::ScratchRootInvalid));
     }
     Ok(path)
+}
+
+fn scratch_root_invalid(error: Error) -> Error {
+    match error {
+        Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. } => {
+            artifact_error(MicroVmRefusal::ScratchRootInvalid)
+        }
+        other => other,
+    }
 }
 
 #[cfg(target_os = "macos")]

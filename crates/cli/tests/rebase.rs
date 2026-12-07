@@ -406,7 +406,7 @@ fn rebase_untracked_checkout_collision_matches_git_refusal() {
     let gv_output = gv_in(&gv_fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
 
     assert_eq!(git_output.status.code(), Some(REBASE_REFUSAL_EXIT_CODE));
-    assert_eq!(gv_output.status.code(), Some(common::INTERNAL_EXIT));
+    assert_eq!(gv_output.status.code(), git_output.status.code());
     assert_eq!(topic_tip(&git_fixture.repo), git_fixture.topic2);
     assert_eq!(topic_tip(&gv_fixture.repo), gv_fixture.topic2);
     assert_eq!(fs::read(git_fixture.repo.path().join("index")).unwrap(), git_index);

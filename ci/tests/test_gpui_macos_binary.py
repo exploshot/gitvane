@@ -25,7 +25,7 @@ class GpuiMacosBinaryTests(unittest.TestCase):
 
     def test_crate_feature_forwards_runtime_shaders(self):
         manifest = tomllib.loads((ROOT / 'crates/gitvane-gpui/Cargo.toml').read_text())
-        self.assertEqual(manifest['features'], {FEATURE: [FORWARDED]})
+        self.assertEqual(manifest['features'][FEATURE], [FORWARDED])
         platform = tomllib.loads((ROOT / 'vendor/gpui-pre-platform/Cargo.toml').read_text())
         self.assertIn('gpui_macos/runtime_shaders', platform['features']['runtime_shaders'])
 

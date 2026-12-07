@@ -596,6 +596,36 @@ fn reconcile_reports_current_stack_branch_tips() {
 }
 
 #[test]
+fn show_reports_the_live_tip_of_a_branch_committed_after_the_stack_was_stored() {
+    let stacked = stacked_fixture();
+    let node_ref = format!("refs/heads/{}", stacked.node_branch);
+    let stored_tip = stacked.fixture.repo.refname_to_id(&node_ref).unwrap();
+    let new_tip =
+        commit_on_branch(&stacked.fixture, &stacked.node_branch, stored_tip, "advance feature");
+    let (exit, reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "show", stacked.stack_id.as_str()],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "stack.show", "show");
+    let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1, "expected one stack node: {reply}");
+    assert_eq!(nodes[0]["tipOid"], new_tip.to_string());
+    let stale = reply["result"]["data"]["staleTips"].as_array().unwrap();
+    assert_eq!(stale.len(), 1, "expected one stale tip: {reply}");
+    assert_eq!(stale[0]["branchName"], stacked.node_branch);
+    assert_eq!(stale[0]["storedTipOid"], stored_tip.to_string());
+    let text = human_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "show", stacked.stack_id.as_str()],
+    );
+    assert!(text.contains(&stored_tip.to_string()), "{text}");
+    assert!(text.contains(&new_tip.to_string()), "{text}");
+}
+
+#[test]
 fn sync_adopts_fast_forwarded_stack_branch_tips() {
     let stacked = stacked_fixture();
     let node_ref = format!("refs/heads/{}", stacked.node_branch);

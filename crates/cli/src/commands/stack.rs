@@ -468,6 +468,21 @@ pub enum StackCommand {
 }
 
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StaleTip {
+    pub branch_name: String,
+    pub stored_tip_oid: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ShownStack {
+    #[serde(flatten)]
+    pub stack: Stack,
+    pub stale_tips: Vec<StaleTip>,
+}
+
+#[derive(serde::Serialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase")]
 enum StackResult {
     List {
@@ -482,7 +497,7 @@ enum StackResult {
         stacks: Vec<Stack>,
         rejected: Vec<DiscoveryRejection>,
     },
-    Show(Box<Stack>),
+    Show(Box<ShownStack>),
     Create(Box<Stack>),
     Update(Box<Stack>),
     Rename(Box<Stack>),
@@ -842,10 +857,27 @@ async fn adopt(
 async fn show(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let identity = identity_path(local)?;
     let store = open_store().await?;
-    let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
-    let text = views::stack::show(&stack);
-    let result = StackResult::Show(Box::new(stack));
+    let stored =
+        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
+    let repo_path = repo_path_string(local)?;
+    let shown = blocking(move || live_tips(&repo_path, stored)).await?;
+    let text = views::stack::show(&shown);
+    let result = StackResult::Show(Box::new(shown));
     Output::new(SHOW_COMMAND, &result, text)
+}
+
+fn live_tips(repo_path: &str, mut stack: Stack) -> shared_errors::Result<ShownStack> {
+    let repository =
+        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+    let mut stale_tips = Vec::new();
+    for node in &mut stack.nodes {
+        let live = repository.branch_tip(&node.branch_name)?;
+        if live != node.tip_oid {
+            let stored_tip_oid = std::mem::replace(&mut node.tip_oid, live);
+            stale_tips.push(StaleTip { branch_name: node.branch_name.clone(), stored_tip_oid });
+        }
+    }
+    Ok(ShownStack { stack, stale_tips })
 }
 
 async fn create(local: &Local, payload: String) -> Result<Output, Failure> {

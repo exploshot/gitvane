@@ -83,7 +83,7 @@ fn settle<T>(result: Result<T>, unavailable: impl FnOnce(DependencyUnavailable) 
 
 fn classify(error: &Error) -> Option<DependencyUnavailable> {
     match error {
-        error if error.is_repository_unavailable() => Some(DependencyUnavailable::Repository),
+        error if error.is_repository_unavailable() => Some(DependencyUnavailable::Path),
         Error::Git { .. } | Error::Repo { .. } => Some(DependencyUnavailable::Repository),
         Error::RevisionNotFound { .. }
         | Error::RevisionInvalid { .. }

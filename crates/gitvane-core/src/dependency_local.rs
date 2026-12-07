@@ -298,7 +298,7 @@ pub(crate) fn now_millis() -> Result<i64> {
 
 pub fn unavailable(reason: DependencyUnavailable, repository: &Path, revision: &str) -> Error {
     match reason {
-        DependencyUnavailable::Repository => {
+        DependencyUnavailable::Path | DependencyUnavailable::Repository => {
             Error::RepositoryPathUnavailable { path: repository.to_path_buf() }
         }
         DependencyUnavailable::Revision => {

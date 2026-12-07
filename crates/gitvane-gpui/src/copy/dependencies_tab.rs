@@ -91,6 +91,7 @@ pub const DEPENDENCY_INVENTORY_EMPTY_DETAIL: &str = "Clear the search or the sel
 pub const DEPENDENCY_INVENTORY_NONE: &str = "No dependency manifests at this revision";
 pub const DEPENDENCY_INVENTORY_NONE_DETAIL: &str =
     "Supported ecosystems are npm and crates.io lockfiles.";
+pub const DEPENDENCY_UNAVAILABLE_PATH: &str = "The repository path is missing or cannot be opened.";
 pub const DEPENDENCY_UNAVAILABLE_REPOSITORY: &str =
     "Dependencies are unavailable for this repository.";
 pub const DEPENDENCY_UNAVAILABLE_REVISION: &str = "This revision does not exist in the repository.";

@@ -5049,12 +5049,13 @@ fn resolve_add_worktree_path(
             target
         }
     };
-    if !matches!(placement, AddPlacement::Agent(_)) {
-        reject_conflicting_worktree_path(
+    match placement {
+        AddPlacement::Agent(_) => reject_registered_agent_target(repo, &target)?,
+        AddPlacement::Public(public) => reject_conflicting_worktree_path(
             &worktree_records(repo)?,
             &target,
-            matches!(placement, AddPlacement::Public(WorktreePlacement::OutsideRepository)),
-        )?;
+            matches!(public, WorktreePlacement::OutsideRepository),
+        )?,
     }
     let gitdir = if repo.is_worktree() {
         let main = main_repository(repo)?;
@@ -5123,6 +5124,25 @@ fn resolve_outside_repository_path(
         return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_REPOSITORY));
     }
     Ok(target)
+}
+
+fn reject_registered_agent_target(repo: &Repository, target: &Path) -> Result<(), Error> {
+    let expected_link = target.join(GITLINK_FILE).to_string_lossy().into_owned();
+    let admin_root = repo.commondir().join(WORKTREE_ADMIN_DIR);
+    let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
+    for name in names.iter() {
+        let Some(name) = name else {
+            continue;
+        };
+        let link = read_worktree_link(&admin_root.join(name).join(GITDIR_FILE))?;
+        if link.as_deref() != Some(expected_link.as_str()) {
+            continue;
+        }
+        let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
+        let record = worktree_record(repo, &worktree)?;
+        return reject_conflicting_worktree_path(&[record], target, false);
+    }
+    Ok(())
 }
 
 fn reject_conflicting_worktree_path(

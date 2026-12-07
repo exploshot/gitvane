@@ -560,7 +560,9 @@ impl RepositoryData {
                 let listed = rows.iter().filter_map(|row| self.branch_by_row_id(&row.id));
                 let branches =
                     listed.filter(|branch| remote_delete_request(branch).is_some()).cloned();
-                (Some(heading?.to_owned()), branches.collect(), 0)
+                let branches = branches.collect::<Vec<_>>();
+                let skipped = rows.len() - branches.len();
+                (Some(heading?.to_owned()), branches, skipped)
             }
             _ => return None,
         };

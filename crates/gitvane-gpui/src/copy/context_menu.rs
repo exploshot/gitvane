@@ -220,10 +220,10 @@ pub fn menu_delete_folder_remote_branches(count: usize) -> String {
 
 pub fn folder_subject(prefix: &str, count: usize, remote: Option<&str>, skipped: usize) -> String {
     let location = remote.map_or_else(String::new, |remote| format!(" on remote {remote}"));
-    let skipped = if skipped == 0 {
-        String::new()
-    } else {
-        format!(", {skipped} skipped (checked out or in a worktree)")
+    let skipped = match (skipped, remote) {
+        (0, _) => String::new(),
+        (skipped, None) => format!(", {skipped} skipped (checked out or in a worktree)"),
+        (skipped, Some(_)) => format!(", {skipped} skipped (remote HEAD or no commit)"),
     };
     format!("{} in {prefix}{location}{skipped}", plural(count, "branch", "branches"))
 }

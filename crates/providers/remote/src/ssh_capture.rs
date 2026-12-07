@@ -261,7 +261,14 @@ pub(crate) fn classify_connect_error(
             }
         }
         Error::Io { phase, operation: SSH_STDIN_OPERATION, source } => {
-            session_connect_error(stderr, phase)
+            match session_connect_error(stderr, phase) {
+                Some(classified) => classified,
+                None => session_failed_or(
+                    stderr,
+                    phase,
+                    Error::Io { phase, operation: SSH_STDIN_OPERATION, source },
+                ),
+            }
         }
         Error::CleanupFailed { primary, cleanup } => Error::CleanupFailed {
             primary: Box::new(classify_connect_error(*primary, stderr)),

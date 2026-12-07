@@ -1,22 +1,19 @@
-use crate::common::{assert_failure, gv};
+use crate::common::{assert_failure, gv, json_in, repository};
 use clap::Parser;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use gitvane_cli::Cli;
-use gitvane_cli::reply::{EXIT_INVALID_INPUT, Failure};
+use gitvane_cli::reply::{EXIT_INVALID_INPUT, EXIT_NOT_FOUND, Failure};
 use shared_errors::Error;
 
 const TOKEN_SOURCE_MARKER: &str = "private-token-source-marker";
 
-fn missing_remote(arguments: &[&str]) {
-    let output = gv(arguments);
-    assert_eq!(output.status.code(), Some(i32::from(EXIT_INVALID_INPUT)));
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(stdout.lines().count(), 1);
-    assert!(output.stderr.is_empty());
-    let reply: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-    assert_failure(&reply, "validation", "invalid_input");
+fn unconfigured_remote(arguments: &[&str]) {
+    let fixture = repository();
+    let (exit, reply) = json_in(&fixture.path, arguments);
+    assert_eq!(exit, i32::from(EXIT_NOT_FOUND));
+    assert_eq!(reply["status"], "failure", "{reply}");
+    assert_eq!(reply["class"], "not_found", "{reply}");
     let message = reply["message"].as_str().unwrap();
-    assert_eq!(message, "validation rejected input: missing required arguments: <REMOTE>");
     assert!(!message.contains(TOKEN_SOURCE_MARKER));
     assert!(!message.contains('\n'));
 }
@@ -28,7 +25,7 @@ fn fetch_help_documents_the_remote_transport_and_credential_options() {
     let help = String::from_utf8(output.stdout).unwrap();
     assert!(help.lines().count() >= 10);
     assert!(output.stderr.is_empty());
-    assert!(help.contains("gv fetch [OPTIONS] <REMOTE>"));
+    assert!(help.contains("gv fetch [OPTIONS] [REMOTE]"));
     assert!(help.contains("--prune"));
     assert!(help.contains("--no-tags"));
     assert!(help.contains("--token-env <VAR>"));
@@ -39,18 +36,18 @@ fn fetch_help_documents_the_remote_transport_and_credential_options() {
 }
 
 #[test]
-fn fetch_missing_remote_json_names_the_required_argument() {
-    missing_remote(&["fetch", "--json"]);
+fn fetch_unconfigured_remote_json_reports_not_found() {
+    unconfigured_remote(&["fetch"]);
 }
 
 #[test]
-fn fetch_missing_remote_json_excludes_the_token_environment_source() {
-    missing_remote(&["fetch", "--json", "--token-env", TOKEN_SOURCE_MARKER]);
+fn fetch_unconfigured_remote_json_excludes_the_token_environment_source() {
+    unconfigured_remote(&["fetch", "--token-env", TOKEN_SOURCE_MARKER]);
 }
 
 #[test]
-fn fetch_missing_remote_json_excludes_the_token_file_source() {
-    missing_remote(&["fetch", "--json", "--token-file", TOKEN_SOURCE_MARKER]);
+fn fetch_unconfigured_remote_json_excludes_the_token_file_source() {
+    unconfigured_remote(&["fetch", "--token-file", TOKEN_SOURCE_MARKER]);
 }
 
 #[test]

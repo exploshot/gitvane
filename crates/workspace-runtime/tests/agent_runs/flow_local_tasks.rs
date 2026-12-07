@@ -491,7 +491,7 @@ async fn cleanup_accepts_only_durably_owned_planner_registrations() {
     let revision = review.revision;
     review.revision += FLOW_TEST_REVISION_INCREMENT;
     let review = fixture.store.update_flow_execution(review, revision).await.expect("author link");
-    assert_missing_cleanup(&live, &review, nonplanner).await;
+    live.cleanup_stopped(&review).await.expect("durably recorded author registration");
     let mut moved = review.clone();
     moved
         .nodes

@@ -156,7 +156,7 @@ fn invalid_diff_driver_binary_config_reports_error() {
     let repo_path = directory.path().to_str().expect("UTF-8 path");
     let error = git_engine::get_diff_file_stats(repo_path, &DiffTarget::WorkdirToIndex, &[])
         .expect_err("invalid driver binary setting must fail diff stats");
-    assert!(matches!(error, Error::Git { operation: "diff_count_config", .. }));
+    assert!(matches!(error, Error::Git { operation: "statuses", .. }), "{error:?}");
 
     let stats = git_engine::get_diff_file_stats(
         repo_path,

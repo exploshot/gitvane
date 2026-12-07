@@ -11,6 +11,7 @@ const TARGET: &str = "base";
 const AUTHOR: &str = "Fixture";
 const EMAIL: &str = "fixture@example.invalid";
 const FILE: &str = "file";
+const ADVANCED_MESSAGE: &str = "advanced";
 const REFLOG_MESSAGE: &str = "gitvane: fast-forward branch";
 const CORRUPT_HEAD: &str = "not a symbolic ref or object ID";
 const BRANCH_REF: &str = "refs/heads/topic";
@@ -29,7 +30,7 @@ fn fixture() -> (tempfile::TempDir, Repository, Oid, Oid) {
     let repo = Repository::init(root.path()).unwrap();
     let seed = commit(&repo, None, "seed");
     repo.branch(BRANCH, &repo.find_commit(seed).unwrap(), false).unwrap();
-    let advanced = commit(&repo, Some(seed), "advanced");
+    let advanced = commit(&repo, Some(seed), ADVANCED_MESSAGE);
     repo.branch(TARGET, &repo.find_commit(advanced).unwrap(), false).unwrap();
     (root, repo, seed, advanced)
 }
@@ -148,7 +149,7 @@ fn checked_out_clean_linked_worktree_is_fast_forwarded_in_place() {
     git_engine::fast_forward_branch(root.path().to_str().unwrap(), &request(Some(TARGET), None))
         .unwrap();
     assert_eq!(tip(&repo), advanced);
-    assert_eq!(Repository::open(&linked).unwrap().head().unwrap().target().unwrap(), advanced);
+    assert_eq!(std::fs::read_to_string(linked.join(FILE)).unwrap(), ADVANCED_MESSAGE);
 }
 
 #[test]

@@ -1703,18 +1703,14 @@ fn planned_reparent_stack(
     })?;
     let created_at = existing.stack.created_at_unix_ms;
     let mut stack = stack_with_import_to_dto(services, existing)?;
-    let mut matches = stack.edges.iter_mut().filter(|candidate| **candidate == *edge);
-    let stored_edge = match (matches.next(), matches.next()) {
-        (Some(stored_edge), None) => stored_edge,
-        _ => {
-            return Err(Error::Stack {
-                reason: shared_errors::StackRejection::ReparentEdgeMismatch {
-                    stack_id: stack_id.to_owned(),
-                    child_branch: edge.child_branch.clone(),
-                },
-            });
-        }
-    };
+    if stack.edges.iter().filter(|candidate| **candidate == *edge).count() != 1 {
+        return Err(Error::Stack {
+            reason: shared_errors::StackRejection::ReparentEdgeMismatch {
+                stack_id: stack_id.to_owned(),
+                child_branch: edge.child_branch.clone(),
+            },
+        });
+    }
     let detector = git_engine::StackMergeDetector::open(
         repo_path,
         git_engine::STACK_MERGE_DETECTION_MAX_COMMITS,
@@ -1726,7 +1722,19 @@ fn planned_reparent_stack(
         recorded_parent_tip_oid,
         detection,
     )?;
-    *stored_edge = git_engine::reparent_onto_merged_upstream(edge, upstream_branch, &observed)?;
+    let reparented = git_engine::reparent_onto_merged_upstream(edge, upstream_branch, &observed)?;
+    if edge.parent_branch == stack.trunk_branch {
+        let merged_trunk = std::mem::replace(&mut stack.trunk_branch, upstream_branch.clone());
+        for sibling in
+            stack.edges.iter_mut().filter(|sibling| sibling.parent_branch == merged_trunk)
+        {
+            sibling.parent_branch.clone_from(upstream_branch);
+        }
+    } else {
+        for stored_edge in stack.edges.iter_mut().filter(|candidate| **candidate == *edge) {
+            stored_edge.clone_from(&reparented);
+        }
+    }
     validated_stack(repo_path, &stack)?;
     let mut siblings = stacks_for_membership_check(services, store, repository_identity, stack_id)?;
     siblings.push(stack.clone());

@@ -60,6 +60,8 @@ const LAND_CONFIRM_HELP: &str = "Confirmation token from stack land-preview";
 const BIND_PROVIDER_CONFIRM_HELP: &str = "Confirmation token from stack bind-provider-preview";
 const IMPORT_CONFIRM_HELP: &str = "Confirmation token from stack import-preview";
 const RECOVERY_CONFIRM_HELP: &str = "Confirmation token from the matching preview";
+const PARENT_FORK_OID_HELP: &str =
+    "Commit where the merged parent branch forked from its own parent";
 const EDGE_JSON_HELP: &str = "Stack edge as a JSON-encoded shared_types::StackEdge";
 const CHOICES_JSON_HELP: &str = "Membership choices as a JSON-encoded array";
 
@@ -349,7 +351,7 @@ pub enum StackCommand {
     DetectMerge {
         #[arg(value_parser = crate::parse_text, help = "Current parent branch tip commit")]
         parent_tip_oid: String,
-        #[arg(value_parser = crate::parse_text, help = "Commit where the branch forked")]
+        #[arg(value_parser = crate::parse_text, help = PARENT_FORK_OID_HELP)]
         fork_oid: String,
         #[arg(value_parser = crate::parse_text, help = "Current upstream tip commit")]
         upstream_tip_oid: String,
@@ -371,7 +373,7 @@ pub enum StackCommand {
         upstream_branch: String,
         #[arg(long, value_parser = crate::parse_text, help = "Parent tip recorded by the stack")]
         recorded_parent_tip_oid: String,
-        #[arg(long, value_parser = crate::parse_text, help = "Commit where the branch forked")]
+        #[arg(long, value_parser = crate::parse_text, help = PARENT_FORK_OID_HELP)]
         fork_oid: String,
         #[arg(long, value_parser = crate::parse_text, help = "Current upstream tip commit")]
         upstream_tip_oid: String,

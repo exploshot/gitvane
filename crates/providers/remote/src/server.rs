@@ -394,6 +394,7 @@ impl<H: ReadHandler> RemoteServer<H> {
     ) -> Result<()> {
         let host_paths = Arc::new(HostPaths::from_catalog(&catalog)?);
         type Validated = (RepositoryInvalidation, Arc<dyn Fn() -> Result<()> + Send + Sync>);
+        type Validation = (RemoteGrantId, Result<Validated>);
         let Streams { events, progress, workers } = streams;
         let event_failure = match &events {
             Some(events) => events.discontinuity.clone(),
@@ -402,7 +403,7 @@ impl<H: ReadHandler> RemoteServer<H> {
         let mut event_receiver = events;
         let mut progress_receiver = progress;
         let mut worker_receiver = workers;
-        let mut validating: Option<BoxFuture<'static, Result<Validated>>> = None;
+        let mut validating: Option<BoxFuture<'static, Validation>> = None;
         let mut event_order = InvalidationOrder::default();
         let mut replay = RequestReplayGuard::new(binding.clone());
         let mut chunks = RequestChunks::default();
@@ -424,19 +425,32 @@ impl<H: ReadHandler> RemoteServer<H> {
                     }
                     event = async { match &mut event_receiver { Some(events) => events.recv().await, None => std::future::pending().await } }, if validating.is_none() => {
                         let PendingInvalidation { event, validate, checkpoint } = event?.ok_or_else(|| transport("invalidation stream closed"))?;
+                        let grant_id = event.grant_id.clone();
                         validating = Some(Box::pin(async move {
-                            timeout(HANDSHAKE_TIMEOUT, validate).await.map_err(|_| transport("invalidation grant validation timed out"))??;
-                            Ok((event, checkpoint))
+                            let validated = match timeout(HANDSHAKE_TIMEOUT, validate).await {
+                                Ok(Ok(())) => Ok((event, checkpoint)),
+                                Ok(Err(error)) => Err(error),
+                                Err(_) => Err(transport("invalidation grant validation timed out")),
+                            };
+                            (grant_id, validated)
                         }));
                     }
-                    event = async { match &mut validating { Some(future) => future.await, None => std::future::pending().await } } => {
+                    (grant_id, validated) = async { match &mut validating { Some(future) => future.await, None => std::future::pending().await } } => {
                         validating = None;
                         let events = event_receiver.as_ref().ok_or_else(|| transport("invalidation stream closed"))?;
                         if events.discontinuity_pending()? {
                             continue;
                         }
-                        let (event, checkpoint) = event?;
-                        checkpoint()?;
+                        let (event, checkpoint) = match validated {
+                            Ok(validated) => validated,
+                            Err(_) if events.grant_revoked(&grant_id)? => continue,
+                            Err(error) => return Err(error),
+                        };
+                        match checkpoint() {
+                            Ok(()) => {}
+                            Err(_) if events.grant_revoked(&grant_id)? => continue,
+                            Err(error) => return Err(error),
+                        }
                         if events.discontinuity_pending()? {
                             continue;
                         }

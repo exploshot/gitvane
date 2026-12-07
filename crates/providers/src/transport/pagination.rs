@@ -84,7 +84,7 @@ impl RateLimit {
             HeaderReading::Value(seconds) => Some(seconds),
             HeaderReading::Malformed => {
                 let raw = retry_after.ok_or_else(malformed)?;
-                Some(retry_after_date_seconds(raw.as_bytes().trim_ascii(), &now()?)?)
+                retry_after_date_seconds(raw.as_bytes().trim_ascii(), &now()?).ok()
             }
         };
         Ok(Self { limit, remaining, reset_epoch_seconds, retry_after_seconds })

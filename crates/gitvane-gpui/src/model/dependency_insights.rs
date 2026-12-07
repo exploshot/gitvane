@@ -1464,6 +1464,7 @@ fn settle<T>(gate: &LoadGate, generation: u64, slot: &mut T, value: T) -> bool {
 
 fn unavailable_line(reason: DependencyUnavailable) -> &'static str {
     match reason {
+        DependencyUnavailable::Path => copy::DEPENDENCY_UNAVAILABLE_PATH,
         DependencyUnavailable::Repository => copy::DEPENDENCY_UNAVAILABLE_REPOSITORY,
         DependencyUnavailable::Revision => copy::DEPENDENCY_UNAVAILABLE_REVISION,
     }

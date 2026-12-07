@@ -92,6 +92,7 @@ pub struct RemoteRuntime {
     host_summary_source: HostSummarySource,
     host_specs_probe: HostSpecsProbe,
     resource_dir_failure: Option<String>,
+    known_hosts_failure: Option<String>,
     _reconnect: ReconnectSupervision,
 }
 
@@ -116,14 +117,17 @@ impl RemoteRuntime {
             resource_dir: resolved.map(|resolved| resolved.path),
             grantee: store::DurableGrantee::Gui,
         })?;
+        let known_hosts_failure = transport.config.known_hosts.as_ref().err().cloned();
         let reopener = Arc::new(SessionRemoteReopener::staged(Arc::new(transport.config)));
-        Ok(Self::with_reopener(
+        let mut runtime = Self::with_reopener(
             handle,
             transport.consent,
             reopener,
             ssh_host_specs_probe(),
             resource_dir_failure,
-        ))
+        );
+        runtime.known_hosts_failure = known_hosts_failure;
+        Ok(runtime)
     }
 
     pub fn with_reopener(
@@ -144,6 +148,7 @@ impl RemoteRuntime {
             host_summary_source: Arc::new(move |endpoint| summaries.host_summary(endpoint)),
             host_specs_probe,
             resource_dir_failure,
+            known_hosts_failure: None,
             _reconnect: reconnect,
         }
     }
@@ -155,6 +160,10 @@ impl RemoteRuntime {
 
     pub fn resource_dir_failure(&self) -> Option<&str> {
         self.resource_dir_failure.as_deref()
+    }
+
+    pub fn known_hosts_failure(&self) -> Option<&str> {
+        self.known_hosts_failure.as_deref()
     }
 
     pub fn reopener(&self) -> Arc<dyn RemoteReopener> {

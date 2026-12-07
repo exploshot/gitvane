@@ -426,7 +426,7 @@ async fn first_contained_task_rejects_changed_destination_then_stages_with_conse
     )
     .unwrap();
     let config = RemoteTransportConfig {
-        known_hosts: fixture.known_hosts.clone(),
+        known_hosts: Ok(fixture.known_hosts.clone()),
         artifacts: vec![Arc::clone(&fixture.first_artifact)],
         rejected_artifacts: Vec::new(),
         artifact_search: Default::default(),
@@ -643,7 +643,7 @@ async fn transport_config_without_loaded_artifacts_reports_rejections() {
     let fixture = Fixture::new();
     let consent = Arc::new(fixture.rejecting_service(Vec::new(), Vec::new()));
     let config = |rejected| RemoteTransportConfig {
-        known_hosts: fixture.known_hosts.clone(),
+        known_hosts: Ok(fixture.known_hosts.clone()),
         artifacts: Vec::new(),
         rejected_artifacts: rejected,
         artifact_search: Default::default(),

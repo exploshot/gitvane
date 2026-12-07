@@ -763,7 +763,7 @@ async fn staged_connector_without_a_grant_refuses_before_staging() {
         artifact_search: Default::default(),
         resource_dir: None,
         grantee: DurableGrantee::Gui,
-        known_hosts: fixture.known_hosts.clone(),
+        known_hosts: Ok(fixture.known_hosts.clone()),
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned()).unwrap(),
     });
     let reopener = Arc::new(SessionRemoteReopener::staged(Arc::new(transport.config)));

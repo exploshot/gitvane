@@ -53,7 +53,7 @@ const REMOTE_WORKER_RESULT_MISMATCH: &str = "remote worker result mismatch";
 const REMOTE_RESULT_MISMATCH: &str = "remote result mismatch";
 
 pub struct RemoteTransportConfig {
-    pub known_hosts: PathBuf,
+    pub known_hosts: Result<PathBuf, String>,
     pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     pub rejected_artifacts: Vec<RejectedDaemonArtifact>,
     pub artifact_search: DaemonArtifactSearch,
@@ -72,9 +72,10 @@ impl RemoteTransportConfig {
             )
             .into());
         }
+        let known_hosts = self.known_hosts.clone().map_err(known_hosts_unavailable)?;
         Ok(SshConnectConfig {
             ssh_binary: discover_ssh_binary()?,
-            known_hosts: self.known_hosts.clone(),
+            known_hosts,
             artifacts: self.artifacts.clone(),
             rejected_artifacts: self.rejected_artifacts.clone(),
             client_version: self.client_version.clone(),
@@ -84,6 +85,10 @@ impl RemoteTransportConfig {
     }
 }
 
+fn known_hosts_unavailable(message: String) -> RemoteConnectError {
+    Error::RemoteCall { code: SSH_DIRECTORY_CODE, class: ErrorClass::Unavailable, message }.into()
+}
+
 pub struct ConsentedTransportInputs {
     pub database: Arc<store::SqlStore>,
     pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
@@ -91,7 +96,7 @@ pub struct ConsentedTransportInputs {
     pub artifact_search: DaemonArtifactSearch,
     pub resource_dir: Option<PathBuf>,
     pub grantee: store::DurableGrantee,
-    pub known_hosts: PathBuf,
+    pub known_hosts: Result<PathBuf, String>,
     pub client_version: ProtocolText,
 }
 
@@ -137,14 +142,12 @@ pub struct ReleaseTransportInputs {
 
 #[derive(Debug)]
 pub enum ReleaseTransportError {
-    KnownHosts(SshDirectoryError),
     ClientVersion(Error),
 }
 
 impl std::fmt::Display for ReleaseTransportError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::KnownHosts(error) => error.fmt(formatter),
             Self::ClientVersion(error) => error.fmt(formatter),
         }
     }
@@ -155,11 +158,6 @@ impl std::error::Error for ReleaseTransportError {}
 impl From<ReleaseTransportError> for Error {
     fn from(error: ReleaseTransportError) -> Self {
         match error {
-            ReleaseTransportError::KnownHosts(error) => Error::RemoteCall {
-                code: SSH_DIRECTORY_CODE,
-                class: ErrorClass::Unavailable,
-                message: error.to_string(),
-            },
             ReleaseTransportError::ClientVersion(error) => error,
         }
     }
@@ -175,8 +173,7 @@ pub fn consented_release_transport(
         artifact_search: inputs.artifact_search,
         resource_dir: inputs.resource_dir,
         grantee: inputs.grantee,
-        known_hosts: providers_remote::user_known_hosts()
-            .map_err(ReleaseTransportError::KnownHosts)?,
+        known_hosts: providers_remote::user_known_hosts().map_err(|error| error.to_string()),
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())
             .map_err(ReleaseTransportError::ClientVersion)?,
     }))

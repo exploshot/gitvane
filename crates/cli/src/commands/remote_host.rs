@@ -291,7 +291,6 @@ pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnec
 
 pub fn release_transport_failure(error: ReleaseTransportError) -> Failure {
     match error {
-        ReleaseTransportError::KnownHosts(error) => directory_failure(error),
         ReleaseTransportError::ClientVersion(error) => Failure::from(error),
     }
 }

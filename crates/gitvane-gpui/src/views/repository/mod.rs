@@ -30,9 +30,9 @@ use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
     SearchInput, SurfaceVariant, TextInput, adorned_input_field, flow_width_px, icon_button,
-    icon_sized, jump_to_row, keep_top, meta_text, muted_text, press, press_if, reveal_row,
-    scrolled_rows, scrolled_top, secondary_button, section_title, split_gutter, split_pane_handle,
-    surface, text_action, text_input, toolbar_divider, viewport_rows,
+    icon_sized, jump_to_row, keep_top, muted_text, press, press_if, reveal_row, scrolled_rows,
+    scrolled_top, secondary_button, section_title, split_gutter, split_pane_handle, surface,
+    text_action, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -59,7 +59,6 @@ use crate::jobs::{
     BackgroundJobs, JobOutcome, is_cancelled, is_scheduler_shutdown, is_superseded, track,
 };
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
-use crate::model::group_thousands;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette,
@@ -119,7 +118,7 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::diff_images::load_diff_images;
-use gpui_base::{h_flex, v_flex};
+use gpui_base::v_flex;
 use worktree_inspection::{InspectedWorktree, WorkingTarget};
 
 const REVEAL_RETRY_LIMIT: u32 = 3;
@@ -3936,16 +3935,7 @@ impl RepositoryView {
             )
             .into_any_element()
         });
-        let title = h_flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .child(section_title(copy::VIEW_HISTORY))
-            .child(meta_text(copy::history_loaded_commit_count(
-                self.graph.len(),
-                &group_thousands(self.graph.len() as u64),
-            )))
-            .into_any_element();
+        let title = section_title(copy::VIEW_HISTORY).flex_none().into_any_element();
         let actions = [find_panel.into_any_element()]
             .into_iter()
             .chain([menu.into_any_element()])

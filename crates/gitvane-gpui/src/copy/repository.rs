@@ -109,13 +109,6 @@ pub const FIND_PREVIOUS: &str = "Previous match";
 pub const FIND_NEXT: &str = "Next match";
 pub const FIND_CLOSE: &str = "Clear find";
 
-pub fn history_loaded_commit_count(count: usize, grouped: &str) -> String {
-    match count {
-        1 => "1 commit loaded".to_owned(),
-        _ => format!("{grouped} commits loaded"),
-    }
-}
-
 pub fn find_counter(position: Option<usize>, total: usize) -> String {
     match position {
         Some(at) => format!("{} of {total}", at + 1),

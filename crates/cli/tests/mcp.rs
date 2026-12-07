@@ -1885,11 +1885,11 @@ fn mcp_dependency_network_permission_is_host_owned() {
         "jsonrpc":"2.0", "id":5, "method":"tools/call",
         "params":{"name":"dependency.list","arguments":{"outdated":true}}
     }));
-    assert!(scan["result"]["structuredContent"].is_object(), "{scan}");
-    if let Some(scan_message) = scan["result"]["structuredContent"]["message"].as_str() {
-        assert!(!scan_message.contains("online_scan_disabled"), "{scan_message}");
-        assert!(!scan_message.contains("network permission"), "{scan_message}");
-    }
+    assert_eq!(scan["result"]["isError"], false, "{scan}");
+    let scan_content = &scan["result"]["structuredContent"];
+    assert_success(scan_content, "dependency.list", "list");
+    assert!(scan_content["result"]["data"]["dependencies"].is_array(), "{scan}");
+    assert!(scan_content.get("message").is_none(), "{scan}");
     drop(allowed);
 
     let sql = store::open_peer_sql_store(&data).expect("dependency settings store");

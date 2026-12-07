@@ -6,6 +6,37 @@ use std::path::Path;
 const ABBREV_LEN: usize = 8;
 const HUNK_DIGEST_HEX_LEN: usize = 16;
 const RELEASE_TAG: &str = "v1.0";
+const COMMITTED_CONTENT: &str = "two\n";
+const EDITED_CONTENT: &str = "three\n";
+const COMMIT_MESSAGE: &str = "update tracked";
+const LINKED_WORKTREE: &str = "linked";
+
+fn configure_identity(repo: &git2::Repository) {
+    let mut config = repo.config().unwrap();
+    config.set_str("user.name", AUTHOR).unwrap();
+    config.set_str("user.email", EMAIL).unwrap();
+}
+
+fn assert_stat_after_commit_and_edit(path: &Path, repo: &git2::Repository) {
+    std::fs::write(path.join(TRACKED), COMMITTED_CONTENT).unwrap();
+    stage_tracked(repo);
+    let (commit_exit, commit_reply) = json_in(path, ["commit", "-m", COMMIT_MESSAGE]);
+    assert_eq!(commit_exit, 0, "{commit_reply}");
+    assert_success(&commit_reply, "commit", "createCommit");
+    std::fs::write(path.join(TRACKED), EDITED_CONTENT).unwrap();
+
+    let (exit, reply) = json_in(path, ["diff", "--stat"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "diff", "diffStats");
+    let stats = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0]["path"], TRACKED);
+
+    let (diff_exit, diff_reply) = json_in(path, ["diff"]);
+    assert_eq!(diff_exit, 0, "{diff_reply}");
+    assert_success(&diff_reply, "diff", "diff");
+    assert_eq!(diff_reply["result"]["data"].as_array().unwrap().len(), 1);
+}
 
 fn stage_tracked(repo: &git2::Repository) {
     let mut index = repo.index().unwrap();
@@ -107,6 +138,24 @@ fn stat_without_a_path_reports_the_working_tree_change() {
     let human = gv_in(&fixture.path, ["diff", "--stat"]);
     assert!(human.status.success());
     assert!(String::from_utf8(human.stdout).unwrap().contains(TRACKED));
+}
+
+#[test]
+fn stat_without_a_path_succeeds_after_a_commit_in_another_process() {
+    let fixture = common::repository();
+    configure_identity(&fixture.repo);
+    assert_stat_after_commit_and_edit(&fixture.path, &fixture.repo);
+}
+
+#[test]
+fn stat_without_a_path_succeeds_after_a_commit_in_a_linked_worktree() {
+    let fixture = common::repository();
+    configure_identity(&fixture.repo);
+    let linked_path = fixture.path.with_file_name(LINKED_WORKTREE);
+    fixture.repo.worktree(LINKED_WORKTREE, &linked_path, None).unwrap();
+    let linked = git2::Repository::open(&linked_path).unwrap();
+    assert!(linked.is_worktree());
+    assert_stat_after_commit_and_edit(&linked_path, &linked);
 }
 
 #[test]

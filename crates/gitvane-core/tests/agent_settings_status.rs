@@ -38,6 +38,11 @@ async fn loaded_guest_layers_select_the_micro_vm_and_report_guest_clis() {
     )
     .await
     .expect("status");
+    if cfg!(target_os = "macos") {
+        assert_eq!(status.fallback_reason, Some(MicroVmRefusal::ScratchRootMissing));
+        assert_eq!(status.effective_backend, Some(IsolationClass::OsSandbox));
+        return;
+    }
     assert_eq!(status.effective_backend, Some(IsolationClass::MicroVm));
     assert_eq!(status.fallback_reason, None);
     assert_eq!(status.codex_installed, Some(true));

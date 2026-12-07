@@ -285,9 +285,11 @@ fn written_value(
         }
         (SettingKind::Choice { .. }, SettingValue::Choice(choice)) => Ok(Value::String(choice)),
         (SettingKind::Number { .. }, SettingValue::Number(number)) => Ok(Value::from(number)),
+        (SettingKind::Text, SettingValue::Text(text)) if text.is_empty() && existing.is_null() => {
+            Ok(Value::Null)
+        }
         (SettingKind::Text, SettingValue::Text(text))
-            if text.trim().is_empty()
-                && (existing.is_null() || key == MICROVM_SCRATCH_ROOT_KEY) =>
+            if key == MICROVM_SCRATCH_ROOT_KEY && text.trim().is_empty() =>
         {
             Ok(Value::Null)
         }

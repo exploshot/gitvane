@@ -574,13 +574,19 @@ where
     })
 }
 
+#[cfg(target_os = "macos")]
 async fn scratch_root_refusal(data_dir: &Path) -> Result<Option<MicroVmRefusal>> {
     let data_dir = data_dir.to_path_buf();
     tokio::task::spawn_blocking(move || {
         workspace_runtime::agent_run_microvm::scratch_root_refusal(&data_dir)
     })
     .await
-    .map_err(|_| Error::Ipc { detail: MODEL_PROVIDER_SNAPSHOT_TASK_FAILED.to_owned() })?
+    .map_err(|_| Error::Ipc { detail: MODEL_PROVIDER_SNAPSHOT_TASK_FAILED.to_owned() })
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn scratch_root_refusal(_data_dir: &Path) -> Result<Option<MicroVmRefusal>> {
+    Ok(None)
 }
 
 fn recoverable_guest_refusal(error: Error) -> Result<MicroVmRefusal> {

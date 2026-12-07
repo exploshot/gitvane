@@ -1198,21 +1198,18 @@ fn open_scratch_root(app_data_dir: &Path) -> Result<ScratchRoot> {
     }
 }
 
-pub fn scratch_root_refusal(app_data_dir: &Path) -> Result<Option<MicroVmRefusal>> {
-    let verified = open_scratch_root(app_data_dir).and_then(|root| {
-        #[cfg(target_os = "macos")]
-        return verify_external_scratch(app_data_dir, &root);
-        #[cfg(not(target_os = "macos"))]
-        Ok(drop(root))
-    });
+#[cfg(target_os = "macos")]
+pub fn scratch_root_refusal(app_data_dir: &Path) -> Option<MicroVmRefusal> {
+    let verified = open_scratch_root(app_data_dir)
+        .and_then(|root| verify_external_scratch(app_data_dir, &root));
     match verified {
-        Ok(()) => Ok(None),
+        Ok(()) => None,
         Err(Error::MicroVmRefused {
             reason:
                 reason @ (MicroVmRefusal::ScratchRootMissing | MicroVmRefusal::ScratchRootInvalid),
             ..
-        }) => Ok(Some(reason)),
-        Err(error) => Err(error),
+        }) => Some(reason),
+        Err(_) => Some(MicroVmRefusal::ScratchRootInvalid),
     }
 }
 

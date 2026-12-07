@@ -191,7 +191,7 @@ fn status_untracked_modes_match_stock_git_in_json_and_table() {
         fixture.repo.config().unwrap().set_str(SHOW_UNTRACKED_FILES_CONFIG, mode).unwrap();
 
         let (exit, reply) = json_in(&fixture.path, ["status"]);
-        assert_eq!(exit, 0, "gv status {mode}");
+        assert_eq!(exit, 0, "gv status {mode}: {reply}");
         assert_success(&reply, "status", "status");
         let entries = reply["result"]["data"]["entries"].as_array().unwrap();
         let mut actual_paths: Vec<_> =

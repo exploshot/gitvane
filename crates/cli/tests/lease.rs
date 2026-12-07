@@ -234,7 +234,7 @@ fn child_branch_mutation_publishes_under_the_holders_fence() {
     let held = spawn_take(&fixture.path, OWNER, TASK);
     let (busy_exit, busy) = json_in(&fixture.path, ["branch", "create", "unrelated"]);
     assert_eq!(busy_exit, 6);
-    assert_failure(&busy, "worktree_occupied_by_agent", "busy");
+    assert_failure(&busy, "repository_lease_busy", "busy");
     close_and_wait(held);
 }
 

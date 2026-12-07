@@ -111,7 +111,7 @@ fn stage_adds_new_and_modified_paths_to_index() {
     fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();
     let (exit, reply) = json_in(&fixture.path, ["stage", TRACKED, NEW_FILE]);
     assert_eq!(exit, 0);
-    assert_stage_success(&reply, "stage", &[TRACKED, NEW_FILE]);
+    assert_stage_success(&reply, "stage", &[NEW_FILE, TRACKED]);
     let staged = indexed_paths(&fixture.repo);
     assert!(staged.iter().any(|path| path == TRACKED), "{staged:?}");
     assert!(staged.iter().any(|path| path == NEW_FILE), "{staged:?}");
@@ -229,16 +229,16 @@ fn stage_path_beneath_regular_file_reports_unmatched_pathspec() {
 
 #[cfg(unix)]
 #[test]
-fn stage_inaccessible_path_propagates_metadata_error() {
+fn stage_inaccessible_path_reports_unmatched_pathspec_like_stock_git() {
     let fixture = repository();
     let blocked = fixture.path.join("blocked");
     fs::create_dir(&blocked).unwrap();
     fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
     let (exit, reply) = json_in(&fixture.path, ["stage", "blocked/child"]);
     fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
-    assert_eq!(exit, common::INTERNAL_EXIT, "{reply}");
-    common::assert_failure(&reply, "staging", "internal");
-    assert!(reply["message"].as_str().unwrap().contains("stage_ignore_metadata"));
+    assert_eq!(exit, GIT_PATHSPEC_EXIT, "{reply}");
+    common::assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("did not match any files"));
 }
 
 #[cfg(unix)]

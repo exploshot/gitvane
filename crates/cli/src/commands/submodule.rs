@@ -92,7 +92,7 @@ pub enum SubmoduleCommand {
     Log {
         #[arg(help = "Submodule path", value_parser = crate::parse_text)]
         path: String,
-        #[arg(long, value_name = "N", default_value_t = DEFAULT_LIMIT, value_parser = parse_limit)]
+        #[arg(help = "Maximum commits to list", long, value_name = "N", default_value_t = DEFAULT_LIMIT, value_parser = parse_limit)]
         limit: u32,
     },
     #[command(about = "Check out a commit in a submodule")]

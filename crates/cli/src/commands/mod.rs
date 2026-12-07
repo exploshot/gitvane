@@ -71,6 +71,7 @@ use crate::target::Target;
 use clap::Subcommand;
 use shared_types::GraphCursor;
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
@@ -719,20 +720,20 @@ pub async fn stream_log_json(
 pub fn run(
     command: Command,
     global: &GlobalArgs,
-) -> impl Future<Output = Result<Output, Failure>> + '_ {
-    Box::pin(run_with_close(command, global, Target::close))
+) -> Pin<Box<impl Future<Output = Result<Output, Failure>>>> {
+    run_with_close(command, global, Target::close)
 }
 
-pub async fn run_with_close<Close, Closed>(
+pub fn run_with_close<Close, Closed>(
     command: Command,
     global: &GlobalArgs,
     close: Close,
-) -> Result<Output, Failure>
+) -> Pin<Box<impl Future<Output = Result<Output, Failure>>>>
 where
     Close: FnOnce(Target) -> Closed,
     Closed: Future<Output = Result<(), shared_errors::Error>>,
 {
-    run_with_placement_and_close(
+    Box::pin(run_with_placement_and_close(
         command,
         global,
         git_engine::WorktreePlacement::UserChosenPath,
@@ -740,19 +741,18 @@ where
         false,
         false,
         close,
-    )
-    .await
+    ))
 }
 
-pub(crate) async fn run_with_placement(
+pub(crate) fn run_with_placement(
     command: Command,
     global: &GlobalArgs,
     placement: git_engine::WorktreePlacement,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
     mcp: bool,
     host_network_allowed: bool,
-) -> Result<Output, Failure> {
-    run_with_placement_and_close(
+) -> Pin<Box<impl Future<Output = Result<Output, Failure>>>> {
+    Box::pin(run_with_placement_and_close(
         command,
         global,
         placement,
@@ -760,8 +760,7 @@ pub(crate) async fn run_with_placement(
         mcp,
         host_network_allowed,
         Target::close,
-    )
-    .await
+    ))
 }
 
 async fn run_with_placement_and_close<Close, Closed>(

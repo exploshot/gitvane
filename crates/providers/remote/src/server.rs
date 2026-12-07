@@ -417,8 +417,8 @@ impl<H: ReadHandler> RemoteServer<H> {
                     _ = event_failure.cancelled() => {
                         let Some(events) = event_receiver.as_mut() else { return Err(transport("invalidation stream closed")); };
                         validating = None;
+                        forget_revoked(&mut event_order, events, None)?;
                         for event in events.rearm(&welcome, &catalog.repositories)? {
-                            forget_revoked(&mut event_order, events)?;
                             event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
                             let bytes = serde_json::to_vec(&event).map_err(|_| transport("invalidation encoding failed"))?;
                             send(&mut socket, connection::message(bytes)?).await?;
@@ -455,7 +455,9 @@ impl<H: ReadHandler> RemoteServer<H> {
                         if events.discontinuity_pending()? {
                             continue;
                         }
-                        forget_revoked(&mut event_order, events)?;
+                        if forget_revoked(&mut event_order, events, Some(&grant_id))? {
+                            continue;
+                        }
                         event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
                         let bytes = serde_json::to_vec(&event).map_err(|_| transport("invalidation encoding failed"))?;
                         send(&mut socket, connection::message(bytes)?).await?;
@@ -804,9 +806,14 @@ fn failure(
     })
 }
 
-fn forget_revoked(order: &mut InvalidationOrder, events: &InvalidationReceiver) -> Result<()> {
-    for grant_id in events.revoked_grants()? {
-        order.forget(&grant_id);
+fn forget_revoked(
+    order: &mut InvalidationOrder,
+    events: &InvalidationReceiver,
+    probe: Option<&RemoteGrantId>,
+) -> Result<bool> {
+    let (drained, probed) = events.drain_revoked(probe)?;
+    for grant_id in &drained {
+        order.forget(grant_id);
     }
-    Ok(())
+    Ok(probed)
 }

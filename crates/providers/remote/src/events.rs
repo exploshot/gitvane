@@ -84,6 +84,7 @@ struct InvalidationState {
     queue: VecDeque<PendingInvalidation>,
     latest: BTreeMap<RemoteGrantId, RepositoryInvalidation>,
     revoked: BTreeSet<RemoteGrantId>,
+    newly_revoked: Vec<RemoteGrantId>,
     resync_pending: bool,
     closed: bool,
 }
@@ -97,11 +98,17 @@ impl InvalidationReceiver {
             .map_err(|_| transport("invalidation sink state unavailable"))
     }
 
-    pub(crate) fn revoked_grants(&self) -> Result<Vec<RemoteGrantId>> {
+    pub(crate) fn drain_revoked(
+        &self,
+        probe: Option<&RemoteGrantId>,
+    ) -> Result<(Vec<RemoteGrantId>, bool)> {
         self.channel
             .state
             .lock()
-            .map(|state| state.revoked.iter().cloned().collect())
+            .map(|mut state| {
+                let probed = probe.is_some_and(|grant_id| state.revoked.contains(grant_id));
+                (std::mem::take(&mut state.newly_revoked), probed)
+            })
             .map_err(|_| transport("invalidation sink state unavailable"))
     }
 
@@ -341,6 +348,7 @@ impl InvalidationSink {
             .map(|mut state| {
                 state.latest.remove(grant_id);
                 state.revoked.insert(grant_id.clone());
+                state.newly_revoked.push(grant_id.clone());
             })
             .map_err(|_| transport("invalidation sink state unavailable"))
     }

@@ -34,6 +34,9 @@ const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const OUTPUT_LIMIT: u64 = 4097;
 const CACHE_ENGINE_PEERS_NAME: &str = "cache.engine.peers";
+const CACHE_ENGINE_FORMAT_MARKER_NAME: &str = "cache.engine.redb.format";
+const KVM_DEVICE: &str = "/dev/kvm";
+const MICRO_VM_UNAVAILABLE_PREFIX: &str = "agent run microVM isolation unavailable";
 const MISSING_TAG: &str = "missing-tag";
 const FLOODED_TAG: &str = "flooded-tag";
 const FLOODED_HOOK_EXIT_CODE: u8 = 128;
@@ -443,6 +446,7 @@ impl Fixture {
                 cache_name.as_str(),
                 CACHE_ENGINE_PEERS_NAME,
                 store::CACHE_ENGINE_FILE_NAME,
+                CACHE_ENGINE_FORMAT_MARKER_NAME,
                 "config.json",
                 "token"
             ]
@@ -1358,7 +1362,13 @@ async fn absent_optional_configs_under_group_writable_config_allow_owned_startup
     drop(daemon.0.stdin.take().unwrap());
     let output = finish(daemon).await;
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    let kvm_usable = fs::OpenOptions::new().read(true).write(true).open(KVM_DEVICE).is_ok();
+    let expected_stderr = if kvm_usable {
+        String::new()
+    } else {
+        format!("{MICRO_VM_UNAVAILABLE_PREFIX}: {}\n", MicroVmRefusal::MissingKvm)
+    };
+    assert_eq!(String::from_utf8_lossy(&output.stderr), expected_stderr);
     assert!(!fixture.runtime.exists());
     drop(client);
 }

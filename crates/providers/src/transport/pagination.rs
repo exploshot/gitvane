@@ -3,12 +3,10 @@ use std::collections::BTreeSet;
 use reqwest::{Url, header::HeaderMap};
 use shared_errors::{Error, Result};
 
-use crate::contract::time::Timestamp;
 use crate::transport::{
     headers::{
-        HeaderReading, RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS,
-        RATE_LIMIT_RESET_HEADERS, RETRY_AFTER_HEADER, first_numeric_header, read_numeric_header,
-        retry_after_date_seconds,
+        RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS,
+        first_numeric_header,
     },
     origin::InstanceOrigin,
 };
@@ -63,31 +61,14 @@ pub struct RateLimit {
     pub limit: Option<u64>,
     pub remaining: Option<u64>,
     pub reset_epoch_seconds: Option<u64>,
-    pub retry_after_seconds: Option<u64>,
 }
 
 impl RateLimit {
-    pub fn from_headers(
-        headers: &HeaderMap,
-        now: impl FnOnce() -> Result<Timestamp>,
-    ) -> Result<Self> {
+    pub fn from_headers(headers: &HeaderMap) -> Result<Self> {
         let limit = first_numeric_header(headers, &RATE_LIMIT_LIMIT_HEADERS)?;
         let remaining = first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)?;
         let reset_epoch_seconds = first_numeric_header(headers, &RATE_LIMIT_RESET_HEADERS)?;
-        let mut retry_after_values = headers.get_all(RETRY_AFTER_HEADER).iter();
-        let retry_after = retry_after_values.next();
-        if retry_after_values.next().is_some() {
-            return Err(malformed());
-        }
-        let retry_after_seconds = match read_numeric_header(headers, RETRY_AFTER_HEADER) {
-            HeaderReading::Absent => None,
-            HeaderReading::Value(seconds) => Some(seconds),
-            HeaderReading::Malformed => {
-                let raw = retry_after.ok_or_else(malformed)?;
-                retry_after_date_seconds(raw.as_bytes().trim_ascii(), &now()?).ok()
-            }
-        };
-        Ok(Self { limit, remaining, reset_epoch_seconds, retry_after_seconds })
+        Ok(Self { limit, remaining, reset_epoch_seconds })
     }
 
     pub fn exhausted(&self) -> bool {

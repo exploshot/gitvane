@@ -961,7 +961,7 @@ impl ApiClient {
             }
             return Ok(ConditionalOutcome::NotModified { poll_interval });
         }
-        let rate_limit = RateLimit::from_headers(&response.headers, || self.clock.now())?;
+        let rate_limit = RateLimit::from_headers(&response.headers)?;
         let value = self.decode_response(&response, &url, Method::GET.as_str())?;
         let validator = ValidatorCache::capture(
             &self.scope().id(),
@@ -985,7 +985,7 @@ impl ApiClient {
             return Ok(ConditionalOutcome::Unavailable);
         };
         let poll_interval = read_poll_interval(&response.headers)?;
-        let rate_limit = RateLimit::from_headers(&response.headers, || self.clock.now())?;
+        let rate_limit = RateLimit::from_headers(&response.headers)?;
         let value = self.decode_response(&response, &url, Method::GET.as_str())?;
         let observed = fingerprint(&value, &response.headers)?;
         if let Some(current) = &observed
@@ -1421,7 +1421,7 @@ impl ApiClient {
         Ok(Page {
             items,
             next,
-            rate_limit: RateLimit::from_headers(&response.headers, || self.clock.now())?,
+            rate_limit: RateLimit::from_headers(&response.headers)?,
             visited_pages,
         })
     }
@@ -1674,8 +1674,7 @@ impl ApiClient {
             None => {
                 let call = self.call(Some(operation));
                 self.check_status_as(&checked_url, &attempted.response, call)?;
-                let rate_limit =
-                    RateLimit::from_headers(&attempted.response.headers, || self.clock.now())?;
+                let rate_limit = RateLimit::from_headers(&attempted.response.headers)?;
                 let context = self.decode_context(&checked_url, operation)?;
                 let value =
                     decode_body(&attempted.response, &context).map_err(|error| GraphQlFailure {

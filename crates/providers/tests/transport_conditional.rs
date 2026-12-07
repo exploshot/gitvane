@@ -51,7 +51,6 @@ const SECONDARY_LIMIT_BODY: &str =
 const EXTRA_PARALLEL_PAGE_LOADS: usize = 4;
 const PARALLEL_PAGE_WAIT: Duration = Duration::from_secs(5);
 const UPDATED_RESET_SECONDS: u64 = NOW_SECONDS as u64 + 60;
-const UPDATED_RETRY_AFTER_SECONDS: u64 = 3;
 const QUEUED_PREFLIGHT_CLOCK_READS: usize = 2;
 const ROUTE_WORD_REPOSITORIES: [(&str, &str); 4] =
     [("search", "files"), ("files", "search"), ("comments", "reviews"), ("repos", "repositories")];
@@ -422,7 +421,6 @@ async fn a_revalidated_file_page_uses_current_rate_limit_headers() {
     assert_eq!(reopened.rate_limit.limit, Some(6000));
     assert_eq!(reopened.rate_limit.remaining, Some(5998));
     assert_eq!(reopened.rate_limit.reset_epoch_seconds, Some(UPDATED_RESET_SECONDS));
-    assert_eq!(reopened.rate_limit.retry_after_seconds, Some(UPDATED_RETRY_AFTER_SECONDS));
     transport.assert_exhausted(2);
 }
 

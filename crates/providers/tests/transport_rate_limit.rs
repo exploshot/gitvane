@@ -3,7 +3,6 @@ use providers::contract::identity::{
 };
 use providers::contract::time::Timestamp;
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::pagination::RateLimit;
 use providers::transport::rate_limit::{
     MAX_RETRY_AFTER_SECONDS, MAX_TRACKED_RATE_LIMIT_ACCOUNTS, MIN_RATE_LIMIT_COOLOFF_SECONDS,
     RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, RateLimitVerdict, RetryAdvice,
@@ -148,15 +147,6 @@ fn an_http_date_retry_after_sets_the_cool_off() {
 }
 
 #[test]
-fn multiple_http_date_retry_after_values_are_rejected() {
-    let mut dated = HeaderMap::new();
-    dated.append("retry-after", HeaderValue::from_static(RETRY_AFTER_DATE));
-    dated.append("retry-after", HeaderValue::from_static("Tue, 14 Nov 2023 22:16:20 GMT"));
-
-    assert!(RateLimit::from_headers(&dated, || Ok(now())).is_err());
-}
-
-#[test]
 fn past_and_distant_http_dates_are_bounded() {
     let past = headers(&[("retry-after", "Wed, 21 Oct 2015 07:28:00 GMT")]);
     assert_eq!(
@@ -245,15 +235,6 @@ fn malformed_retry_after_dates_propagate_through_rate_limit_observation() {
     assert!(
         matches!(result, Err(Error::Validation { reason }) if reason == "provider retry-after date is malformed")
     );
-}
-
-#[test]
-fn an_oversized_numeric_retry_after_is_a_malformed_date_in_pagination() {
-    let oversized = headers(&[("retry-after", "1234567890123456789")]);
-    assert!(matches!(
-        RateLimit::from_headers(&oversized, || Ok(now())),
-        Err(Error::Validation { reason }) if reason == "provider retry-after date is malformed"
-    ));
 }
 
 #[test]

@@ -386,26 +386,26 @@ fn alter_registration_commondir(main: &Path, name: &str) -> (std::path::PathBuf,
 }
 
 #[test]
-fn transient_git_failure_on_a_granted_linked_worktree_is_typed_unavailable() {
+fn altered_registration_on_a_granted_linked_worktree_is_typed_unavailable() {
     let (_root, main, linked) = fixture();
     let scope = RepositoryScope::default();
     grant(&scope, &main);
     let common = git_engine::repository_identity(main.to_str().expect("main path"))
         .expect("common directory");
     scope.grant_linked_worktree(&common, &linked).expect("linked grant");
-    scope.admit(&linked).expect("admitted before the transient failure");
+    scope.admit(&linked).expect("admitted before the registration is altered");
     alter_registration_commondir(&main, LINKED_NAME);
 
     let failure = scope.admit(&linked).expect_err("linked registration is altered");
 
     assert!(
         shared_errors::is_repository_unavailable_code(failure.code()),
-        "transient failure must be typed unavailable, got {failure:?}"
+        "altered registration must be typed unavailable, got {failure:?}"
     );
 }
 
 #[test]
-fn reopening_a_linked_worktree_after_a_transient_unavailable_state_is_admitted() {
+fn reopening_a_linked_worktree_after_its_registration_is_restored_is_admitted() {
     let (_root, main, linked) = fixture();
     let scope = RepositoryScope::default();
     grant(&scope, &main);

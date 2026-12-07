@@ -30,8 +30,12 @@ fn foreign_owned_file_is_refused() {
     let root = tempfile::tempdir().unwrap();
     let path = file_with_mode(root.path(), "foreign", 0o755);
     let foreign = effective_uid().wrapping_add(1);
-    assert_ne!(foreign, 0);
-    assert!(!unwritable_by_others_file(&fs::metadata(path).unwrap(), foreign));
+    let trusted = unwritable_by_others_file(&fs::metadata(path).unwrap(), foreign);
+    if rustix::process::geteuid().is_root() {
+        assert!(trusted, "root-owned files are trusted for any effective uid");
+    } else {
+        assert!(!trusted, "a file owned by another non-root user is refused");
+    }
 }
 
 #[test]

@@ -1,10 +1,12 @@
 use gpui::prelude::*;
 use gpui::{App, Div, ElementId, ObjectFit, SharedString, Window, div, img, px, relative, rgb};
 
-use crate::atoms::{SliderRange, meta_text, muted_text, slider_state, slider_value, value_slider};
+use crate::atoms::{
+    SliderRange, meta_text, muted_text, skeleton_block, slider_state, slider_value, value_slider,
+};
 use crate::copy;
 use crate::element_ids::IMAGE_SWIPE_SELECTOR;
-use crate::model::{DiffLayout, ImagePreview, ReadyImage, image_change_line};
+use crate::model::{DiffLayout, ImageNotice, ImagePreview, ReadyImage, image_change_line};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -40,6 +42,9 @@ fn overlay_box() -> Div {
 fn face(preview: Option<&ImagePreview>) -> Div {
     match preview {
         Some(ImagePreview::Ready(ready)) => clipped_box().child(picture(ready)),
+        Some(ImagePreview::Notice(ImageNotice::Loading)) => {
+            skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS)
+        }
         Some(ImagePreview::Notice(notice)) => muted_text(notice.line()),
         None => muted_text(copy::IMAGE_ABSENT),
     }

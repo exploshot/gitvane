@@ -89,6 +89,7 @@ pub enum MessageKind {
     PullRequestLoadFailed,
     PullRequestHiddenCountFailed,
     PullRequestNotice,
+    ImageLoadFailed,
     PreviewUnavailable,
     FlowLibraryFailed,
     FlowEditRejected,

@@ -3,9 +3,11 @@ use shared_types::ImageBlobRead;
 
 use crate::copy;
 use crate::jobs::{BackgroundJobs, spawn_tracked};
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, MessageKey, MessageKind};
 use crate::model::{DiffEffect, DiffModel, ImageDimensions};
 use crate::runtime::RuntimeFuture;
+
+const IMAGE_MESSAGE_GROUP: &str = "image-load:";
 
 pub(super) fn load_diff_images<V: 'static>(
     jobs: &Entity<BackgroundJobs>,
@@ -30,8 +32,12 @@ pub(super) fn load_diff_images<V: 'static>(
                     ImageDimensions::measure(image, renderer)
                 });
                 if let DiffEffect::Failed(detail) = effect {
+                    let key = MessageKey::bare(
+                        format!("{IMAGE_MESSAGE_GROUP}{oid}"),
+                        MessageKind::ImageLoadFailed,
+                    );
                     failures.update(cx, |messages, cx| {
-                        messages.push(copy::IMAGE_LOAD_FAILED, Some(detail), cx)
+                        messages.push_keyed(key, copy::IMAGE_LOAD_FAILED, Some(detail), cx)
                     });
                 }
             },

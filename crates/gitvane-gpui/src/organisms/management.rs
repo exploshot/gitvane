@@ -5,7 +5,8 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, TooltipExt, action_click, badge, button,
-    edit_action, press, press_if, secondary_button, section_title, text_action, text_input, toggle,
+    edit_action, press, press_if, secondary_button, section_title, skeleton_block, text_action,
+    text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -214,11 +215,7 @@ fn management_rows(
 ) -> Div {
     let scope = tab.slug();
     match body {
-        ManagementBody::Loading => div().child(empty_state(
-            copy::MANAGEMENT_PLACEHOLDER,
-            None,
-            management_notice_selector(scope),
-        )),
+        ManagementBody::Loading => skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS),
         ManagementBody::Notice(line) => {
             div().child(empty_state(*line, None, management_notice_selector(scope)))
         }

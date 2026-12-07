@@ -65,7 +65,6 @@ pub struct ReviewSide<'a> {
     pub checks: &'a [ReviewCheck],
     pub check_runs: &'a [CheckRun],
     pub now_seconds: i64,
-    pub checks_unavailable: bool,
     pub rerun: RerunUi<'a>,
     pub ci: Option<&'a CiInsightsBody>,
     pub pending: &'a [PendingRow],
@@ -373,13 +372,12 @@ fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
         v_flex().gap_2().child(section_title(copy::CI_TITLE)).child(ci_insights_content(ci))
     });
     if props.checks.is_empty() {
-        let line = if props.checks_unavailable {
-            copy::REVIEW_CHECKS_UNAVAILABLE
-        } else {
-            copy::REVIEW_CHECKS_EMPTY
-        };
         return body
-            .child(icon_empty_state(IconName::CircleDot, line, REVIEW_CHECKS_EMPTY_SELECTOR))
+            .child(icon_empty_state(
+                IconName::CircleDot,
+                copy::REVIEW_CHECKS_EMPTY,
+                REVIEW_CHECKS_EMPTY_SELECTOR,
+            ))
             .children(trends);
     }
     body.children(props.check_runs.iter().map(|run| check_run_section(run, props, on_action)))
@@ -759,8 +757,7 @@ fn pending_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
         DraftPhase::Loading => {
             return super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES);
         }
-        DraftPhase::Unlinked => copy::REVIEW_PENDING_UNLINKED,
-        DraftPhase::Failed => copy::REVIEW_PENDING_FAILED,
+        DraftPhase::Unlinked | DraftPhase::Failed => copy::REVIEW_PENDING_EMPTY,
         DraftPhase::Ready
             if props.pending.is_empty() && props.pending_controls.recovery.is_none() =>
         {

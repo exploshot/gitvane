@@ -1,6 +1,5 @@
 pub const WORKING_TITLE: &str = "Working tree";
 pub const WORKTREE_TITLE_SEPARATOR: &str = " · ";
-pub const WORKING_UNAVAILABLE: &str = "Working tree unavailable";
 pub const JOB_LOADING_WORKING: &str = "Loading working tree";
 pub const JOB_LOADING_WORKTREE_STATUS: &str = "Loading worktree status";
 pub const WORKTREE_STATE_MISMATCH: &str = "The worktree state read did not match the request";

@@ -277,7 +277,10 @@ async fn deliver_with_authors(
             }
         }
     }
+    definition.id = PR_ID.to_owned();
     workspace_runtime::flows::validate(&definition)?;
+    store.create_flow(definition.clone()).await?;
+    store.save_flow_version(PR_ID.to_owned(), workspace_runtime::flows::validate).await?;
     let mut execution = flow_execution::start(
         PR_ID.to_owned(),
         FLOW_VERSION,

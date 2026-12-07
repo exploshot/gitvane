@@ -5049,6 +5049,11 @@ fn resolve_add_worktree_path(
             target
         }
     };
+    reject_conflicting_worktree_path(
+        &worktree_records(repo)?,
+        &target,
+        matches!(placement, AddPlacement::Public(WorktreePlacement::OutsideRepository)),
+    )?;
     let gitdir = if repo.is_worktree() {
         let main = main_repository(repo)?;
         canonicalize_path(main.path(), ADD_OPERATION)?
@@ -5061,11 +5066,6 @@ fn resolve_add_worktree_path(
     {
         return Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_TARGETS_METADATA));
     }
-    reject_conflicting_worktree_path(
-        &worktree_records(repo)?,
-        &target,
-        matches!(placement, AddPlacement::Public(WorktreePlacement::OutsideRepository)),
-    )?;
     match std::fs::symlink_metadata(&target) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
             Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY))

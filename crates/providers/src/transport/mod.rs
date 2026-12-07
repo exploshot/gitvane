@@ -586,7 +586,12 @@ fn to_graphql_int(value: usize) -> Result<i64> {
     i64::try_from(value).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))
 }
 
-pub(crate) const INBOX_GRAPHQL_PAGE_SIZE: usize = 40;
+const GITHUB_GRAPHQL_REQUESTS_PER_POINT: usize = 100;
+const INBOX_SEARCH_REQUESTS: usize = 1;
+const INBOX_NESTED_CONNECTIONS: usize = 4;
+// see NGG-3539
+pub(crate) const INBOX_GRAPHQL_PAGE_SIZE: usize =
+    (GITHUB_GRAPHQL_REQUESTS_PER_POINT - INBOX_SEARCH_REQUESTS) / INBOX_NESTED_CONNECTIONS;
 
 const GITLAB_REVIEWERS_QUERY: &str = r#"query GitLabMergeRequestReviewerStates($projectPath: ID!, $iids: [String!]!, $pageSize: Int!, $reviewerSize: Int!) {
   project(fullPath: $projectPath) {

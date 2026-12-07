@@ -21,6 +21,7 @@ const UNKNOWN_HEAD_DETAIL: &str = "HEAD cannot be determined";
 const CONCURRENT_MOVE_MESSAGE: &str = "concurrent move";
 const UNBORN_HEAD_REF: &str = "refs/heads/unborn";
 const SCAN_FAILURE_DETAIL: &str = "worktree scan failed";
+const DIRTY_CONTENT: &str = "uncommitted";
 const BLOCKED_ADMIN_ROOT: &str = "not a directory";
 
 fn fixture() -> (tempfile::TempDir, Repository, Oid, Oid) {
@@ -147,6 +148,31 @@ fn checked_out_clean_linked_worktree_is_fast_forwarded_in_place() {
     git_engine::fast_forward_branch(root.path().to_str().unwrap(), &request(Some(TARGET), None))
         .unwrap();
     assert_eq!(tip(&repo), advanced);
+    assert_eq!(Repository::open(&linked).unwrap().head().unwrap().target().unwrap(), advanced);
+}
+
+#[test]
+fn checked_out_dirty_linked_worktree_is_refused_with_path() {
+    let (root, repo, seed, _) = fixture();
+    let linked = root.path().join(LINKED_WORKTREE);
+    let output = Command::new("git")
+        .args(["worktree", "add"])
+        .arg(&linked)
+        .arg(BRANCH)
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    std::fs::write(linked.join(FILE), DIRTY_CONTENT).unwrap();
+    let error = git_engine::fast_forward_branch(
+        root.path().to_str().unwrap(),
+        &request(Some(TARGET), None),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, Error::BranchFastForwardRefused { detail, .. } if detail.contains(linked.to_str().unwrap()))
+    );
+    assert_eq!(tip(&repo), seed);
 }
 
 #[test]

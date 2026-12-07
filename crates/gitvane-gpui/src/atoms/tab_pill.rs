@@ -8,7 +8,7 @@ pub fn tab_pill<E: Styled>(element: E, selected: bool) -> E {
     let element = element
         .flex()
         .items_center()
-        .h(px(theme::CONTROL_H_PX))
+        .min_h(px(theme::CONTROL_H_PX))
         .px_3()
         .rounded_md()
         .border_1()

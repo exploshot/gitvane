@@ -14,7 +14,7 @@ repository = "https://github.com/longbridge/gpui-component"
 rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "45bbfdba0efa392190f2fd446ec311325302eb047d5ce45dc1bcf189cb18f5eb"
-local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin (NGG-3206); search_match and search_match_active theme colours (NGG-3240, NGG-3299)"
+local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin (NGG-3206); search_match and search_match_active theme colours (NGG-3240, NGG-3299); Input drops the focus_ring_style glow and keeps the 1px focused border (NGG-3757)"
 
 [[crate]]
 name = "gpui-component-macros"

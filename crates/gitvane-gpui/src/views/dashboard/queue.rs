@@ -93,8 +93,6 @@ impl DashboardView {
             let chip: Stateful<Div> = div()
                 .id(SharedString::from(queue_filter_selector(index)))
                 .debug_selector(move || queue_filter_selector(index))
-                .flex()
-                .items_center()
                 .gap_2()
                 .cursor_pointer()
                 .text_sm()

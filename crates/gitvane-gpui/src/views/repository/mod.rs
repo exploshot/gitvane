@@ -59,6 +59,7 @@ use crate::jobs::{
     BackgroundJobs, JobOutcome, is_cancelled, is_scheduler_shutdown, is_superseded, track,
 };
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
+use crate::model::group_thousands;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette,
@@ -3940,7 +3941,10 @@ impl RepositoryView {
             .items_center()
             .gap_2()
             .child(section_title(copy::VIEW_HISTORY))
-            .child(meta_text(copy::history_loaded_commit_count(self.graph.len())))
+            .child(meta_text(copy::history_loaded_commit_count(
+                self.graph.len(),
+                &group_thousands(self.graph.len() as u64),
+            )))
             .into_any_element();
         let actions = [find_panel.into_any_element()]
             .into_iter()

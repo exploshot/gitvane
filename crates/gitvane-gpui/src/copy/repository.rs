@@ -109,19 +109,10 @@ pub const FIND_PREVIOUS: &str = "Previous match";
 pub const FIND_NEXT: &str = "Next match";
 pub const FIND_CLOSE: &str = "Clear find";
 
-const THOUSAND: usize = 1000;
-
-fn grouped_count(count: usize) -> String {
-    match count / THOUSAND {
-        0 => count.to_string(),
-        higher => format!("{},{:03}", grouped_count(higher), count % THOUSAND),
-    }
-}
-
-pub fn history_loaded_commit_count(count: usize) -> String {
+pub fn history_loaded_commit_count(count: usize, grouped: &str) -> String {
     match count {
         1 => "1 commit loaded".to_owned(),
-        _ => format!("{} commits loaded", grouped_count(count)),
+        _ => format!("{grouped} commits loaded"),
     }
 }
 

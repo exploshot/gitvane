@@ -33,7 +33,8 @@ fn insights_button(toggle: &InsightsToggle) -> Div {
         label,
         IconButtonKind::Toggle { pressed: toggle.pressed },
         press(move |_, _, cx| action(cx)),
-    );
+    )
+    .size(px(theme::CONTROL_H_SM_PX));
     div()
         .absolute()
         .top_0()

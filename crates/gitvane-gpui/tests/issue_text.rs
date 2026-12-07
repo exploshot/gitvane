@@ -1,6 +1,5 @@
 use gitvane_core::issue_references::ReferenceBinding;
-use gitvane_gpui::model::CommitCard;
-use gitvane_gpui::molecules::issue_ranges;
+use gitvane_gpui::model::{CommitCard, issue_ranges};
 use gitvane_gpui::theme;
 
 const PROVIDER_PATH: &str = "acme/widgets";

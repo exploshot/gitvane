@@ -168,7 +168,7 @@ fn invalid_diff_driver_binary_config_reports_error() {
     assert!(matches!(
         stats.as_slice(),
         [DiffFileStats::Unavailable { path, reason }]
-            if path == FILE_PATH && reason.contains("diff_count_config")
+            if path == FILE_PATH && reason.contains("statuses")
     ));
 }
 

@@ -838,8 +838,18 @@ fn branch_fork_in<'a>(
     parent: &LocalCandidate,
     child: &LocalCandidate,
 ) -> Option<(&'a str, Oid)> {
-    (parent.tip != child.tip && child.own_commits.contains(&parent.tip))
-        .then_some((parent_name, parent.tip))
+    if parent.tip == child.tip {
+        return None;
+    }
+    parent
+        .positions
+        .iter()
+        .find(|position| {
+            **position != child.tip
+                && child.own_commits.contains(position)
+                && (**position == parent.tip || !parent.own_commits.contains(position))
+        })
+        .map(|position| (parent_name, *position))
 }
 
 fn nearest_branch_parents<'a>(

@@ -414,6 +414,56 @@ fn list_and_explicit_discovery_agree_on_a_plain_local_chain() {
 }
 
 #[test]
+fn discovery_keeps_a_descendant_under_its_amended_parent() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let trunk = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let lower = create_branch_commit(&fixture, LOCAL_CHAIN_BRANCHES[0], fixture.head);
+    create_branch_commit(&fixture, LOCAL_CHAIN_BRANCHES[1], lower);
+    commit_on_branch(&fixture, LOCAL_CHAIN_BRANCHES[0], fixture.head, "amended lower");
+
+    let (exit, discovery) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &["stack", "discover-local", "--trunk-branch", &trunk],
+    );
+    assert_eq!(exit, 0, "{discovery}");
+    let discovered = discovery["result"]["data"]["stacks"].as_array().unwrap();
+    assert_eq!(discovered.len(), 1);
+    let edges = discovered[0]["edges"].as_array().unwrap();
+    let upper_edge =
+        edges.iter().find(|edge| edge["childBranch"] == LOCAL_CHAIN_BRANCHES[1]).unwrap();
+    assert_eq!(upper_edge["parentBranch"], LOCAL_CHAIN_BRANCHES[0]);
+}
+
+#[test]
+fn discovery_keeps_diverged_siblings_under_trunk_after_both_advance() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let trunk = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let shared = create_branch_commit(&fixture, LOCAL_CHAIN_BRANCHES[0], fixture.head);
+    let sibling_base = fixture.repo.find_commit(shared).unwrap();
+    fixture.repo.branch(LOCAL_CHAIN_BRANCHES[1], &sibling_base, false).unwrap();
+    commit_on_branch(&fixture, LOCAL_CHAIN_BRANCHES[1], shared, "sibling advance");
+    commit_on_branch(&fixture, LOCAL_CHAIN_BRANCHES[0], shared, "first advance");
+
+    let (exit, discovery) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &["stack", "discover-local", "--trunk-branch", &trunk],
+    );
+    assert_eq!(exit, 0, "{discovery}");
+    let discovered = discovery["result"]["data"]["stacks"].as_array().unwrap();
+    assert_eq!(discovered.len(), 1);
+    let edges = discovered[0]["edges"].as_array().unwrap();
+    assert_eq!(edges.len(), 2);
+    for branch in &LOCAL_CHAIN_BRANCHES[..2] {
+        let edge = edges.iter().find(|edge| edge["childBranch"] == *branch).unwrap();
+        assert_eq!(edge["parentBranch"], trunk.as_str());
+    }
+}
+
+#[test]
 fn provider_stack_discovery_is_available_through_the_cli() {
     let fixture = common::repository();
     let data_dir = tempfile::tempdir().unwrap();

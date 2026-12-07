@@ -41,7 +41,7 @@ credentials. Agent keys, OAuth tokens and private key material do not belong in
 this file or repository requests.
 
 Automated fixture coverage does not replace a real authenticated remote-host
-fetch/pull/push acceptance run. The daemon and desktop must both use protocol 40.
+fetch/pull/push acceptance run. The daemon and desktop must both use protocol 41.
 From protocol 17, a server answers a mismatched hello with a typed refusal naming
 both versions; protocol 16 and older clients cannot decode it.
 Protocol 21 adds the `flowAgentRunFailed` typed refusal for failed flow agents.

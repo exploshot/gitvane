@@ -85,7 +85,7 @@ async fn active_snapshot_failure_resyncs_and_keeps_session_open()
 }
 
 #[tokio::test]
-async fn exhausted_production_watch_start_discontinues_without_closing_session()
+async fn exhausted_watch_publishes_watch_stopped_for_grant()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let (root, scope, scheduler, mut binding) = fixture();
     let welcome = welcome(WATCH_FAILURE_SESSION);
@@ -100,14 +100,25 @@ async fn exhausted_production_watch_start_discontinues_without_closing_session()
     binding.start_watch(&welcome.session_id, &session, &grant_id, &grant)?;
     assert_eq!(binding.lifecycle.watches.load(Ordering::Acquire), 1);
     tokio::time::timeout(WATCH_RETRY_DEADLINE, async {
-        while binding.lifecycle.watches.load(Ordering::Acquire) != 0 {
-            tokio::task::yield_now().await;
+        loop {
+            let notified = binding.lifecycle.watches_drained.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if binding.lifecycle.watches.load(Ordering::Acquire) == 0 {
+                break;
+            }
+            notified.await;
         }
     })
     .await?;
     assert!(binding.lifecycle.watch_retries_exhausted.load(Ordering::Acquire));
     assert!(!session.invalidations.closure_requested()?);
-    assert!(events.rearm(&welcome, &[]).is_ok());
+    let mut stopped = tokio::time::timeout(DEADLINE, events.next()).await??;
+    while stopped.kind != InvalidationKind::WatchStopped {
+        assert_eq!(stopped.kind, InvalidationKind::ResyncRequired);
+        stopped = tokio::time::timeout(DEADLINE, events.next()).await??;
+    }
+    assert_eq!(stopped.grant_id, grant_id);
     assert!(matches!(
         tokio::time::timeout(DEADLINE, binding.shutdown_and_drain()).await?,
         Err(Error::RemoteWatchRetriesExhausted { attempts: WATCH_RETRY_MAX_ATTEMPTS, .. })

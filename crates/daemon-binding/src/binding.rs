@@ -75,6 +75,7 @@ use shared_types::endpoint::{FILE_SCHEME, parse_repository_endpoint};
 use shared_types::remote_catalog::{
     CatalogMethod, GrantedRepository, MAX_GRANTED_REPOSITORIES, RepositoryGrants,
 };
+use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_protocol::{JsonRpcVersion, ProtocolText};
 use shared_types::remote_protocol::{
     REMOTE_PROTOCOL_VERSION, RemoteCloneJobId, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
@@ -1263,18 +1264,27 @@ impl DaemonReadBinding {
                 }
             })
             .await;
-            if let Err(Error::RemoteWatchRetriesExhausted { reason, .. }) = &result {
-                lifecycle.watch_retries_exhausted.store(true, Ordering::Release);
-                match cleanup_lock(&lifecycle.watch_failure_reason) {
-                    Ok(mut reason_slot) => *reason_slot = Some(reason.clone()),
-                    Err(_) => lifecycle.cleanup_failed.store(true, Ordering::Release),
+            let notified = match &result {
+                Err(Error::RemoteWatchRetriesExhausted { reason, .. }) => {
+                    lifecycle.watch_retries_exhausted.store(true, Ordering::Release);
+                    match cleanup_lock(&lifecycle.watch_failure_reason) {
+                        Ok(mut reason_slot) => *reason_slot = Some(reason.clone()),
+                        Err(_) => lifecycle.cleanup_failed.store(true, Ordering::Release),
+                    }
+                    repository.session.invalidations.publish_discontinuity(
+                        &owner.session,
+                        &owner.incarnation,
+                        &owner.grant,
+                        InvalidationKind::WatchStopped,
+                    )
                 }
-            }
+                _ => Ok(()),
+            };
             if result.is_err() {
                 lifecycle.watch_failed.store(true, Ordering::Release);
-                if repository.session.invalidations.discontinue().is_err() {
-                    lifecycle.cleanup_failed.store(true, Ordering::Release);
-                }
+            }
+            if notified.is_err() {
+                lifecycle.cleanup_failed.store(true, Ordering::Release);
             }
             registration.completed = true;
         });

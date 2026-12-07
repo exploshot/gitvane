@@ -25,6 +25,7 @@ pub enum InvalidationMethod {
 pub enum InvalidationKind {
     Changed,
     ResyncRequired,
+    WatchStopped,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,16 +99,16 @@ impl InvalidationOrder {
                 reason: "invalidation belongs to another remote session".to_owned(),
             });
         }
+        let discontinuity =
+            matches!(event.kind, InvalidationKind::ResyncRequired | InvalidationKind::WatchStopped);
         match self.0.get(&event.grant_id) {
             Some((epoch, sequence)) => {
                 let valid = if event.epoch == *epoch {
                     event.sequence.value() > sequence.value()
-                        && (event.kind == InvalidationKind::ResyncRequired
+                        && (discontinuity
                             || sequence.value().checked_add(1) == Some(event.sequence.value()))
                 } else {
-                    event.epoch > *epoch
-                        && (event.sequence.value() == 1
-                            || event.kind == InvalidationKind::ResyncRequired)
+                    event.epoch > *epoch && (event.sequence.value() == 1 || discontinuity)
                 };
                 if !valid {
                     return Err(Error::Validation {
@@ -121,9 +122,7 @@ impl InvalidationOrder {
                     reason: "invalidation grant capacity exhausted".to_owned(),
                 });
             }
-            None if event.sequence.value() != 1
-                && event.kind != InvalidationKind::ResyncRequired =>
-            {
+            None if event.sequence.value() != 1 && !discontinuity => {
                 return Err(Error::Validation {
                     reason: "invalidation stream starts after a missing event".to_owned(),
                 });

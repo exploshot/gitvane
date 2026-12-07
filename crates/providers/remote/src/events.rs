@@ -109,12 +109,28 @@ impl InvalidationReceiver {
         if state.closed || !state.resync_pending {
             return Err(transport("invalidation stream is not recoverable"));
         }
-        let mut events = Vec::with_capacity(repositories.len());
-        for repository in repositories {
-            events.push(resync_event(
-                welcome,
-                &repository.grant_id,
-                state.latest.get(&repository.grant_id),
+        let mut grant_ids: Vec<RemoteGrantId> =
+            repositories.iter().map(|repository| repository.grant_id.clone()).collect();
+        for grant_id in state.latest.keys() {
+            if !grant_ids.contains(grant_id) {
+                grant_ids.push(grant_id.clone());
+            }
+        }
+        let mut events = Vec::with_capacity(grant_ids.len());
+        for grant_id in &grant_ids {
+            let previous = state.latest.get(grant_id);
+            let kind = match previous {
+                Some(event) if event.kind == InvalidationKind::WatchStopped => {
+                    InvalidationKind::WatchStopped
+                }
+                _ => InvalidationKind::ResyncRequired,
+            };
+            events.push(discontinuity_event(
+                &welcome.session_id,
+                &welcome.incarnation,
+                grant_id,
+                previous,
+                kind,
             )?);
         }
         state.queue.clear();
@@ -187,7 +203,7 @@ pub fn invalidation_channel() -> (InvalidationSink, InvalidationReceiver) {
 }
 
 impl InvalidationSink {
-    pub fn publish(&self, mut event: PendingInvalidation) -> Result<()> {
+    pub fn publish(&self, event: PendingInvalidation) -> Result<()> {
         (event.checkpoint)()?;
         let mut state = self
             .channel
@@ -197,6 +213,10 @@ impl InvalidationSink {
         if state.closed {
             return Err(transport("invalidation stream closed"));
         }
+        self.enqueue(&mut state, event)
+    }
+
+    fn enqueue(&self, state: &mut InvalidationState, mut event: PendingInvalidation) -> Result<()> {
         event.event.sequence =
             next_invalidation_sequence(state.latest.get(&event.event.grant_id), event.event.epoch)?;
         event.event.validate()?;
@@ -226,6 +246,35 @@ impl InvalidationSink {
         state.queue.push_back(event);
         self.channel.ready.notify_one();
         Ok(())
+    }
+
+    pub fn publish_discontinuity(
+        &self,
+        session_id: &RemoteSessionId,
+        incarnation: &RemoteIncarnationId,
+        grant_id: &RemoteGrantId,
+        kind: InvalidationKind,
+    ) -> Result<()> {
+        let mut state = self
+            .channel
+            .state
+            .lock()
+            .map_err(|_| transport("invalidation sink state unavailable"))?;
+        if state.closed {
+            return Ok(());
+        }
+        let previous = state.latest.get(grant_id).cloned();
+        let kind = if previous
+            .as_ref()
+            .is_some_and(|event| event.kind == InvalidationKind::WatchStopped)
+        {
+            InvalidationKind::WatchStopped
+        } else {
+            kind
+        };
+        let event =
+            discontinuity_event(session_id, incarnation, grant_id, previous.as_ref(), kind)?;
+        self.enqueue(&mut state, PendingInvalidation::new(event, async { Ok(()) }, || Ok(()))?)
     }
 
     pub fn discontinue(&self) -> Result<()> {
@@ -282,14 +331,16 @@ fn next_invalidation_sequence(
     RequestId::new(sequence)
 }
 
-fn resync_event(
-    welcome: &ServerWelcome,
+fn discontinuity_event(
+    session_id: &RemoteSessionId,
+    incarnation: &RemoteIncarnationId,
     grant_id: &RemoteGrantId,
     previous: Option<&RepositoryInvalidation>,
+    kind: InvalidationKind,
 ) -> Result<RepositoryInvalidation> {
-    if previous.is_some_and(|event| {
-        event.session_id != welcome.session_id || event.incarnation != welcome.incarnation
-    }) {
+    if previous
+        .is_some_and(|event| &event.session_id != session_id || &event.incarnation != incarnation)
+    {
         return Err(transport("invalidation belongs to another remote session"));
     }
     let (epoch, generation, timestamp) = match previous {
@@ -304,13 +355,13 @@ fn resync_event(
         jsonrpc: JsonRpcVersion::V2,
         protocol_version: REMOTE_PROTOCOL_VERSION,
         method: InvalidationMethod::RepositoryInvalidated,
-        session_id: welcome.session_id.clone(),
-        incarnation: welcome.incarnation.clone(),
+        session_id: session_id.clone(),
+        incarnation: incarnation.clone(),
         grant_id: grant_id.clone(),
         epoch,
         sequence: next_invalidation_sequence(previous, epoch)?,
         generation,
-        kind: InvalidationKind::ResyncRequired,
+        kind,
         head_oid: None,
         updated_refs: Vec::new(),
         dirty_worktrees: Vec::new(),
@@ -441,7 +492,18 @@ impl ClientInvalidationQueue {
             return Err(Error::RemotePeerClosed);
         }
         if state.pending.contains_key(&event.grant_id) || state.queue.len() == MAX_PENDING_EVENTS {
-            event.kind = InvalidationKind::ResyncRequired;
+            let stopped = event.kind == InvalidationKind::WatchStopped
+                || state
+                    .pending
+                    .get(&event.grant_id)
+                    .into_iter()
+                    .chain(state.queue.iter().filter(|queued| queued.grant_id == event.grant_id))
+                    .any(|earlier| earlier.kind == InvalidationKind::WatchStopped);
+            event.kind = if stopped {
+                InvalidationKind::WatchStopped
+            } else {
+                InvalidationKind::ResyncRequired
+            };
             event.head_oid = None;
             event.updated_refs.clear();
             event.dirty_worktrees.clear();

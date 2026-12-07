@@ -637,7 +637,9 @@ fn release_admitted(
     if held.len() > MAX_PARKED_INVALIDATIONS {
         let mut latest = BTreeMap::new();
         for mut event in held {
-            event.kind = InvalidationKind::ResyncRequired;
+            if event.kind != InvalidationKind::WatchStopped {
+                event.kind = InvalidationKind::ResyncRequired;
+            }
             latest.insert(event.grant_id.clone(), event);
         }
         held = latest.into_values().collect();

@@ -1890,7 +1890,11 @@ impl Remote {
             .map_err(|_| Error::Ipc { detail: REMOTE_INVALIDATION_STATE.to_owned() })?
             .take_pending()?;
         if pending.iter().any(|event| {
-            event.grant_id == self.grant && event.kind == InvalidationKind::ResyncRequired
+            event.grant_id == self.grant
+                && matches!(
+                    event.kind,
+                    InvalidationKind::ResyncRequired | InvalidationKind::WatchStopped
+                )
         }) {
             let snapshot = Self::settle_response(
                 self.client

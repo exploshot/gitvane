@@ -249,7 +249,13 @@ impl DaemonWatchHub {
         let watch_failed = result.is_err() && !inactive;
         let cleanup_failed = cleanup.is_err() || queue_closed.is_err() || route_removed.is_err();
         if watch_failed || cleanup_failed {
-            sink.discontinue()?;
+            let owner = &queue.binding().owner;
+            sink.publish_discontinuity(
+                &owner.session,
+                &owner.incarnation,
+                &owner.grant,
+                InvalidationKind::ResyncRequired,
+            )?;
         }
         cleanup?;
         route_removed?;

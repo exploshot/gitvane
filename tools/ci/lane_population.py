@@ -338,7 +338,7 @@ EXPECTED_NAME_DIGESTS = {
     'agents/run_output': '186ce590d3a8f2961e66cbfacf03e0ab8068f9d99e15667f9828aec4e780f587',
     'agents/run_lifecycle': '2230fc9384765bc28b856d079bfaaf6fa026fdafc0337f806d0027d121e941c7',
     'daemon-binding/worker_binding': '1d6030ebc0e9dc7439f52d83bb4292c3cf69f2931fd9b408ef78934fe7477ac5',
-    'daemon-binding/binding_unit': 'ed72ec5ae66767fd061ffa8d677041a07cda30e859cb6910e0448bc34a68403e',
+    'daemon-binding/binding_unit': '3fc4dac6301873837e6d31075dff0ca0d7c9dc883ea748a12dd74a40c7c6c837',
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': 'ac8fe2a9cf7e84636ea1e6e6b7ce08015da88fcecefac9e5cc43fc94bd1ba3ae',
     'store': 'b095e801e4097a648bb46051e5f7d924a05d8ef288dcf21f18d5ab5c3dbeae38',

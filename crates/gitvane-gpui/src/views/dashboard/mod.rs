@@ -37,7 +37,9 @@ use crate::element_ids::{
 };
 use crate::instrumentation::FirstFrameProbe;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, track};
-use crate::messages::{MessageCentre, ToastAction, deliver_from_task, toast_dropped_pin};
+use crate::messages::{
+    MessageCentre, MessageSeverity, ToastAction, deliver_from_task, toast_dropped_pin,
+};
 use shared_types::endpoint::is_remote_endpoint;
 use workspace_runtime::recent_repositories::{
     ReconnectableRemoteRecent, RemoteRecentTarget, remote_recent_target,
@@ -567,6 +569,7 @@ impl DashboardView {
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_REOPENING_REMOTE, reopening, cx).await;
+            let redeploy = redeploy_action(this.clone(), messages.clone(), path.clone());
             let (consent_requested, failure, reopened) = match &outcome {
                 Ok(ReopenOutcome::ConsentRequired(_)) => (true, None, None),
                 Ok(ReopenOutcome::Reopened { endpoint }) => (false, None, Some(endpoint.clone())),
@@ -582,7 +585,7 @@ impl DashboardView {
                     Some(view) => view.update(cx, |view, cx| view.open_consent(path.clone(), cx)),
                     None => false,
                 };
-            if !consent_opened && let Some(notice) = finish_reopen(&runtime, outcome) {
+            if !consent_opened && let Some(notice) = finish_reopen(&runtime, outcome, redeploy) {
                 notice.deliver(&messages, cx);
             }
             if let Some(view) = this.upgrade() {
@@ -795,6 +798,7 @@ impl DashboardView {
 struct Notice {
     summary: &'static str,
     detail: Option<String>,
+    action: Option<ToastAction>,
 }
 
 impl Notice {
@@ -803,19 +807,34 @@ impl Notice {
             Error::Ipc { .. } => copy::RUNTIME_STOPPED,
             _ => summary,
         };
-        Self { summary, detail: Some(error.to_string()) }
+        Self { summary, detail: Some(error.to_string()), action: None }
     }
 
     fn removed_without_undo(entry: RecentRepositoryEntry) -> Self {
-        Self { summary: copy::REMOVED_WITHOUT_UNDO, detail: Some(entry.path) }
+        Self { summary: copy::REMOVED_WITHOUT_UNDO, detail: Some(entry.path), action: None }
     }
 
     fn reopen(summary: &'static str, detail: Option<String>) -> Self {
-        Self { summary, detail }
+        Self { summary, detail, action: None }
+    }
+
+    fn with_action(self, action: ToastAction) -> Self {
+        Self { action: Some(action), ..self }
     }
 
     fn deliver(self, messages: &Entity<MessageCentre>, cx: &mut AsyncApp) {
-        deliver_from_task(messages, self.summary, self.detail, cx);
+        match self.action {
+            Some(action) => messages.update(cx, |messages, cx| {
+                messages.push_severity(
+                    MessageSeverity::Error,
+                    self.summary,
+                    self.detail,
+                    Some(action),
+                    cx,
+                )
+            }),
+            None => deliver_from_task(messages, self.summary, self.detail, cx),
+        }
     }
 }
 
@@ -852,6 +871,19 @@ async fn settle_pins(
         }
         Err(error) => Notice::failure(failure, &error).deliver(messages, cx),
     }
+}
+
+fn redeploy_action(
+    view: WeakEntity<DashboardView>,
+    messages: Entity<MessageCentre>,
+    path: String,
+) -> ToastAction {
+    ToastAction::new(copy::REDEPLOY_DAEMON, move |_, cx| {
+        let path = path.clone();
+        if !matches!(view.update(cx, |view, cx| view.open_consent(path, cx)), Ok(true)) {
+            messages.update(cx, |messages, cx| messages.push(copy::REOPEN_FAILED, None, cx));
+        }
+    })
 }
 
 fn undo_action(
@@ -1052,7 +1084,11 @@ fn finish_row_open(
     }
 }
 
-fn finish_reopen(runtime: &DashboardRuntime, outcome: Result<ReopenOutcome>) -> Option<Notice> {
+fn finish_reopen(
+    runtime: &DashboardRuntime,
+    outcome: Result<ReopenOutcome>,
+    redeploy: ToastAction,
+) -> Option<Notice> {
     match outcome {
         Ok(ReopenOutcome::Reopened { .. }) => {
             runtime.refresh();
@@ -1060,9 +1096,10 @@ fn finish_reopen(runtime: &DashboardRuntime, outcome: Result<ReopenOutcome>) -> 
         }
         Ok(ReopenOutcome::AlreadyReopening) => Some(Notice::reopen(copy::REOPEN_ALREADY, None)),
         Ok(ReopenOutcome::ConsentRequired(_)) => Some(Notice::reopen(copy::REOPEN_CONSENT, None)),
-        Ok(ReopenOutcome::ArtifactMismatch(failure)) => {
-            Some(Notice::reopen(copy::REOPEN_ARTIFACT_MISMATCH, Some(failure.detail)))
-        }
+        Ok(ReopenOutcome::ArtifactMismatch(failure)) => Some(
+            Notice::reopen(copy::REOPEN_ARTIFACT_MISMATCH, Some(failure.detail))
+                .with_action(redeploy),
+        ),
         Ok(ReopenOutcome::Abandoned(failure)) => {
             Some(Notice::reopen(copy::REOPEN_ABANDONED, Some(failure.detail)))
         }

@@ -762,7 +762,7 @@ fn advanced_parent_is_excluded_from_new_discovery() {
 }
 
 #[test]
-fn amended_parent_is_excluded_from_new_discovery() {
+fn amended_parent_keeps_its_descendants_in_new_discovery() {
     let fixture = BareRemoteFixture::new("stack-discover-after-amend");
     let repo = &fixture.local;
     linear(repo);
@@ -770,7 +770,12 @@ fn amended_parent_is_excluded_from_new_discovery() {
     set_branch(repo, BRANCH_A, amended);
     let stacks = open(&fixture);
 
-    assert_drifted_parent_is_not_discovered(&stacks);
+    let validated =
+        only_stack(stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap());
+    assert_eq!(node_names(&validated), LINEAR_BRANCHES.to_vec());
+    assert_eq!(edge_of(&validated, BRANCH_A, MAIN_BRANCH).parent_branch, MAIN_BRANCH);
+    assert_eq!(edge_of(&validated, BRANCH_B, BRANCH_A).parent_branch, BRANCH_A);
+    assert_eq!(edge_of(&validated, BRANCH_C, BRANCH_B).parent_branch, BRANCH_B);
 }
 
 #[test]

@@ -240,12 +240,19 @@ impl InvalidationSink {
         if state.closed {
             return Err(transport("invalidation stream closed"));
         }
-        self.enqueue(&mut state, event)
+        let overflow = self.enqueue(&mut state, event)?;
+        drop(state);
+        report_sink_overflow(overflow);
+        Ok(())
     }
 
-    fn enqueue(&self, state: &mut InvalidationState, mut event: PendingInvalidation) -> Result<()> {
+    fn enqueue(
+        &self,
+        state: &mut InvalidationState,
+        mut event: PendingInvalidation,
+    ) -> Result<Option<RemoteGrantId>> {
         if state.revoked.contains(&event.event.grant_id) {
-            return Ok(());
+            return Ok(None);
         }
         event.event.sequence =
             next_invalidation_sequence(state.latest.get(&event.event.grant_id), event.event.epoch)?;
@@ -259,23 +266,19 @@ impl InvalidationSink {
         }
         state.latest.insert(event.event.grant_id.clone(), event.event.clone());
         if state.resync_pending {
-            return Ok(());
+            return Ok(None);
         }
         if state.queue.len() == MAX_PENDING_EVENTS {
-            eprintln!(
-                "remote invalidation discontinuity source={} grant={}",
-                InvalidationDiscontinuitySource::SinkOverflow,
-                event.event.grant_id.as_str()
-            );
+            let overflow = event.event.grant_id.clone();
             state.queue.clear();
             state.resync_pending = true;
             self.channel.discontinuity.request();
             self.channel.ready.notify_waiters();
-            return Ok(());
+            return Ok(Some(overflow));
         }
         state.queue.push_back(event);
         self.channel.ready.notify_one();
-        Ok(())
+        Ok(None)
     }
 
     pub fn publish_discontinuity(
@@ -338,7 +341,11 @@ impl InvalidationSink {
         };
         let event =
             discontinuity_event(session_id, incarnation, grant_id, previous.as_ref(), kind)?;
-        self.enqueue(&mut state, PendingInvalidation::new(event, async { Ok(()) }, || Ok(()))?)
+        let overflow = self
+            .enqueue(&mut state, PendingInvalidation::new(event, async { Ok(()) }, || Ok(()))?)?;
+        drop(state);
+        report_sink_overflow(overflow);
+        Ok(())
     }
 
     pub fn forget_grant(&self, grant_id: &RemoteGrantId) -> Result<()> {
@@ -584,18 +591,32 @@ impl ClientInvalidationQueue {
             event.updated_refs.clear();
             event.dirty_worktrees.clear();
             let grant = event.grant_id.clone();
-            if state.pending.insert(grant.clone(), event).is_none() {
+            let newly_pending = state.pending.insert(grant.clone(), event).is_none();
+            drop(state);
+            self.channel.ready.notify_one();
+            if newly_pending {
                 eprintln!(
                     "remote invalidation discontinuity source={} grant={}",
                     InvalidationDiscontinuitySource::ClientQueueOverflow,
                     grant.as_str()
                 );
             }
-        } else {
-            state.queue.push_back(event);
+            return Ok(());
         }
+        state.queue.push_back(event);
+        drop(state);
         self.channel.ready.notify_one();
         Ok(())
+    }
+}
+
+fn report_sink_overflow(overflow: Option<RemoteGrantId>) {
+    if let Some(grant) = overflow {
+        eprintln!(
+            "remote invalidation discontinuity source={} grant={}",
+            InvalidationDiscontinuitySource::SinkOverflow,
+            grant.as_str()
+        );
     }
 }
 

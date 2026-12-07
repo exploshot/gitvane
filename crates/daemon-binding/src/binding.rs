@@ -1522,16 +1522,16 @@ impl DaemonReadBinding {
     ) -> Result<bool> {
         let session = self.session(session_id)?;
         let owner = history_owner(session_id, &session.incarnation, grant_id)?;
-        let (grant, mut workers) = {
+        let (grant, mut workers, forget_result) = {
             let mut grants = lock(&session.grants)?;
             ensure_active(&session)?;
             let Some(grant) = grants.get(grant_id).cloned() else { return Ok(false) };
             grant.withdrawn.request();
-            session.invalidations.forget_grant(grant_id)?;
+            let forget_result = session.invalidations.forget_grant(grant_id);
             let workers = cancel_workers(&session, Some(grant_id), Some(&grant));
             grants.remove(grant_id);
             cleanup_lock(&self.lifecycle.watch_exhausted)?.remove(grant_id);
-            (grant, workers?)
+            (grant, workers?, forget_result)
         };
         self.fence_history_owners(owner.key());
         grant.drain().await;
@@ -1544,6 +1544,7 @@ impl DaemonReadBinding {
                 teardown_error = Some(error);
             }
         }
+        forget_result?;
         if let Some(error) = teardown_error {
             return Err(error);
         }

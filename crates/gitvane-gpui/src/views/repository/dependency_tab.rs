@@ -295,7 +295,7 @@ impl RepositoryView {
         self.dependencies_in(DiffSlot::History)
     }
 
-    fn history_deps_mut(&mut self) -> &mut DependencyInsightsModel {
+    pub(super) fn history_deps_mut(&mut self) -> &mut DependencyInsightsModel {
         self.dependencies_mut(DiffSlot::History)
     }
 

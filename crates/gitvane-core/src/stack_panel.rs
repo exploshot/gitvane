@@ -414,6 +414,7 @@ pub async fn adopt_candidate(
                 repo_path,
                 candidate_id,
                 into_stack_id,
+                None,
                 canonical,
                 &context,
             )

@@ -203,6 +203,8 @@ pub enum StackCommand {
         candidate_id: String,
         #[arg(long, help = "Saved stack to extend", value_parser = crate::parse_text)]
         into_stack: Option<String>,
+        #[arg(long, help = TRUNK_BRANCH_HELP, value_parser = crate::parse_text)]
+        trunk_branch: Option<String>,
     },
     #[command(about = DISCOVER_LOCAL_ABOUT)]
     DiscoverLocal {
@@ -561,8 +563,8 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
     let local = target.local()?;
     match command {
         StackCommand::List => list(local).await,
-        StackCommand::Adopt { candidate_id, into_stack } => {
-            adopt(local, candidate_id, into_stack).await
+        StackCommand::Adopt { candidate_id, into_stack, trunk_branch } => {
+            adopt(local, candidate_id, into_stack, trunk_branch).await
         }
         StackCommand::DiscoverLocal { trunk_branch } => {
             discover(local, trunk_branch, None, DISCOVER_LOCAL_COMMAND).await
@@ -810,9 +812,12 @@ async fn adopt(
     local: &Local,
     candidate_id: String,
     into_stack: Option<String>,
+    trunk_branch: Option<String>,
 ) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
+    let remedy_candidate_id = candidate_id.clone();
+    let remedy_trunk_given = trunk_branch.is_some();
     let adopted = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
             stack_commands::adopt_stack_candidate_impl(
@@ -821,11 +826,13 @@ async fn adopt(
                 repo_path,
                 candidate_id,
                 into_stack,
+                trunk_branch,
                 canonical,
                 &job_context,
             )
         })
-        .await?;
+        .await
+        .map_err(|failure| with_trunk_remedy(failure, &remedy_candidate_id, remedy_trunk_given))?;
     let text = views::stack::create(&adopted);
     Output::new(ADOPT_COMMAND, &StackResult::Adopt(adopted), text)
 }
@@ -919,6 +926,24 @@ async fn delete(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let text = views::stack::delete(&deleted_id);
     let result = StackResult::Delete(());
     Output::new(DELETE_COMMAND, &result, text)
+}
+
+const ADOPT_TRUNK_REMEDY: &str = "rerun with the trunk branch used for discovery:";
+
+fn with_trunk_remedy(failure: Failure, candidate_id: &str, trunk_given: bool) -> Failure {
+    match failure {
+        Failure::Local(error) if !trunk_given => match &error {
+            Error::Validation { reason } if reason == stack_commands::STACK_CANDIDATE_STALE => {
+                let warning = format!(
+                    "{ADOPT_TRUNK_REMEDY} gv stack adopt {} --trunk-branch <trunk>",
+                    crate::views::shell_quote(candidate_id)
+                );
+                Failure::LocalWithWarning { error: Box::new(error), warning }
+            }
+            _ => Failure::Local(error),
+        },
+        other => other,
+    }
 }
 
 const ADOPT_REWRITTEN_REMEDY: &str = "if the rewrite is intended, run";

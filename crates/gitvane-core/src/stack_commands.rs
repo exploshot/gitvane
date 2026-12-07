@@ -172,7 +172,8 @@ const CLOCK_OPERATION: &str = "stack_restack_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LIST_STACKS_COMMAND: &str = "list_stacks_for_repository";
-const STACK_CANDIDATE_STALE: &str = "stack candidate changed; refresh discovery before adopting";
+pub const STACK_CANDIDATE_STALE: &str =
+    "stack candidate changed; refresh discovery before adopting";
 const STACK_ADOPTION_TARGET_INVALID: &str = "stack candidate overlaps another saved stack";
 const STACK_DISCOVERY_TASK_FAILED: &str = "local stack discovery did not complete";
 const GET_STACK_COMMAND: &str = "get_stack";
@@ -1954,6 +1955,7 @@ pub fn adopt_stack_candidate_impl(
     repo_path: String,
     candidate_id: String,
     into_stack_id: Option<String>,
+    trunk_branch: Option<String>,
     canonical: PathBuf,
     job_context: &dyn StackJobContext,
 ) -> shared_errors::Result<Stack> {
@@ -1962,7 +1964,12 @@ pub fn adopt_stack_candidate_impl(
         &workspace.repo_path,
         git_engine::STACK_ANCESTRY_MAX_COMMITS,
     )?;
-    let discovery = repository.discover_local_stacks_auto(&workspace.repository_identity)?;
+    let discovery = match trunk_branch {
+        Some(trunk_branch) => {
+            repository.discover_local_stacks(&workspace.repository_identity, &trunk_branch)?
+        }
+        None => repository.discover_local_stacks_auto(&workspace.repository_identity)?,
+    };
     let saved = stacks_for_repository(services, &store, &workspace.repository_identity)?;
     let candidate = discovery
         .stacks

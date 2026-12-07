@@ -1146,6 +1146,7 @@ fn clap_parses_every_stack_subcommand_shape() {
             command: StackCommand::Adopt {
                 candidate_id: "candidate".to_owned(),
                 into_stack: Some("saved".to_owned()),
+                trunk_branch: None,
             }
         }
     );
@@ -3170,4 +3171,33 @@ fn uncertain_pull_request_is_recovered_and_bound_to_the_stack() {
         assert_eq!(recovered.steps[0].state, expected_state);
         assert_eq!(transport.requests.lock().unwrap().len(), 2);
     }
+}
+
+#[test]
+fn adopt_with_the_discovery_trunk_accepts_a_candidate_after_the_trunk_advanced() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let trunk = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let first = create_branch_commit(&fixture, LOCAL_CHAIN_BRANCHES[0], fixture.head);
+    create_branch_commit(&fixture, LOCAL_CHAIN_BRANCHES[1], first);
+    advance_trunk(&fixture, &trunk);
+
+    let (discover_exit, discovery) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &["stack", "discover-local", "--trunk-branch", &trunk],
+    );
+    assert_eq!(discover_exit, 0, "{discovery}");
+    let discovered = discovery["result"]["data"]["stacks"].as_array().unwrap();
+    assert_eq!(discovered.len(), 1);
+    let candidate_id = discovered[0]["id"].as_str().unwrap();
+
+    let (adopt_exit, adopted) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &["stack", "adopt", candidate_id, "--trunk-branch", &trunk],
+    );
+    assert_eq!(adopt_exit, 0, "{adopted}");
+    assert_success(&adopted, "stack.adopt", "adopt");
+    assert_eq!(adopted["result"]["data"]["id"], candidate_id);
 }

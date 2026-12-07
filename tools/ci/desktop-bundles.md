@@ -13,7 +13,7 @@ on `arc-next-git-gui` and at most drafts a release (tag ref, `publish` input).
   `APPLE_CERTIFICATE` is the base64 of the `.p12`;
   `APPLE_APP_STORE_CONNECT_API_KEY` is the JSON written by
   `rcodesign encode-app-store-connect-api-key` (issuer, key id, base64 key).
-  The signer needs a linux/arm64 engine (only that rcodesign build is pinned).
+  The signer needs a linux/arm64 or linux/amd64 engine (the pinned rcodesign builds).
   Without them the app is ad-hoc signed. `signing.txt` is `adhoc`, `signed` or
   `notarized`; the release job requires `notarized`. The validator checks
   `Info.plist` fields, executable, icon and signature seal.

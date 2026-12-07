@@ -61,10 +61,12 @@ const GPUI_DEB_DEPENDS = 'libfontconfig1, libfreetype6, libxkbcommon0, libxkbcom
 const GPUI_DEB_SMOKE_TIMEOUT_SECONDS = 15
 const TIMEOUT_EXPIRED_EXIT_STATUS = 124
 const PANIC_MARKER = 'panicked'
-const MACOS_CODESIGN_PLATFORM = 'linux/arm64'
-const MACOS_CODESIGN_PLATFORM_UNSUPPORTED = 'gpui-macos-bundle needs a linux/arm64 engine: no sha256 is pinned for other rcodesign builds'
+const MACOS_CODESIGN_BUILDS: Record<string, { triple: string, sha256: string }> = {
+  'linux/arm64': { triple: 'aarch64-unknown-linux-musl', sha256: '4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f' },
+  'linux/amd64': { triple: 'x86_64-unknown-linux-musl', sha256: 'dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002' },
+}
+const MACOS_CODESIGN_PLATFORM_UNSUPPORTED = 'gpui-macos-bundle needs a linux/arm64 or linux/amd64 engine: no sha256 is pinned for other rcodesign builds'
 const MACOS_CODESIGN_VERSION = '0.29.0'
-const MACOS_CODESIGN_SHA256 = '4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f'
 const GPUI_METADATA_FILE = 'build-metadata.json'
 const GPUI_CHECKSUM_FILE = `${GPUI_PACKAGE}.sha256`
 const DAEMON_MACOS_TARGET = CLI_MACOS_TARGET
@@ -1881,10 +1883,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   ): Promise<Directory> {
     if (certificate !== undefined && certificatePassword === undefined) throw new Error('Apple certificate password is required')
     if (appStoreConnectApiKey !== undefined && certificate === undefined) throw new Error('Apple notarization requires a signing certificate')
-    if ((await dag.defaultPlatform()) !== MACOS_CODESIGN_PLATFORM) throw new Error(MACOS_CODESIGN_PLATFORM_UNSUPPORTED)
+    const codesign = MACOS_CODESIGN_BUILDS[await dag.defaultPlatform()]
+    if (codesign === undefined) throw new Error(MACOS_CODESIGN_PLATFORM_UNSUPPORTED)
     await this.fetchCargoRegistry(source)
     const binary = await this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision)
-    const release = `apple-codesign-${MACOS_CODESIGN_VERSION}-aarch64-unknown-linux-musl`
+    const release = `apple-codesign-${MACOS_CODESIGN_VERSION}-${codesign.triple}`
     const url = `https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${MACOS_CODESIGN_VERSION}/${release}.tar.gz`
     let signer = dag.container().from(YOUTRACK_IMAGE)
       .withDirectory(`/bundle/${MACOS_APP_BUNDLE}`, binary.directory(MACOS_APP_BUNDLE))
@@ -1894,7 +1897,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withFile('/tools/Cargo.toml', source.file('Cargo.toml'))
       .withExec(['apt-get', 'update'])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'ca-certificates', 'curl', 'zip'])
-      .withExec(['sh', '-ec', `curl -fsSL '${url}' -o /tmp/rcodesign.tar.gz && echo '${MACOS_CODESIGN_SHA256}  /tmp/rcodesign.tar.gz' | sha256sum -c - && tar -xzf /tmp/rcodesign.tar.gz -C /tmp '${release}/rcodesign' && install -m 0755 '/tmp/${release}/rcodesign' /usr/local/bin/rcodesign`])
+      .withExec(['sh', '-ec', `curl -fsSL '${url}' -o /tmp/rcodesign.tar.gz && echo '${codesign.sha256}  /tmp/rcodesign.tar.gz' | sha256sum -c - && tar -xzf /tmp/rcodesign.tar.gz -C /tmp '${release}/rcodesign' && install -m 0755 '/tmp/${release}/rcodesign' /usr/local/bin/rcodesign`])
     if (certificate !== undefined && certificatePassword !== undefined) {
       signer = signer
         .withMountedSecret('/run/secrets/apple-certificate-base64', certificate)

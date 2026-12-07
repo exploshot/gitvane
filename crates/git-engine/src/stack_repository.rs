@@ -709,16 +709,16 @@ impl StackRepository {
     }
 
     fn branch_tip_oid(&self, branch_name: &str) -> Result<Oid, Error> {
-        validated_branch_name(branch_name)?;
         let ref_name = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
+        let not_found =
+            || Error::GitRefNotFound { operation: OPERATION, git_ref: ref_name.clone() };
+        validated_branch_name(branch_name).map_err(|_| not_found())?;
         let reference = match self.repository.find_reference(&ref_name) {
             Ok(reference) => reference,
-            Err(err) if err.code() == ErrorCode::NotFound => {
-                return Err(Error::GitRefNotFound { operation: OPERATION, git_ref: ref_name });
-            }
+            Err(err) if err.code() == ErrorCode::NotFound => return Err(not_found()),
             Err(err) => return Err(git_err(OPERATION, err)),
         };
-        Ok(reference.peel_to_commit().map_err(|err| git_err(OPERATION, err))?.id())
+        Ok(reference.peel_to_commit().map_err(|_| not_found())?.id())
     }
 
     fn branch_positions(&self, branch_name: &str, tip: Oid) -> Result<Vec<Oid>, Error> {

@@ -2048,25 +2048,15 @@ pub fn resolve_live_tips(repo_path: &str, mut stack: Stack) -> shared_errors::Re
         git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
     let mut stale_tips = Vec::new();
     for node in &mut stack.nodes {
-        let live_ref = match repository.branch_tip(&node.branch_name) {
+        let (live_ref, live_tip) = match repository.branch_tip(&node.branch_name) {
             Ok(live) if live == node.tip_oid => continue,
-            Ok(live) => {
-                stale_tips.push(StaleTip {
-                    branch_name: node.branch_name.clone(),
-                    stored_tip_oid: node.tip_oid.clone(),
-                    live_ref: LiveRefState::Moved,
-                });
-                node.tip_oid = live;
-                continue;
-            }
-            Err(Error::GitRefNotFound { .. } | Error::Validation { .. } | Error::Git { .. }) => {
-                LiveRefState::Missing
-            }
+            Ok(live) => (LiveRefState::Moved, live),
+            Err(Error::GitRefNotFound { .. }) => (LiveRefState::Missing, node.tip_oid.clone()),
             Err(error) => return Err(error),
         };
         stale_tips.push(StaleTip {
             branch_name: node.branch_name.clone(),
-            stored_tip_oid: node.tip_oid.clone(),
+            stored_tip_oid: std::mem::replace(&mut node.tip_oid, live_tip),
             live_ref,
         });
     }

@@ -1527,10 +1527,10 @@ impl DaemonReadBinding {
             ensure_active(&session)?;
             let Some(grant) = grants.get(grant_id).cloned() else { return Ok(false) };
             grant.withdrawn.request();
+            session.invalidations.forget_grant(grant_id)?;
             let workers = cancel_workers(&session, Some(grant_id), Some(&grant));
             grants.remove(grant_id);
             cleanup_lock(&self.lifecycle.watch_exhausted)?.remove(grant_id);
-            session.invalidations.forget_grant(grant_id)?;
             (grant, workers?)
         };
         self.fence_history_owners(owner.key());

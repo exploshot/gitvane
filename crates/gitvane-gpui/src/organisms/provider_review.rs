@@ -199,7 +199,7 @@ fn hairline() -> Div {
     div()
         .flex_none()
         .w(px(theme::PANEL_BORDER_PX))
-        .h(px(theme::HEIGHT_18_PX))
+        .h(px(theme::REVIEW_ACTION_HAIRLINE_HEIGHT_PX))
         .bg(rgb(theme::palette().border))
 }
 
@@ -249,7 +249,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
         REVIEW_MORE_ID,
         trigger,
         panel,
-        theme::WIDTH_200_PX,
+        theme::MENU_WIDTH_PX,
         DropdownAlign::End,
         move |_, _, cx| dismiss(ReviewAction::SetOverflow(false), cx),
     )
@@ -389,7 +389,7 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         .flex()
         .items_center()
         .gap_3()
-        .h(px(theme::CONTROL_H_SM_PX))
+        .h(px(theme::REVIEW_HEADER_META_HEIGHT_PX))
         .child(muted_text(SharedString::from(props.repository.to_owned())));
     match props.header {
         Some(header) => row
@@ -457,7 +457,7 @@ pub(super) fn review_header(
                 .flex()
                 .items_center()
                 .gap_3()
-                .h(px(theme::HEIGHT_40_PX))
+                .h(px(theme::REVIEW_HEADER_TITLE_HEIGHT_PX))
                 .child(back_action(REVIEW_BACK_ID, copy::REPO_PR_OPEN, press(on_back)))
                 .child(heading(title).text_base().flex_1().min_w_0().truncate())
                 .child(pills)
@@ -523,7 +523,7 @@ fn reviewed_check(reviewed: bool) -> Div {
 }
 
 fn tree_rows_in_window(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
-    let window = scrolled_rows(props.tree_scroll, props.rows.len(), theme::CONTROL_H_PX);
+    let window = scrolled_rows(props.tree_scroll, props.rows.len(), theme::REF_ROW_HEIGHT_PX);
     props
         .rows
         .iter()
@@ -549,7 +549,7 @@ fn tree_header(props: &ReviewWorkspace<'_>) -> Div {
         .border_color(rgb(theme::palette().border))
         .child(
             div()
-                .text_size(px(theme::TEXT_16_PX))
+                .text_size(px(theme::TREE_TITLE_TEXT_PX))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(copy::REVIEW_TAB_FILES),
         )
@@ -564,8 +564,8 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             REVIEW_TREE_LIST_ID,
             props.tree_scroll,
             props.rows.len(),
-            scrolled_rows(props.tree_scroll, props.rows.len(), theme::CONTROL_H_PX),
-            theme::CONTROL_H_PX,
+            scrolled_rows(props.tree_scroll, props.rows.len(), theme::REF_ROW_HEIGHT_PX),
+            theme::REF_ROW_HEIGHT_PX,
             tree_rows_in_window(props, on_action),
         ))
 }
@@ -752,7 +752,7 @@ pub(super) fn status_bar(text: SharedString) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .h(px(theme::CONTROL_H_PX))
+        .h(px(theme::STATUS_BAR_HEIGHT_PX))
         .px(px(theme::SPACE_16_PX))
         .border_t_1()
         .border_color(rgb(theme::palette().border))
@@ -768,7 +768,7 @@ fn panes(
     gutters: ReviewGutters,
     on_action: &ReviewHandler,
 ) -> Div {
-    let body = div().flex().flex_1().min_h_0().py(px(theme::SPACE_10_PX));
+    let body = div().flex().flex_1().min_h_0().py(px(theme::ISLAND_GAP_PX));
     match props.header {
         Some(header) => body
             .child(tree(props, on_action))
@@ -792,7 +792,7 @@ pub(super) fn loading_panes(tree_width: f32, side_width: f32, gutters: ReviewGut
         .flex()
         .flex_1()
         .min_h_0()
-        .py(px(theme::SPACE_10_PX))
+        .py(px(theme::ISLAND_GAP_PX))
         .child(pane(tree_width).child(skeleton_column(theme::REVIEW_SKELETON_FILES)))
         .child(gutters.tree)
         .child(

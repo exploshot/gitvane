@@ -46,13 +46,13 @@ pub fn split_handle(id: impl Into<SharedString>, active: bool, axis: Axis) -> St
     match axis {
         Axis::Horizontal => hit
             .h_full()
-            .w(px(theme::SPLIT_HIT_PX))
+            .w(px(theme::SPLIT_HIT_WIDTH_PX))
             .justify_center()
             .cursor_col_resize()
             .child(line.h_full().w(px(line_width))),
         Axis::Vertical => hit
             .w_full()
-            .h(px(theme::SPLIT_HIT_PX))
+            .h(px(theme::SPLIT_HIT_WIDTH_PX))
             .items_center()
             .cursor_row_resize()
             .child(line.w_full().h(px(line_width))),
@@ -62,6 +62,6 @@ pub fn split_handle(id: impl Into<SharedString>, active: bool, axis: Axis) -> St
 pub fn split_gutter(handle: Option<Stateful<Div>>) -> AnyElement {
     match handle {
         Some(handle) => handle.into_any_element(),
-        None => div().flex_none().w(px(theme::SPLIT_HIT_PX)).into_any_element(),
+        None => div().flex_none().w(px(theme::SPLIT_HIT_WIDTH_PX)).into_any_element(),
     }
 }

@@ -110,7 +110,10 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
                 .text_size(px(theme::TYPE_CAPTION_PX))
                 .child(
                     row(DETAIL_COMMIT_ROW_SELECTOR)
-                        .child(label(copy::DETAIL_COMMIT_LABEL).w(px(theme::WIDTH_44_PX)))
+                        .child(
+                            label(copy::DETAIL_COMMIT_LABEL)
+                                .w(px(theme::DETAIL_HASH_LABEL_WIDTH_PX)),
+                        )
                         .child(hash(props, &header.sha, None)),
                 )
                 .children(
@@ -118,7 +121,10 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
                 )
                 .children(parents.is_empty().then(|| {
                     row(DETAIL_PARENT_ROW_SELECTOR)
-                        .child(label(copy::DETAIL_PARENT_LABEL).w(px(theme::WIDTH_44_PX)))
+                        .child(
+                            label(copy::DETAIL_PARENT_LABEL)
+                                .w(px(theme::DETAIL_HASH_LABEL_WIDTH_PX)),
+                        )
                         .child(
                             div()
                                 .text_color(rgb(palette.text_secondary))

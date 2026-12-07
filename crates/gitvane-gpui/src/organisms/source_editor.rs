@@ -71,7 +71,13 @@ pub fn source_editor(props: SourceEditor) -> Div {
         .gap_2()
         .p_3()
         .child(muted_text(SharedString::from(copy::source_label(props.path))))
-        .child(div().flex_1().min_h(px(theme::HEIGHT_120_PX)).overflow_hidden().child(props.input))
+        .child(
+            div()
+                .flex_1()
+                .min_h(px(theme::SOURCE_EDITOR_MIN_HEIGHT_PX))
+                .overflow_hidden()
+                .child(props.input),
+        )
         .child(
             div()
                 .flex()

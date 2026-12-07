@@ -161,7 +161,7 @@ pub fn message_list(
         }))
         .child(
             v_flex()
-                .gap(px(theme::SPACE_8_PX))
+                .gap(px(theme::SPACE_2_PX))
                 .children(rows.iter().map(|row| entry_row(row, centre))),
         )
 }

@@ -114,7 +114,7 @@ fn question(
                 copy::MULTIPLAN_NOTE_PLACEHOLDER,
                 on_note(&view.id),
             )
-            .multiline(theme::HEIGHT_56_PX)
+            .multiline(theme::MULTIPLAN_NOTE_MIN_HEIGHT_PX)
         }))
         .child(
             div().flex().flex_wrap().items_center().gap_2().children(
@@ -154,7 +154,7 @@ fn ask_form(
                 copy::MULTIPLAN_ASK_OPTIONS_PLACEHOLDER,
                 AskField::Options,
             )
-            .multiline(theme::HEIGHT_56_PX),
+            .multiline(theme::MULTIPLAN_NOTE_MIN_HEIGHT_PX),
         )
         .child(button(
             ButtonKind::Secondary,

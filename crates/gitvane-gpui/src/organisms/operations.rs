@@ -471,7 +471,7 @@ pub fn conflicts_panel(
                 .id(CONFLICT_HUNK_LIST_ID)
                 .flex()
                 .flex_col()
-                .max_h(px(theme::HEIGHT_120_PX))
+                .max_h(px(theme::CONFLICT_HUNKS_MAX_HEIGHT_PX))
                 .overflow_y_scroll()
                 .track_scroll(hunk_scroll)
                 .children(hunk_rows(editor, selected.hunk_cursor(), on_action))

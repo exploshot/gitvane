@@ -109,7 +109,7 @@ fn column_frame(spec: &ColumnSpec) -> Div {
 
 fn row_frame() -> Div {
     div()
-        .h(px(theme::CONTROL_H_PX))
+        .h(px(theme::ROW_H_PX))
         .w_full()
         .px(px(theme::SPACE_12_PX))
         .flex()
@@ -280,7 +280,7 @@ pub fn dependency_inventory_row(
         dependencies_row_id(key),
         graph_row_states(pressed, row.selected, false, false, false),
         row.menu_open.then(|| row_menu(row, on_action)),
-        theme::WIDTH_200_PX,
+        theme::MENU_WIDTH_PX,
         DropdownAlign::End,
         move |_, _, cx| dismiss(DependencyAction::CloseRowMenu, cx),
     )

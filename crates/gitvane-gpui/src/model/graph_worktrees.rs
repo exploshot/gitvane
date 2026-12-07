@@ -38,7 +38,11 @@ pub fn describe_worktree(worktree: &Worktree) -> WorktreeDescription {
         (None, Some(oid)) => short_oid(oid),
         (None, None) => copy::WORKTREE_DETACHED.to_owned(),
     };
-    WorktreeDescription { name, branch, path: middle_ellipsis(&worktree.path, theme::CHARS_48) }
+    WorktreeDescription {
+        name,
+        branch,
+        path: middle_ellipsis(&worktree.path, theme::WORKTREE_PATH_MAX_CHARS),
+    }
 }
 
 pub fn middle_ellipsis(text: &str, max_chars: usize) -> String {

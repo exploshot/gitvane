@@ -19,7 +19,7 @@ pub fn segment_bar(segments: &[(usize, u32)]) -> Div {
     div()
         .flex()
         .flex_none()
-        .gap(px(theme::SPACE_8_PX))
+        .gap(px(theme::SPACE_2_PX))
         .children(segments.iter().flat_map(|(count, color)| cells(*count, *color)))
 }
 

@@ -44,7 +44,7 @@ use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::{
     DashboardRuntime, OpenFuture, RepositoryActions, RepositoryRuntime, RuntimeFuture,
 };
-use gitvane_gpui::theme::{self, DURATION_5000_MS, TOAST_ERROR_DURATION};
+use gitvane_gpui::theme::{self, TOAST_ERROR_DURATION, TOAST_SUCCESS_DURATION};
 use gitvane_gpui::views::{
     AppShell, ConsentDialog, ConsentOutcome, DashboardView, PullRequestPanel, StatusFooter,
 };
@@ -805,7 +805,7 @@ fn removed_toast_expires_and_survives_a_later_failure_until_then() {
         vec![copy::REMOVED_FROM_RECENTS.to_owned(), copy::OPEN_FAILED.to_owned()]
     );
     assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some());
-    mounted.executor.advance_clock(DURATION_5000_MS);
+    mounted.executor.advance_clock(TOAST_SUCCESS_DURATION);
     mounted.redraw();
     assert_eq!(mounted.toast_summaries(), vec![copy::OPEN_FAILED.to_owned()]);
     assert!(mounted.bounds(toast_action_selector(FIRST_TOAST)).is_none());
@@ -1147,7 +1147,8 @@ fn message_panel_height_is_bounded_by_the_space_above_the_footer_trigger() {
     let panel = mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned());
     assert!(trigger.is_some() && panel.is_some());
     if let (Some(trigger), Some(panel)) = (trigger, panel) {
-        let limit = trigger.top() - gpui::px(theme::SPACE_4_PX + theme::SPACE_12_PX);
+        let limit = trigger.top()
+            - gpui::px(theme::MESSAGE_POPOVER_GAP_PX + theme::MESSAGE_VIEWPORT_MARGIN_PX);
         assert!(panel.size.height <= limit);
         assert!(panel.bottom() <= trigger.top());
     }
@@ -1754,7 +1755,7 @@ struct TabHost {
 
 impl Render for TabHost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().w(gpui::px(400.0)).h(gpui::px(theme::CONTROL_H_LG_PX)).child(workspace_tab(
+        div().w(gpui::px(400.0)).h(gpui::px(theme::CHROME_BUTTON_PX)).child(workspace_tab(
             WorkspaceTab {
                 id: tab_repository_id(0),
                 icon: gitvane_gpui::atoms::IconName::Folder,
@@ -1877,7 +1878,7 @@ impl Render for ControlsHost {
         let recorded = Rc::clone(&self.recorded);
         let handler: WindowControlHandler =
             Rc::new(move |action, _, _| recorded.borrow_mut().push(action));
-        div().h(gpui::px(theme::CONTROL_H_LG_PX)).children(window_controls(
+        div().h(gpui::px(theme::CHROME_BUTTON_PX)).children(window_controls(
             Decorations::Client { tiling: Tiling::default() },
             self.maximized,
             &handler,
@@ -1923,7 +1924,7 @@ fn the_window_controls_are_36_pixels_wide_in_both_maximize_states() {
             .map(|bounds| f32::from(bounds.size.width))
             .collect();
         assert_eq!(widths.len(), WINDOW_CONTROL_IDS.len(), "{maximized}");
-        assert!(widths.iter().all(|width| *width == theme::WIDTH_36_PX), "{widths:?}");
+        assert!(widths.iter().all(|width| *width == theme::WINDOW_CONTROL_WIDTH_PX), "{widths:?}");
     }
 }
 

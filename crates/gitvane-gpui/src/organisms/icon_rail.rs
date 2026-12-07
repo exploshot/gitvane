@@ -40,7 +40,7 @@ fn account_menu(
     .hint(copy::ACCOUNT_MENU);
     let panel = open.then(|| {
         v_flex()
-            .p(px(theme::SPACE_4_PX))
+            .p(px(theme::MENU_PADDING_PX))
             .children(accounts.iter().enumerate().map(|(index, (kind, login))| {
                 div()
                     .debug_selector(move || account_line_selector(index))
@@ -63,7 +63,7 @@ fn account_menu(
         RAIL_ACCOUNT_ID,
         trigger,
         panel,
-        theme::WIDTH_210_PX,
+        theme::ACCOUNT_MENU_WIDTH_PX,
         DropdownAlign::StartAbove,
         move |_, _, cx| dismiss(ChromeAction::DismissAccountMenu, cx),
     )

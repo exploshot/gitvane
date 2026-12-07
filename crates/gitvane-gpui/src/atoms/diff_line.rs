@@ -166,7 +166,7 @@ fn gutter(number: Option<u32>, origin: Option<DiffLineOrigin>, wrapped: bool) ->
         .when(wrapped, Styled::items_start)
         .when(!wrapped, Styled::items_center)
         .bg(rgb(gutter_background(origin)))
-        .w(px(theme::WIDTH_56_PX))
+        .w(px(theme::DIFF_GUTTER_WIDTH_PX))
         .flex_none()
         .flex()
         .justify_end()
@@ -317,7 +317,7 @@ fn diff_line_row(
         .flex_1()
         .h_full()
         .when(flow.columns.is_some(), |row| {
-            row.items_start().line_height(px(theme::CONTROL_H_SM_PX))
+            row.items_start().line_height(px(theme::DIFF_ROW_HEIGHT_PX))
         })
         .when(flow.columns.is_none(), Styled::items_center)
         .whitespace_nowrap()
@@ -325,7 +325,7 @@ fn diff_line_row(
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .bg(rgb(line_background(origin)))
-        .border_l(px(theme::WIDTH_2_PX))
+        .border_l(px(theme::DIFF_BAR_WIDTH_PX))
         .border_color(line_bar(origin, selected))
         .text_color(rgb(line_foreground(origin)))
         .children(

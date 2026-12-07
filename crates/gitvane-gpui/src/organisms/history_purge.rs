@@ -58,7 +58,7 @@ fn labelled_field(
                 placeholder,
                 edit_action(on_action, move |text| PurgeAction::Type(field, text)),
             )
-            .multiline_when(field.multiline(), theme::HEIGHT_72_PX),
+            .multiline_when(field.multiline(), theme::PURGE_FIELD_MIN_HEIGHT_PX),
         )
         .child(muted_text(help))
 }

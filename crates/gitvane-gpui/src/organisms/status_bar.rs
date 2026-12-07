@@ -91,7 +91,7 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
         .flex_none()
         .items_center()
         .gap(px(theme::SPACE_14_PX))
-        .h(px(theme::CONTROL_H_PX))
+        .h(px(theme::STATUS_BAR_HEIGHT_PX))
         .px(px(theme::palette().status_bar_padding_x_px))
         .overflow_hidden()
         .whitespace_nowrap()

@@ -111,7 +111,7 @@ fn ref_menu(
         .debug_selector(|| GRAPH_MENU_SELECTOR.to_owned())
         .flex()
         .flex_col()
-        .max_h(px(theme::HEIGHT_300_PX))
+        .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
         .overflow_y_scroll()
         .children(rows)
         .into_any_element()
@@ -137,7 +137,7 @@ fn card_panel(
     });
     Some(hovercard_host(
         panel.into_any_element(),
-        theme::WIDTH_380_PX,
+        theme::COMMIT_CARD_WIDTH_PX,
         props.card_anchor,
         keyed_hover(handlers.on_card, &view.sha),
         Some(dismiss),
@@ -148,7 +148,7 @@ fn branch_panel(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Option<D
     let card = props.branch_card?;
     Some(hovercard_host(
         branch_hovercard(card).into_any_element(),
-        theme::WIDTH_300_PX,
+        theme::BRANCH_CARD_WIDTH_PX,
         props.branch_anchor,
         keyed_hover(handlers.on_branch, &card.entry.id),
         None,
@@ -229,7 +229,7 @@ fn issue_panel(card: &GraphIssueCard, handlers: &CommitGraphHandlers) -> Deferre
         None => issue_hovercard_loading().into_any_element(),
     };
     let on_hover = keyed_hover(handlers.on_issue_hover, card.key);
-    hovercard_host(panel, theme::WIDTH_380_PX, card.anchor, on_hover, None)
+    hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, card.anchor, on_hover, None)
 }
 
 fn wip_item(
@@ -265,7 +265,7 @@ fn wip_item(
 
 fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
     let total = props.model.display_len();
-    let window = scrolled_rows(props.scroll, total, theme::CONTROL_H_PX);
+    let window = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
     let graph_rows = props.model.rows(window.clone());
     let selected_head = graph_rows.iter().find_map(|row| match row {
         GraphRow::Wip { worktree, anchor, .. }
@@ -290,7 +290,7 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
             }
         })
         .collect();
-    virtual_list(GRAPH_LIST_ID, props.scroll, total, window, theme::CONTROL_H_PX, rows)
+    virtual_list(GRAPH_LIST_ID, props.scroll, total, window, theme::COMMIT_ROW_HEIGHT_PX, rows)
         .role(Role::ListBox)
         .aria_label(copy::COMMIT_LIST_LABEL)
         .debug_selector(|| GRAPH_LIST_SELECTOR.to_owned())

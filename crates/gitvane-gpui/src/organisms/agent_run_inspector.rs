@@ -230,7 +230,7 @@ fn console(
         )
         .child(
             log_box(AGENT_RUN_CONSOLE_ID, AGENT_RUN_CONSOLE_SELECTOR, console_lines(model))
-                .h(px(theme::HEIGHT_300_PX))
+                .h(px(theme::AGENT_CONSOLE_HEIGHT_PX))
                 .track_scroll(scroll),
         )
 }

@@ -97,7 +97,7 @@ pub fn stack_rail(sections: &StackSections, draft: bool, on_action: &StackHandle
         .flex_col()
         .gap_2()
         .flex_none()
-        .w(px(theme::PANE_NAV_DEFAULT_PX))
+        .w(px(theme::STACK_RAIL_WIDTH_PX))
         .h_full()
         .min_h_0()
         .border_r_1()

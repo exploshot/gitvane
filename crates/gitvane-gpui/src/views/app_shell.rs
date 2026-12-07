@@ -1472,7 +1472,7 @@ impl AppShell {
 
     fn schedule_completion(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(theme::DURATION_250_MS).await;
+            cx.background_executor().timer(theme::REMOTE_COMPLETION_DEBOUNCE).await;
             if let Some(shell) = this.upgrade() {
                 shell.update(cx, |shell, cx| shell.complete_path(cx));
             }
@@ -2590,7 +2590,7 @@ impl Render for AppShell {
                             .debug_selector(|| SHELL_STAGE_SELECTOR.to_owned())
                             .flex_1()
                             .min_w_0()
-                            .p(px(theme::SPACE_10_PX))
+                            .p(px(theme::ISLAND_GAP_PX))
                             .child(content),
                     ),
             )

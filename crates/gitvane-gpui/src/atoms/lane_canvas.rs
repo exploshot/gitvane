@@ -93,7 +93,9 @@ fn paint_segment(
 ) {
     let height = f32::from(area.size.height);
     for (a, b) in edge_spans(segment, row, height) {
-        if let Some(path) = stroke(translated(area, a), translated(area, b), theme::WIDTH_2_PX) {
+        if let Some(path) =
+            stroke(translated(area, a), translated(area, b), theme::GRAPH_EDGE_WIDTH_PX)
+        {
             window.paint_path(path, tinted(segment.color_lane, opacity));
         }
     }
@@ -145,7 +147,7 @@ pub fn lane_canvas(rail: RowRail, width: f32, row: usize, hover: Option<GraphHov
     )
     .flex_none()
     .w(px(width))
-    .h(px(theme::CONTROL_H_PX))
+    .h(px(theme::COMMIT_ROW_HEIGHT_PX))
 }
 
 pub type Stroke = (Vertex, Vertex, bool);

@@ -94,7 +94,7 @@ fn hunk_control(props: &ConstellationCard<'_>, text: String) -> Div {
     let toggle = Rc::clone(&props.actions.toggle_hunk);
     div()
         .flex_none()
-        .h(px(theme::CONTROL_H_SM_PX))
+        .h(px(theme::DIFF_ROW_HEIGHT_PX))
         .flex()
         .items_center()
         .text_xs()
@@ -110,7 +110,7 @@ fn note_row(note: &CardNote) -> AnyElement {
     let palette = theme::palette();
     div()
         .flex_none()
-        .h(px(theme::CONTROL_H_SM_PX))
+        .h(px(theme::DIFF_ROW_HEIGHT_PX))
         .flex()
         .items_center()
         .gap(px(theme::SPACE_4_PX))
@@ -127,7 +127,7 @@ fn note_row(note: &CardNote) -> AnyElement {
 fn thread_row(props: &ConstellationCard<'_>, thread: &CardThread) -> AnyElement {
     div()
         .flex_none()
-        .h(px(thread.block.rows as f32 * theme::CONTROL_H_SM_PX))
+        .h(px(thread.block.rows as f32 * theme::DIFF_ROW_HEIGHT_PX))
         .overflow_hidden()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(inline_thread(&thread.block, Some(&props.actions.thread)))
@@ -153,7 +153,7 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
             &emphasis,
         )
         .when(marked, |content| content.bg(rgb(range_background(Some(line.origin)))));
-        let row = div().flex_none().h(px(theme::CONTROL_H_SM_PX)).flex().child(content);
+        let row = div().flex_none().h(px(theme::DIFF_ROW_HEIGHT_PX)).flex().child(content);
         let row = match &props.actions.range {
             Some(action) => {
                 let extend = Rc::clone(action);
@@ -292,7 +292,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
     let title = div()
         .flex_none()
         .min_w_0()
-        .line_clamp(theme::LINES_2)
+        .line_clamp(theme::CANVAS_TITLE_MAX_LINES)
         .text_ellipsis()
         .when(far, meta_text)
         .when(!far, |title| {

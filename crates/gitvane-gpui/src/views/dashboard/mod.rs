@@ -1170,7 +1170,7 @@ impl Render for DashboardView {
                     .flex()
                     .flex_wrap()
                     .items_start()
-                    .gap(px(theme::SPACE_20_PX))
+                    .gap(px(theme::GRID_GAP_PX))
                     .child(
                         div()
                             .debug_selector(|| DASHBOARD_QUEUE_COLUMN_SELECTOR.to_owned())
@@ -1186,7 +1186,7 @@ impl Render for DashboardView {
                             .flex_col()
                             .flex_grow_1()
                             .flex_basis(px(theme::PANE_CENTRE_MIN_PX))
-                            .gap(px(theme::SPACE_20_PX))
+                            .gap(px(theme::GRID_GAP_PX))
                             .min_w(px(theme::PANE_CENTRE_MIN_PX))
                             .child(self.render_recents(cx))
                             .child(self.render_activity(cx)),

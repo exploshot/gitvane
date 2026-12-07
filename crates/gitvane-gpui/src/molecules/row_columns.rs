@@ -66,5 +66,5 @@ pub fn graph_row_states(
 }
 
 pub fn name_column() -> Div {
-    div().flex_1().min_w(px(theme::WIDTH_160_PX))
+    div().flex_1().min_w(px(theme::NAME_MIN_WIDTH_PX))
 }

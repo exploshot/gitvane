@@ -194,7 +194,7 @@ fn header(
                 label: SharedString::from(copy::PR_NAV_FILTERS),
                 badge: Some(active),
                 align: DropdownAlign::Start,
-                width_px: theme::WIDTH_520_PX,
+                width_px: theme::PR_FILTER_POPOVER_WIDTH_PX,
                 panel: filters_panel,
                 actions: MenuActions {
                     open: SavedAction::ToggleFilters,

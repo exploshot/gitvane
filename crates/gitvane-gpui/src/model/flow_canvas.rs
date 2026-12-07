@@ -110,7 +110,7 @@ pub fn flow_ports(
         .zip(&routes)
         .filter_map(|((from, to, outcome), route)| Some((*from, *to, *outcome, route.as_deref()?)))
         .collect();
-    let pitch = theme::HEIGHT_16_PX + theme::SPACE_4_PX;
+    let pitch = theme::FLOW_PORT_HEIGHT_PX + theme::SPACE_4_PX;
     let mut ports = Vec::new();
     for (slot, (node, world)) in definition.nodes.iter().zip(&scene.nodes).enumerate() {
         let rect = viewport.screen_rect(world);
@@ -153,9 +153,9 @@ pub fn flow_ports(
             let chip = |middle: f32| {
                 Rect::new(
                     rect.right() - theme::FLOW_PORT_OVERLAP_PX,
-                    middle - theme::HEIGHT_16_PX * HALF,
+                    middle - theme::FLOW_PORT_HEIGHT_PX * HALF,
                     width,
-                    theme::HEIGHT_16_PX,
+                    theme::FLOW_PORT_HEIGHT_PX,
                 )
             };
             let gap = theme::SPACE_4_PX;

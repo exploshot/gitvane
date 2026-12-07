@@ -81,7 +81,7 @@ fn overflow_menu<A: Clone + 'static>(
         REPO_PR_MORE_ID,
         trigger,
         panel,
-        theme::WIDTH_200_PX,
+        theme::MENU_WIDTH_PX,
         DropdownAlign::End,
         move |_, _, cx| dismiss(wrap(PullRequestBarAction::SetOverflow(false)), cx),
     )
@@ -168,7 +168,7 @@ fn merge_split<A: Clone + 'static>(
         REPO_PR_MERGE_METHODS_ID,
         split_button(primary, chevron),
         panel,
-        theme::WIDTH_200_PX,
+        theme::MENU_WIDTH_PX,
         DropdownAlign::Start,
         move |_, _, cx| dismiss(wrap(PullRequestBarAction::SetMergeMenu(false)), cx),
     )

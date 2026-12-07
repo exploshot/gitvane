@@ -115,7 +115,7 @@ fn issue_table(
 ) -> Div {
     let IssueTable { rows, previews, style, selected, card } = table;
     let total = rows.len().min(previews.len());
-    let window = scrolled_rows(scroll, total, theme::CONTROL_H_PX);
+    let window = scrolled_rows(scroll, total, theme::ROW_H_PX);
     let start = window.start;
     let shown = rows[window.clone()]
         .iter()
@@ -137,7 +137,7 @@ fn issue_table(
                 let content = issue_hovercard(&CardView::tracker(card.view, card.issue));
                 hovercard_host(
                     content.into_any_element(),
-                    theme::WIDTH_380_PX,
+                    theme::COMMIT_CARD_WIDTH_PX,
                     card.anchor,
                     keyed_hover(on_hover, &entry.hover_key),
                     None,
@@ -151,7 +151,7 @@ fn issue_table(
         .flex_1()
         .min_h_0()
         .child(issue_headings(style.show_source))
-        .child(virtual_list(ISSUES_ROWS_ID, scroll, total, window, theme::CONTROL_H_PX, shown))
+        .child(virtual_list(ISSUES_ROWS_ID, scroll, total, window, theme::ROW_H_PX, shown))
 }
 
 fn jira_section(
@@ -353,7 +353,7 @@ pub fn issues_panel(
     } = props;
     let selected = detail.as_ref().map(|detail| detail.index);
     let list = match body {
-        IssuesBody::Loading => skeleton_rows(theme::ROWS_8).into_any_element(),
+        IssuesBody::Loading => skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element(),
         IssuesBody::Withheld => div().into_any_element(),
         IssuesBody::Unavailable => notice(
             IconName::TriangleAlert,

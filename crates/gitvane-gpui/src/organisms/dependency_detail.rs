@@ -83,7 +83,7 @@ fn title(name: &str, version: Option<&str>) -> Div {
         .items_baseline()
         .gap_2()
         .min_w_0()
-        .text_size(px(theme::TEXT_16_PX))
+        .text_size(px(theme::DEPENDENCY_TITLE_TEXT_PX))
         .font_weight(FontWeight::SEMIBOLD)
         .child(div().min_w_0().truncate().child(SharedString::from(name.to_owned())))
         .children(version.map(|version| {
@@ -105,7 +105,7 @@ fn pane_frame(scope: &str, name: &str, version: Option<&str>) -> Stateful<Div> {
         .h_full()
         .pt(px(theme::SPACE_14_PX))
         .px(px(theme::SPACE_16_PX))
-        .pb(px(theme::SPACE_20_PX))
+        .pb(px(theme::DEPENDENCY_DETAIL_PADDING_BOTTOM_PX))
         .overflow_y_scroll()
 }
 

@@ -73,7 +73,7 @@ fn both_ready<'a>(
 }
 
 fn reveal(after: &ReadyImage, percent: f32) -> Option<Div> {
-    let hidden = percent / theme::PERCENT_100;
+    let hidden = percent / theme::IMAGE_SWIPE_MAX_PERCENT;
     (hidden < 1.0).then(|| {
         overlay_box()
             .left(relative(hidden))
@@ -94,7 +94,7 @@ impl ImageCompare {
             ElementId::Name(self.key.clone()),
             SliderRange {
                 min: theme::IMAGE_SWIPE_MIN_PERCENT,
-                max: theme::PERCENT_100,
+                max: theme::IMAGE_SWIPE_MAX_PERCENT,
                 step: theme::IMAGE_SWIPE_STEP_PERCENT,
             },
             theme::IMAGE_SWIPE_START_PERCENT,
@@ -139,7 +139,7 @@ impl RenderOnce for ImageCompare {
         v_flex()
             .gap_1()
             .w_full()
-            .h(px(theme::ROWS_8 as f32 * theme::CONTROL_H_SM_PX))
+            .h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::DIFF_ROW_HEIGHT_PX))
             .overflow_hidden()
             .p(px(theme::SPACE_8_PX))
             .bg(rgb(theme::palette().surface))

@@ -33,7 +33,7 @@ pub fn count_pill(count: impl Into<SharedString>, style: CountStyle) -> Div {
         CountStyle::Tone(tone) => ringed(
             badge,
             transparent_black(),
-            theme::tint(tone.color(), theme::PERCENT_16).rgba(),
+            theme::tint(tone.color(), theme::COUNT_BADGE_TONE_BG_PERCENT).rgba(),
             tone.color(),
         ),
     };

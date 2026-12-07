@@ -169,7 +169,7 @@ fn number_control(
         .map(|candidate| copy::number_value(bounds.unit, candidate).chars().count())
         .fold(0, usize::max);
     let field_width = (widest as f32 * theme::SETTINGS_NUMBER_CHAR_PX + theme::SPACE_32_PX)
-        .clamp(theme::WIDTH_120_PX, theme::WIDTH_320_PX);
+        .clamp(theme::SETTINGS_NUMBER_FIELD_MIN_WIDTH_PX, theme::SETTINGS_CONTROL_WIDTH_PX);
     let step_click = |up| {
         let text = shown.map(|from| bounds.unit.format(bounds.stepped(from, up)));
         typed_click(&handlers.typed, key, text)
@@ -190,7 +190,11 @@ fn number_control(
             host.cx,
         );
         sync_slider(&state, current as f32, host.window, host.cx);
-        div().w(px(theme::WIDTH_160_PX)).child(value_slider(&state, copy::SETTINGS_SLIDER, host.cx))
+        div().w(px(theme::SETTINGS_SLIDER_WIDTH_PX)).child(value_slider(
+            &state,
+            copy::SETTINGS_SLIDER,
+            host.cx,
+        ))
     });
     pending_edit(
         div()

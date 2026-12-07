@@ -23,12 +23,13 @@ fn stat_value(value: impl Into<SharedString>) -> Div {
 }
 
 fn stat_row(value: Div, spark: Div) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(div().flex_1().min_w_0().child(value))
-        .child(div().flex_none().w(px(theme::WIDTH_120_PX)).h(px(theme::CONTROL_H_PX)).child(spark))
+    div().flex().items_center().gap_3().child(div().flex_1().min_w_0().child(value)).child(
+        div()
+            .flex_none()
+            .w(px(theme::INSIGHTS_STAT_SPARK_WIDTH_PX))
+            .h(px(theme::INSIGHTS_SPARK_HEIGHT_PX))
+            .child(spark),
+    )
 }
 
 fn stat_tile(tile: &StatTile) -> Div {

@@ -52,17 +52,19 @@ pub fn issue_headings(show_source: bool) -> Div {
         .text_color(rgb(theme::palette().text_muted))
         .child(
             leading_columns()
-                .child(cell(theme::WIDTH_84_PX).child(copy::ISSUES_COLUMN_ID))
+                .child(cell(theme::ISSUE_ID_WIDTH_PX).child(copy::ISSUES_COLUMN_ID))
                 .child(title_cell().child(copy::ISSUES_COLUMN_TITLE))
-                .child(cell(theme::WIDTH_96_PX).child(copy::ISSUES_COLUMN_STATE))
-                .child(cell(theme::WIDTH_84_PX).child(copy::ISSUES_COLUMN_PRIORITY))
-                .child(cell(theme::WIDTH_56_PX).child(copy::ISSUES_COLUMN_ASSIGNEE))
+                .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(copy::ISSUES_COLUMN_STATE))
+                .child(cell(theme::ISSUE_PRIORITY_WIDTH_PX).child(copy::ISSUES_COLUMN_PRIORITY))
+                .child(cell(theme::ISSUE_ASSIGNEE_WIDTH_PX).child(copy::ISSUES_COLUMN_ASSIGNEE))
                 .children(
-                    show_source.then(|| cell(theme::WIDTH_96_PX).child(copy::ISSUES_COLUMN_SOURCE)),
+                    show_source.then(|| {
+                        cell(theme::ISSUE_SOURCE_WIDTH_PX).child(copy::ISSUES_COLUMN_SOURCE)
+                    }),
                 )
-                .child(cell(theme::WIDTH_72_PX).child(copy::ISSUES_COLUMN_UPDATED)),
+                .child(cell(theme::ISSUE_UPDATED_WIDTH_PX).child(copy::ISSUES_COLUMN_UPDATED)),
         )
-        .child(cell(theme::WIDTH_84_PX))
+        .child(cell(theme::ISSUE_ACTIONS_WIDTH_PX))
 }
 
 fn state_tone(category: TrackerStateCategory) -> BadgeTone {
@@ -107,7 +109,7 @@ fn source_cell(source: Option<IssueOrigin>) -> Div {
         }
         None => muted_text(copy::ISSUES_SOURCE_UNKNOWN).into_any_element(),
     };
-    cell(theme::WIDTH_96_PX).child(content)
+    cell(theme::ISSUE_SOURCE_WIDTH_PX).child(content)
 }
 
 fn assignee_cell(index: usize, issue: &TrackerIssuePreview) -> Div {
@@ -122,7 +124,7 @@ fn assignee_cell(index: usize, issue: &TrackerIssuePreview) -> Div {
         }
         None => muted_text(copy::ISSUE_UNASSIGNED).into_any_element(),
     };
-    cell(theme::WIDTH_56_PX).child(content)
+    cell(theme::ISSUE_ASSIGNEE_WIDTH_PX).child(content)
 }
 
 pub fn issue_row(
@@ -138,7 +140,7 @@ pub fn issue_row(
         Some(seconds) => relative_short(seconds, style.now),
         None => copy::ISSUE_NO_UPDATED.to_owned(),
     };
-    let updated_cell = cell(theme::WIDTH_72_PX)
+    let updated_cell = cell(theme::ISSUE_UPDATED_WIDTH_PX)
         .id(issue_action_id(index, ISSUE_UPDATED_SLUG))
         .child(muted_text(updated_label));
     let updated_cell = match issue.updated_at_millis.and_then(absolute_label) {
@@ -150,13 +152,13 @@ pub fn issue_row(
     let select = pressable(
         leading_columns()
             .child(
-                cell(theme::WIDTH_84_PX)
+                cell(theme::ISSUE_ID_WIDTH_PX)
                     .font_family(theme::MONO_FONT_FAMILY)
                     .child(SharedString::from(issue.issue_id.clone())),
             )
             .child(title_cell().child(SharedString::from(issue.summary.clone())))
-            .child(cell(theme::WIDTH_96_PX).child(state_pill(issue)))
-            .child(cell(theme::WIDTH_84_PX).child(priority_pill(issue)))
+            .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(state_pill(issue)))
+            .child(cell(theme::ISSUE_PRIORITY_WIDTH_PX).child(priority_pill(issue)))
             .child(assignee_cell(index, issue))
             .children(style.show_source.then(|| source_cell(source)))
             .child(updated_cell),
@@ -173,27 +175,31 @@ pub fn issue_row(
         .text_sm()
         .child(select)
         .child(
-            hover_reveal(cell(theme::WIDTH_84_PX).flex().items_center(), ROW_GROUP, revealed)
-                .child(icon_button(
-                    issue_action_id(index, copy::ISSUE_OPEN),
-                    IconName::ExternalLink,
-                    copy::ISSUE_OPEN,
-                    IconButtonKind::Compact,
-                    press(action_click(on_action, IssuesAction::OpenIssue(index))),
-                ))
-                .child(icon_button(
-                    issue_action_id(index, copy::ISSUE_START_WORK),
-                    IconName::GitBranch,
-                    copy::ISSUE_START_WORK,
-                    IconButtonKind::Compact,
-                    press(action_click(on_action, IssuesAction::StartWork(index))),
-                ))
-                .child(icon_button(
-                    issue_action_id(index, ISSUE_MENU_SLUG),
-                    IconName::Ellipsis,
-                    copy::ISSUE_MORE_ACTIONS,
-                    IconButtonKind::Compact,
-                    press(move |event, _, cx| menu(index, event.position(), cx)),
-                )),
+            hover_reveal(
+                cell(theme::ISSUE_ACTIONS_WIDTH_PX).flex().items_center(),
+                ROW_GROUP,
+                revealed,
+            )
+            .child(icon_button(
+                issue_action_id(index, copy::ISSUE_OPEN),
+                IconName::ExternalLink,
+                copy::ISSUE_OPEN,
+                IconButtonKind::Compact,
+                press(action_click(on_action, IssuesAction::OpenIssue(index))),
+            ))
+            .child(icon_button(
+                issue_action_id(index, copy::ISSUE_START_WORK),
+                IconName::GitBranch,
+                copy::ISSUE_START_WORK,
+                IconButtonKind::Compact,
+                press(action_click(on_action, IssuesAction::StartWork(index))),
+            ))
+            .child(icon_button(
+                issue_action_id(index, ISSUE_MENU_SLUG),
+                IconName::Ellipsis,
+                copy::ISSUE_MORE_ACTIONS,
+                IconButtonKind::Compact,
+                press(move |event, _, cx| menu(index, event.position(), cx)),
+            )),
         )
 }

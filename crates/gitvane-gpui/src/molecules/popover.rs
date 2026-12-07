@@ -28,7 +28,13 @@ pub fn popover_host(
     width_px: f32,
 ) -> Div {
     let popover = panel.map(|panel| {
-        floating(panel, Anchor::BottomLeft, -theme::SPACE_4_PX, width_px, SurfaceVariant::Island)
+        floating(
+            panel,
+            Anchor::BottomLeft,
+            -theme::MESSAGE_POPOVER_GAP_PX,
+            width_px,
+            SurfaceVariant::Island,
+        )
     });
     div()
         .relative()
@@ -69,8 +75,8 @@ pub fn hovercard_host(
             div()
                 .id(HOVERCARD_BRIDGE_ID)
                 .occlude()
-                .pt(px(theme::SPACE_16_PX))
-                .pl(px(theme::SPACE_12_PX))
+                .pt(px(theme::HOVERCARD_OFFSET_Y_PX))
+                .pl(px(theme::HOVERCARD_OFFSET_X_PX))
                 .pr(px(theme::SPACE_8_PX))
                 .pb(px(theme::SPACE_8_PX))
                 .on_hover(move |hovered, window, cx| {

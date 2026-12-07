@@ -199,7 +199,8 @@ pub(super) fn column_rect(column: usize, top: f32, rows: usize) -> Rect {
         top,
         theme::MULTIPLAN_STEP_COLUMN_WIDTH_PX,
         theme::MULTIPLAN_COLUMN_HEADER_PX
-            + rows as f32 * (flow_card_height(true, theme::LINES_2) + theme::SPACE_8_PX),
+            + rows as f32
+                * (flow_card_height(true, theme::MULTIPLAN_LABEL_LINES) + theme::SPACE_8_PX),
     )
 }
 
@@ -209,7 +210,7 @@ fn cell_rect((column, row): GraphCell) -> Rect {
         frame.x,
         frame.height + theme::SPACE_8_PX,
         frame.width,
-        flow_card_height(true, theme::LINES_2),
+        flow_card_height(true, theme::MULTIPLAN_LABEL_LINES),
     )
 }
 

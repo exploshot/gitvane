@@ -127,7 +127,7 @@ fn parents(card: &CommitCardView, on_copy: &HashAction) -> Div {
         div().text_color(rgb(palette.text_secondary)).child(copy::COMMIT_CARD_ROOT)
     } else {
         v_flex()
-            .gap(px(theme::SPACE_8_PX))
+            .gap(px(theme::SPACE_2_PX))
             .children(card.parents.iter().map(|parent| oid_line(parent, on_copy)))
     };
     field(copy::COMMIT_CARD_PARENTS).child(lines)

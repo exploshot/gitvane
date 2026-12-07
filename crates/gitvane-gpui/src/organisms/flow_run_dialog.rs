@@ -37,7 +37,7 @@ const BRIEF_FIELD: RunFieldSpec = RunFieldSpec {
     id: FLOW_RUN_BRIEF_ID,
     label: copy::FLOW_RUN_BRIEF_LABEL,
     placeholder: copy::FLOW_RUN_BRIEF_PLACEHOLDER,
-    min_height_px: theme::HEIGHT_72_PX,
+    min_height_px: theme::FLOW_RUN_BRIEF_MIN_HEIGHT_PX,
     field: RunField::Brief,
 };
 
@@ -53,7 +53,7 @@ const PLAN_FIELD: RunFieldSpec = RunFieldSpec {
     id: FLOW_RUN_PLAN_ID,
     label: copy::FLOW_RUN_PLAN_LABEL,
     placeholder: copy::FLOW_RUN_PLAN_PLACEHOLDER,
-    min_height_px: theme::HEIGHT_120_PX,
+    min_height_px: theme::FLOW_RUN_PLAN_MIN_HEIGHT_PX,
     field: RunField::Plan,
 };
 

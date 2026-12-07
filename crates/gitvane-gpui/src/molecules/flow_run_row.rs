@@ -24,7 +24,7 @@ fn frame() -> Div {
         .flex()
         .items_center()
         .gap(px(theme::SPACE_8_PX))
-        .h(px(theme::CONTROL_H_PX))
+        .h(px(theme::ROW_H_PX))
         .px(px(theme::SPACE_12_PX))
         .text_sm()
 }

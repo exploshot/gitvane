@@ -27,7 +27,7 @@ impl PanelState {
                 .into_any_element(),
             Self::Empty(line) => div()
                 .flex_1()
-                .min_h(px(theme::HEIGHT_96_PX))
+                .min_h(px(theme::INSIGHTS_STATE_HEIGHT_PX))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -71,7 +71,7 @@ pub fn panel(selector: &'static str, header: AnyElement, body: Option<AnyElement
                 .flex()
                 .items_center()
                 .flex_none()
-                .h(px(theme::CONTROL_H_PX))
+                .h(px(theme::PANEL_HEADER_H_PX))
                 .px(px(theme::SPACE_8_PX))
                 .when(has_body, |header| {
                     header.border_b_1().border_color(rgb(theme::palette().panel_border))
@@ -86,7 +86,7 @@ pub fn panel(selector: &'static str, header: AnyElement, body: Option<AnyElement
 pub fn skeleton() -> AnyElement {
     div()
         .w_full()
-        .h(px(theme::HEIGHT_96_PX))
+        .h(px(theme::INSIGHTS_SKELETON_HEIGHT_PX))
         .rounded_md()
         .bg(rgb(theme::palette().surface_raised))
         .into_any_element()

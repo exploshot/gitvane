@@ -31,7 +31,12 @@ pub fn value_row(row: &ManagedRow) -> Div {
         .items_baseline()
         .gap_4()
         .py_1()
-        .child(div().w(px(theme::WIDTH_180_PX)).flex_none().child(muted_text(row.title.clone())))
+        .child(
+            div()
+                .w(px(theme::SETTINGS_VALUE_LABEL_WIDTH_PX))
+                .flex_none()
+                .child(muted_text(row.title.clone())),
+        )
         .child(div().min_w_0().child(section_title(detail_text(row))))
 }
 
@@ -61,7 +66,7 @@ fn menu_control(
             .into_any_element()
     });
     let dismiss = Rc::clone(on_command);
-    dropdown_host(id, trigger, panel, theme::WIDTH_200_PX, DropdownAlign::End, move |_, _, cx| {
+    dropdown_host(id, trigger, panel, theme::MENU_WIDTH_PX, DropdownAlign::End, move |_, _, cx| {
         dismiss(ManagedCommand::SetModelMenu(None), cx)
     })
     .into_any_element()

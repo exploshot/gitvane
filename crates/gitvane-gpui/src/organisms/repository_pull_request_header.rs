@@ -160,7 +160,7 @@ fn filters_dropdown(
         label: SharedString::from(copy::PR_NAV_FILTERS),
         badge: Some(active),
         align: DropdownAlign::Start,
-        width_px: theme::WIDTH_520_PX,
+        width_px: theme::PR_FILTER_POPOVER_WIDTH_PX,
         panel: open.filter(|(_, facet)| facet.filter_tab()).map(|(index, facet)| {
             let filter = facet.filterable().then_some(filter_input);
             let tabs = v_flex().gap_1().child(facet_tabs(model, on_action)).children(filter);
@@ -187,7 +187,7 @@ fn sort_dropdown(
         label: SharedString::from(format!("{}{}", copy::PR_FACET_SORT_PREFIX, sort.label())),
         badge: None,
         align: DropdownAlign::End,
-        width_px: theme::WIDTH_200_PX,
+        width_px: theme::MENU_WIDTH_PX,
         panel: open.filter(|(_, facet)| facet.single_select()).map(|(index, facet)| {
             switcher_panel(SwitcherPanel {
                 title: facet.title(),

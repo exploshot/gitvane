@@ -29,7 +29,7 @@ pub fn head_chip(
         .gap(px(theme::SPACE_8_PX))
         .w_full()
         .min_w_0()
-        .h(px(theme::CONTROL_H_PX))
+        .h(px(theme::HEAD_CHIP_HEIGHT_PX))
         .px(px(theme::SPACE_8_PX))
         .rounded(px(theme::RADIUS_MD_PX))
         .border_1()

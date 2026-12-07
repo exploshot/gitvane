@@ -57,7 +57,7 @@ pub fn agent_run_row(
         .flex()
         .items_center()
         .gap(px(theme::SPACE_8_PX))
-        .h(px(theme::HEIGHT_44_PX))
+        .h(px(theme::AGENT_RUN_ROW_HEIGHT_PX))
         .px(px(theme::SPACE_8_PX))
         .when(selected, |body| body.bg(palette.accent_bg.rgba()))
         .hover(|hover| hover.bg(rgb(palette.wash_hover)))

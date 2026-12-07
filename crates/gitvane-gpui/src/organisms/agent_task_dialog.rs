@@ -71,7 +71,7 @@ fn task_field(
             placeholder,
             edit_action(on_action, move |text| AgentRunAction::EditTask(field, text)),
         )
-        .multiline_when(field == TaskField::Instructions, theme::HEIGHT_72_PX)
+        .multiline_when(field == TaskField::Instructions, theme::FLOW_RUN_BRIEF_MIN_HEIGHT_PX)
         .autofocus(field == TaskField::Title),
     )
 }
@@ -151,10 +151,13 @@ pub fn agent_task_dialog(
     task.map(|(draft, repository)| {
         let dismiss = Rc::clone(on_action);
         deferred(
-            modal_frame_sized(task_panel(draft, repository, on_action), theme::WIDTH_560_PX)
-                .bg(theme::MODAL_SCRIM.rgba())
-                .trap_focus(focus)
-                .on_escape(move |_, _, cx| dismiss(AgentRunAction::CloseTask, cx)),
+            modal_frame_sized(
+                task_panel(draft, repository, on_action),
+                theme::AGENT_TASK_MODAL_WIDTH_PX,
+            )
+            .bg(theme::MODAL_SCRIM.rgba())
+            .trap_focus(focus)
+            .on_escape(move |_, _, cx| dismiss(AgentRunAction::CloseTask, cx)),
         )
         .with_priority(1)
         .into_any_element()

@@ -56,8 +56,8 @@ pub fn worktrees_modal(props: &WorktreesModal<'_>, on_action: &WorktreesHandler)
     modal_shell(
         &ModalShell {
             selector: WORKTREES_MODAL_SELECTOR,
-            width_px: theme::WIDTH_1100_PX,
-            height_px: theme::HEIGHT_720_PX,
+            width_px: theme::WORKTREES_MODAL_WIDTH_PX,
+            height_px: theme::WORKTREES_MODAL_HEIGHT_PX,
             focus: props.focus,
         },
         ModalSections {
@@ -139,7 +139,7 @@ fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
         .child(
             modal_bar()
                 .flex_wrap()
-                .child(div().flex_1().min_w(px(theme::WIDTH_240_PX)).child(text_input(
+                .child(div().flex_1().min_w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).child(text_input(
                     WORKTREES_FIND_ID,
                     props.model.query(),
                     copy::WORKTREES_FIND_PLACEHOLDER,
@@ -215,7 +215,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
             action_click(on_action, WorktreeModalAction::CreateExisting(true)),
         ))
         .child(
-            div().w(px(theme::WIDTH_180_PX)).flex_none().child(
+            div().w(px(theme::WORKTREES_BRANCH_WIDTH_PX)).flex_none().child(
                 text_input(
                     WORKTREES_CREATE_BRANCH_ID,
                     branch,
@@ -226,7 +226,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
             ),
         )
         .children((!existing).then(|| {
-            div().w(px(theme::WIDTH_180_PX)).flex_none().child(
+            div().w(px(theme::WORKTREES_BRANCH_WIDTH_PX)).flex_none().child(
                 text_input(
                     WORKTREES_CREATE_FROM_ID,
                     from,
@@ -241,7 +241,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
                 format!(
                     "{} {}",
                     copy::WORKTREES_CREATE_PATH_LABEL,
-                    middle_ellipsis(path, theme::CHARS_48)
+                    middle_ellipsis(path, theme::WORKTREES_PATH_MAX_CHARS)
                 ),
                 palette.text_muted,
             ))
@@ -275,7 +275,7 @@ fn grid_row() -> Div {
         .flex()
         .items_center()
         .gap(px(theme::SPACE_12_PX))
-        .h(px(theme::CONTROL_H_LG_PX))
+        .h(px(theme::WORKTREES_ROW_HEIGHT_PX))
         .px(px(theme::SPACE_12_PX))
         .text_xs()
 }
@@ -287,9 +287,14 @@ fn column_header() -> Div {
         .border_b_1()
         .border_color(rgb(palette.border))
         .child(fixed_column(theme::WORKTREES_MARK_WIDTH_PX))
-        .child(fixed_column(theme::WIDTH_200_PX).child(label(copy::WORKTREES_COLUMN_NAME)))
+        .child(
+            fixed_column(theme::WORKTREES_NAME_WIDTH_PX).child(label(copy::WORKTREES_COLUMN_NAME)),
+        )
         .child(div().flex_1().min_w_0().child(label(copy::WORKTREES_COLUMN_PATH)))
-        .child(fixed_column(theme::WIDTH_180_PX).child(label(copy::WORKTREES_COLUMN_BRANCH)))
+        .child(
+            fixed_column(theme::WORKTREES_BRANCH_WIDTH_PX)
+                .child(label(copy::WORKTREES_COLUMN_BRANCH)),
+        )
         .child(
             fixed_column(theme::WORKTREES_CHANGES_WIDTH_PX)
                 .child(label(copy::WORKTREES_COLUMN_CHANGES)),
@@ -298,7 +303,7 @@ fn column_header() -> Div {
 
 fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Div> {
     let total = props.rows.len();
-    let window = scrolled_rows(props.scroll, total, theme::CONTROL_H_LG_PX);
+    let window = scrolled_rows(props.scroll, total, theme::WORKTREES_ROW_HEIGHT_PX);
     let rows = window
         .clone()
         .filter_map(|position| {
@@ -311,9 +316,16 @@ fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Di
             })
         })
         .collect();
-    virtual_list(WORKTREES_LIST_ID, props.scroll, total, window, theme::CONTROL_H_LG_PX, rows)
-        .flex_1()
-        .min_w_0()
+    virtual_list(
+        WORKTREES_LIST_ID,
+        props.scroll,
+        total,
+        window,
+        theme::WORKTREES_ROW_HEIGHT_PX,
+        rows,
+    )
+    .flex_1()
+    .min_w_0()
 }
 
 fn group_header(group: WorktreeGroup, count: usize) -> AnyElement {
@@ -425,18 +437,21 @@ fn entry_row(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> AnyElement 
     grid_row()
         .relative()
         .child(fixed_column(theme::WORKTREES_MARK_WIDTH_PX).child(status_dot(entry.group.color())))
-        .child(fixed_column(theme::WIDTH_200_PX).truncate().child(entry.name.clone()))
+        .child(fixed_column(theme::WORKTREES_NAME_WIDTH_PX).truncate().child(entry.name.clone()))
         .child(
             div()
                 .id(worktrees_action_id(entry.index, WORKTREE_CELL_PATH))
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .child(mono_text(middle_ellipsis(&entry.path, theme::CHARS_48), palette.text_muted))
+                .child(mono_text(
+                    middle_ellipsis(&entry.path, theme::WORKTREES_PATH_MAX_CHARS),
+                    palette.text_muted,
+                ))
                 .hint(entry.path.clone()),
         )
         .child(
-            fixed_column(theme::WIDTH_180_PX)
+            fixed_column(theme::WORKTREES_BRANCH_WIDTH_PX)
                 .truncate()
                 .text_color(rgb(palette.text_faint))
                 .child(entry.branch.clone()),

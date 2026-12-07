@@ -29,7 +29,7 @@ pub fn ownership_section(rows: &OwnershipRows) -> Option<Div> {
             .into_any_element(),
         OwnershipRows::Gaps(lines) => div()
             .id(OWNERSHIP_LIST_ID)
-            .max_h(px(theme::HEIGHT_160_PX))
+            .max_h(px(theme::OWNERSHIP_LIST_MAX_HEIGHT_PX))
             .overflow_y_scroll()
             .flex()
             .flex_col()

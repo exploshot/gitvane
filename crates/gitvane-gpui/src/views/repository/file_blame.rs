@@ -154,7 +154,7 @@ impl RepositoryView {
         Some(hovercard_host(
             blame_hovercard(commit, self.settings.issue_binding(), &actions, on_show, on_before)
                 .into_any_element(),
-            theme::WIDTH_380_PX,
+            theme::COMMIT_CARD_WIDTH_PX,
             self.blame_card.anchor(),
             on_hover,
             None,

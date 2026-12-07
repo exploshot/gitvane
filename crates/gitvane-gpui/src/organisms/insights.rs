@@ -136,8 +136,8 @@ fn dashboard_bar(
                 .items_center()
                 .gap_2()
                 .child(range_tabs(preset, on_action))
-                .child(div().w(px(theme::WIDTH_180_PX)).child(fields.0))
-                .child(div().w(px(theme::WIDTH_180_PX)).child(fields.1)),
+                .child(div().w(px(theme::INSIGHTS_FIELD_WIDTH_PX)).child(fields.0))
+                .child(div().w(px(theme::INSIGHTS_FIELD_WIDTH_PX)).child(fields.1)),
         )
         .child(
             div()
@@ -337,11 +337,12 @@ fn dependencies_panel(frame: &Frame, rows: &[DependencyRowView]) -> Div {
         PanelState::Ready(
             v_flex()
                 .gap_1()
-                .children(rows.iter().take(theme::ROWS_8).map(dependency_row))
-                .children(
-                    (rows.len() > theme::ROWS_8)
-                        .then(|| meta_text(copy::insights_more_rows(rows.len() - theme::ROWS_8))),
-                )
+                .children(rows.iter().take(theme::INSIGHTS_DEPENDENCY_ROWS).map(dependency_row))
+                .children((rows.len() > theme::INSIGHTS_DEPENDENCY_ROWS).then(|| {
+                    meta_text(copy::insights_more_rows(
+                        rows.len() - theme::INSIGHTS_DEPENDENCY_ROWS,
+                    ))
+                }))
                 .into_any_element(),
         )
     };

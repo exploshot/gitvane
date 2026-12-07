@@ -23,7 +23,7 @@ fn card(slot: usize, node: &MapNode, selected: bool, rect: Rect, scale: f32) -> 
         selected,
         state: node.state,
         scale,
-        label_lines: theme::LINES_2,
+        label_lines: theme::MULTIPLAN_LABEL_LINES,
     })
 }
 

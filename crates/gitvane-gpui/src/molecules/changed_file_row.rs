@@ -116,7 +116,7 @@ pub fn changed_file_row(
             .size_full()
             .items_center()
             .gap(px(theme::SPACE_6_PX))
-            .pl(px(theme::SPACE_16_PX + depth as f32 * theme::SPACE_12_PX))
+            .pl(px(theme::SPACE_16_PX + depth as f32 * theme::DETAIL_TREE_INDENT_PX))
             .pr(px(theme::SPACE_16_PX))
             .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
             .when_some(file_row_fill(selected), |row, fill| row.bg(fill.rgba()))

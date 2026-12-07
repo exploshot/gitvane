@@ -436,7 +436,7 @@ fn header(view: Option<&LocalReviewView<'_>>, on_action: &LocalReviewHandler) ->
         .flex()
         .items_center()
         .gap_3()
-        .h(px(theme::CONTROL_H_SM_PX))
+        .h(px(theme::REVIEW_HEADER_META_HEIGHT_PX))
         .children(view.map(|view| {
             muted_text(SharedString::from(format!(
                 "{}{}{}",
@@ -540,7 +540,7 @@ pub fn local_review_workspace(
             .flex()
             .flex_1()
             .min_h_0()
-            .py(px(theme::SPACE_10_PX))
+            .py(px(theme::ISLAND_GAP_PX))
             .child(tree(view, props.tree_width, on_action, on_file_context))
             .child(gutters.tree)
             .child(centre(props.diff))

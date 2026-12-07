@@ -10,7 +10,7 @@ pub fn side_card() -> Div {
         .min_w_0()
         .border_1()
         .border_color(rgb(palette.border))
-        .rounded(px(theme::RADIUS_MD_PX))
+        .rounded(px(theme::SURFACE_RADIUS_PX))
         .bg(rgb(palette.surface))
 }
 
@@ -22,7 +22,7 @@ pub fn callout() -> Div {
         .py(px(theme::SPACE_9_PX))
         .border_1()
         .border_color(palette.accent_bg.rgba())
-        .rounded(px(theme::RADIUS_MD_PX))
+        .rounded(px(theme::SURFACE_RADIUS_PX))
         .bg(palette.accent_bg.rgba())
 }
 

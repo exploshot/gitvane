@@ -57,7 +57,7 @@ fn node(spec: Node, on_click: Option<ClickHandler>) -> Stateful<Div> {
         .min_w_0()
         .items_center()
         .gap_2()
-        .h(px(theme::CONTROL_H_PX))
+        .h(px(theme::ROW_H_PX))
         .px(px(theme::SPACE_8_PX))
         .rounded_md()
         .text_sm()

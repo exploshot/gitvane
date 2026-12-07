@@ -24,7 +24,7 @@ fn tab_frame<E: Styled>(element: E, text_px: f32) -> E {
         .flex()
         .items_center()
         .gap(px(theme::SPACE_4_PX))
-        .h(px(theme::CONTROL_H_SM_PX))
+        .h(px(theme::CENTRE_TAB_HEIGHT_PX))
         .px(px(theme::SPACE_8_PX))
         .rounded(px(theme::RADIUS_MD_PX))
         .text_size(px(text_px))

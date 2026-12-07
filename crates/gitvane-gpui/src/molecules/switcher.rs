@@ -131,18 +131,16 @@ pub fn switcher_button(
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_4_PX))
-                    .h(px(theme::CONTROL_H_SM_PX))
+                    .h(px(theme::CENTRE_TAB_HEIGHT_PX))
                     .px(px(theme::SPACE_8_PX))
                     .rounded(px(theme::RADIUS_SM_PX))
                     .text_size(px(theme::TYPE_ROW_PRIMARY_PX))
                     .text_color(rgb(color))
                     .when(!accent, |item| item.font_weight(FontWeight::SEMIBOLD))
                     .children(glyph.map(|glyph| icon_sized(glyph, IconSize::Branch, color)))
-                    .children(
-                        label.map(|label| {
-                            div().max_w(px(theme::WIDTH_180_PX)).truncate().child(label)
-                        }),
-                    )
+                    .children(label.map(|label| {
+                        div().max_w(px(theme::SWITCHER_LABEL_MAX_WIDTH_PX)).truncate().child(label)
+                    }))
                     .children(badge.map(|count| count_badge(count.to_string())))
                     .child(icon_sized(IconName::ChevronDown, IconSize::Chip, palette.text_muted)),
                 id,
@@ -213,7 +211,7 @@ pub fn switcher_panel(panel: SwitcherPanel) -> AnyElement {
         rows
     };
     v_flex()
-        .p(px(theme::SPACE_4_PX))
+        .p(px(theme::MENU_PADDING_PX))
         .child(
             div()
                 .debug_selector(|| SWITCHER_TITLE_SELECTOR.to_owned())
@@ -229,7 +227,7 @@ pub fn switcher_panel(panel: SwitcherPanel) -> AnyElement {
                 .id(SWITCHER_ROWS_ID)
                 .flex()
                 .flex_col()
-                .max_h(px(theme::HEIGHT_300_PX))
+                .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
                 .overflow_y_scroll()
                 .children(body),
         )

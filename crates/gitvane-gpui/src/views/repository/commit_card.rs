@@ -30,7 +30,7 @@ impl RepositoryView {
             return;
         };
         let bounds = self.graph_scroll.bounds();
-        let row_bottom = px((index + 1) as f32 * theme::CONTROL_H_PX);
+        let row_bottom = px((index + 1) as f32 * theme::COMMIT_ROW_HEIGHT_PX);
         let offset = self.graph_scroll.offset().y;
         self.card.track_pointer(point(bounds.left(), bounds.top() + row_bottom + offset));
         self.card.open_pinned(sha);
@@ -163,7 +163,7 @@ impl RepositoryView {
         };
         self.card.dismiss();
         self.card.set_cursor(Some(key.id().to_owned()));
-        reveal_row(&self.graph_scroll, target, theme::CONTROL_H_PX);
+        reveal_row(&self.graph_scroll, target, theme::COMMIT_ROW_HEIGHT_PX);
         cx.notify();
     }
 
@@ -225,6 +225,6 @@ impl RepositoryView {
             }
             None => return,
         }
-        reveal_row(&self.detail_scroll, target, theme::CONTROL_H_PX);
+        reveal_row(&self.detail_scroll, target, theme::COMMIT_ROW_HEIGHT_PX);
     }
 }

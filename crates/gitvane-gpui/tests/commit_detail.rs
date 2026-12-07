@@ -312,14 +312,16 @@ fn file_window_stays_bounded_across_a_huge_file_list() {
         (0..HUGE_FILES).map(|index| summary(&format!("f{index}.rs"), DiffFileStatus::Added));
     detail.apply(generation, Ok(files.collect()));
     assert_eq!(detail.len(), HUGE_FILES);
-    let bound = (VIEWPORT_PX / theme::CONTROL_H_PX).ceil() as usize + 2 * theme::ROWS_8 + 1;
+    let bound = (VIEWPORT_PX / theme::COMMIT_ROW_HEIGHT_PX).ceil() as usize
+        + 2 * theme::COMMIT_OVERSCAN_ROWS
+        + 1;
     let mut checked = 0;
     let mut offset = 0.0;
-    while offset < HUGE_FILES as f32 * theme::CONTROL_H_PX {
-        let window = visible_rows(theme::CONTROL_H_PX, offset, VIEWPORT_PX, detail.len());
+    while offset < HUGE_FILES as f32 * theme::COMMIT_ROW_HEIGHT_PX {
+        let window = visible_rows(theme::COMMIT_ROW_HEIGHT_PX, offset, VIEWPORT_PX, detail.len());
         assert!(detail.visible_rows(window.clone()).len() <= bound);
         checked += 1;
-        offset += theme::CONTROL_H_PX * 997.0;
+        offset += theme::COMMIT_ROW_HEIGHT_PX * 997.0;
     }
     assert!(checked >= HUGE_FILES / 997);
     assert_eq!(detail.visible_rows(HUGE_FILES - 1..HUGE_FILES + 50).len(), 1);

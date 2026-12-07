@@ -196,7 +196,7 @@ fn graph_block(graphs: &[StackPreviewGraph]) -> Option<Div> {
                     |row| {
                         div()
                             .flex()
-                            .pl(px(row.depth as f32 * theme::SPACE_16_PX))
+                            .pl(px(row.depth as f32 * theme::STACK_GRAPH_INDENT_PX))
                             .child(badge(row.label.clone(), row.tone))
                     },
                 ))

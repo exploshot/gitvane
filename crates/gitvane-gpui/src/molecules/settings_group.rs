@@ -53,7 +53,7 @@ pub fn settings_group(
         .items_center()
         .justify_between()
         .gap_3()
-        .h(px(theme::CONTROL_H_PX))
+        .h(px(theme::ROW_H_PX))
         .child(caps_title(&title))
         .children(action);
     v_flex().child(header).children(description.map(muted_text)).child(settings_rows(rows))

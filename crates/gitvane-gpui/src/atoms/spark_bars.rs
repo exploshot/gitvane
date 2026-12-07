@@ -5,7 +5,7 @@ use crate::theme;
 
 pub fn spark_bars(values: &[f32], color: u32, last_color: u32) -> Div {
     let last = values.len().saturating_sub(1);
-    div().flex().items_end().gap(px(theme::SPACE_4_PX)).size_full().children(
+    div().flex().items_end().gap(px(theme::INSIGHTS_SPARK_GAP_PX)).size_full().children(
         values.iter().enumerate().map(move |(index, value)| {
             div()
                 .flex_1()

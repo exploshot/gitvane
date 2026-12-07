@@ -27,7 +27,7 @@ impl RepositoryView {
                             .clamp(theme::PANE_ASIDE_MIN_PX, theme::PANE_ASIDE_MAX_PX),
                     );
                     view.diff_height = (layout.diff_height as f32)
-                        .clamp(theme::DIFF_MIN_HEIGHT_PX, theme::HEIGHT_640_PX);
+                        .clamp(theme::DIFF_MIN_HEIGHT_PX, theme::DIFF_MAX_HEIGHT_PX);
                     view.diff_height_saved = view.diff_height;
                     view.sidebar_width_saved = view.sidebar.width();
                     view.inspector_width_saved = view.inspector.width();

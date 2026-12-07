@@ -125,14 +125,16 @@ fn toggling_the_layout_rebuilds_rows_without_a_reload() {
 
 #[test]
 fn a_huge_diff_mounts_a_bounded_window() {
-    let bound = (VIEWPORT_PX / theme::CONTROL_H_SM_PX).ceil() as usize + 2 * theme::ROWS_8 + 1;
+    let bound = (VIEWPORT_PX / theme::DIFF_ROW_HEIGHT_PX).ceil() as usize
+        + 2 * theme::COMMIT_OVERSCAN_ROWS
+        + 1;
     let lines = (0..HUGE_DIFF_LINES as u32).map(|n| line(DiffLineOrigin::Addition, n)).collect();
     let rows = flatten(&[file(vec![hunk(lines)])], &[], DiffLayout::Unified, Anchoring::Staging);
     assert_eq!(rows.len(), HUGE_DIFF_LINES + 2);
     let mut checked = 0;
     let mut offset = 0.0;
-    while offset < rows.len() as f32 * theme::CONTROL_H_SM_PX {
-        let window = visible_rows(theme::CONTROL_H_SM_PX, offset, VIEWPORT_PX, rows.len());
+    while offset < rows.len() as f32 * theme::DIFF_ROW_HEIGHT_PX {
+        let window = visible_rows(theme::DIFF_ROW_HEIGHT_PX, offset, VIEWPORT_PX, rows.len());
         assert!(window.len() <= bound, "window {window:?} exceeds {bound}");
         assert!(window.end <= rows.len());
         checked += 1;
@@ -198,7 +200,7 @@ fn image_files_reserve_a_block_of_slice_rows_and_request_both_blobs() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
     model.apply(generation, Ok(vec![image_file()]));
-    assert_eq!(model.len(), 1 + theme::ROWS_8);
+    assert_eq!(model.len(), 1 + theme::DIFF_IMAGE_BLOCK_ROWS);
     let mut pending = model.pending_images();
     pending.sort();
     assert_eq!(pending, vec!["new".to_owned(), "old".to_owned()]);
@@ -299,7 +301,7 @@ fn image_slices_carry_their_blob_ids_until_the_previews_land() {
                 if before == "old" && after == "new")
         })
         .count();
-    assert_eq!(slices, theme::ROWS_8);
+    assert_eq!(slices, theme::DIFF_IMAGE_BLOCK_ROWS);
     assert!(matches!(model.preview(Some("old")), Some(ImagePreview::Notice(ImageNotice::Loading))));
 }
 
@@ -382,7 +384,7 @@ fn dragging_the_diff_handle_up_grows_the_pane_within_its_bounds() {
     let drag = SplitDrag::begin(SplitSide::Diff, DRAG_ORIGIN_Y, start);
     assert_eq!(drag.side(), SplitSide::Diff);
     assert_eq!(drag.size_at(DRAG_ORIGIN_Y - DRAG_DELTA), start + DRAG_DELTA);
-    assert_eq!(drag.size_at(DRAG_ORIGIN_Y - DRAG_OVERSHOOT), theme::HEIGHT_640_PX);
+    assert_eq!(drag.size_at(DRAG_ORIGIN_Y - DRAG_OVERSHOOT), theme::DIFF_MAX_HEIGHT_PX);
     assert_eq!(drag.size_at(DRAG_ORIGIN_Y + DRAG_OVERSHOOT), theme::DIFF_MIN_HEIGHT_PX);
 }
 

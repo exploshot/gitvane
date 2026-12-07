@@ -172,7 +172,7 @@ fn pinned_header(text: SharedString) -> Div {
         .top_0()
         .left_0()
         .right_0()
-        .h(px(theme::CONTROL_H_SM_PX))
+        .h(px(theme::DIFF_ROW_HEIGHT_PX))
         .flex()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
@@ -195,16 +195,16 @@ fn row_slice(slice: usize, content: impl IntoElement) -> Div {
             .absolute()
             .left_0()
             .right_0()
-            .top(px(-(slice as f32) * theme::CONTROL_H_SM_PX))
+            .top(px(-(slice as f32) * theme::DIFF_ROW_HEIGHT_PX))
             .child(content),
     )
 }
 
 fn block_slice(slice: usize, rows: usize, content: impl IntoElement) -> Div {
-    let remaining = rows.saturating_sub(slice) as f32 * theme::CONTROL_H_SM_PX;
+    let remaining = rows.saturating_sub(slice) as f32 * theme::DIFF_ROW_HEIGHT_PX;
     div().relative().w_full().h_full().child(
         div().absolute().top_0().left_0().right_0().h(px(remaining)).overflow_hidden().child(
-            div().relative().top(px(-(slice as f32) * theme::CONTROL_H_SM_PX)).child(content),
+            div().relative().top(px(-(slice as f32) * theme::DIFF_ROW_HEIGHT_PX)).child(content),
         ),
     )
 }
@@ -378,8 +378,10 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
         DiffRow::Composer { slice } if *slice == 0 || leads_window => match props.composer {
             Some(build) => block_slice(
                 *slice,
-                theme::ROWS_8,
-                div().h(px(theme::ROWS_8 as f32 * theme::CONTROL_H_SM_PX)).child(build()),
+                theme::DIFF_COMPOSER_ROWS,
+                div()
+                    .h(px(theme::DIFF_COMPOSER_ROWS as f32 * theme::DIFF_ROW_HEIGHT_PX))
+                    .child(build()),
             )
             .into_any_element(),
             None => div().into_any_element(),
@@ -675,7 +677,7 @@ fn file_body(file: FileText<'_>) -> AnyElement {
     source_editor(SourceEditor {
         path: file.path,
         input: text_input(FILE_VIEW_ID, file.content, copy::SOURCE_PLACEHOLDER, |_, _, _| {})
-            .multiline(theme::HEIGHT_120_PX)
+            .multiline(theme::SOURCE_EDITOR_MIN_HEIGHT_PX)
             .readonly(true)
             .into_any_element(),
         dirty: false,
@@ -710,7 +712,7 @@ fn inspection_list(
         tools.inspection_scroll,
         total,
         window,
-        theme::CONTROL_H_SM_PX,
+        theme::DIFF_ROW_HEIGHT_PX,
         rows,
     )
     .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
@@ -729,7 +731,7 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
         }
         InspectionStatus::Ready => {
             let total = inspection.len();
-            let window = scrolled_rows(tools.inspection_scroll, total, theme::CONTROL_H_SM_PX);
+            let window = scrolled_rows(tools.inspection_scroll, total, theme::DIFF_ROW_HEIGHT_PX);
             let rows = inspection
                 .visible(window.clone())
                 .iter()
@@ -757,7 +759,7 @@ fn blame_file_body(tools: DiffTools) -> AnyElement {
         return notice_body(copy::INSPECTION_NO_LINES, None);
     }
     let total = blame.len();
-    let window = scrolled_rows(tools.inspection_scroll, total, theme::CONTROL_H_SM_PX);
+    let window = scrolled_rows(tools.inspection_scroll, total, theme::DIFF_ROW_HEIGHT_PX);
     let rows =
         blame.visible(window.clone()).iter().map(|line| blame_file_row(tools, line)).collect();
     inspection_list(tools, total, window, rows)

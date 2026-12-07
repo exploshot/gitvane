@@ -37,7 +37,7 @@ pub fn suggestion_block(original: &[String], suggested: &[String]) -> Div {
     v_flex()
         .border_1()
         .border_color(rgb(palette.border))
-        .rounded(px(theme::RADIUS_MD_PX))
+        .rounded(px(theme::SURFACE_RADIUS_PX))
         .overflow_hidden()
         .child(
             div()

@@ -62,7 +62,7 @@ fn bulk_button(
     pressable(
         div()
             .px(px(theme::SPACE_8_PX))
-            .py(px(theme::SPACE_8_PX))
+            .py(px(theme::SPACE_2_PX))
             .rounded(px(theme::RADIUS_SM_PX))
             .border_1()
             .border_color(rgb(color))
@@ -163,7 +163,7 @@ fn file_row(
         .flex()
         .size_full()
         .items_center()
-        .pr(px(theme::SPACE_8_PX))
+        .pr(px(theme::WORKING_ROW_INSET_PX))
         .child(div().flex_1().min_w_0().h_full().child(changed_file_row(
             working_row_id(index),
             row.entry.title.clone(),
@@ -187,7 +187,7 @@ fn section(
     let model = props.model;
     let idle = !model.mutating();
     let bulk_enabled = idle && *group != WorkingGroup::Untracked && model.bulk_count(*group) > 0;
-    let header = div().flex_none().h(px(theme::CONTROL_H_PX)).child(header_row(
+    let header = div().flex_none().h(px(theme::COMMIT_ROW_HEIGHT_PX)).child(header_row(
         *group,
         *count,
         *filtered,
@@ -195,7 +195,7 @@ fn section(
         bulk_enabled,
         actions,
     ));
-    let window = scrolled_rows(scroll, files.len(), theme::CONTROL_H_PX);
+    let window = scrolled_rows(scroll, files.len(), theme::COMMIT_ROW_HEIGHT_PX);
     let rows = files[window.clone()]
         .iter()
         .map(|(index, row)| file_row(model, *index, row, actions, idle))
@@ -206,7 +206,7 @@ fn section(
             scroll,
             files.len(),
             window,
-            theme::CONTROL_H_PX,
+            theme::COMMIT_ROW_HEIGHT_PX,
             rows,
         )
         .debug_selector(|| WORKING_LIST_SELECTOR.to_owned())

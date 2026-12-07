@@ -112,7 +112,7 @@ pub fn command_palette(
         .flex()
         .flex_col()
         .gap_2()
-        .w(px(theme::WIDTH_520_PX))
+        .w(px(theme::PALETTE_WIDTH_PX))
         .p_3()
         .rounded_md()
         .border_1()

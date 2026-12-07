@@ -1612,8 +1612,8 @@ fn check_run(chunk: &[(ReviewCheck, &ProviderCheck)], rows: Range<usize>) -> Che
 
 fn check_bar(label: SharedString, span: Duration, longest: Duration) -> Option<CheckBar> {
     (!longest.is_zero()).then(|| {
-        let percent = (span.div_duration_f32(longest) * theme::PERCENT_100)
-            .clamp(CHECK_BAR_MIN_PERCENT, theme::PERCENT_100);
+        let percent = (span.div_duration_f32(longest) * theme::PROGRESS_FULL_PERCENT)
+            .clamp(CHECK_BAR_MIN_PERCENT, theme::PROGRESS_FULL_PERCENT);
         CheckBar {
             percent: percent as u8,
             hint: SharedString::from(copy::review_check_bar_hint(

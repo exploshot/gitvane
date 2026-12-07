@@ -14,7 +14,7 @@ use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
-use gitvane_gpui::theme::CONTROL_H_PX;
+use gitvane_gpui::theme::COMMIT_ROW_HEIGHT_PX;
 use gitvane_gpui::views::{AppShell, DashboardView, RepositoryView};
 use gpui::{
     AppContext, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
@@ -241,7 +241,7 @@ impl Mounted<'_> {
 
     fn scroll_to_row(&mut self, row: usize) {
         let current = f32::from(self.observe(RepositoryView::graph_scroll_offset));
-        self.scroll_by(-(row as f32) * CONTROL_H_PX - current);
+        self.scroll_by(-(row as f32) * COMMIT_ROW_HEIGHT_PX - current);
     }
 
     fn history_failures(&mut self) -> Vec<String> {
@@ -417,7 +417,7 @@ fn a_file_change_keeps_the_scroll_anchor_past_the_first_page() {
     mounted.select(&selected);
     let before = mounted.observe(retained);
     let changes = mounted.observe(RepositoryView::working_changes);
-    assert!(f32::from(before.scroll) <= -(PAGE_COMMITS as f32) * CONTROL_H_PX);
+    assert!(f32::from(before.scroll) <= -(PAGE_COMMITS as f32) * COMMIT_ROW_HEIGHT_PX);
     std::fs::write(repository.join(ADDED_FILE), "new\n").expect("write");
     mounted.wait_retaining(
         |mounted| mounted.observe(RepositoryView::working_changes) > changes,
@@ -446,7 +446,7 @@ fn a_ref_change_keeps_the_scroll_anchor_past_the_first_page() {
     assert_eq!(after.selected, before.selected);
     assert_eq!(after.detail, before.detail);
     assert_eq!(after.diff, before.diff);
-    let shifted = f32::from(before.scroll) - CONTROL_H_PX;
+    let shifted = f32::from(before.scroll) - COMMIT_ROW_HEIGHT_PX;
     assert!((f32::from(after.scroll) - shifted).abs() < SCROLL_TOLERANCE_PIXELS);
 }
 

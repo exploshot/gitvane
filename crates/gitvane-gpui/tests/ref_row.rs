@@ -58,8 +58,8 @@ fn rows_are_vue_height_and_inset_in_both_indent_modes() {
         support::redraw(window);
         for row in &rows {
             let bounds = support::bounds(window, ref_row_selector(&row.id)).unwrap();
-            assert_eq!(f32::from(bounds.size.height), theme::CONTROL_H_PX);
-            assert_eq!(f32::from(bounds.size.width), HOST_WIDTH_PX - 2.0 * theme::SPACE_4_PX);
+            assert_eq!(f32::from(bounds.size.height), theme::REF_ROW_HEIGHT_PX);
+            assert_eq!(f32::from(bounds.size.width), HOST_WIDTH_PX - 2.0 * theme::REF_ROW_INSET_PX);
             measured += 1;
         }
     }

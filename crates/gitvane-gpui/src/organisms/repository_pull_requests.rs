@@ -241,7 +241,7 @@ fn linked(
     let visible = view.visible(filter);
     v_flex().flex_1().min_h_0().gap_1().child(
         if (view.loading || view.paging) && visible.is_empty() {
-            skeleton_rows(theme::ROWS_8).into_any_element()
+            skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()
         } else if view.rows.is_empty() {
             empty_state(copy::REPO_PR_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
                 .child(muted_text(SharedString::from(filter.state.empty_detail())))
@@ -256,7 +256,7 @@ fn linked(
 }
 
 fn unloaded() -> Div {
-    v_flex().gap_1().child(skeleton_rows(theme::ROWS_8))
+    v_flex().gap_1().child(skeleton_rows(theme::PR_SKELETON_ROWS))
 }
 
 fn body_content(

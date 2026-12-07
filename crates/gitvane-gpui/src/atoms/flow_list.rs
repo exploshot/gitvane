@@ -37,7 +37,7 @@ pub fn flow_window(handle: &ScrollHandle, heights: &RowHeights) -> Range<usize> 
             handle.set_offset(point(offset.x, px(-deepest)));
         }
     }
-    heights.window(-f32::from(handle.offset().y), viewport, theme::ROWS_8)
+    heights.window(-f32::from(handle.offset().y), viewport, theme::COMMIT_OVERSCAN_ROWS)
 }
 
 pub fn jump_to_row(handle: &ScrollHandle, heights: &RowHeights, index: usize) {
@@ -69,7 +69,7 @@ pub fn hscrollbar(handle: &ScrollHandle, hscroll: &HScroll) -> Option<Div> {
         (viewport * viewport / (viewport + hscroll.max_px)).max(theme::HSCROLLBAR_MIN_THUMB_PX);
     let left = hscroll.offset.clamped(hscroll.max_px) / hscroll.max_px * (viewport - thumb);
     Some(
-        div().absolute().left_0().right_0().bottom_0().h(px(theme::HEIGHT_6_PX)).child(
+        div().absolute().left_0().right_0().bottom_0().h(px(theme::HSCROLLBAR_HEIGHT_PX)).child(
             div()
                 .absolute()
                 .left(px(left))

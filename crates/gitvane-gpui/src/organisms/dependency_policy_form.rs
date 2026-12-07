@@ -72,7 +72,7 @@ fn reason_input(
 ) -> TextInput {
     let typed = typed.clone();
     text_input(id, text, placeholder, move |text, window, cx| typed(target, text, window, cx))
-        .multiline(theme::HEIGHT_56_PX)
+        .multiline(theme::POLICY_REASON_MIN_HEIGHT_PX)
 }
 
 fn waiver_fieldset(

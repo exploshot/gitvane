@@ -79,7 +79,7 @@ fn overflow_pill(sha: &str, hidden: usize) -> Div {
     count_pill(copy::ref_overflow(hidden), CountStyle::Pill)
         .flex()
         .items_center()
-        .h(px(theme::HEIGHT_19_PX))
+        .h(px(theme::REF_CHIP_HEIGHT_PX))
         .rounded(px(theme::RADIUS_SM_PX))
         .debug_selector(move || selector)
 }
@@ -212,7 +212,7 @@ pub fn commit_row(
             menu_trigger(&view.sha, refs, handlers.menu),
             menu,
             Rc::new(Cell::new(Bounds::<Pixels>::default())),
-            theme::WIDTH_360_PX,
+            theme::GRAPH_MENU_WIDTH_PX,
         )
         .flex_shrink_1()
         .min_w_0()

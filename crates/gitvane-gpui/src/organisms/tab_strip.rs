@@ -99,7 +99,7 @@ fn tab_width_px(scroll: &TabScroll, count: usize) -> f32 {
         return f32::MAX;
     }
     let gaps = theme::SPACE_8_PX * count.saturating_sub(1) as f32;
-    ((strip - gaps) / count as f32).max(theme::WIDTH_72_PX)
+    ((strip - gaps) / count as f32).max(theme::TAB_MIN_WIDTH_PX)
 }
 
 fn tabs(props: &TabStrip) -> Vec<Tab> {
@@ -150,7 +150,7 @@ fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div 
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(theme::SPACE_8_PX))
+        .gap(px(theme::SPACE_2_PX))
         .child(icon_button(
             NAV_BACK_ID,
             IconName::ChevronLeft,
@@ -193,7 +193,7 @@ fn source_menu(open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<An
     ];
     open.then(|| {
         v_flex()
-            .p(px(theme::SPACE_4_PX))
+            .p(px(theme::MENU_PADDING_PX))
             .children(rows.into_iter().map(|(id, glyph, label, action)| {
                 div().debug_selector(move || id.to_owned()).child(icon_menu_row(
                     id,
@@ -215,7 +215,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
             .items_center()
             .gap_2()
             .px_3()
-            .h(px(theme::CONTROL_H_LG_PX))
+            .h(px(theme::CHROME_BUTTON_PX))
             .bg(rgb(palette.surface_raised))
             .text_sm()
             .child(icon(IconName::Folder, palette.text_secondary))
@@ -230,7 +230,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
             .items_center()
             .justify_center()
             .w(px(theme::SPLIT_CHEVRON_WIDTH_PX))
-            .h(px(theme::CONTROL_H_LG_PX))
+            .h(px(theme::CHROME_BUTTON_PX))
             .bg(rgb(palette.surface_raised))
             .child(icon(IconName::ChevronDown, palette.text_secondary)),
         SOURCE_MENU_ID,
@@ -261,8 +261,8 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
                 .px_3()
                 .flex_shrink_1()
                 .min_w_0()
-                .w(px(theme::WIDTH_220_PX))
-                .h(px(theme::CONTROL_H_LG_PX))
+                .w(px(theme::SEARCH_TRIGGER_WIDTH_PX))
+                .h(px(theme::CHROME_BUTTON_PX))
                 .rounded(px(theme::RADIUS_MD_PX))
                 .bg(rgb(palette.surface_raised))
                 .text_sm()
@@ -326,7 +326,7 @@ pub fn tab_strip(
         .flex_none()
         .w_full()
         .min_w_0()
-        .h(px(theme::HEIGHT_52_PX))
+        .h(px(theme::TITLEBAR_HEIGHT_PX))
         .pl(px(theme::TITLEBAR_INSET_PX))
         .pr(px(theme::SPACE_16_PX))
         .border_b_1()

@@ -10,7 +10,7 @@ pub fn toggle(id: impl Into<ElementId>, on: bool, on_click: Option<ClickHandler>
     let track_row = div()
         .flex()
         .items_center()
-        .w(px(theme::WIDTH_36_PX))
+        .w(px(theme::TOGGLE_WIDTH_PX))
         .h(px(theme::TOGGLE_HEIGHT_PX))
         .px_0p5()
         .rounded_full()

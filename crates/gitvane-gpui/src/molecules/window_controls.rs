@@ -26,7 +26,7 @@ fn control(
             .flex_none()
             .items_center()
             .justify_center()
-            .w(px(theme::WIDTH_36_PX))
+            .w(px(theme::WINDOW_CONTROL_WIDTH_PX))
             .h_full()
             .rounded(px(theme::RADIUS_SM_PX))
             .border(px(theme::WINDOW_CONTROL_OUTLINE_PX))

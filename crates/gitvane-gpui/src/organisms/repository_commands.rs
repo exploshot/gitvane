@@ -167,7 +167,7 @@ fn command_button(kind: CommandKind, state: &ToolbarState, handlers: &ToolbarHan
 
 fn menu_panel(menu: ToolbarMenu, on_menu: &MenuHandler) -> AnyElement {
     v_flex()
-        .p(px(theme::SPACE_4_PX))
+        .p(px(theme::MENU_PADDING_PX))
         .children(menu.items().into_iter().map(|item| {
             let id = toolbar_menu_item_id(&item.slug);
             div()
@@ -220,7 +220,7 @@ fn menu_split(
         toolbar_action_id(menu.slug()),
         ghost_split(primary, chevron),
         panel,
-        theme::WIDTH_220_PX,
+        theme::TOOLBAR_MENU_WIDTH_PX,
         DropdownAlign::Start,
         move |_, _, cx| dismiss(MenuAction::Dismiss, cx),
     )
@@ -267,7 +267,7 @@ pub fn repository_toolbar_actions(
                 .hint(location.clone())
                 .child(
                     icon_badge(IconName::Server, location, BadgeTone::Accent)
-                        .max_w(px(theme::WIDTH_240_PX)),
+                        .max_w(px(theme::REMOTE_LOCATION_MAX_WIDTH_PX)),
                 )
         }))
         .child(toolbar_button(ToolbarAction::Refresh, state, handlers.toolbar))
@@ -503,7 +503,12 @@ fn command_host(
         .filter(|panel| owns.contains(&panel.kind))
         .map(|panel| command_panel(panel, state, handlers));
     let dismiss = Rc::clone(handlers.command);
-    dropdown_host(id, trigger, panel, theme::WIDTH_520_PX, DropdownAlign::Start, move |_, _, cx| {
-        dismiss(CommandAction::Close, cx)
-    })
+    dropdown_host(
+        id,
+        trigger,
+        panel,
+        theme::COMMAND_PANEL_WIDTH_PX,
+        DropdownAlign::Start,
+        move |_, _, cx| dismiss(CommandAction::Close, cx),
+    )
 }

@@ -59,7 +59,7 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
             };
             let selector = tab_remote_health_selector(index);
             pills
-                .max_w(px(theme::WIDTH_96_PX))
+                .max_w(px(theme::TAB_REMOTE_STATUS_MAX_WIDTH_PX))
                 .child(
                     div()
                         .min_w_0()
@@ -94,8 +94,8 @@ pub fn workspace_tab(
     let selector = id.to_string();
     let status = props.repository.as_ref().map(|repository| &repository.status);
     let max_width = match status {
-        Some(TabStatus::Remote { .. }) => theme::WIDTH_280_PX,
-        _ => theme::WIDTH_238_PX,
+        Some(TabStatus::Remote { .. }) => theme::TAB_REMOTE_WIDTH_PX,
+        _ => theme::TAB_MAX_WIDTH_PX,
     };
     let unavailable = matches!(status, Some(TabStatus::Unavailable));
     let close_label = format!("{}{}", copy::TAB_CLOSE_PREFIX, props.label);
@@ -117,7 +117,7 @@ pub fn workspace_tab(
             .child(icon(props.icon, color))
             .when(show_label, |member| {
                 member
-                    .min_w(px(theme::WIDTH_80_PX))
+                    .min_w(px(theme::TAB_LABEL_MIN_WIDTH_PX))
                     .child(div().min_w_0().truncate().child(props.label))
             }),
         id,
@@ -136,8 +136,8 @@ pub fn workspace_tab(
         .flex()
         .flex_1()
         .items_center()
-        .h(px(theme::CONTROL_H_LG_PX))
-        .min_w(px(theme::WIDTH_72_PX))
+        .h(px(theme::CHROME_BUTTON_PX))
+        .min_w(px(theme::TAB_MIN_WIDTH_PX))
         .max_w(px(max_width))
         .rounded(px(theme::RADIUS_MD_PX))
         .border_1()

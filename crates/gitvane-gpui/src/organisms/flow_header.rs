@@ -50,7 +50,7 @@ fn more_menu(
         FLOW_MORE_ID,
         trigger,
         model.more_open().then(|| panel.into_any_element()),
-        theme::WIDTH_160_PX,
+        theme::FLOW_MORE_MENU_WIDTH_PX,
         DropdownAlign::End,
         move |_, _, cx| handler(FlowAction::CloseMore, cx),
     )

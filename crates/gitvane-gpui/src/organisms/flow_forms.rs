@@ -68,7 +68,7 @@ fn import_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) 
                 copy::FLOWS_IMPORT_TEXT_PLACEHOLDER,
                 edit_action(on_action, |text| FlowAction::Edit(FlowField::ImportText, text)),
             )
-            .multiline(theme::HEIGHT_160_PX)
+            .multiline(theme::FLOW_IMPORT_TEXT_MIN_HEIGHT_PX)
             .on_focus_action(on_action, FlowAction::Focus(FlowField::ImportText))
             .autofocus(true),
         ),

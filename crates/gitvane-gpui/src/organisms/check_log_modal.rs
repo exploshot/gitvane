@@ -48,8 +48,8 @@ pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> 
     modal_shell(
         &ModalShell {
             selector: REVIEW_CHECK_LOG_MODAL_SELECTOR,
-            width_px: theme::WIDTH_1100_PX,
-            height_px: theme::HEIGHT_720_PX,
+            width_px: theme::CHECK_LOG_MODAL_WIDTH_PX,
+            height_px: theme::CHECK_LOG_MODAL_HEIGHT_PX,
             focus: props.focus,
         },
         ModalSections {
@@ -155,7 +155,10 @@ fn find_control(props: &CheckLogModal<'_>) -> Div {
     } else {
         copy::find_counter(log.position(), log.hit_count()).into()
     };
-    counted_input_field(props.find, counter).w(px(theme::WIDTH_240_PX)).flex_shrink_1().min_w_0()
+    counted_input_field(props.find, counter)
+        .w(px(theme::CHECK_LOG_FIND_WIDTH_PX))
+        .flex_shrink_1()
+        .min_w_0()
 }
 
 fn toolbar(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
@@ -299,7 +302,7 @@ fn gutter(width_px: f32, text: Option<SharedString>, color: u32) -> Div {
 fn group_rail() -> Div {
     div()
         .flex_none()
-        .w(px(theme::SPACE_16_PX))
+        .w(px(theme::CHECK_LOG_GROUP_INDENT_PX))
         .h_full()
         .border_l_1()
         .border_color(rgb(theme::palette().control_border))
@@ -346,10 +349,14 @@ fn log_row(
         .line_height(px(theme::CHECK_LOG_ROW_PX))
         .text_color(rgb(if failing { palette.danger } else { palette.text }))
         .when(current, |frame| frame.border_1())
-        .border_l(px(theme::WIDTH_2_PX))
+        .border_l(px(theme::CHECK_LOG_RULE_WIDTH_PX))
         .border_color(rule)
         .when_some(background, |frame, color| frame.bg(color))
-        .child(gutter(theme::WIDTH_56_PX, Some(line.number.to_string().into()), palette.text_faint))
+        .child(gutter(
+            theme::CHECK_LOG_NUMBER_WIDTH_PX,
+            Some(line.number.to_string().into()),
+            palette.text_faint,
+        ))
         .when(log.timestamps(), |frame| {
             frame.child(gutter(
                 theme::CHECK_LOG_TIMESTAMP_WIDTH_PX,

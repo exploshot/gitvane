@@ -217,26 +217,31 @@ fn expired() -> Error {
 
 #[test]
 fn mounted_rows_stay_bounded_across_a_hundred_thousand_rows() {
-    let bound = (VIEWPORT_PX / theme::CONTROL_H_PX).ceil() as usize + 2 * theme::ROWS_8 + 1;
+    let bound = (VIEWPORT_PX / theme::COMMIT_ROW_HEIGHT_PX).ceil() as usize
+        + 2 * theme::COMMIT_OVERSCAN_ROWS
+        + 1;
     let mut checked = 0;
     let mut offset = 0.0;
-    while offset < HUGE_HISTORY as f32 * theme::CONTROL_H_PX {
-        let window = visible_rows(theme::CONTROL_H_PX, offset, VIEWPORT_PX, HUGE_HISTORY);
+    while offset < HUGE_HISTORY as f32 * theme::COMMIT_ROW_HEIGHT_PX {
+        let window = visible_rows(theme::COMMIT_ROW_HEIGHT_PX, offset, VIEWPORT_PX, HUGE_HISTORY);
         assert!(window.len() <= bound, "window {window:?} exceeds {bound}");
         assert!(window.end <= HUGE_HISTORY);
         checked += 1;
-        offset += theme::CONTROL_H_PX * 997.0;
+        offset += theme::COMMIT_ROW_HEIGHT_PX * 997.0;
     }
     assert!(checked >= HUGE_HISTORY / 997);
 }
 
 #[test]
 fn window_clamps_at_both_ends_of_the_list() {
-    assert_eq!(visible_rows(theme::CONTROL_H_PX, -500.0, VIEWPORT_PX, HUGE_HISTORY).start, 0);
-    let past_end = HUGE_HISTORY as f32 * theme::CONTROL_H_PX * 2.0;
-    let window = visible_rows(theme::CONTROL_H_PX, past_end, VIEWPORT_PX, HUGE_HISTORY);
+    assert_eq!(
+        visible_rows(theme::COMMIT_ROW_HEIGHT_PX, -500.0, VIEWPORT_PX, HUGE_HISTORY).start,
+        0
+    );
+    let past_end = HUGE_HISTORY as f32 * theme::COMMIT_ROW_HEIGHT_PX * 2.0;
+    let window = visible_rows(theme::COMMIT_ROW_HEIGHT_PX, past_end, VIEWPORT_PX, HUGE_HISTORY);
     assert_eq!((window.start, window.end), (HUGE_HISTORY, HUGE_HISTORY));
-    assert!(visible_rows(theme::CONTROL_H_PX, 0.0, VIEWPORT_PX, 3).len() == 3);
+    assert!(visible_rows(theme::COMMIT_ROW_HEIGHT_PX, 0.0, VIEWPORT_PX, 3).len() == 3);
 }
 
 #[test]
@@ -1281,7 +1286,7 @@ fn a_row_with_several_refs_shows_one_chip_and_a_count_pill() {
     let mut cx = TestAppContext::single();
     let window = mount_graph(&mut cx, model_with_refs(&refs), "");
     let chip = support::bounds(window, commit_ref_chip_selector(&sha(3))).unwrap();
-    assert_eq!(f32::from(chip.size.height), theme::HEIGHT_19_PX);
+    assert_eq!(f32::from(chip.size.height), theme::REF_CHIP_HEIGHT_PX);
     assert!(present(window, &commit_overflow_selector(&sha(3))));
     assert!(present(window, &commit_ref_chip_selector(&sha(4))));
     assert!(!present(window, &commit_overflow_selector(&sha(4))));
@@ -1298,7 +1303,7 @@ fn the_ref_menu_lists_every_ref_on_the_commit_at_the_row_height() {
     let mut cx = TestAppContext::single();
     let window = mount_graph_with_menu(&mut cx, model_with_refs(&refs), "", Some(sha(3)));
     let menu = support::bounds(window, GRAPH_MENU_SELECTOR.to_owned()).unwrap();
-    assert_eq!(f32::from(menu.size.height), refs.len() as f32 * theme::HEIGHT_40_PX);
+    assert_eq!(f32::from(menu.size.height), refs.len() as f32 * theme::GRAPH_MENU_ROW_HEIGHT_PX);
 }
 
 fn worktree_of(path: &str, branch: &str) -> Worktree {
@@ -1539,7 +1544,7 @@ fn a_dimmed_graph_still_draws_every_visible_row() {
     let mut cx = TestAppContext::single();
     let window = mount_recording(&mut cx, model, "", None, Rc::default(), hover);
     assert!(present(window, GRAPH_LIST_SELECTOR));
-    let expected = visible_rows(theme::CONTROL_H_PX, 0.0, VIEWPORT_PX, 6).len();
+    let expected = visible_rows(theme::COMMIT_ROW_HEIGHT_PX, 0.0, VIEWPORT_PX, 6).len();
     let drawn = (0..6).filter(|index| present(window, &commit_row_selector(&sha(*index)))).count();
     assert_eq!(expected, 6);
     assert_eq!(drawn, expected);
@@ -1571,7 +1576,7 @@ fn child_segment(rail: &RowRail) -> RailSegment {
 
 #[test]
 fn a_lane_changing_edge_is_one_continuous_curve_across_every_row_it_spans() {
-    let height = theme::CONTROL_H_PX;
+    let height = theme::COMMIT_ROW_HEIGHT_PX;
     let rails = edge_rails(1, 0);
     let rows: Vec<Vec<(f32, f32)>> = rails
         .iter()
@@ -1619,7 +1624,7 @@ fn an_edge_to_a_parent_beyond_the_loaded_rows_runs_to_the_last_row() {
 
 #[test]
 fn a_same_lane_edge_stays_a_vertical_slice_per_row() {
-    let height = theme::CONTROL_H_PX;
+    let height = theme::COMMIT_ROW_HEIGHT_PX;
     let rails = edge_rails(0, 0);
     assert_eq!(rails.len(), EDGE_ROWS);
     let slices: Vec<Vec<(f32, f32)>> = rails
@@ -1648,7 +1653,7 @@ fn the_curve_samples_the_requested_window_of_a_two_pixel_bezier() {
 
 #[test]
 fn edges_past_the_visible_lanes_dash_with_the_overflow_pattern() {
-    let height = theme::CONTROL_H_PX;
+    let height = theme::COMMIT_ROW_HEIGHT_PX;
     let [on, off] = theme::GRAPH_OVERFLOW_DASH_PX;
     let visible = edge_rails(theme::GRAPH_VISIBLE_LANES - 1, theme::GRAPH_VISIBLE_LANES - 1);
     let past = edge_rails(theme::GRAPH_VISIBLE_LANES, theme::GRAPH_VISIBLE_LANES);
@@ -1914,7 +1919,7 @@ fn the_cursor_moves_one_row_and_clamps_at_both_ends() {
 }
 #[test]
 fn scrolling_a_row_into_view_moves_the_minimum_distance() {
-    let row = theme::CONTROL_H_PX;
+    let row = theme::COMMIT_ROW_HEIGHT_PX;
     let viewport = row * 10.0;
     assert_eq!(scroll_into_view(3, row, viewport, 0.0), 0.0);
     assert_eq!(scroll_into_view(10, row, viewport, 0.0), row);
@@ -1925,7 +1930,7 @@ fn scrolling_a_row_into_view_moves_the_minimum_distance() {
 fn hovering_opens_after_the_delay_and_leaving_cancels_a_pending_open() {
     let mut card = CommitCard::default();
     let first = card.hover("a", true).unwrap();
-    assert_eq!(first.delay_ms, theme::MS_500);
+    assert_eq!(first.delay_ms, theme::COMMIT_CARD_OPEN_DELAY_MS);
     assert!(first.show);
     assert!(card.hover("a", false).is_none());
     card.settle(first, "a".to_owned());
@@ -1942,7 +1947,7 @@ fn leaving_closes_after_the_delay_unless_the_card_is_re_entered() {
     card.settle(open, "a".to_owned());
     assert!(card.hover("a", true).is_none());
     let close = card.hover("a", false).unwrap();
-    assert_eq!(close.delay_ms, theme::MS_300);
+    assert_eq!(close.delay_ms, theme::COMMIT_CARD_CLOSE_DELAY_MS);
     assert!(!close.show);
     assert!(card.hover("a", true).is_none());
     card.settle(close, "a".to_owned());
@@ -1995,7 +2000,7 @@ fn the_mounted_card_is_380_wide_and_copies_the_sha_a_parent_and_a_ref() {
     let mut cx = TestAppContext::single();
     let window = mount_card(&mut cx, model, Some(view), false, Rc::clone(&copies));
     let root = support::bounds(window, COMMIT_CARD_ROOT_SELECTOR.to_owned()).unwrap();
-    let expected = theme::WIDTH_380_PX - 2.0 * theme::PANEL_BORDER_PX;
+    let expected = theme::COMMIT_CARD_WIDTH_PX - 2.0 * theme::PANEL_BORDER_PX;
     assert!((f32::from(root.size.width) - expected).abs() < 1.0);
     assert!(!present(window, COMMIT_CARD_PIN_SELECTOR));
     let targets = [

@@ -190,7 +190,7 @@ pub fn uncommitted_row(
         .flex()
         .items_center()
         .w_full()
-        .h(px(theme::CONTROL_H_PX))
+        .h(px(theme::COMMIT_ROW_HEIGHT_PX))
         .child(
             faded(graph_cell(columns, GraphColumn::Refs, true), dim)
                 .id(REFS_TOOLTIP_ID)

@@ -38,13 +38,13 @@ pub const CARD_NEAR_WIDTH_PX: f32 = 560.0;
 pub const CARD_GUTTERS: usize = 1;
 const CARD_MIN_CODE_LINES: usize = 3;
 pub const NEAR_HEADER_PX: f32 = theme::SPACE_8_PX * 2.0
-    + theme::CANVAS_TITLE_LINE_PX * theme::LINES_2 as f32
+    + theme::CANVAS_TITLE_LINE_PX * theme::CANVAS_TITLE_MAX_LINES as f32
     + theme::CANVAS_META_LINE_PX * CARD_META_ROWS
     + theme::SPACE_4_PX * CARD_BODY_GAPS
     + theme::CANVAS_PROGRESS_HEIGHT_PX
     + theme::CANVAS_CARD_BORDER_PX * 2.0;
 const CARD_MIN_SIZE: Point2 =
-    (CARD_MID.0, NEAR_HEADER_PX + CARD_MIN_CODE_LINES as f32 * theme::CONTROL_H_SM_PX);
+    (CARD_MID.0, NEAR_HEADER_PX + CARD_MIN_CODE_LINES as f32 * theme::DIFF_ROW_HEIGHT_PX);
 const CARD_META_ROWS: f32 = 2.0;
 const CARD_BODY_GAPS: f32 = 3.0;
 const SHELF_RESERVE_PX: f32 = FIT_PADDING_PX + MINIMAP_WIDTH_PX + MINIMAP_MARGIN_PX * 2.0;
@@ -393,7 +393,7 @@ impl Constellation {
     }
 
     fn note_height(&self, unit: usize) -> f32 {
-        self.card_rows.get(&unit).map_or(0, |rows| rows.notes) as f32 * theme::CONTROL_H_SM_PX
+        self.card_rows.get(&unit).map_or(0, |rows| rows.notes) as f32 * theme::DIFF_ROW_HEIGHT_PX
     }
 
     pub fn set_card_size(&mut self, unit: usize, size: Point2) -> bool {
@@ -469,7 +469,7 @@ impl Constellation {
         let notes = measured.map_or(0, |rows| rows.notes);
         (
             CARD_NEAR_WIDTH_PX,
-            NEAR_HEADER_PX + (shown + control + notes) as f32 * theme::CONTROL_H_SM_PX,
+            NEAR_HEADER_PX + (shown + control + notes) as f32 * theme::DIFF_ROW_HEIGHT_PX,
         )
     }
 
@@ -1133,7 +1133,7 @@ impl ConstellationSession {
         };
         self.pending_reveal = None;
         if let Some(rect) = self.scene.as_ref().and_then(|scene| scene.rect_of(unit).copied()) {
-            let row = theme::CONTROL_H_SM_PX;
+            let row = theme::DIFF_ROW_HEIGHT_PX;
             let top = rect.y + NEAR_HEADER_PX + first_note_row as f32 * row;
             self.viewport.center_on(Rect::new(rect.x, top, rect.width, row));
             self.clamp();

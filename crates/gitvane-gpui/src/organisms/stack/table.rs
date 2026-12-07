@@ -21,7 +21,14 @@ fn cell(width_px: f32) -> Div {
 }
 
 fn row_frame() -> Div {
-    div().flex().items_center().gap_2().px_2().h(px(theme::CONTROL_H_PX)).flex_none().text_sm()
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .h(px(theme::COMMIT_ROW_HEIGHT_PX))
+        .flex_none()
+        .text_sm()
 }
 
 fn table_header() -> Div {

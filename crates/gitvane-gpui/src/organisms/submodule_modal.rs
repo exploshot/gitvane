@@ -51,7 +51,7 @@ pub fn submodule_modal(
         &ModalShell {
             selector: SUBMODULE_MODAL_SELECTOR,
             width_px: theme::SUBMODULE_MODAL_WIDTH_PX,
-            height_px: theme::HEIGHT_640_PX,
+            height_px: theme::SUBMODULE_MODAL_HEIGHT_PX,
             focus: props.focus,
         },
         ModalSections {
@@ -171,7 +171,7 @@ fn body(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div {
         };
     }
     let total = visible.len();
-    let window = scrolled_rows(props.scroll, total, theme::CONTROL_H_LG_PX);
+    let window = scrolled_rows(props.scroll, total, theme::SUBMODULE_ROW_HEIGHT_PX);
     let rows = window
         .clone()
         .filter_map(|position| {
@@ -185,7 +185,7 @@ fn body(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div {
             props.scroll,
             total,
             window,
-            theme::CONTROL_H_LG_PX,
+            theme::SUBMODULE_ROW_HEIGHT_PX,
             rows,
         )
         .flex_1(),
@@ -205,7 +205,7 @@ fn commit_row(
         .flex()
         .items_center()
         .gap_2()
-        .h(px(theme::CONTROL_H_LG_PX))
+        .h(px(theme::SUBMODULE_ROW_HEIGHT_PX))
         .px_3()
         .child(subject_text(div().flex_1().min_w_0(), node.summary.clone(), selected))
         .children(
@@ -221,13 +221,13 @@ fn commit_row(
                 .then(|| badge(copy::SUBMODULE_BADGE_INDEX_PIN, BadgeTone::Warning)),
         )
         .child(author_cell(
-            div().flex_none().w(px(theme::WIDTH_140_PX)),
+            div().flex_none().w(px(theme::SUBMODULE_ROW_AUTHOR_WIDTH_PX)),
             &initials(&node.author.name).into(),
             None,
             &node.author.name,
         ))
         .child(when_text(
-            div().flex_none().w(px(theme::WIDTH_56_PX)),
+            div().flex_none().w(px(theme::SUBMODULE_ROW_WHEN_WIDTH_PX)),
             relative_short(node.author.timestamp, props.now),
         ))
         .child(sha_text(

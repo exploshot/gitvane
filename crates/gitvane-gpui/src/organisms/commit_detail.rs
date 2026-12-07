@@ -149,14 +149,14 @@ fn file_list(props: &CommitDetail, actions: &DetailActions) -> AnyElement {
         return notice(copy::DETAIL_NO_FILES, None);
     }
     let total = model.row_count();
-    let window = scrolled_rows(props.scroll, total, theme::CONTROL_H_PX);
+    let window = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
     let rows = model
         .visible_rows(window.clone())
         .into_iter()
         .enumerate()
         .map(|(offset, row)| detail_row(model, window.start + offset, row, actions))
         .collect();
-    virtual_list(DETAIL_LIST_ID, props.scroll, total, window, theme::CONTROL_H_PX, rows)
+    virtual_list(DETAIL_LIST_ID, props.scroll, total, window, theme::COMMIT_ROW_HEIGHT_PX, rows)
         .debug_selector(|| DETAIL_LIST_SELECTOR.to_owned())
         .into_any_element()
 }

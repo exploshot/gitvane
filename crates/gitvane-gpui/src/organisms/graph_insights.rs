@@ -66,7 +66,7 @@ pub fn graph_insights(props: &GraphInsightsProps) -> Option<Div> {
     Some(
         v_flex()
             .flex_none()
-            .h(px(theme::HEIGHT_44_PX))
+            .h(px(theme::GRAPH_INSIGHTS_HEIGHT_PX))
             .px(px(theme::SPACE_8_PX))
             .bg(rgb(palette.panel_background))
             .border_b_1()
@@ -82,6 +82,13 @@ pub fn graph_insights(props: &GraphInsightsProps) -> Option<Div> {
                     .children(status)
                     .children(clear_button(props)),
             )
-            .child(div().flex().flex_1().min_h_0().gap(px(theme::SPACE_4_PX)).children(bars)),
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(theme::GRAPH_INSIGHTS_BAR_GAP_PX))
+                    .children(bars),
+            ),
     )
 }

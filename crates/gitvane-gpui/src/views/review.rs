@@ -2184,7 +2184,7 @@ impl ReviewView {
         );
         Some(hovercard_host(
             panel.into_any_element(),
-            theme::WIDTH_380_PX,
+            theme::COMMIT_CARD_WIDTH_PX,
             self.preview_card.anchor(),
             on_hover,
             None,
@@ -2667,7 +2667,7 @@ impl Render for ReviewView {
                             },
                             cancel_label: copy::REVIEW_DRAFT_CANCEL,
                             buffer: &body,
-                            height_px: theme::HEIGHT_120_PX,
+                            height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
                             blocked,
                             busy,
                             readonly: busy,

@@ -47,7 +47,8 @@ pub fn ref_row(
 ) -> Stateful<Div> {
     let selector = ref_row_selector(&row.id);
     let palette = theme::palette();
-    let leading = if indented { theme::SPACE_8_PX + theme::SPACE_14_PX } else { theme::SPACE_8_PX };
+    let leading =
+        if indented { theme::SPACE_8_PX + theme::REF_ROW_INDENT_PX } else { theme::SPACE_8_PX };
     let label_color = if row.current { palette.text } else { palette.text_muted };
     let highlighted = ref_row_highlighted(row, selected);
     let hover_fill: Rgba =
@@ -58,8 +59,8 @@ pub fn ref_row(
         .flex()
         .items_center()
         .gap(px(theme::SPACE_6_PX))
-        .h(px(theme::CONTROL_H_PX))
-        .mx(px(theme::SPACE_4_PX))
+        .h(px(theme::REF_ROW_HEIGHT_PX))
+        .mx(px(theme::REF_ROW_INSET_PX))
         .pl(px(leading))
         .pr(px(theme::SPACE_8_PX))
         .rounded(px(theme::RADIUS_SM_PX))

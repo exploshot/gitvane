@@ -20,7 +20,7 @@ pub fn conflict_pane(id: SharedString, title: &'static str, text: Option<&PaneTe
             let omitted = lines.len().saturating_sub(theme::CONFLICT_PANE_MAX_LINES);
             v_flex()
                 .children(lines.iter().take(theme::CONFLICT_PANE_MAX_LINES).map(|line| {
-                    div().h(px(theme::CONTROL_H_SM_PX)).flex().child(diff_line(
+                    div().h(px(theme::ROW_H_DENSE_PX)).flex().child(diff_line(
                         &[line.number],
                         Some(line.origin),
                         false,

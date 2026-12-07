@@ -45,7 +45,7 @@ pub fn tone_colors(tone: RefTone) -> ChipColors {
         },
         RefTone::Tag => ChipColors {
             text: palette.text_secondary,
-            fill: theme::tint(palette.text_secondary, theme::PERCENT_10),
+            fill: theme::tint(palette.text_secondary, theme::REF_NEUTRAL_FILL_PERCENT),
             edge: theme::tint(palette.text_secondary, theme::REF_NEUTRAL_EDGE_PERCENT),
         },
     }
@@ -60,7 +60,7 @@ pub fn ref_chip(label: impl Into<SharedString>, tone: RefTone, kind: RefRowKind)
         .items_center()
         .max_w_full()
         .min_w_0()
-        .h(px(theme::HEIGHT_19_PX))
+        .h(px(theme::REF_CHIP_HEIGHT_PX))
         .gap(px(theme::SPACE_5_PX))
         .px(px(theme::SPACE_7_PX))
         .rounded(px(theme::RADIUS_SM_PX))

@@ -138,7 +138,7 @@ fn table_body(
         props.scroll,
         total,
         window,
-        theme::CONTROL_H_PX,
+        theme::ROW_H_PX,
         items.collect(),
     ))
 }
@@ -206,7 +206,10 @@ pub fn dependency_inventory_panel(
                 .min_h_0()
                 .children(sidebar.map(|sidebar| column(sidebar.border_r_1())))
                 .child(div().flex().flex_col().flex_1().min_w_0().child(table))
-                .child(column(div().w(px(theme::WIDTH_420_PX)).border_l_1()).child(detail)),
+                .child(
+                    column(div().w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX)).border_l_1())
+                        .child(detail),
+                ),
         )
         .when(view.packages > 0, |panel| panel.child(footer(view)))
 }

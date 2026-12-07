@@ -29,7 +29,7 @@ impl DashboardView {
                         .gap_1()
                         .child(meta_text(SharedString::from(copy::plan_steps(done, total))))
                         .child(progress_bar(
-                            (done as f32 * theme::PERCENT_100 / total as f32) as u8,
+                            (done as f32 * theme::PROGRESS_FULL_PERCENT / total as f32) as u8,
                         )),
                     _ => meta_text(copy::ACTIVITY_ACTIVE),
                 };

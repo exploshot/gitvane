@@ -2950,7 +2950,6 @@ impl Render for ReviewView {
                     checks: self.model.checks(),
                     check_runs: self.model.check_runs(),
                     now_seconds: chrono::Utc::now().timestamp(),
-                    checks_unavailable: self.model.checks_unavailable(),
                     rerun: RerunUi {
                         in_flight: self.model.rerun_in_flight(),
                         confirming: self.model.rerun_confirming(),

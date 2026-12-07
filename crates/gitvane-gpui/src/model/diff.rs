@@ -191,11 +191,9 @@ pub enum ImageNotice {
 impl ImageNotice {
     pub fn line(self) -> &'static str {
         match self {
-            Self::Loading => copy::IMAGE_LOADING,
             Self::TooLarge { .. } => copy::IMAGE_TOO_LARGE,
             Self::Unsupported { .. } => copy::IMAGE_UNSUPPORTED,
-            Self::Unreadable { .. } => copy::IMAGE_UNREADABLE,
-            Self::Unavailable => copy::IMAGE_UNAVAILABLE,
+            Self::Loading | Self::Unreadable { .. } | Self::Unavailable => copy::IMAGE_ABSENT,
         }
     }
 

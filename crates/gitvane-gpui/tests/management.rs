@@ -792,7 +792,7 @@ fn a_failed_listing_read_shows_its_tab_unavailable_without_blocking_the_others()
         malformed_count: 0,
     })));
     let cases = [
-        (ManagementTab::Submodules, copy::SUBMODULES_UNAVAILABLE),
+        (ManagementTab::Submodules, copy::SUBMODULE_EMPTY),
         (ManagementTab::Subtrees, copy::SUBTREE_EMPTY),
     ];
     for (tab, notice) in cases {

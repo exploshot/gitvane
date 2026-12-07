@@ -10,9 +10,6 @@ pub const REVIEW_DRAFT_MARKS_FAILED: &str = "Could not mark the pending comment 
 pub const REVIEW_DRAFT_DELETE_FAILED: &str = "Could not delete the pending review comment";
 pub const REVIEW_SIDE_TAB_PENDING: &str = "Pending";
 pub const REVIEW_PENDING_EMPTY: &str = "No pending comments. Click a diff line to add one";
-pub const REVIEW_PENDING_UNLINKED: &str =
-    "Link this repository to a local checkout to keep pending comments";
-pub const REVIEW_PENDING_FAILED: &str = "The pending comments could not be loaded";
 pub const REVIEW_PENDING_EDIT: &str = "Edit";
 pub const REVIEW_PENDING_DELETE: &str = "Remove";
 pub const REVIEW_PENDING_EDIT_SAVE: &str = "Save";

@@ -824,7 +824,6 @@ pub const OWNERSHIP_LIST_ID: &str = "ownership-gaps-list";
 pub const OWNERSHIP_NOTICE_SELECTOR: &str = "ownership-gaps-notice";
 pub const WORKING_LIST_SELECTOR: &str = "working-list";
 pub const WORKING_TITLE_SELECTOR: &str = "working-title";
-pub const WORKING_EMPTY_SELECTOR: &str = "working-empty";
 pub const WORKING_PANEL_SELECTOR: &str = "working-panel";
 const WORKING_ROW_PREFIX: &str = "working-row-";
 const WORKING_ACTION_PREFIX: &str = "working-action-";

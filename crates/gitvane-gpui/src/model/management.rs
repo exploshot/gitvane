@@ -1496,7 +1496,7 @@ impl ManagementModel {
     pub fn submodules_body(&self) -> ManagementBody {
         match &self.submodules {
             None | Some(Listing::Pending) => ManagementBody::Loading,
-            Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBMODULES_UNAVAILABLE),
+            Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBMODULE_EMPTY),
             Some(Listing::Listed(listing)) => {
                 let entries = listing
                     .entries
@@ -1526,7 +1526,7 @@ impl ManagementModel {
     pub fn subtrees_body(&self) -> ManagementBody {
         match &self.subtrees {
             None | Some(Listing::Pending) => ManagementBody::Loading,
-            Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBTREES_UNAVAILABLE),
+            Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBTREE_EMPTY),
             Some(Listing::Listed(listing)) => {
                 let entries = listing.entries.iter().enumerate().map(subtree_row);
                 if listing.complete {
@@ -1570,9 +1570,7 @@ impl ManagementModel {
 
     pub fn body(&self, stashes: &[StashEntry]) -> ManagementBody {
         match self.tab {
-            None | Some(ManagementTab::Worktrees) => {
-                ManagementBody::Notice(copy::MANAGEMENT_PLACEHOLDER)
-            }
+            None | Some(ManagementTab::Worktrees) => ManagementBody::Loading,
             Some(ManagementTab::Stashes) => {
                 rows_or(stashes.iter().enumerate().map(stash_row), copy::STASH_EMPTY)
             }

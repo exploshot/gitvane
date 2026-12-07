@@ -404,7 +404,6 @@ pub struct ProviderReviewModel {
     timeline_commit_count: Option<u32>,
     checks: Vec<ReviewCheck>,
     check_runs: Vec<CheckRun>,
-    checks_unavailable: bool,
     rerunning_job: Option<String>,
     confirming_rerun: Option<String>,
     copied_branch: Option<CopiedBranch>,
@@ -461,7 +460,6 @@ impl ProviderReviewModel {
             timeline_commit_count: None,
             checks: Vec::new(),
             check_runs: Vec::new(),
-            checks_unavailable: false,
             rerunning_job: None,
             confirming_rerun: None,
             copied_branch: None,
@@ -661,10 +659,6 @@ impl ProviderReviewModel {
 
     pub fn check_runs(&self) -> &[CheckRun] {
         &self.check_runs
-    }
-
-    pub fn checks_unavailable(&self) -> bool {
-        self.checks_unavailable
     }
 
     pub fn rerun_in_flight(&self) -> bool {
@@ -1131,12 +1125,6 @@ impl ProviderReviewModel {
             detail.checks.items.iter().chain(&detail.statuses.items),
             &detail.request.head_oid,
         );
-        self.checks_unavailable = detail.diagnostics.iter().any(|diagnostic| {
-            matches!(
-                diagnostic.kind,
-                ProviderReviewDiagnosticKind::Checks | ProviderReviewDiagnosticKind::Statuses
-            )
-        });
         self.set_ci_finished(&detail);
         self.checks = checks;
         self.check_runs = check_runs;

@@ -8,18 +8,18 @@ use gpui::{
 
 use crate::atoms::{
     IconButtonKind, IconName, IconSize, SurfaceVariant, icon_button, icon_sized, muted_text, press,
-    press_if, pressable, scrolled_rows, surface, virtual_list,
+    press_if, pressable, scrolled_rows, skeleton_block, surface, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    WORKING_EMPTY_SELECTOR, WORKING_LIST_ID, WORKING_LIST_SELECTOR, WORKING_TITLE_SELECTOR,
-    working_action_id, working_bulk_id, working_group_id, working_row_id, working_row_selector,
+    WORKING_LIST_ID, WORKING_LIST_SELECTOR, WORKING_TITLE_SELECTOR, working_action_id,
+    working_bulk_id, working_group_id, working_row_id, working_row_selector,
 };
 use crate::model::{
     OwnershipGapsModel, SECTION_COUNT, WorkingGroup, WorkingRow, WorkingSection, WorkingStatus,
-    WorkingTreeModel, unavailable_line,
+    WorkingTreeModel,
 };
-use crate::molecules::{RowReveal, changed_file_row, empty_state, ownership_panel, panel_header};
+use crate::molecules::{RowReveal, changed_file_row, ownership_panel, panel_header};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -43,10 +43,6 @@ pub struct WorkingActions {
     pub context: WorkingRowContext,
     pub hover: WorkingRowHover,
     pub bulk: WorkingGroupAction,
-}
-
-fn notice(line: &'static str, detail: Option<&'static str>) -> AnyElement {
-    empty_state(line, detail, WORKING_EMPTY_SELECTOR).p_3().into_any_element()
 }
 
 const ROW_HOVER: &str = "working-row-hover";
@@ -230,10 +226,10 @@ fn sections(props: &WorkingTree, actions: &WorkingActions) -> Vec<AnyElement> {
 
 pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) -> Div {
     let body = match props.model.status() {
-        WorkingStatus::Loading | WorkingStatus::Failed => div().into_any_element(),
-        WorkingStatus::Unavailable(reason) => {
-            notice(copy::WORKING_UNAVAILABLE, Some(unavailable_line(reason)))
+        WorkingStatus::Loading => {
+            skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS).p_3().into_any_element()
         }
+        WorkingStatus::Failed | WorkingStatus::Unavailable(_) => div().into_any_element(),
         WorkingStatus::Ready => {
             v_flex().flex_1().min_h_0().children(sections(props, actions)).into_any_element()
         }

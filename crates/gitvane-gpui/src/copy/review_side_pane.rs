@@ -11,7 +11,6 @@ pub const REVIEW_SIDE_TAB_THREADS: &str = "Threads";
 pub const REVIEW_SIDE_TAB_CHECKS: &str = "Checks";
 pub const REVIEW_THREADS_EMPTY: &str = "No one has commented on this pull request yet";
 pub const REVIEW_CHECKS_EMPTY: &str = "No checks were reported for this pull request";
-pub const REVIEW_CHECKS_UNAVAILABLE: &str = "The provider did not return checks";
 pub fn review_threads_step_hint(next: &[SharedString], previous: &[SharedString]) -> String {
     let join = |tokens: &[SharedString]| {
         tokens.iter().map(SharedString::as_str).collect::<Vec<_>>().join(" ")

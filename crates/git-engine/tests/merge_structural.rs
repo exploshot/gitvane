@@ -18,7 +18,7 @@ const MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
 const MERGE_MESSAGE_LINK: &str = "MERGE_MSG.link";
 const MERGE_MESSAGE_SEEN: &str = "merge-message-seen";
 const REPLACEMENT_MESSAGE: &str = "replacement merge message\n";
-const HOOK_FAILURE: &str = "pre-merge-commit hook refused";
+const HOOK_FAILURE: &str = "pre-commit hook refused";
 const RESTORE_FAILURE: &str = "MERGE_MSG restore failed: ";
 const RESOLVED_CONTENT: &str = "fn resolved() {}\n";
 
@@ -146,7 +146,7 @@ fn failed_merge_hook_preserves_stderr_after_oversized_stdout() {
     commit_file_at(&repo, "theirs.txt", "theirs\n");
     repo.set_head(&original_head).unwrap();
     repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
-    let hook = repo.path().join("hooks/pre-merge-commit");
+    let hook = repo.path().join("hooks/pre-commit");
     std::fs::write(
         &hook,
         format!(
@@ -415,7 +415,7 @@ impl ResolvedMerge {
     }
 
     fn install_hook(&self, body: &str) {
-        let hook = self.repo.path().join("hooks/pre-merge-commit");
+        let hook = self.repo.path().join("hooks/pre-commit");
         std::fs::write(&hook, format!("#!/bin/sh\n{body}\nexit 1\n")).unwrap();
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     }

@@ -630,7 +630,7 @@ fn sync_refuses_a_rewritten_stack_branch_tip() {
         &["stack", "sync", stacked.stack_id.as_str()],
     );
     assert_ne!(exit, 0, "{reply}");
-    assert!(reply["message"].as_str().unwrap().contains("--adopt-rewritten"));
+    assert!(reply["warning"].as_str().unwrap().contains("--adopt-rewritten feature"));
     assert_eq!(stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap(), rewritten_tip);
 }
 

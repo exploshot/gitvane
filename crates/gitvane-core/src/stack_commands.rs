@@ -209,8 +209,6 @@ const RESTACK_STEP_REF_TARGET_MISMATCH: &str =
     "a completed ref-update step targets a ref other than the node's own branch";
 // see NGG-593: merge_base always returns an ancestor of both tips, so this
 // only fires for unrelated histories, which validate_stack would reject too.
-const ADOPT_REWRITTEN_REMEDY: &str =
-    "if the rewrite is intended, run `gv stack sync <stack-id> --adopt-rewritten`";
 const ADOPT_BRANCH_NOT_IN_STACK: &str = "adopt-rewritten names a branch that is not in the stack";
 const RESTACK_EDGE_FORK_MERGE_BASE_MISSING: &str =
     "no merge base exists between the parent and child branch tips";
@@ -358,25 +356,6 @@ fn recompute_edge_forks(
             })?;
     }
     Ok(())
-}
-
-fn name_adopt_remedy(error: Error) -> Error {
-    match error {
-        Error::Stack {
-            reason:
-                shared_errors::StackRejection::ExpectedTipMismatch {
-                    branch_name,
-                    expected_oid,
-                    observed_oid,
-                },
-        } => Error::Validation {
-            reason: format!(
-                "branch '{branch_name}' is at '{observed_oid}', expected '{expected_oid}'; \
-                 {ADOPT_REWRITTEN_REMEDY} {branch_name}"
-            ),
-        },
-        other => other,
-    }
 }
 
 fn restacked_stack(
@@ -710,7 +689,7 @@ pub fn preview_stack_subtree_restack_impl(
     let target = repo_path.clone();
     let repository_identity = path_to_utf8_owned(&identity_path)?;
     verify_stack_repository_identity(&stack, &repository_identity, PREVIEW_STACK_RESTACK_COMMAND)?;
-    let validated = validated_stack(&target, &stack).map_err(name_adopt_remedy)?;
+    let validated = validated_stack(&target, &stack)?;
     git_engine::preview_subtree_restack(
         &target,
         &validated,
@@ -718,22 +697,9 @@ pub fn preview_stack_subtree_restack_impl(
         root_branch.as_deref(),
         workspace_runtime::repository_settings::policy_at(&target)?,
     )
-    .map_err(name_adopt_remedy)
 }
 
 pub fn apply_stack_restack_impl(
-    scope: StackExecutionScope<'_>,
-    stack: Stack,
-    preview: StackPreview,
-    job: JobId,
-    cancellation: &'static dyn StackRestackCancellationSource,
-    job_context: &dyn StackJobContext,
-) -> shared_errors::Result<StackOperation> {
-    apply_stack_restack_checked(scope, stack, preview, job, cancellation, job_context)
-        .map_err(name_adopt_remedy)
-}
-
-fn apply_stack_restack_checked(
     scope: StackExecutionScope<'_>,
     stack: Stack,
     preview: StackPreview,
@@ -1559,13 +1525,13 @@ pub fn sync_stack_impl(
                 &current_tip_oid,
             )?
         {
-            return Err(name_adopt_remedy(Error::Stack {
+            return Err(Error::Stack {
                 reason: shared_errors::StackRejection::ExpectedTipMismatch {
                     branch_name: node.branch_name.clone(),
                     expected_oid: node.tip_oid.clone(),
                     observed_oid: current_tip_oid,
                 },
-            }));
+            });
         }
         node.tip_oid = current_tip_oid;
     }

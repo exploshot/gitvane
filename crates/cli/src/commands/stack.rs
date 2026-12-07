@@ -887,6 +887,7 @@ async fn update(local: &Local, stack_id: String, payload: String) -> Result<Outp
 async fn rename(local: &Local, stack_id: String, name: String) -> Result<Output, Failure> {
     let identity = identity_path(local)?;
     let store = open_store().await?;
+    let remedy_stack_id = stack_id.clone();
     let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
     let updated = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, _job_context| {
@@ -919,6 +920,25 @@ async fn delete(local: &Local, stack_id: String) -> Result<Output, Failure> {
     Output::new(DELETE_COMMAND, &result, text)
 }
 
+const ADOPT_REWRITTEN_REMEDY: &str = "if the rewrite is intended, run";
+
+fn with_adopt_remedy(failure: Failure, stack_id: &str) -> Failure {
+    match failure {
+        Failure::Local(error) => match &error {
+            Error::Stack {
+                reason: shared_errors::StackRejection::ExpectedTipMismatch { branch_name, .. },
+            } => {
+                let warning = format!(
+                    "{ADOPT_REWRITTEN_REMEDY} `gv stack sync {stack_id} --adopt-rewritten {branch_name}`"
+                );
+                Failure::LocalWithWarning { error: Box::new(error), warning }
+            }
+            _ => Failure::Local(error),
+        },
+        other => other,
+    }
+}
+
 async fn preview(
     local: &Local,
     stack_id: String,
@@ -928,12 +948,14 @@ async fn preview(
     let repo_path = repo_path_string(local)?;
     let identity = identity_path(local)?;
     let store = open_store().await?;
+    let remedy_stack_id = stack_id.clone();
     let stack =
         stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
     let preview = blocking(move || {
         stack_commands::preview_stack_restack_impl(&STACK_SERVICES, repo_path, stack, identity)
     })
-    .await?;
+    .await
+    .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
     let text = views::stack::preview(&preview, show_before, show_verdicts);
     let result = StackResult::Preview(preview);
     Output::new(PREVIEW_COMMAND, &result, text)
@@ -975,7 +997,8 @@ async fn sync(
                 &job_context,
             )
         })
-        .await?;
+        .await
+        .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
     let text = views::stack::show(&updated);
     let result = StackResult::Sync(Box::new(updated));
     Output::new(SYNC_COMMAND, &result, text)
@@ -985,6 +1008,7 @@ async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let identity = identity_path(local)?;
     let store = open_store().await?;
+    let remedy_stack_id = stack_id.clone();
     let stack =
         stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
     let stack_for_preview = stack.clone();
@@ -996,7 +1020,8 @@ async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {
             identity,
         )
     })
-    .await?;
+    .await
+    .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
     let job = stack_job_id();
     let operation = local
         .stack_mutation(
@@ -1013,7 +1038,8 @@ async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {
                 )
             },
         )
-        .await?;
+        .await
+        .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
     if let StackOperationState::Paused { pauses } = &operation.state {
         let branches: Vec<String> = pauses
             .iter()

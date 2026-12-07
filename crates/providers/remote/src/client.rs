@@ -97,6 +97,7 @@ pub struct RemoteClient<P, R> {
     progress_disconnected: Cancellation,
     catalog: RepositoryGrants,
     granted: Arc<StdMutex<BTreeSet<RemoteGrantId>>>,
+    released: Arc<StdMutex<Vec<RemoteGrantId>>>,
     driver: Mutex<Option<JoinHandle<Result<()>>>>,
     loss_limit: Arc<OnceLock<RemoteLossLimit>>,
     terminal: watch::Receiver<Option<TerminalSession>>,
@@ -205,10 +206,12 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         let granted: Arc<StdMutex<BTreeSet<RemoteGrantId>>> = Arc::new(StdMutex::new(
             catalog.repositories.iter().map(|entry| entry.grant_id.clone()).collect(),
         ));
+        let released: Arc<StdMutex<Vec<RemoteGrantId>>> = Arc::default();
         let streams = ClientStreams { invalidations: events, progress: frames, workers: outputs };
         let loss_limit = Arc::new(OnceLock::new());
         let driver_loss_limit = Arc::clone(&loss_limit);
         let driver_granted = Arc::clone(&granted);
+        let driver_released = Arc::clone(&released);
         let (driver_terminal, terminal) = watch::channel(None);
         let driver = tokio::spawn(async move {
             let _disconnected = CancelOnDrop(disconnected);
@@ -219,7 +222,11 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 driver_binding,
                 limits,
                 streams,
-                DriverSession { welcome: event_welcome, granted: driver_granted },
+                DriverSession {
+                    welcome: event_welcome,
+                    granted: driver_granted,
+                    released: driver_released,
+                },
                 SessionOutcome { loss_limit: &driver_loss_limit, terminal: &driver_terminal },
             )
             .await
@@ -240,6 +247,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
             progress_disconnected: progress_disconnected_signal,
             catalog,
             granted,
+            released,
             driver: Mutex::new(Some(driver)),
             loss_limit,
             terminal,
@@ -262,7 +270,10 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
     }
 
     pub fn release_grant(&self, grant_id: &RemoteGrantId) -> Result<()> {
-        self.granted.lock().map_err(|_| transport(GRANTS_UNAVAILABLE))?.remove(grant_id);
+        let mut granted = self.granted.lock().map_err(|_| transport(GRANTS_UNAVAILABLE))?;
+        if granted.remove(grant_id) {
+            self.released.lock().map_err(|_| transport(GRANTS_UNAVAILABLE))?.push(grant_id.clone());
+        }
         Ok(())
     }
 
@@ -445,6 +456,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
 struct DriverSession {
     welcome: ServerWelcome,
     granted: Arc<StdMutex<BTreeSet<RemoteGrantId>>>,
+    released: Arc<StdMutex<Vec<RemoteGrantId>>>,
 }
 
 struct SessionOutcome<'a> {
@@ -461,7 +473,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
     session: DriverSession,
     outcome: SessionOutcome<'_>,
 ) -> Result<()> {
-    let DriverSession { welcome, granted } = session;
+    let DriverSession { welcome, granted, released } = session;
     let SessionOutcome { loss_limit, terminal } = outcome;
     let mut event_order = InvalidationOrder::default();
     let mut parked: Vec<RepositoryInvalidation> = Vec::new();
@@ -485,7 +497,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                                 ServerMessage::Invalidation(event) => {
                                     if text.len() > MAX_INVALIDATION_BYTES { return Err(limited(loss_limit, RemoteLossLimit::InvalidationSize, "invalidation frame exceeds limit")); }
                                     parked.push(event);
-                                    release_admitted(&mut parked, &granted, &mut event_order, &welcome, &streams)?;
+                                    release_admitted(&mut parked, (&granted, &released), &mut event_order, &welcome, &streams)?;
                                     continue;
                                 }
                                 ServerMessage::Progress(frame) => {
@@ -565,7 +577,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                     }
                 }
                 _ = tick.tick() => {
-                    release_admitted(&mut parked, &granted, &mut event_order, &welcome, &streams)?;
+                    release_admitted(&mut parked, (&granted, &released), &mut event_order, &welcome, &streams)?;
                     for entry in pending.values_mut() {
                         let now = Instant::now();
                         if now >= entry.deadline {
@@ -617,12 +629,21 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
 
 fn release_admitted(
     parked: &mut Vec<RepositoryInvalidation>,
-    granted: &StdMutex<BTreeSet<RemoteGrantId>>,
+    grants: (&StdMutex<BTreeSet<RemoteGrantId>>, &StdMutex<Vec<RemoteGrantId>>),
     order: &mut InvalidationOrder,
     welcome: &ServerWelcome,
     streams: &ClientStreams,
 ) -> Result<()> {
-    let admitted = granted.lock().map_err(|_| transport(GRANTS_UNAVAILABLE))?.clone();
+    let (granted, released) = grants;
+    let admitted = {
+        let admitted = granted.lock().map_err(|_| transport(GRANTS_UNAVAILABLE))?;
+        let drained =
+            std::mem::take(&mut *released.lock().map_err(|_| transport(GRANTS_UNAVAILABLE))?);
+        for grant_id in drained.iter().filter(|grant_id| !admitted.contains(*grant_id)) {
+            order.forget(grant_id);
+        }
+        admitted.clone()
+    };
     let mut held = Vec::new();
     let mut blocked = BTreeSet::new();
     for event in std::mem::take(parked) {

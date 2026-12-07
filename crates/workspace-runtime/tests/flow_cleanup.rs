@@ -94,7 +94,10 @@ async fn prepare_delivery() -> TestResult<CleanupFlow> {
     let mut source = idle_author_flow(true).await;
     assert_eq!(source.execution.state, FlowExecutionState::WaitingReview);
     assert!(source.execution.nodes.len() >= NODE_POPULATION_FLOOR);
-    for (node_id, kind) in [(PLAN_NODE, RunKind::LocalTask), (REVIEW_NODE, RunKind::Reviewer)] {
+    for (node_id, kind, role) in [
+        (PLAN_NODE, RunKind::LocalTask, FlowNodeRunRole::Planner),
+        (REVIEW_NODE, RunKind::Reviewer, FlowNodeRunRole::Reviewer),
+    ] {
         let mut submitted = request(Path::new(&source.repository_path));
         submitted.kind = kind;
         submitted.required_isolation = IsolationClass::MicroVm;
@@ -110,7 +113,7 @@ async fn prepare_delivery() -> TestResult<CleanupFlow> {
             .find(|node| node.node_id == node_id)
             .ok_or("flow node missing")?
             .runs
-            .push(FlowNodeRun::new(idle.run_id.to_hex(), FlowNodeRunRole::Author));
+            .push(FlowNodeRun::new(idle.run_id.to_hex(), role));
     }
     let prior_revision = source.execution.revision;
     source.execution.revision += REVISION_INCREMENT;

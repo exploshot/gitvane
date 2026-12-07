@@ -12,7 +12,7 @@ pub enum SshHostSpecsError {
     HostKeyUnverified,
     #[error("the ssh known-hosts file cannot be used: {reason}")]
     HostTrustUnusable { reason: &'static str },
-    #[error("the remote ssh session failed: {tail}")]
+    #[error("the remote ssh session failed{}", .tail.suffix())]
     SessionFailed { tail: crate::StderrTail },
     #[error("the remote host lacks the tools required to report host specs")]
     UnsupportedHost,

@@ -240,7 +240,14 @@ pub(crate) fn classify_connect_error(
     use shared_errors::RemoteConnectError as Error;
     match error {
         Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) } => {
-            session_connect_error(stderr, phase)
+            match session_connect_error(stderr, phase) {
+                Some(classified) => classified,
+                None => session_failed_or(
+                    stderr,
+                    phase,
+                    Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) },
+                ),
+            }
         }
         exited @ Error::Exited { phase: shared_errors::RemoteConnectPhase::Preparation, code } => {
             match refusal_reason(stderr) {
@@ -282,24 +289,35 @@ fn refusal_reason(stderr: &[u8]) -> Option<String> {
         .filter(|reason| !reason.is_empty())
 }
 
+fn session_failed_or(
+    stderr: &[u8],
+    phase: shared_errors::RemoteConnectPhase,
+    fallback: shared_errors::RemoteConnectError,
+) -> shared_errors::RemoteConnectError {
+    let tail = shared_errors::StderrTail::from_stderr(stderr);
+    if tail.is_empty() {
+        fallback
+    } else {
+        shared_errors::RemoteConnectError::SessionFailed { phase, tail }
+    }
+}
+
 pub(crate) fn session_connect_error(
     stderr: &[u8],
     phase: shared_errors::RemoteConnectPhase,
-) -> shared_errors::RemoteConnectError {
+) -> Option<shared_errors::RemoteConnectError> {
     use shared_errors::RemoteConnectError as Error;
     if String::from_utf8_lossy(stderr)
         .lines()
         .any(|line| line.trim_end_matches('\r') == HOST_KEY_CHANGED_MARKER)
     {
-        return Error::HostKeyChanged { phase };
+        return Some(Error::HostKeyChanged { phase });
     }
     match classify_session_failure(stderr) {
-        SessionFailure::HostKeyUnverified => Error::HostKeyUnverified { phase },
-        SessionFailure::AuthenticationFailed => Error::AuthenticationRefused { phase },
-        SessionFailure::HostUnreachable => Error::HostUnreachable { phase },
-        SessionFailure::SessionFailed => {
-            Error::SessionFailed { phase, tail: shared_errors::StderrTail::from_stderr(stderr) }
-        }
+        SessionFailure::HostKeyUnverified => Some(Error::HostKeyUnverified { phase }),
+        SessionFailure::AuthenticationFailed => Some(Error::AuthenticationRefused { phase }),
+        SessionFailure::HostUnreachable => Some(Error::HostUnreachable { phase }),
+        SessionFailure::SessionFailed => None,
     }
 }
 

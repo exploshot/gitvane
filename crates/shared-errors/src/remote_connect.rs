@@ -98,7 +98,7 @@ pub enum RemoteConnectError {
     AuthenticationRefused { phase: RemoteConnectPhase },
     #[error("remote host was unreachable during {phase}")]
     HostUnreachable { phase: RemoteConnectPhase },
-    #[error("remote ssh session failed during {phase}: {tail}")]
+    #[error("remote ssh session failed during {phase}{}", .tail.suffix())]
     SessionFailed { phase: RemoteConnectPhase, tail: crate::StderrTail },
     #[error("remote connection was cancelled")]
     Cancelled,

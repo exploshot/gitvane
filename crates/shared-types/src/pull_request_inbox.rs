@@ -7,7 +7,8 @@ use crate::{
     team_membership::PrTeamMembershipStatus,
 };
 
-pub const MAX_PR_INBOX_PAGES_PER_BUCKET: u32 = 10;
+// see NGG-3539
+pub const MAX_PR_INBOX_PAGES_PER_BUCKET: u32 = 17;
 pub const MIN_PR_INBOX_LIST_LIMIT: u32 = 1;
 pub const PR_INBOX_LIST_LIMIT: u32 = 1_000;
 pub const MAX_CONDITIONAL_REQUEST_KEY_BYTES: usize = 2_048;

@@ -18,9 +18,9 @@ use crate::copy;
 use crate::element_ids::{
     REVIEW_CHECK_LOG_BROWSER_ID, REVIEW_CHECK_LOG_CLOSE_ID, REVIEW_CHECK_LOG_EMPTY_SELECTOR,
     REVIEW_CHECK_LOG_FOLD_ID, REVIEW_CHECK_LOG_LIST_ID, REVIEW_CHECK_LOG_MODAL_SELECTOR,
-    REVIEW_CHECK_LOG_NEXT_ERROR_ID, REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID, REVIEW_CHECK_LOG_STEPS_ID,
-    REVIEW_CHECK_LOG_TIMESTAMPS_ID, REVIEW_CHECK_LOG_WRAP_ID, review_check_log_group_id,
-    review_check_log_step_id,
+    REVIEW_CHECK_LOG_NEXT_ERROR_ID, REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID, REVIEW_CHECK_LOG_RERUN_ID,
+    REVIEW_CHECK_LOG_STEPS_ID, REVIEW_CHECK_LOG_TIMESTAMPS_ID, REVIEW_CHECK_LOG_WRAP_ID,
+    REVIEW_CHECK_RERUN_CONFIRMATION, review_check_log_group_id, review_check_log_step_id,
 };
 use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
@@ -28,15 +28,18 @@ use crate::model::{
 };
 use crate::molecules::{OutlineRow, outline_row};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
-use crate::organisms::review_side_pane::check_badge;
+use crate::organisms::review_side_pane::{RerunUi, check_badge};
 use crate::organisms::{
-    ModalSections, ModalShell, modal_bar, modal_empty, modal_footer, modal_outline, modal_shell,
+    ModalSections, ModalShell, discard_confirmation, modal_bar, modal_empty, modal_footer,
+    modal_outline, modal_shell,
 };
 use crate::theme;
 
 pub struct CheckLogModal<'a> {
     pub log: &'a CheckLog,
     pub state: Option<ReviewCheckState>,
+    pub outdated: bool,
+    pub rerun: RerunUi<'a>,
     pub focus: &'a FocusHandle,
     pub find: &'a Entity<InputState>,
     pub scroll: &'a ScrollHandle,
@@ -89,11 +92,24 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         log.duration().map(|duration| &**duration),
         log.runner().map(|runner| &**runner),
     );
-    modal_bar()
+    let rerunnable = props.state == Some(ReviewCheckState::Failed) && !props.outdated;
+    let confirming = props.rerun.confirming == Some(log.job_id());
+    let bar = modal_bar()
         .child(div().flex_none().child(status_dot(state_color(props.state))))
         .child(section_title(log.name().clone()).flex_1().min_w_0().truncate())
         .children(props.state.map(|state| div().flex_none().child(check_badge(state))))
         .children((!facts.is_empty()).then(|| mono_text(facts, palette.text_muted).flex_none()))
+        .children(rerunnable.then(|| {
+            div().flex_none().child(button(
+                ButtonKind::Secondary,
+                REVIEW_CHECK_LOG_RERUN_ID,
+                copy::REVIEW_CHECK_RERUN,
+                press_if(
+                    !props.rerun.in_flight,
+                    action_click(on_action, ReviewAction::RerunCheckJob(log.job_id().to_owned())),
+                ),
+            ))
+        }))
         .child(div().flex_none().child(button(
             ButtonKind::Secondary,
             REVIEW_CHECK_LOG_BROWSER_ID,
@@ -106,7 +122,19 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
             copy::REVIEW_CHECK_LOG_CLOSE,
             IconButtonKind::Chrome,
             press(action_click(on_action, ReviewAction::CloseCheckLog)),
-        )))
+        )));
+    let confirmation = confirming.then(|| {
+        discard_confirmation(
+            REVIEW_CHECK_RERUN_CONFIRMATION,
+            copy::REVIEW_CHECK_RERUN_TITLE,
+            log.name(),
+            copy::REVIEW_CHECK_RERUN_WARNING,
+            copy::REVIEW_CHECK_RERUN,
+            Box::new(action_click(on_action, ReviewAction::ConfirmRerunCheckJob)),
+            Box::new(action_click(on_action, ReviewAction::CancelRerunCheckJob)),
+        )
+    });
+    v_flex().child(bar).children(confirmation)
 }
 
 fn toggle(

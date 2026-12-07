@@ -2150,6 +2150,7 @@ pub const REVIEW_CHECK_LOG_MODAL_SELECTOR: &str = "review-check-log-modal";
 const REVIEW_CHECK_LOG_GROUP_PREFIX: &str = "review-check-log-group-";
 const REVIEW_CHECK_LOG_STEP_PREFIX: &str = "review-check-log-step-";
 pub const REVIEW_CHECK_LOG_BROWSER_ID: &str = "review-check-log-browser";
+pub const REVIEW_CHECK_LOG_RERUN_ID: &str = "review-check-log-rerun";
 pub const REVIEW_CHECK_LOG_EMPTY_SELECTOR: &str = "review-check-log-empty";
 pub const REVIEW_SIDE_TAB_OVERVIEW_ID: &str = "review-side-tab-overview";
 pub const REVIEW_SIDE_TAB_THREADS_ID: &str = "review-side-tab-threads";
@@ -2194,9 +2195,6 @@ const LOCAL_REVIEW_COMMENT_BODY_PREFIX: &str = "local-review-comment-body-";
 const LOCAL_REVIEW_SUGGESTION_BODY_PREFIX: &str = "local-review-suggestion-body-";
 const REVIEW_CHECK_PREFIX: &str = "review-check-";
 const REVIEW_CHECK_BROWSER_PREFIX: &str = "review-check-browser-";
-const REVIEW_CHECK_RERUN_PREFIX: &str = "review-check-rerun-";
-const REVIEW_CHECK_LOG_ACTION_PREFIX: &str = "review-check-open-log-";
-const REVIEW_CHECK_JUMP_PREFIX: &str = "review-check-jump-";
 const REVIEW_CHECK_BAR_PREFIX: &str = "review-check-bar-";
 
 pub fn review_comment_body_id(thread: usize, comment: usize) -> SharedString {
@@ -2312,18 +2310,6 @@ pub fn review_stack_layer_id(index: usize) -> SharedString {
 
 pub fn review_check_browser_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_CHECK_BROWSER_PREFIX}{index}"))
-}
-
-pub fn review_check_rerun_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_CHECK_RERUN_PREFIX}{index}"))
-}
-
-pub fn review_check_open_log_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_CHECK_LOG_ACTION_PREFIX}{index}"))
-}
-
-pub fn review_check_jump_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_CHECK_JUMP_PREFIX}{index}"))
 }
 
 pub fn review_check_bar_id(index: usize) -> SharedString {

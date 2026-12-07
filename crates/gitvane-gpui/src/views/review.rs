@@ -1314,6 +1314,9 @@ impl ReviewView {
                 | ReviewAction::PreviousCheckLogError
                 | ReviewAction::ToggleCheckLogWrap
                 | ReviewAction::OpenCheckLogFind
+                | ReviewAction::RerunCheckJob(_)
+                | ReviewAction::ConfirmRerunCheckJob
+                | ReviewAction::CancelRerunCheckJob
         );
         let permitted = match self.check_log {
             Some(_) => log_only,
@@ -2474,6 +2477,7 @@ impl ReviewView {
                 self.open_check(&job_id, CheckJump::Pending, cx)
             }
             ReviewAction::CloseCheckLog => {
+                self.model.cancel_rerun_confirm();
                 self.check_log = None;
                 self.check_jump = CheckJump::Idle;
             }
@@ -2817,10 +2821,16 @@ impl Render for ReviewView {
         });
         let preview_card = self.preview_card_host(cx);
         let check_log_dialog = self.check_log.as_ref().map(|log| {
+            let check = self.model.check_by_job(log.job_id());
             check_log_modal(
                 &CheckLogModal {
                     log,
-                    state: self.model.check_by_job(log.job_id()).map(|check| check.state),
+                    state: check.map(|check| check.state),
+                    outdated: check.is_some_and(|check| check.outdated),
+                    rerun: RerunUi {
+                        in_flight: self.model.rerun_in_flight(),
+                        confirming: self.model.rerun_confirming(),
+                    },
                     focus: &self.check_log_focus,
                     find: &check_log_find,
                     scroll: &self.check_log_scroll,
@@ -2972,10 +2982,6 @@ impl Render for ReviewView {
                     checks: self.model.checks(),
                     check_runs: self.model.check_runs(),
                     now_seconds: chrono::Utc::now().timestamp(),
-                    rerun: RerunUi {
-                        in_flight: self.model.rerun_in_flight(),
-                        confirming: self.model.rerun_confirming(),
-                    },
                     ci: self.ci.as_ref(),
                     pending: &pending_rows,
                     pending_phase: self.drafts.phase(),

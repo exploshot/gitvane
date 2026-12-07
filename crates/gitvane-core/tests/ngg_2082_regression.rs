@@ -27,7 +27,7 @@ const CODEX_MODEL: &str = "gpt-5.4";
 const INSTRUCTIONS: &str = "Review the changes";
 const PUBLIC_ADDRESS: &str = "8.8.8.8";
 const OPENAI_BASE_URL_PREFIX: &str = "openai_base_url=\"";
-const GUEST_PROXY_ORIGIN: &str = "http://127.0.0.1:43175/";
+const GUEST_PROXY_ORIGIN: &str = "https://127.0.0.1:43176/";
 const GUEST_PROXY_ROUTES: &[(&str, &str)] =
     &[("anthropic", "api.anthropic.com"), ("openai", "api.openai.com"), ("chatgpt", "chatgpt.com")];
 const MODELS_PATH: &str = "/models?client_version=0.157.0";

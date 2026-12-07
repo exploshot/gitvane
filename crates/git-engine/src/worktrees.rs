@@ -5131,9 +5131,7 @@ fn reject_registered_agent_target(repo: &Repository, target: &Path) -> Result<()
     let admin_root = repo.commondir().join(WORKTREE_ADMIN_DIR);
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     for name in names.iter() {
-        let Some(name) = name else {
-            continue;
-        };
+        let name = worktree_name(name)?;
         let link = read_worktree_link(&admin_root.join(name).join(GITDIR_FILE))?;
         if link.as_deref() != Some(expected_link.as_str()) {
             continue;

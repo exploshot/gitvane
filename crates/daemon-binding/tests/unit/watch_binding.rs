@@ -18,7 +18,7 @@ const WATCH_RETRY_DEADLINE: Duration =
     WATCH_RETRY_MAX_BACKOFF.saturating_mul(WATCH_RETRY_MAX_ATTEMPTS).saturating_add(DEADLINE);
 
 #[tokio::test]
-async fn active_snapshot_failure_closes_authenticated_session()
+async fn active_snapshot_failure_resyncs_and_keeps_session_open()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let (root, scope, scheduler, _) = fixture();
     let template = welcome(WATCH_FAILURE_SESSION);
@@ -72,15 +72,14 @@ async fn active_snapshot_failure_closes_authenticated_session()
     assert!(
         matches!(failed, Err(Error::Git { operation, .. }) if operation == WATCH_SNAPSHOT_OPERATION)
     );
-    assert!(sink.closure_requested()?);
-    let stopped = tokio::time::timeout(DEADLINE, serving).await??;
-    assert!(matches!(stopped, Err(Error::RemoteTransport { .. })));
-    assert!(matches!(
-        tokio::time::timeout(DEADLINE, events.next()).await?,
-        Err(Error::RemotePeerClosed)
-    ));
-    assert!(authority.checkpoint().is_err());
-    assert!(tokio::time::timeout(DEADLINE, client.shutdown()).await?.is_err());
+    let resync = tokio::time::timeout(DEADLINE, events.next()).await??;
+    assert_eq!(resync.kind, InvalidationKind::ResyncRequired);
+    assert_eq!(resync.grant_id, owner.grant);
+    assert!(!sink.closure_requested()?);
+    assert!(!serving.is_finished());
+    assert!(authority.checkpoint().is_ok());
+    tokio::time::timeout(DEADLINE, client.shutdown()).await??;
+    tokio::time::timeout(DEADLINE, serving).await???;
     tokio::time::timeout(DEADLINE, binding.shutdown_and_drain()).await??;
     Ok(())
 }

@@ -681,13 +681,13 @@ async fn review_start_schedules_every_manifest_and_propagates_failure() {
     }
     assert!(run.checks.iter().any(|check| {
         check.name == "cargo-lint"
-            && check.output_excerpt.contains("one: Passed")
-            && check.output_excerpt.contains("two: Failed")
+            && check.output_excerpt.contains("one: passed")
+            && check.output_excerpt.contains("two: failed with exit code")
     }));
     assert!(run.checks.iter().any(|check| {
         check.name == "npm-lint"
-            && check.output_excerpt.contains("one: Passed")
-            && check.output_excerpt.contains("two: Failed")
+            && check.output_excerpt.contains("one: passed")
+            && check.output_excerpt.contains("two: failed with exit code")
     }));
     for name in ["cargo-lint", "npm-lint"] {
         assert!(run.checks.iter().any(|check| {
@@ -722,8 +722,8 @@ async fn failed_later_manifest_overrides_earlier_unavailable_lint() {
     };
     let lint = run.checks.iter().find(|check| check.name == "cargo-lint").expect("cargo lint");
     assert_eq!(lint.status, LocalCheckStatus::Failed { exit_code: i32::from(NONZERO_EXIT) });
-    assert!(lint.output_excerpt.contains("one: Unavailable"));
-    assert!(lint.output_excerpt.contains("two: Failed"));
+    assert!(lint.output_excerpt.contains("one: unavailable"));
+    assert!(lint.output_excerpt.contains("two: failed with exit code"));
     assert_eq!(guest.launches.lock().expect("launches").len(), 1);
 }
 
@@ -1323,7 +1323,7 @@ async fn linter_exit_codes_126_and_127_remain_failures_after_prerequisites_pass(
         for name in ["cargo-lint", "npm-lint"] {
             let check = run.checks.iter().find(|check| check.name == name).expect("lint report");
             assert_eq!(check.status, LocalCheckStatus::Failed { exit_code }, "{name}");
-            assert!(check.output_excerpt.contains(".: Failed"));
+            assert!(check.output_excerpt.contains(".: failed with exit code"));
             assert!(!check.output_excerpt.contains("gitvane-local-linter-started"));
         }
         assert!(matches!(run.verdict, LocalCheckVerdict::Red { .. }));

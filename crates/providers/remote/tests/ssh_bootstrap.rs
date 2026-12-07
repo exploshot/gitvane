@@ -10,7 +10,7 @@ use providers_remote::{
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, RemoteConnectError, RemoteConnectPhase};
 use std::fs;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -43,6 +43,7 @@ const UPLOAD_SCRIPT_HEADER: &str = "probe_only=0";
 const PROBE_SCRIPT_HEADER: &str = "probe_only=1";
 const BUNDLE_FILE_COUNT: usize = 6;
 const GUEST_IMAGE_FILE_COUNT: usize = 3;
+const CONCURRENT_SESSIONS: usize = 4;
 
 fn installed_resources(fixture: &Fixture) -> PathBuf {
     let manifest: serde_json::Value = serde_json::from_slice(
@@ -378,6 +379,45 @@ async fn remote_staged_bundle_reaches_worker_path_and_refuses_unpinned_guest() {
     assert!(!installed.join("guest-image").exists());
     assert!(!installed.join("sidecars").exists());
     assert_eq!(fs::read(system_sidecars(&fixture).join("virtiofsd")).unwrap(), SIDECAR_BYTES);
+    owner.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_identical_guest_uploads_all_succeed() {
+    let fixture = Fixture::new("normal", HELPER);
+    let resources = resource_fixture(fixture.root.path());
+    provision_system_sidecars(&fixture, &resources);
+    let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
+    let consent = resource_token(&fixture, &bundle);
+    let owner =
+        prepare_and_launch(fixture.staged().await, fixture.config.intent.clone()).await.unwrap();
+    fixture.marker("serving").await;
+    let capabilities = discover_ssh_host(&fixture.config, &consent).await.unwrap();
+    let artifact = Arc::new(
+        verify_daemon_artifact_bundle(
+            &fixture.root.path().join("bundle"),
+            resource_target(),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap(),
+    );
+    let uploads = (0..CONCURRENT_SESSIONS).map(|_| {
+        stage_remote_resources(
+            fixture.config.clone(),
+            capabilities.clone(),
+            artifact.clone(),
+            VerifiedResourceBundle::open(&resources, resource_target()).unwrap(),
+            &consent,
+            None,
+        )
+    });
+    let results = futures_util::future::join_all(uploads).await;
+    for result in results {
+        result.unwrap();
+    }
+    let kernel = staged_guest_resources(&fixture).join("kernel");
+    assert_eq!(fs::read(&kernel).unwrap(), KERNEL_BYTES);
+    assert_eq!(fs::metadata(&kernel).unwrap().nlink(), 1);
     owner.shutdown().await.unwrap();
 }
 

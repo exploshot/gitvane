@@ -102,8 +102,6 @@ case "$resource_name" in sidecars/cloud-hypervisor|sidecars/virtiofsd) chmod 700
 if [ -e "$destination" ] || [ -L "$destination" ]; then
     destination_matches || fail
 else
-    ln -- "$temporary" "$destination" || fail
+    mv -f -- "$temporary" "$destination" || fail
 fi
-rm -- "$temporary" || fail
-trap - EXIT
 report stored

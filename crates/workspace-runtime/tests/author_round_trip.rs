@@ -3503,12 +3503,14 @@ async fn failed_author_cancels_concurrent_authors_inner(
         .find(|node| node.kind == FlowNodeType::AgentsRun)
         .expect("author node")
         .clone();
-    execution
+    execution.current_node_id = node.id.clone();
+    let entry = execution
         .nodes
         .iter_mut()
         .find(|entry| entry.node_id == node.id)
-        .expect("author execution")
-        .attempts = FLOW_AUTHOR_ATTEMPT;
+        .expect("author execution");
+    entry.attempts = FLOW_AUTHOR_ATTEMPT;
+    entry.state = FlowNodeState::Running;
     let (outcome, completed_path) = tokio::time::timeout(FLOW_DEADLINE, async {
         let flow = runner.execute(&node, &mut execution, &UncancelledFlowProgress);
         tokio::pin!(flow);

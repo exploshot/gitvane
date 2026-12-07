@@ -624,6 +624,18 @@ fn show_reports_the_live_tip_of_a_branch_committed_after_the_stack_was_stored() 
     );
     assert!(text.contains(&stored_tip.to_string()), "{text}");
     assert!(text.contains(&new_tip.to_string()), "{text}");
+    let (_, settled) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "sync", stacked.stack_id.as_str()],
+    );
+    assert_success(&settled, "stack.sync", "sync");
+    let (_, current) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "show", stacked.stack_id.as_str()],
+    );
+    assert_eq!(current["result"]["data"]["staleTips"].as_array().unwrap().len(), 0, "{current}");
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use crate::views::{render_table, sanitize};
-use gitvane_core::stack_commands::{LiveRefState, ShownStack};
+use gitvane_core::stack_commands::{LiveRefState, StaleTip};
 use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt, StackLandState};
 use gitvane_core::stack_plan::{layer_bases, layer_faults, stack_name_fault};
 use gitvane_core::stack_provider_binding::StackProviderBindPreview;
@@ -126,8 +126,7 @@ const SHOW_HEADERS: [&str; 2] = ["BRANCH", "TIP"];
 const MISSING_REF_PREFIX: &str = "live ref is missing: ";
 const STALE_TIP_PREFIX: &str = "stored tip differs from live ref: ";
 
-pub fn show(shown: &ShownStack) -> String {
-    let stack = &shown.stack;
+pub fn show(stack: &Stack) -> String {
     let identity = match stack.display_name.as_deref() {
         Some(name) => format!("{} — {}", sanitize(name), sanitize(stack.id.as_str())),
         None => sanitize(stack.id.as_str()),
@@ -138,19 +137,24 @@ pub fn show(shown: &ShownStack) -> String {
         .iter()
         .map(|node| [sanitize(&node.branch_name), sanitize(&node.tip_oid)])
         .collect();
-    let mut text = render_table(&title, SHOW_HEADERS, rows);
-    for stale in &shown.stale_tips {
-        let prefix = match stale.live_ref {
-            LiveRefState::Moved => STALE_TIP_PREFIX,
-            LiveRefState::Missing => MISSING_REF_PREFIX,
-        };
-        text.push_str(&format!(
-            "{prefix}{} (stored {})\n",
-            sanitize(&stale.branch_name),
-            sanitize(&stale.stored_tip_oid)
-        ));
-    }
-    text
+    render_table(&title, SHOW_HEADERS, rows)
+}
+
+pub fn stale_lines(stale_tips: &[StaleTip]) -> String {
+    stale_tips
+        .iter()
+        .map(|stale| {
+            let prefix = match stale.live_ref {
+                LiveRefState::Moved => STALE_TIP_PREFIX,
+                LiveRefState::Missing => MISSING_REF_PREFIX,
+            };
+            format!(
+                "{prefix}{} (stored {})\n",
+                sanitize(&stale.branch_name),
+                sanitize(&stale.stored_tip_oid)
+            )
+        })
+        .collect()
 }
 
 pub fn create(stack: &Stack) -> String {

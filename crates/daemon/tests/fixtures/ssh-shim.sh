@@ -52,6 +52,6 @@ remote=$(printf '%s' "$remote" | sed \
 	-e "s@$apparmor_enabled_path@$root/$apparmor_enabled_file@g") || exit "$missing_root_exit"
 
 if [ -f "$root/shim-home" ]; then
-	HOME="$(cat "$root/shim-home")" exec env -u GITVANE_DATA_DIR -u XDG_DATA_HOME /bin/sh -c "$remote"
+	HOME="$(cat "$root/shim-home")" exec /bin/sh -c "$remote"
 fi
 exec /bin/sh -c "$remote"

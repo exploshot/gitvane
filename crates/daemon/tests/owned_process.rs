@@ -35,7 +35,8 @@ const POLL: Duration = Duration::from_millis(10);
 const OUTPUT_LIMIT: u64 = 4097;
 const CACHE_ENGINE_PEERS_NAME: &str = "cache.engine.peers";
 const CACHE_ENGINE_FORMAT_MARKER_NAME: &str = "cache.engine.redb.format";
-const KVM_DEVICE: &str = "/dev/kvm";
+const UNRESOLVED_GUEST_DIGEST: &str =
+    "0000000000000000000000000000000000000000000000000000000000000000";
 const MICRO_VM_UNAVAILABLE_PREFIX: &str = "agent run microVM isolation unavailable";
 const MISSING_TAG: &str = "missing-tag";
 const FLOODED_TAG: &str = "flooded-tag";
@@ -1357,18 +1358,41 @@ async fn absent_optional_configs_under_group_writable_config_allow_owned_startup
     let config = fixture.root.join(".config");
     fs::create_dir(&config).unwrap();
     fs::set_permissions(&config, fs::Permissions::from_mode(GROUP_WRITABLE_CONFIG_MODE)).unwrap();
-    let mut daemon = fixture.spawn(true);
+    let mut daemon = fixture.spawn_with_resources_and_test_digest(
+        true,
+        None,
+        None,
+        Some(UNRESOLVED_GUEST_DIGEST),
+    );
     let client = fixture.ready(&mut daemon).await;
+    let stderr = daemon.0.stderr.take().unwrap();
+    let (stderr, notice) = tokio::time::timeout(
+        DEADLINE,
+        tokio::task::spawn_blocking(move || {
+            let mut stderr = stderr;
+            let mut line = Vec::new();
+            let mut byte = [0u8];
+            while stderr.read(&mut byte).unwrap() == 1 {
+                line.push(byte[0]);
+                if byte[0] == b'\n' {
+                    break;
+                }
+            }
+            (stderr, line)
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    daemon.0.stderr = Some(stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&notice),
+        format!("{MICRO_VM_UNAVAILABLE_PREFIX}: {}\n", MicroVmRefusal::RunnerUnavailable)
+    );
     drop(daemon.0.stdin.take().unwrap());
     let output = finish(daemon).await;
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let kvm_usable = fs::OpenOptions::new().read(true).write(true).open(KVM_DEVICE).is_ok();
-    let expected_stderr = if kvm_usable {
-        String::new()
-    } else {
-        format!("{MICRO_VM_UNAVAILABLE_PREFIX}: {}\n", MicroVmRefusal::MissingKvm)
-    };
-    assert_eq!(String::from_utf8_lossy(&output.stderr), expected_stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
     assert!(!fixture.runtime.exists());
     drop(client);
 }

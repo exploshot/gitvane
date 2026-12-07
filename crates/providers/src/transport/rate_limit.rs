@@ -306,10 +306,10 @@ impl RateLimitLedger {
         } else {
             reset_wait(headers, now, &mut header_faults)
         };
-        let reserve_until = remaining
+        let reserve_needed = remaining
             .zip(limit)
-            .filter(|(left, limit)| *left < limit / BACKGROUND_RESERVE_FLOOR_DIVISOR)
-            .and(reset_at(headers, now)?);
+            .is_some_and(|(left, limit)| left < limit / BACKGROUND_RESERVE_FLOOR_DIVISOR);
+        let reserve_until = if reserve_needed { reset_at(headers, now)? } else { None };
         self.record(
             key,
             RateLimitObservation { remaining, reserve_until, limited, cool_off, header_faults },

@@ -1511,7 +1511,7 @@ fn requests_until_minimum_page_exhausted() -> usize {
         halvings += 1;
         page_size = (page_size / SYNC_PAGE_SIZE_DIVISOR).max(SYNC_PAGE_SIZE_FLOOR);
     }
-    halvings + providers::transport::backoff::MAX_RETRY_ATTEMPTS as usize
+    halvings + 1
 }
 
 #[tokio::test]

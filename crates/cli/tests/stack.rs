@@ -681,8 +681,21 @@ fn adopting_a_rewritten_parent_and_child_recomputes_forks_so_restack_succeeds() 
         &["stack", "sync", "s2", "--adopt-rewritten", "parent", "--adopt-rewritten", "child"],
     );
     assert_eq!(exit, 0, "{adopted}");
-    assert_eq!(adopted["result"]["data"]["nodes"][1]["tipOid"], rebased_child.to_string());
-    assert_eq!(adopted["result"]["data"]["edges"][1]["forkOid"], amended_parent.to_string());
+    let data = &adopted["result"]["data"];
+    let child_node = data["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["branchName"] == "child")
+        .unwrap();
+    let child_edge = data["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|edge| edge["childBranch"] == "child")
+        .unwrap();
+    assert_eq!(child_node["tipOid"], rebased_child.to_string());
+    assert_eq!(child_edge["forkOid"], amended_parent.to_string());
     advance_trunk(&fixture, &trunk_branch);
     let (exit, restack) = json_data(data_dir.path(), &fixture.path, &["stack", "restack", "s2"]);
     assert_eq!(exit, 0, "{restack}");
@@ -1074,7 +1087,7 @@ fn remote_targeting_is_rejected_before_touching_the_local_repository() {
 fn clap_rejects_missing_and_empty_stack_arguments() {
     const NO_ARGUMENT_COMMANDS: [&str; 5] =
         ["list", "overlaps", "revision", "incomplete", "recoverable"];
-    const SUBCOMMAND_COMMANDS: [&str; 1] = ["dropped"];
+    const SUBCOMMAND_COMMANDS: [&str; 2] = ["plan", "dropped"];
     let command = gitvane_cli::Cli::command();
     let stack = command.find_subcommand(STACK_SUBCOMMAND).unwrap();
     let names: Vec<&str> = stack.get_subcommands().map(|sub| sub.get_name()).collect();

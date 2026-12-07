@@ -61,6 +61,7 @@ fn variant_name(error: &RemoteConnectError) -> &'static str {
         RemoteConnectError::HostKeyUnverified { .. } => "HostKeyUnverified",
         RemoteConnectError::AuthenticationRefused { .. } => "AuthenticationRefused",
         RemoteConnectError::HostUnreachable { .. } => "HostUnreachable",
+        RemoteConnectError::SessionFailed { .. } => "SessionFailed",
         RemoteConnectError::Cancelled => "Cancelled",
         RemoteConnectError::SupervisorStopped => "SupervisorStopped",
         RemoteConnectError::CleanupRetentionLimitReached => "CleanupRetentionLimitReached",
@@ -143,6 +144,13 @@ fn leaf_cases() -> Vec<(RemoteConnectError, RemoteConnectPhase)> {
             Phase::Authentication,
         ),
         (RemoteConnectError::HostUnreachable { phase: Phase::Preparation }, Phase::Preparation),
+        (
+            RemoteConnectError::SessionFailed {
+                phase: Phase::Launch,
+                tail: shared_errors::StderrTail::from_stderr(b"failure"),
+            },
+            Phase::Launch,
+        ),
     ]
 }
 

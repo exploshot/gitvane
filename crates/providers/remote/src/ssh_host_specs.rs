@@ -93,7 +93,9 @@ fn failure(status: ExitStatus, stderr: &[u8]) -> Option<Error> {
             SessionFailure::HostKeyUnverified => Error::HostKeyUnverified,
             SessionFailure::AuthenticationFailed => Error::AuthenticationFailed,
             SessionFailure::HostUnreachable => Error::HostUnreachable,
-            SessionFailure::SessionFailed => Error::SessionFailed,
+            SessionFailure::SessionFailed => {
+                Error::SessionFailed { tail: shared_errors::StderrTail::from_stderr(stderr) }
+            }
         }),
         Some(REMOTE_EXIT_UNSUPPORTED) => Some(Error::UnsupportedHost),
         Some(_) | None => Some(Error::UnexpectedExit),

@@ -242,7 +242,11 @@ pub(crate) fn classify_connect_error(
         Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) } => {
             match session_connect_error(stderr, phase) {
                 Some(classified) => classified,
-                None => Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) },
+                None => session_failed_or(
+                    stderr,
+                    phase,
+                    Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) },
+                ),
             }
         }
         exited @ Error::Exited { phase: shared_errors::RemoteConnectPhase::Preparation, code } => {
@@ -259,7 +263,11 @@ pub(crate) fn classify_connect_error(
         Error::Io { phase, operation: SSH_STDIN_OPERATION, source } => {
             match session_connect_error(stderr, phase) {
                 Some(classified) => classified,
-                None => Error::Io { phase, operation: SSH_STDIN_OPERATION, source },
+                None => session_failed_or(
+                    stderr,
+                    phase,
+                    Error::Io { phase, operation: SSH_STDIN_OPERATION, source },
+                ),
             }
         }
         Error::CleanupFailed { primary, cleanup } => Error::CleanupFailed {
@@ -286,6 +294,19 @@ fn refusal_reason(stderr: &[u8]) -> Option<String> {
             })
         })
         .filter(|reason| !reason.is_empty())
+}
+
+fn session_failed_or(
+    stderr: &[u8],
+    phase: shared_errors::RemoteConnectPhase,
+    fallback: shared_errors::RemoteConnectError,
+) -> shared_errors::RemoteConnectError {
+    let tail = shared_errors::StderrTail::from_stderr(stderr);
+    if tail.is_empty() {
+        fallback
+    } else {
+        shared_errors::RemoteConnectError::SessionFailed { phase, tail }
+    }
 }
 
 pub(crate) fn session_connect_error(

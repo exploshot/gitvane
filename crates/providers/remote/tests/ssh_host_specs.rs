@@ -87,7 +87,7 @@ fn label(error: &SshHostSpecsError) -> &'static str {
         SshHostSpecsError::AuthenticationFailed => "authentication-failed",
         SshHostSpecsError::HostKeyUnverified => "host-key-unverified",
         SshHostSpecsError::HostTrustUnusable { .. } => "host-trust-unusable",
-        SshHostSpecsError::SessionFailed => "session-failed",
+        SshHostSpecsError::SessionFailed { .. } => "session-failed",
         SshHostSpecsError::UnsupportedHost => "unsupported-host",
         SshHostSpecsError::Timeout => "timeout",
         SshHostSpecsError::CleanupTimeout => "cleanup-timeout",

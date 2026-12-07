@@ -169,7 +169,7 @@ fn label(error: &SshDirectoryError) -> &'static str {
         SshDirectoryError::AuthenticationFailed => "authentication-failed",
         SshDirectoryError::HostKeyUnverified => "host-key-unverified",
         SshDirectoryError::HostTrustUnusable { .. } => "host-trust-unusable",
-        SshDirectoryError::SessionFailed => "session-failed",
+        SshDirectoryError::SessionFailed { .. } => "session-failed",
         SshDirectoryError::DirectoryMissing => "directory-missing",
         SshDirectoryError::PermissionDenied => "permission-denied",
         SshDirectoryError::PathRefused => "path-refused",

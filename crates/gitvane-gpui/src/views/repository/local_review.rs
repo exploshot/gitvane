@@ -49,7 +49,7 @@ impl RepositoryView {
         self.local_review.record().map(|record| SharedString::from(record.title.clone()))
     }
 
-    pub(super) fn open_local_review(&mut self, id: String, cx: &mut Context<Self>) {
+    pub fn open_local_review(&mut self, id: String, cx: &mut Context<Self>) {
         self.review_diff.reset();
         self.local_review.open(id);
         self.reload_local_review(cx);

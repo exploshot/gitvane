@@ -47,6 +47,7 @@ mod icon_rail;
 mod insights;
 mod issues;
 mod layer_build;
+mod local_pull_requests;
 mod local_review;
 mod management;
 mod message_list;
@@ -157,6 +158,7 @@ pub use issues::{
     IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issues_panel,
 };
 pub use layer_build::layer_build;
+pub use local_pull_requests::local_pull_requests_list;
 pub use local_review::{LocalReviewHandler, LocalReviewWorkspace, local_review_workspace};
 pub use management::{
     ManagementForm, ManagementHandler, confirmation_card, health_base_picker, management_form,

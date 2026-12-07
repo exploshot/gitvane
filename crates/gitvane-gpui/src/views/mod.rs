@@ -24,8 +24,8 @@ pub use pull_request_commands::{
     PullRequestCommandSettled, pull_request_command_work, spawn_pull_request_command,
 };
 pub use pull_requests::{
-    AccountsRestored, AccountsSettingsRequested, PlanStackRequested, PullRequestPanel,
-    RepositoryActionRequested, ReviewRequested,
+    AccountsRestored, AccountsSettingsRequested, LocalPullRequestRequested, PlanStackRequested,
+    PullRequestPanel, RepositoryActionRequested, ReviewRequested,
 };
 pub use repository::{RepositoryEvent, RepositoryHeader, RepositoryView};
 pub use review::{ReviewEvent, ReviewView};

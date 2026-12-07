@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -30,21 +31,22 @@ use crate::messages::{
     failure_detail,
 };
 use crate::model::{
-    AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, MultiplanAction,
-    MultiplanChoice, MultiplanLoad, MultiplanTab, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestBarState, PullRequestCardState, PullRequestCommand, PullRequestHeaderMenu,
-    PullRequestKey, PullRequestNotice, PullRequestRowView, PullRequestSummaryState, QuestionAction,
-    QueueItem, Rect, RepositoryAction, RepositoryPullRequestsAction, ReviewTarget,
-    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
-    escape_step, filter_chips, is_browsable, pull_request_notices, sync_failure_detail,
+    AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, LocalPullRequestGroup,
+    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, PullRequestBarAction,
+    PullRequestBarEffect, PullRequestBarState, PullRequestCardState, PullRequestCommand,
+    PullRequestHeaderMenu, PullRequestKey, PullRequestNotice, PullRequestRowView,
+    PullRequestSummaryState, QuestionAction, QueueItem, Rect, RepositoryAction,
+    RepositoryPullRequestsAction, ReviewTarget, SavedPullRequests, SourceState, SplitDrag,
+    SplitLayout, SplitSide, check_items, cursor_target, escape_step, filter_chips, is_browsable,
+    local_pull_request_count, pull_request_notices, sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, PanelHandlers,
     PullRequestCentreHandlers, PullRequestDetail, PullRequestNavHandlers, PullRequestNavView,
-    RepositoryPullRequestsHandler, SavedHandler, filter_popover, multiplan_detail, multiplan_view,
-    pull_request_centre, pull_request_detail, pull_request_detail_empty,
-    pull_request_detail_loading, pull_request_detail_pane, pull_request_loading_card,
-    pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
+    RepositoryPullRequestsHandler, SavedHandler, filter_popover, local_pull_requests_list,
+    multiplan_detail, multiplan_view, pull_request_centre, pull_request_detail,
+    pull_request_detail_empty, pull_request_detail_loading, pull_request_detail_pane,
+    pull_request_loading_card, pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
 };
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
 use crate::runtime::RuntimeFuture;
@@ -52,8 +54,11 @@ use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
 use gpui_base::v_flex;
 
+mod local;
 mod multiplan;
 mod saved;
+
+pub use local::LocalPullRequestRequested;
 
 pub struct AccountsRestored;
 
@@ -124,6 +129,8 @@ pub struct PullRequestPanel {
     sweep_pending: bool,
     announced_notices: Vec<MessageKey>,
     multiplan: MultiplanTab,
+    local_selected: bool,
+    local_groups: Vec<LocalPullRequestGroup>,
     graph_bounds: CanvasBounds,
     graph_focus: FocusHandle,
     multiplan_generation: u64,
@@ -162,6 +169,8 @@ impl PullRequestPanel {
             sweep_pending: false,
             announced_notices: Vec::new(),
             multiplan: MultiplanTab::default(),
+            local_selected: false,
+            local_groups: Vec::new(),
             graph_bounds: Rc::new(Cell::new(Rect::default())),
             graph_focus: cx.focus_handle(),
             multiplan_generation: 0,
@@ -276,6 +285,7 @@ impl PullRequestPanel {
     fn set_filter(&mut self, filter: DashboardPullRequestFilter, cx: &mut Context<Self>) {
         self.filter = filter;
         self.multiplan.selected = false;
+        self.local_selected = false;
         self.rebuild();
         cx.notify();
     }
@@ -832,6 +842,15 @@ impl Render for PullRequestPanel {
             )
             .into_any_element()
         });
+        let on_local_row = |path: &Path, id: &str| -> ClickHandler {
+            let (path, id) = (path.to_path_buf(), id.to_owned());
+            Box::new(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                cx.emit(LocalPullRequestRequested { path: path.clone(), id: id.clone() })
+            }))
+        };
+        let local_body = self.local_selected.then(|| {
+            local_pull_requests_list(&self.local_groups, &on_local_row).into_any_element()
+        });
         let multiplan_detail_body = self.multiplan.selected.then(|| {
             multiplan_detail(
                 &self.multiplan,
@@ -871,7 +890,7 @@ impl Render for PullRequestPanel {
             search: &pr_search,
             selected: self.selected.as_deref(),
             scroll: &self.scroll,
-            multiplan_body: multiplan,
+            multiplan_body: multiplan.or(local_body),
         };
         let loading = matches!(self.state, PullRequestCardState::Loading);
         let hidden = matches!(self.state, PullRequestCardState::Hidden);
@@ -891,11 +910,14 @@ impl Render for PullRequestPanel {
                 PullRequestNavView {
                     width_px: self.nav.width(),
                     multiplan_selected: self.multiplan.selected,
+                    local_selected: self.local_selected,
+                    local_count: local_pull_request_count(&self.local_groups),
                     programmes: self.multiplan.choices(),
                     saved: &self.saved,
                 },
                 PullRequestNavHandlers {
                     on_multiplan: on_panel(Self::open_multiplan),
+                    on_local: on_panel(Self::open_local_bucket),
                     on_compose: on_panel(Self::compose_multiplan),
                     on_programme: &on_programme,
                     on_action: &on_action,

@@ -56,6 +56,7 @@ impl PullRequestPanel {
 
     pub(super) fn open_multiplan(&mut self, cx: &mut Context<Self>) {
         self.multiplan.selected = true;
+        self.local_selected = false;
         self.saved.set_applied(None);
         self.multiplan.load = MultiplanLoad::Loading;
         self.multiplan_generation += 1;
@@ -130,6 +131,7 @@ impl PullRequestPanel {
 
     pub fn open_programme(&mut self, id: &str, cx: &mut Context<Self>) {
         self.multiplan.selected = true;
+        self.local_selected = false;
         self.saved.set_applied(None);
         self.select_multiplan(id, cx);
     }

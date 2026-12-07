@@ -163,7 +163,7 @@ fn linked_row(
     })
 }
 
-fn local_row(record: &LocalPullRequest) -> LocalRowView {
+pub fn local_row(record: &LocalPullRequest) -> LocalRowView {
     let state = match record.state {
         LocalPullRequestState::Open => copy::REPO_PR_LOCAL_OPEN,
         LocalPullRequestState::Merged => copy::REPO_PR_LOCAL_MERGED,

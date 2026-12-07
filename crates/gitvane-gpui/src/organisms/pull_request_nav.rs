@@ -7,7 +7,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_NEW_ID, MULTIPLAN_SWITCH_PREFIX, MULTIPLAN_TAB_ID, PR_NAV_SELECTOR,
+    MULTIPLAN_NEW_ID, MULTIPLAN_SWITCH_PREFIX, MULTIPLAN_TAB_ID, PR_LOCAL_NAV_ID, PR_NAV_SELECTOR,
     PR_SAVED_SCROLL_ID, SAVED_NEW_VIEW_ID, SAVED_SAVE_CURRENT_ID, prefixed_id, saved_row_action_id,
     saved_row_selector,
 };
@@ -22,12 +22,15 @@ use gpui_base::v_flex;
 pub struct PullRequestNavView<'a> {
     pub width_px: f32,
     pub multiplan_selected: bool,
+    pub local_selected: bool,
+    pub local_count: usize,
     pub programmes: Vec<MultiplanChoice>,
     pub saved: &'a SavedPullRequests,
 }
 
 pub struct PullRequestNavHandlers<'a> {
     pub on_multiplan: ClickHandler,
+    pub on_local: ClickHandler,
     pub on_compose: ClickHandler,
     pub on_programme: &'a dyn Fn(&str) -> ClickHandler,
     pub on_action: &'a SavedHandler,
@@ -66,14 +69,18 @@ fn node(spec: Node, on_click: Option<ClickHandler>) -> Stateful<Div> {
     control_chrome(pressable(frame, id, on_click), enabled).debug_selector(move || selector)
 }
 
-fn programmes(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) -> Div {
-    let on_multiplan = handlers.on_multiplan;
+fn programmes(
+    view: &PullRequestNavView<'_>,
+    on_multiplan: ClickHandler,
+    on_compose: ClickHandler,
+    on_programme: &dyn Fn(&str) -> ClickHandler,
+) -> Div {
     let compose = icon_button(
         MULTIPLAN_NEW_ID,
         IconName::Plus,
         copy::MULTIPLAN_NEW_PROGRAMME,
         IconButtonKind::Compact,
-        Some(handlers.on_compose),
+        Some(on_compose),
     );
     let opener = view.programmes.is_empty().then(|| {
         node(
@@ -90,7 +97,7 @@ fn programmes(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_
     });
     v_flex().child(group_heading(copy::PR_NAV_PROGRAMMES, Some(compose))).children(opener).children(
         view.programmes.iter().map(|choice| {
-            let handler = (handlers.on_programme)(&choice.id);
+            let handler = on_programme(&choice.id);
             node(
                 Node {
                     id: prefixed_id(MULTIPLAN_SWITCH_PREFIX, &choice.id),
@@ -107,6 +114,20 @@ fn programmes(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_
             )
         }),
     )
+}
+
+fn local_bucket(view: &PullRequestNavView<'_>, on_local: ClickHandler) -> Div {
+    v_flex().child(node(
+        Node {
+            id: SharedString::from(PR_LOCAL_NAV_ID),
+            label: SharedString::from(copy::PR_NAV_LOCAL),
+            count: Some(view.local_count.to_string()),
+            selected: view.local_selected,
+            cursor: false,
+            leading: None,
+        },
+        Some(on_local),
+    ))
 }
 
 fn saved_node(
@@ -206,7 +227,9 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
     let filters =
         saved_section(SavedKind::Filter, copy::PR_NAV_FILTERS, saved, Some(add_filter), on_action);
     let views = saved_section(SavedKind::View, copy::PR_NAV_VIEWS, saved, add_view, on_action);
-    let programme_list = programmes(&view, handlers);
+    let PullRequestNavHandlers { on_multiplan, on_local, on_compose, on_programme, .. } = handlers;
+    let local = local_bucket(&view, on_local);
+    let programme_list = programmes(&view, on_multiplan, on_compose, on_programme);
     surface(SurfaceVariant::Island)
         .flex_none()
         .h_full()
@@ -221,6 +244,7 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
                 .p_2()
                 .size_full()
                 .overflow_y_scroll()
+                .child(local)
                 .child(programme_list)
                 .children(filters)
                 .children(views),

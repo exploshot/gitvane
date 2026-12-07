@@ -1158,16 +1158,11 @@ fn secure_directory(path: PathBuf) -> Result<PathBuf> {
     Ok(path)
 }
 
-enum ScratchDirectory {
-    Configured(PathBuf),
-    Default(PathBuf),
-}
-
 fn blank(raw: &std::ffi::OsStr) -> bool {
     raw.to_str().is_some_and(|text| text.trim().is_empty())
 }
 
-fn scratch_directory(app_data_dir: &Path) -> Result<ScratchDirectory> {
+fn open_scratch_root(app_data_dir: &Path) -> Result<ScratchRoot> {
     let environment = std::env::var_os(SCRATCH_ROOT_ENVIRONMENT).filter(|raw| !blank(raw));
     #[cfg(target_os = "macos")]
     let configured = match environment {
@@ -1182,34 +1177,26 @@ fn scratch_directory(app_data_dir: &Path) -> Result<ScratchDirectory> {
         #[cfg(target_os = "macos")]
         return Err(artifact_error(MicroVmRefusal::ScratchRootMissing));
         #[cfg(not(target_os = "macos"))]
-        return secure_directory(app_data_dir.join(SCRATCH_DIRECTORY))
-            .map(ScratchDirectory::Default);
+        return ScratchRoot::new(secure_directory(app_data_dir.join(SCRATCH_DIRECTORY))?);
     };
     if !raw.to_str().is_some_and(shared_types::durable::scratch_root_shape_valid) {
         return Err(artifact_error(MicroVmRefusal::ScratchRootInvalid));
     }
-    Ok(ScratchDirectory::Configured(PathBuf::from(raw)))
-}
-
-fn open_scratch_root(app_data_dir: &Path) -> Result<ScratchRoot> {
-    match scratch_directory(app_data_dir)? {
-        ScratchDirectory::Configured(path) => ScratchRoot::new(path).map_err(scratch_root_invalid),
-        ScratchDirectory::Default(path) => ScratchRoot::new(path),
-    }
+    ScratchRoot::new(PathBuf::from(raw)).map_err(scratch_root_invalid)
 }
 
 #[cfg(target_os = "macos")]
-pub fn scratch_root_refusal(app_data_dir: &Path) -> Option<MicroVmRefusal> {
+pub fn scratch_root_refusal(app_data_dir: &Path) -> Result<Option<MicroVmRefusal>> {
     let verified = open_scratch_root(app_data_dir)
         .and_then(|root| verify_external_scratch(app_data_dir, &root));
     match verified {
-        Ok(()) => None,
+        Ok(()) => Ok(None),
         Err(Error::MicroVmRefused {
             reason:
                 reason @ (MicroVmRefusal::ScratchRootMissing | MicroVmRefusal::ScratchRootInvalid),
             ..
-        }) => Some(reason),
-        Err(_) => Some(MicroVmRefusal::ScratchRootInvalid),
+        }) => Ok(Some(reason)),
+        Err(error) => Err(error),
     }
 }
 

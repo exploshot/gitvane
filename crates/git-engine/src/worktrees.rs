@@ -5128,14 +5128,20 @@ fn resolve_outside_repository_path(
 
 fn reject_registered_agent_target(repo: &Repository, target: &Path) -> Result<(), Error> {
     let expected_link = target.join(GITLINK_FILE).to_string_lossy().into_owned();
-    let admin_root = repo.commondir().join(WORKTREE_ADMIN_DIR);
-    let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
-    for name in names.iter() {
-        let name = worktree_name(name)?;
-        let link = read_worktree_link(&admin_root.join(name).join(GITDIR_FILE))?;
+    let Some(entries) = present(std::fs::read_dir(repo.commondir().join(WORKTREE_ADMIN_DIR)))?
+    else {
+        return Ok(());
+    };
+    for entry in entries {
+        let entry = entry.map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
+        let link = read_worktree_link(&entry.path().join(GITDIR_FILE))?;
         if link.as_deref() != Some(expected_link.as_str()) {
             continue;
         }
+        let name = entry.file_name();
+        let name = name
+            .to_str()
+            .ok_or_else(|| worktree_err(ADD_OPERATION, WORKTREE_PATH_TARGETS_METADATA))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
         let record = worktree_record(repo, &worktree)?;
         return reject_conflicting_worktree_path(&[record], target, false);

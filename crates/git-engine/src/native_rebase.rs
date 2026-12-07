@@ -13,7 +13,7 @@ use crate::{
     StructuralPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
     git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error},
-    rebase::{ensure_no_active_rebase_in, list_rebase_recoveries},
+    rebase::{checkout_rebase_tree, ensure_no_active_rebase_in, list_rebase_recoveries},
     repository::open_repository,
     structural_replay,
     validation::validated_oid,
@@ -193,6 +193,11 @@ fn run_native_rebase_with_autostash(
     ensure_no_active_rebase_in(&repo)?;
     let staged = if autostash { staged_entries(&repo, expected_head)? } else { None };
     let newbase_text = newbase.map(|oid| oid.to_string());
+    let target = match newbase {
+        Some(oid) => oid,
+        None => upstream,
+    };
+    preflight_untracked_collision(&repo, expected_head, target)?;
     let arguments = match &newbase_text {
         Some(newbase) => vec![ONTO_FLAG, newbase.as_str(), upstream_oid],
         None => vec![upstream_oid],
@@ -234,6 +239,26 @@ fn run_native_rebase_with_autostash(
         u32::try_from(applied).map_err(|_| rebase_error(APPLIED_COUNT_OVERFLOW.to_owned()))?
     };
     Ok(RebaseExecution { sequencer_head_oid: head_oid(&repo)?, applied_step_count, pause: None })
+}
+
+fn preflight_untracked_collision(repo: &Repository, head: Oid, target: Oid) -> Result<(), Error> {
+    let head_tree = repo
+        .find_commit(head)
+        .and_then(|commit| commit.tree())
+        .map_err(|error| rebase_error(error.to_string()))?;
+    let staged = repo
+        .diff_tree_to_index(Some(&head_tree), None, None)
+        .map_err(|error| rebase_error(error.to_string()))?;
+    let unstaged =
+        repo.diff_index_to_workdir(None, None).map_err(|error| rebase_error(error.to_string()))?;
+    if staged.deltas().next().is_some() || unstaged.deltas().next().is_some() {
+        return Ok(());
+    }
+    let tree = repo
+        .find_object(target, None)
+        .and_then(|object| object.peel_to_tree())
+        .map_err(|error| rebase_error(error.to_string()))?;
+    checkout_rebase_tree(repo, &tree, false, true)
 }
 
 fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>, Error> {

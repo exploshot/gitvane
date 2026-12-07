@@ -2926,7 +2926,7 @@ fn preflight_rebase_checkout(
     checkout_rebase_tree(source, &tree, session.publication_only, true)
 }
 
-fn checkout_rebase_tree(
+pub(crate) fn checkout_rebase_tree(
     source: &Repository,
     tree: &git2::Tree<'_>,
     publication_only: bool,

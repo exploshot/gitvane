@@ -829,10 +829,23 @@ impl RepositoryScope {
                     let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
                     let common =
                         grant.granted_common.as_deref().ok_or_else(|| refuse_repository(path))?;
-                    if git_pointer_metadata(&canonical)?.is_file()
-                        && !git_engine::linked_worktree_registration_intact(common, &canonical)
+                    let pointer =
+                        canonical.join(GIT_DIRECTORY).symlink_metadata().map_err(|error| {
+                            classify_authorized_repository_path_error(
+                                &canonical,
+                                error,
+                                REPOSITORY_SCOPE_METADATA_OPERATION,
+                            )
+                        })?;
+                    let intact = if pointer.is_dir() {
+                        git_directory_is_common(common, &canonical)?
+                    } else if pointer.is_file() {
+                        git_engine::linked_worktree_registration_intact(common, &canonical)
                             .map_err(|error| unavailable_at(error, path))?
-                    {
+                    } else {
+                        false
+                    };
+                    if !intact {
                         return Err(refuse_repository(path));
                     }
                 }
@@ -1059,19 +1072,22 @@ fn git_pointer_metadata(canonical: &Path) -> shared_errors::Result<std::fs::Meta
     })
 }
 
+fn git_directory_is_common(common: &Path, canonical: &Path) -> shared_errors::Result<bool> {
+    let directory = canonical.join(GIT_DIRECTORY).canonicalize().map_err(|error| {
+        classify_authorized_repository_path_error(
+            canonical,
+            error,
+            REPOSITORY_SCOPE_METADATA_OPERATION,
+        )
+    })?;
+    Ok(directory == common)
+}
+
 fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
-    let git_metadata = canonical.join(GIT_DIRECTORY);
     let metadata = git_pointer_metadata(canonical)?;
     if metadata.is_dir() {
-        let directory = git_metadata.canonicalize().map_err(|error| {
-            classify_authorized_repository_path_error(
-                canonical,
-                error,
-                REPOSITORY_SCOPE_METADATA_OPERATION,
-            )
-        })?;
-        if directory != common {
+        if !git_directory_is_common(common, canonical)? {
             return Err(refuse_repository(canonical));
         }
     } else if !metadata.is_file() {

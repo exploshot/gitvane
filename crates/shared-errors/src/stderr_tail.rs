@@ -1,6 +1,4 @@
 const TAIL_MAX_CHARS: usize = 200;
-const PASSWD_BUFFER_BYTES: usize = 16384;
-const ROOT_HOME: &str = "/";
 const ACCOUNT_ROOTS: [&str; 2] = ["/home/", "/Users/"];
 const BEARER: &str = "bearer";
 const SECRET_KEY_MARKERS: [&str; 4] = ["password=", "token=", "secret=", "key="];
@@ -18,7 +16,6 @@ const ACCOUNT_MARKER: char = '@';
 const LABEL_MARKER: char = ':';
 const HOST_MARKER: char = '.';
 const PATH_SEPARATOR: char = '/';
-const HOME_ALIAS: &str = "~";
 const WORD_TRIM: [char; 5] = ['.', ',', ';', '"', '\''];
 const TOKEN_MIN_LEN: usize = 20;
 const TOKEN_EXTRA: [char; 5] = ['-', '_', '+', '=', '/'];
@@ -44,16 +41,11 @@ pub struct StderrTail(String);
 
 impl StderrTail {
     pub fn from_stderr(stderr: &[u8]) -> Self {
-        let home = user_home();
         let text = String::from_utf8_lossy(stderr);
         let cause = text
             .lines()
             .map(|line| line.chars().filter(|c| !is_invisible(*c)).collect::<String>())
             .find(|line| is_cause(line))
-            .map(|line| match &home {
-                Some(home) => line.replace(home.as_str(), HOME_ALIAS),
-                None => line,
-            })
             .map(|line| redact_words(&redact_account_paths(&line)));
         Self(match cause {
             Some(line) => line.chars().take(TAIL_MAX_CHARS).collect(),
@@ -120,30 +112,6 @@ fn redact_account_paths(line: &str) -> String {
         }
     }
     out
-}
-
-fn user_home() -> Option<String> {
-    let mut account = std::mem::MaybeUninit::<libc::passwd>::uninit();
-    let mut result = std::ptr::null_mut();
-    let mut buffer = vec![0_u8; PASSWD_BUFFER_BYTES];
-    let status = unsafe {
-        libc::getpwuid_r(
-            libc::getuid(),
-            account.as_mut_ptr(),
-            buffer.as_mut_ptr().cast(),
-            buffer.len(),
-            &mut result,
-        )
-    };
-    if status != 0 || result.is_null() {
-        return None;
-    }
-    let directory = unsafe { (*result).pw_dir };
-    if directory.is_null() {
-        return None;
-    }
-    let home = unsafe { std::ffi::CStr::from_ptr(directory) }.to_str().ok()?;
-    if home.is_empty() || home == ROOT_HOME { None } else { Some(home.to_owned()) }
 }
 
 fn is_sensitive_word(word: &str) -> bool {

@@ -10,7 +10,6 @@ name = "shared_errors"
 path = "src/lib.rs"
 
 [dependencies]
-libc = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 

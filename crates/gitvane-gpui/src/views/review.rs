@@ -29,7 +29,9 @@ use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
-use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, escape_control};
+use crate::messages::{
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, escape_control,
+};
 use crate::model::{
     AnalysisState, BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
     ComposerSurface, ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect,
@@ -75,6 +77,7 @@ use shared_types::{
 };
 use tokio::sync::{mpsc, watch};
 
+const REVIEW_DIAGNOSTICS_GROUP: &str = "review-diagnostics:";
 const LOCAL_REVIEW_FILES_FALLBACK: &str =
     "local review files unavailable, paging provider files instead";
 
@@ -291,6 +294,25 @@ impl ReviewView {
         }
     }
 
+    fn report_review_diagnostics(&self, lines: &[String], cx: &mut Context<Self>) {
+        if lines.is_empty() {
+            return;
+        }
+        let target = self.model.target();
+        let group = format!("{REVIEW_DIAGNOSTICS_GROUP}{}#{}", target.full_path, target.number);
+        let key = MessageKey::bare(group, MessageKind::PullRequestNotice);
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed_lines_in(
+                key,
+                MessageSeverity::Warning,
+                None,
+                copy::REVIEW_DIAGNOSTICS,
+                lines,
+                cx,
+            )
+        });
+    }
+
     fn load(&mut self, cx: &mut Context<Self>) {
         let generation = self.model.begin();
         self.files_settled = false;
@@ -321,7 +343,7 @@ impl ReviewView {
                         .collect();
                     let applied = view.model.apply(generation, detail);
                     if !matches!(applied, Ok(false)) {
-                        view.report_diagnostics(copy::REVIEW_DIAGNOSTICS, &diagnostics, cx);
+                        view.report_review_diagnostics(&diagnostics, cx);
                     }
                     match applied {
                         Ok(true) => {

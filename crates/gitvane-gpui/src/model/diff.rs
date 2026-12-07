@@ -926,9 +926,12 @@ impl DiffModel {
             Ok(read) => {
                 let (preview, unreadable) = image_preview(read, measure);
                 self.images.insert(oid.to_owned(), preview);
-                match unreadable {
-                    Some(error) => DiffEffect::Failed(error.to_string()),
-                    None => DiffEffect::Applied,
+                match (unreadable, self.images.get(oid)) {
+                    (Some(error), _) => DiffEffect::Failed(error.to_string()),
+                    (None, Some(ImagePreview::Notice(ImageNotice::Unavailable))) => {
+                        DiffEffect::Failed(oid.to_owned())
+                    }
+                    (None, _) => DiffEffect::Applied,
                 }
             }
             Err(error) => {

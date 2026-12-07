@@ -719,7 +719,7 @@ async fn local_review_agent_settle_refuses_git_swap_during_settlement_before_mut
     )
     .await
     .expect_err("Git replacement must refuse settlement");
-    assert_eq!(refusal.code(), "repository_metadata_changed");
+    assert_eq!(refusal.code(), "repository_not_in_session");
     let id = git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID");
     let reopened =
         git_engine::open_local_pull_request(fixture.path.to_str().expect("repository path"), &id)

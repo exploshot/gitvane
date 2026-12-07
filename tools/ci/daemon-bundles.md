@@ -21,7 +21,8 @@ the app's development artifact catalog. The macOS app package copies it,
 with both Linux musl bundles, into `Contents/Resources/daemon-bundles/`. Signing
 deep-signs the app, refreshes the macOS daemon manifest with
 `daemon_bundle.py --refresh-signed-macos`, verifies it with `--verify-macos`, then
-applies a shallow final seal; the validator re-verifies the three bundles. The Linux engine cannot execute Mach-O;
+applies a shallow final seal. The validator checks every bundle's file set and
+re-verifies the macOS manifest digest. The Linux engine cannot execute Mach-O;
 run the macOS bootstrap and staging tests on an actual arm64 macOS host before
 claiming live execution acceptance.
 

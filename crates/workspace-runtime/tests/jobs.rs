@@ -2742,7 +2742,13 @@ async fn run_declaring_bound(declared: usize) -> Result<Vec<u8>, Error> {
 #[tokio::test]
 async fn a_declared_result_bound_above_the_limit_still_fails_an_oversized_result() {
     let outcome = run_declaring_bound(DECLARED_BOUND_LIMIT_BYTES + 1).await;
-    assert!(matches!(outcome, Err(Error::Validation { .. })), "{outcome:?}");
+    assert!(
+        matches!(
+            outcome,
+            Err(Error::OutputLimitExceeded { limit: DECLARED_BOUND_LIMIT_BYTES, .. })
+        ),
+        "{outcome:?}"
+    );
 }
 
 #[tokio::test]
@@ -2754,5 +2760,11 @@ async fn a_declared_result_bound_within_the_limit_skips_the_serialization_check(
 #[tokio::test]
 async fn an_undeclared_oversized_result_fails_the_serialization_check() {
     let outcome = run_declaring_bound(0).await;
-    assert!(matches!(outcome, Err(Error::Validation { .. })), "{outcome:?}");
+    assert!(
+        matches!(
+            outcome,
+            Err(Error::OutputLimitExceeded { limit: DECLARED_BOUND_LIMIT_BYTES, .. })
+        ),
+        "{outcome:?}"
+    );
 }

@@ -283,7 +283,8 @@ def verify_exported_macos(directory, expected_version, refresh_signed=False):
         raise ValueError('invalid macOS daemon binary')
     manifest_path = directory / 'manifest.json'
     manifest_metadata = manifest_path.lstat()
-    if (not stat.S_ISREG(manifest_metadata.st_mode) or manifest_metadata.st_nlink != 1
+    if (not stat.S_ISREG(manifest_metadata.st_mode)
+            or (not refresh_signed and manifest_metadata.st_nlink != 1)
             or not 0 < manifest_metadata.st_size <= MAX_MANIFEST_BYTES):
         raise ValueError('invalid macOS daemon manifest')
     with binary.open('rb') as stream:

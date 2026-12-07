@@ -157,7 +157,8 @@ fn artifact_verification_rejects_missing_links_directories_and_fifos_without_blo
         fs::hard_link(&backup, &path).unwrap();
         let hard_linked = verify_daemon_artifact_bundle(&fixture.path, TARGET, VERSION);
         if rustix::process::geteuid().is_root() {
-            assert!(hard_linked.is_ok(), "root-owned hard links are trusted: {hard_linked:?}");
+            let refusal = hard_linked.err();
+            assert!(refusal.is_none(), "root-owned hard links are trusted: {refusal:?}");
         } else {
             assert!(matches!(hard_linked, Err(DaemonArtifactError::UnsafeResource)));
         }

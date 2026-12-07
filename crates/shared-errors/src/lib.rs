@@ -1197,6 +1197,9 @@ pub use remote_connect::{RemoteConnectDiagnostics, RemoteConnectError, RemoteCon
 mod ssh_config;
 pub use ssh_config::SshConfigError;
 
+mod stderr_tail;
+pub use stderr_tail::StderrTail;
+
 mod ssh_directory;
 pub use ssh_directory::SshDirectoryError;
 

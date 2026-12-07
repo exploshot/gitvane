@@ -364,8 +364,8 @@ impl Render for StatusFooter {
         let unread = MessageSeverity::ALL
             .map(|severity| (severity, unread_rows(&rows, watermark, severity)));
         let panel_max_height = f32::from(self.messages_popover.trigger_bounds.get().top())
-            - theme::MESSAGE_POPOVER_GAP_PX
-            - theme::MESSAGE_VIEWPORT_MARGIN_PX;
+            - theme::SPACE_4_PX
+            - theme::SPACE_12_PX;
         let panel = messages_open.then(|| {
             let list = message_list(
                 &rows,

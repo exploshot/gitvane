@@ -51,17 +51,17 @@ impl IconSize {
 
     pub const fn px(self) -> f32 {
         match self {
-            Self::Chip => theme::ICON_CHIP_PX,
-            Self::Tiny => theme::ICON_TINY_PX,
-            Self::Branch => theme::ICON_BRANCH_PX,
-            Self::Status => theme::ICON_STATUS_PX,
-            Self::Nav => theme::ICON_NAV_PX,
-            Self::Control => theme::ICON_CONTROL_PX,
-            Self::Default => theme::ICON_DEFAULT_PX,
-            Self::Row => theme::ICON_ROW_PX,
-            Self::Card => theme::ICON_CARD_PX,
-            Self::Utility => theme::ICON_UTILITY_PX,
-            Self::Rail => theme::ICON_RAIL_PX,
+            Self::Chip => theme::ICON_SM_PX,
+            Self::Tiny => theme::ICON_SM_PX,
+            Self::Branch => theme::ICON_SM_PX,
+            Self::Status => theme::ICON_MD_PX,
+            Self::Nav => theme::ICON_MD_PX,
+            Self::Control => theme::ICON_MD_PX,
+            Self::Default => theme::ICON_LG_PX,
+            Self::Row => theme::ICON_LG_PX,
+            Self::Card => theme::ICON_LG_PX,
+            Self::Utility => theme::ICON_LG_PX,
+            Self::Rail => theme::ICON_XL_PX,
         }
     }
 }

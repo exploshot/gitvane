@@ -93,9 +93,7 @@ fn paint_segment(
 ) {
     let height = f32::from(area.size.height);
     for (a, b) in edge_spans(segment, row, height) {
-        if let Some(path) =
-            stroke(translated(area, a), translated(area, b), theme::GRAPH_EDGE_WIDTH_PX)
-        {
+        if let Some(path) = stroke(translated(area, a), translated(area, b), theme::WIDTH_2_PX) {
             window.paint_path(path, tinted(segment.color_lane, opacity));
         }
     }
@@ -107,7 +105,7 @@ fn paint_node(
     area: Bounds<Pixels>,
     window: &mut Window,
 ) {
-    let radius = theme::GRAPH_NODE_RADIUS_PX;
+    let radius = theme::RADIUS_SM_PX;
     let height = f32::from(area.size.height);
     let center = translated(area, (lane_x(lane), height * HALF));
     let color = tinted(lane, opacity);
@@ -147,7 +145,7 @@ pub fn lane_canvas(rail: RowRail, width: f32, row: usize, hover: Option<GraphHov
     )
     .flex_none()
     .w(px(width))
-    .h(px(theme::COMMIT_ROW_HEIGHT_PX))
+    .h(px(theme::CONTROL_H_PX))
 }
 
 pub type Stroke = (Vertex, Vertex, bool);

@@ -38,7 +38,7 @@ fn field_row(
             field.placeholder(),
             edit_action(on_action, move |text| AccountAction::Edit(field, text)),
         )
-        .multiline_when(field.multiline(), theme::TRUSTED_ROOT_MIN_HEIGHT_PX)
+        .multiline_when(field.multiline(), theme::HEIGHT_72_PX)
         .masked(field.masked())
         .autofocus(field == AccountField::Token && form.editing().is_some())
         .readonly(field == AccountField::BaseUrl && form.editing().is_some())

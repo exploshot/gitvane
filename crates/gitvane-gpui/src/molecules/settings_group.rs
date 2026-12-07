@@ -22,7 +22,7 @@ fn group_card(
         .child(v_flex().min_w_0().child(title).children(description.map(muted_text)))
         .children(action);
     v_flex()
-        .px(px(theme::SETTINGS_GROUP_PADDING_X_PX))
+        .px(px(theme::SPACE_16_PX))
         .rounded_md()
         .border_1()
         .border_color(rgb(border))
@@ -53,7 +53,7 @@ pub fn settings_group(
         .items_center()
         .justify_between()
         .gap_3()
-        .h(px(theme::ROW_H_PX))
+        .h(px(theme::CONTROL_H_PX))
         .child(caps_title(&title))
         .children(action);
     v_flex().child(header).children(description.map(muted_text)).child(settings_rows(rows))
@@ -69,5 +69,5 @@ pub fn danger_group(
 }
 
 pub fn settings_groups(groups: impl IntoIterator<Item = AnyElement>) -> Div {
-    v_flex().gap(px(theme::SETTINGS_GROUP_GAP_PX)).children(groups)
+    v_flex().gap(px(theme::SPACE_16_PX)).children(groups)
 }

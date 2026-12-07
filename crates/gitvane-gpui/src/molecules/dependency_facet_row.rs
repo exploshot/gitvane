@@ -51,27 +51,22 @@ pub fn dependency_facet_chip(
 ) -> Stateful<Div> {
     let palette = theme::palette();
     let (text, count, border) = if row.selected {
-        (
-            palette.accent,
-            palette.accent,
-            theme::tint(palette.accent, theme::DEPENDENCY_FACET_SELECTED_BORDER_PERCENT).rgba(),
-        )
+        (palette.accent, palette.accent, theme::tint(palette.accent, theme::PERCENT_40).rgba())
     } else {
         (palette.text_muted, palette.text_faint, rgb(palette.border))
     };
-    let selected_fill =
-        theme::tint(palette.accent, theme::DEPENDENCY_FACET_SELECTED_BACKGROUND_PERCENT).rgba();
+    let selected_fill = theme::tint(palette.accent, theme::PERCENT_16).rgba();
     let body = div()
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(theme::DEPENDENCY_CHIP_PADDING_X_PX))
-        .h(px(theme::DEPENDENCY_FACET_CHIP_HEIGHT_PX))
-        .px(px(theme::DEPENDENCY_FACET_CHIP_PADDING_X_PX))
+        .gap(px(theme::SPACE_6_PX))
+        .h(px(theme::CONTROL_H_SM_PX))
+        .px(px(theme::SPACE_10_PX))
         .rounded_full()
         .border_1()
         .border_color(border)
-        .text_size(px(theme::DEPENDENCY_TABLE_TEXT_PX))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .text_color(rgb(text))
         .map(|chip| {
             if row.selected {

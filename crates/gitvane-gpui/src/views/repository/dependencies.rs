@@ -143,7 +143,7 @@ impl RepositoryView {
         Some(
             dependency_detail_pane(&view, None, &self.dependency_handler(cx))
                 .flex_none()
-                .w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX))
+                .w(px(theme::WIDTH_420_PX))
                 .border_l_1()
                 .border_color(rgb(palette.panel_border))
                 .bg(rgb(palette.panel_background)),

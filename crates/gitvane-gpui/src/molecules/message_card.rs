@@ -23,13 +23,13 @@ pub fn message_card(props: MessageCardProps) -> Div {
     v_flex()
         .w_full()
         .min_w_0()
-        .gap(px(theme::MESSAGE_ROW_GAP_PX))
+        .gap(px(theme::SPACE_4_PX))
         .whitespace_normal()
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(theme::MESSAGE_ROW_HEAD_GAP_PX))
+                .gap(px(theme::SPACE_6_PX))
                 .child(icon_sized(props.icon, IconSize::Tiny, props.severity_color))
                 .child(
                     div()
@@ -60,7 +60,7 @@ pub fn message_text(text: SharedString) -> Div {
 pub fn message_detail(text: SharedString) -> Div {
     message_text(text)
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::MESSAGE_META_TEXT_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .text_color(rgb(theme::palette().text_secondary))
 }
 
@@ -78,8 +78,8 @@ pub fn message_dismiss(
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(theme::MESSAGE_DISMISS_PX))
-            .rounded(px(theme::MESSAGE_DISMISS_RADIUS_PX)),
+            .size(px(theme::CONTROL_H_SM_PX))
+            .rounded(px(theme::RADIUS_SM_PX)),
         id,
         press(on_dismiss),
     )

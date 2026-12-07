@@ -26,9 +26,9 @@ fn control(
             .flex_none()
             .items_center()
             .justify_center()
-            .w(px(theme::WINDOW_CONTROL_WIDTH_PX))
+            .w(px(theme::WIDTH_36_PX))
             .h_full()
-            .rounded(px(theme::WINDOW_CONTROL_RADIUS_PX))
+            .rounded(px(theme::RADIUS_SM_PX))
             .border(px(theme::WINDOW_CONTROL_OUTLINE_PX))
             .border_color(transparent_black())
             .child(icon(name, palette.text)),

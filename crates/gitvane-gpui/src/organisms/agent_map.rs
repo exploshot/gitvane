@@ -23,7 +23,7 @@ fn card(slot: usize, node: &MapNode, selected: bool, rect: Rect, scale: f32) -> 
         selected,
         state: node.state,
         scale,
-        label_lines: theme::MULTIPLAN_LABEL_LINES,
+        label_lines: theme::LINES_2,
     })
 }
 
@@ -59,6 +59,6 @@ pub fn agent_map(
         .debug_selector(|| AGENT_MAP_SELECTOR.to_owned())
         .flex_1()
         .min_w_0()
-        .p(px(theme::DASHBOARD_PADDING_PX))
+        .p(px(theme::SPACE_16_PX))
         .child(body)
 }

@@ -178,8 +178,8 @@ impl RepositoryView {
 
     pub(super) fn load_more_issues_when_scrolled(&mut self, cx: &mut Context<Self>) {
         let total = self.issues.visible_count();
-        let window = scrolled_rows(&self.issues_scroll, total, theme::ISSUE_ROW_HEIGHT_PX);
-        let viewport = viewport_rows(&self.issues_scroll, theme::ISSUE_ROW_HEIGHT_PX);
+        let window = scrolled_rows(&self.issues_scroll, total, theme::CONTROL_H_PX);
+        let viewport = viewport_rows(&self.issues_scroll, theme::CONTROL_H_PX);
         if !near_end(total, window.end, viewport) {
             return;
         }
@@ -553,13 +553,13 @@ impl RepositoryView {
                 self.issue_card.dismiss();
                 self.issues.move_cursor(movement);
                 if let Some(index) = self.issues.cursor_index() {
-                    reveal_row(&self.issues_scroll, index, theme::ISSUE_ROW_HEIGHT_PX);
+                    reveal_row(&self.issues_scroll, index, theme::CONTROL_H_PX);
                 }
                 cx.notify();
             }
             Some(CardKey::Select) => {
                 if let Some(index) = self.issues.cursor_index() {
-                    reveal_row(&self.issues_scroll, index, theme::ISSUE_ROW_HEIGHT_PX);
+                    reveal_row(&self.issues_scroll, index, theme::CONTROL_H_PX);
                     self.issues_action(IssuesAction::SelectIssue(index), cx);
                 }
             }

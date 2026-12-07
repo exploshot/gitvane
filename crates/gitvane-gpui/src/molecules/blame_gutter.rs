@@ -30,8 +30,8 @@ fn annotation(commit: &BlameCommit) -> Div {
     h_flex()
         .flex_1()
         .min_w_0()
-        .gap(px(theme::BLAME_GAP_PX))
-        .text_size(px(theme::BLAME_TEXT_PX))
+        .gap(px(theme::SPACE_6_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .child(
             div()
                 .flex_none()
@@ -58,8 +58,8 @@ fn shell(chip: Option<&'static str>) -> Div {
         .flex_none()
         .h_full()
         .w(px(theme::BLAME_GUTTER_WIDTH_PX))
-        .pr(px(theme::BLAME_PADDING_RIGHT_PX))
-        .gap(px(theme::BLAME_GAP_PX))
+        .pr(px(theme::SPACE_6_PX))
+        .gap(px(theme::SPACE_6_PX))
         .child(
             h_flex()
                 .flex_1()
@@ -78,7 +78,7 @@ pub fn blame_cell(cell: BlameCell) -> Div {
                 .id(blame_cell_id(line))
                 .flex_1()
                 .h_full()
-                .gap(px(theme::BLAME_GAP_PX))
+                .gap(px(theme::SPACE_6_PX))
                 .when(highlighted, |cell| cell.bg(accent(theme::BLAME_HIGHLIGHT_OPACITY)))
                 .on_hover(hover)
                 .child(

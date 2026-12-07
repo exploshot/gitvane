@@ -7,7 +7,7 @@ fn track() -> Div {
     div()
         .flex_none()
         .w(px(theme::PROGRESS_TRACK_WIDTH_PX))
-        .h(px(theme::PROGRESS_TRACK_HEIGHT_PX))
+        .h(px(theme::HEIGHT_4_PX))
         .overflow_hidden()
         .rounded_full()
         .bg(rgb(theme::palette().border))
@@ -18,7 +18,7 @@ fn fill(fraction: f32, color: u32) -> Div {
 }
 
 fn percent_fraction(percent: u8) -> f32 {
-    f32::from(percent) / theme::PROGRESS_FULL_PERCENT
+    f32::from(percent) / theme::PERCENT_100
 }
 
 pub fn progress_bar(percent: u8) -> Div {

@@ -823,7 +823,7 @@ impl RepositoryView {
                         })
                     },
                 )
-                .multiline(theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX)
+                .multiline(theme::HEIGHT_56_PX)
                 .autofocus(true)
                 .into_any_element(),
             )
@@ -835,8 +835,7 @@ impl RepositoryView {
                     items: &items,
                     picker: self.context.picker(),
                     position: self.context_position,
-                    max_height: window.viewport_size().height
-                        - px(theme::CONTEXT_MENU_VIEWPORT_MARGIN_PX * 2.0),
+                    max_height: window.viewport_size().height - px(theme::SPACE_12_PX * 2.0),
                     highlight: self.context.highlight(),
                     focus: &self.context_focus,
                 },

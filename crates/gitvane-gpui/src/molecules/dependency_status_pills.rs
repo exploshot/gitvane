@@ -14,7 +14,7 @@ pub fn severity_badge(band: Option<SeverityBand>, count: Option<usize>) -> Optio
 }
 
 pub fn update_badge(label: impl Into<SharedString>, tone: BadgeTone, major: bool) -> Div {
-    let fill = if major { theme::DEPENDENCY_MAJOR_FILL_PERCENT } else { 0 };
+    let fill = if major { theme::PERCENT_10 } else { 0 };
     outline_badge(label, tone, fill)
 }
 

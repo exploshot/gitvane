@@ -22,7 +22,7 @@ enum Entry<'a> {
 impl Entry<'_> {
     fn height(&self, row_px: f32) -> f32 {
         match self {
-            Self::Caption(_) => theme::PR_GROUP_CAPTION_HEIGHT_PX,
+            Self::Caption(_) => theme::CONTROL_H_SM_PX,
             Self::Row(_) => row_px,
         }
     }
@@ -35,7 +35,7 @@ struct Visible {
 }
 
 fn visible(entries: &[Entry<'_>], row_px: f32, offset_px: f32, viewport_px: f32) -> Visible {
-    let overscan_px = theme::COMMIT_OVERSCAN_ROWS as f32 * row_px;
+    let overscan_px = theme::ROWS_8 as f32 * row_px;
     let (low, high) = (offset_px - overscan_px, offset_px + viewport_px + overscan_px);
     let mut range = 0..0;
     let (mut before_px, mut shown_bottom_px, mut cursor_px) = (0.0, 0.0, 0.0);
@@ -60,7 +60,7 @@ fn caption(text: &'static str) -> Div {
         .flex_none()
         .items_end()
         .px_2()
-        .h(px(theme::PR_GROUP_CAPTION_HEIGHT_PX))
+        .h(px(theme::CONTROL_H_SM_PX))
         .child(caps_title(text))
 }
 

@@ -94,7 +94,7 @@ fn hunk_control(props: &ConstellationCard<'_>, text: String) -> Div {
     let toggle = Rc::clone(&props.actions.toggle_hunk);
     div()
         .flex_none()
-        .h(px(theme::DIFF_ROW_HEIGHT_PX))
+        .h(px(theme::CONTROL_H_SM_PX))
         .flex()
         .items_center()
         .text_xs()
@@ -110,11 +110,11 @@ fn note_row(note: &CardNote) -> AnyElement {
     let palette = theme::palette();
     div()
         .flex_none()
-        .h(px(theme::DIFF_ROW_HEIGHT_PX))
+        .h(px(theme::CONTROL_H_SM_PX))
         .flex()
         .items_center()
-        .gap(px(theme::CANVAS_CARD_GAP_PX))
-        .px(px(theme::CANVAS_CARD_PADDING_PX))
+        .gap(px(theme::SPACE_4_PX))
+        .px(px(theme::SPACE_8_PX))
         .bg(palette.accent_bg.rgba())
         .text_xs()
         .text_color(rgb(palette.text))
@@ -127,7 +127,7 @@ fn note_row(note: &CardNote) -> AnyElement {
 fn thread_row(props: &ConstellationCard<'_>, thread: &CardThread) -> AnyElement {
     div()
         .flex_none()
-        .h(px(thread.block.rows as f32 * theme::DIFF_ROW_HEIGHT_PX))
+        .h(px(thread.block.rows as f32 * theme::CONTROL_H_SM_PX))
         .overflow_hidden()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(inline_thread(&thread.block, Some(&props.actions.thread)))
@@ -153,7 +153,7 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
             &emphasis,
         )
         .when(marked, |content| content.bg(rgb(range_background(Some(line.origin)))));
-        let row = div().flex_none().h(px(theme::DIFF_ROW_HEIGHT_PX)).flex().child(content);
+        let row = div().flex_none().h(px(theme::CONTROL_H_SM_PX)).flex().child(content);
         let row = match &props.actions.range {
             Some(action) => {
                 let extend = Rc::clone(action);
@@ -251,7 +251,7 @@ fn toggle_chip(label: String, toggle: Rc<dyn Fn(&mut App)>) -> Div {
 }
 
 fn meta_text(text: Div) -> Div {
-    text.text_size(px(theme::CANVAS_META_TEXT_PX)).line_height(px(theme::CANVAS_META_LINE_PX))
+    text.text_size(px(theme::TYPE_CAPTION_PX)).line_height(px(theme::CANVAS_META_LINE_PX))
 }
 
 fn reviewed_control(props: &ConstellationCard<'_>) -> Option<Div> {
@@ -292,12 +292,12 @@ fn body(props: &ConstellationCard<'_>) -> Div {
     let title = div()
         .flex_none()
         .min_w_0()
-        .line_clamp(theme::CANVAS_TITLE_MAX_LINES)
+        .line_clamp(theme::LINES_2)
         .text_ellipsis()
         .when(far, meta_text)
         .when(!far, |title| {
             title
-                .text_size(px(theme::CANVAS_TITLE_TEXT_PX))
+                .text_size(px(theme::TYPE_ROW_PRIMARY_PX))
                 .line_height(px(theme::CANVAS_TITLE_LINE_PX))
         })
         .text_color(rgb(palette.text))
@@ -308,7 +308,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .flex()
         .flex_none()
         .items_start()
-        .gap(px(theme::CANVAS_CARD_GAP_PX))
+        .gap(px(theme::SPACE_4_PX))
         .children(reviewed(props).then(|| icon(IconName::Check, palette.success)))
         .child(title.flex_1())
         .children(reviewed_control(props));
@@ -325,7 +325,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(theme::CANVAS_CARD_GAP_PX))
+        .gap(px(theme::SPACE_4_PX))
         .text_color(rgb(palette.text_muted))
         .child(SharedString::from(copy::constellation_changes(node.additions, node.deletions)))
         .children(
@@ -336,7 +336,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .children(props.fold.as_ref().map(fold_chip))
         .children(reviewed_fold_chip(props));
     v_flex()
-        .gap(px(theme::CANVAS_CARD_GAP_PX))
+        .gap(px(theme::SPACE_4_PX))
         .flex_1()
         .min_h_0()
         .min_w_0()
@@ -379,13 +379,11 @@ pub fn constellation_card(props: &ConstellationCard<'_>) -> Div {
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(theme::CANVAS_CARD_RADIUS_PX))
+        .rounded(px(theme::RADIUS_MD_PX))
         .border(px(theme::CANVAS_CARD_BORDER_PX))
         .border_color(rgb(if props.selected { palette.accent } else { palette.border }))
         .bg(rgb(palette.surface_raised))
-        .child(
-            div().flex().flex_1().min_h_0().p(px(theme::CANVAS_CARD_PADDING_PX)).child(body(props)),
-        )
+        .child(div().flex().flex_1().min_h_0().p(px(theme::SPACE_8_PX)).child(body(props)))
         .child(progress_bar(props.review.progress))
         .when(props.lines.is_some(), |card| {
             card.children(RESIZE_EDGES.map(|edge| resize_handle(props, edge)))

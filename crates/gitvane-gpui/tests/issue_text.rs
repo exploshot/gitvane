@@ -48,14 +48,14 @@ fn provider_refs_bind_only_to_the_linked_repository() {
 fn hover_opens_after_the_delay_and_leave_closes_after_the_close_delay() {
     let mut card = CommitCard::default();
     let enter = card.hover(KEY, true);
-    assert_eq!(enter.map(|timer| timer.delay_ms), Some(theme::COMMIT_CARD_OPEN_DELAY_MS));
+    assert_eq!(enter.map(|timer| timer.delay_ms), Some(theme::MS_500));
     let timer = enter.expect("hover enter starts the open timer");
     assert!(card.confirms(timer));
     card.settle(timer, KEY.to_owned());
     assert_eq!(card.open(), Some(KEY));
     assert!(!card.pinned());
     let leave = card.hover(KEY, false);
-    assert_eq!(leave.map(|timer| timer.delay_ms), Some(theme::COMMIT_CARD_CLOSE_DELAY_MS));
+    assert_eq!(leave.map(|timer| timer.delay_ms), Some(theme::MS_300));
     let timer = leave.expect("hover leave starts the close timer");
     card.settle(timer, KEY.to_owned());
     assert_eq!(card.open(), None);

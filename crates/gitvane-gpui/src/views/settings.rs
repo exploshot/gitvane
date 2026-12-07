@@ -1229,7 +1229,7 @@ impl SettingsView {
     fn managed_body(&self, page: ManagedPage, state: &ManagedState, cx: &mut Context<Self>) -> Div {
         let entries = match state {
             ManagedState::Loading => {
-                vec![skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()]
+                vec![skeleton_rows(theme::ROWS_8).into_any_element()]
             }
             ManagedState::Failed => vec![Self::retry_button(page, cx).into_any_element()],
             ManagedState::Loaded(rows) if rows.is_empty() => {

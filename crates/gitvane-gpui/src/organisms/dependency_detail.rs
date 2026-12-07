@@ -59,7 +59,7 @@ fn sub_row(row: &DependencyInventoryRowView) -> Div {
         .items_center()
         .gap_2()
         .mt_1()
-        .text_size(px(theme::DEPENDENCY_TABLE_TEXT_PX))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .text_color(rgb(palette.text_muted))
         .child(outline_chip(row.ecosystem, row.ecosystem_tone, ChipSize::Compact))
         .child(relation)
@@ -83,7 +83,7 @@ fn title(name: &str, version: Option<&str>) -> Div {
         .items_baseline()
         .gap_2()
         .min_w_0()
-        .text_size(px(theme::DEPENDENCY_TITLE_TEXT_PX))
+        .text_size(px(theme::TEXT_16_PX))
         .font_weight(FontWeight::SEMIBOLD)
         .child(div().min_w_0().truncate().child(SharedString::from(name.to_owned())))
         .children(version.map(|version| {
@@ -103,9 +103,9 @@ fn pane_frame(scope: &str, name: &str, version: Option<&str>) -> Stateful<Div> {
         .flex()
         .flex_col()
         .h_full()
-        .pt(px(theme::DEPENDENCY_DETAIL_PADDING_TOP_PX))
-        .px(px(theme::DEPENDENCY_DETAIL_PADDING_X_PX))
-        .pb(px(theme::DEPENDENCY_DETAIL_PADDING_BOTTOM_PX))
+        .pt(px(theme::SPACE_14_PX))
+        .px(px(theme::SPACE_16_PX))
+        .pb(px(theme::SPACE_20_PX))
         .overflow_y_scroll()
 }
 
@@ -138,7 +138,7 @@ pub fn dependency_detail_pane(
         .gap_2()
         .child(title(&view.name, version))
         .when(closable, |heading| heading.child(div().ml_auto().child(close_button(on_action))));
-    let pills = div().mt(px(theme::DEPENDENCY_PILLS_MARGIN_PX)).child(dependency_status_pills(
+    let pills = div().mt(px(theme::SPACE_10_PX)).child(dependency_status_pills(
         view.status,
         view.row.as_ref().map_or(&StatusNote::None, |row| &row.status_note),
         view.row.as_ref().and_then(|row| row.update),

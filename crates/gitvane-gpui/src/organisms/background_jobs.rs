@@ -86,7 +86,7 @@ pub fn jobs_trigger(
     .track_focus(&props.focus)
     .child(content);
     Some(
-        popover_host(trigger, props.panel, props.bounds, theme::JOBS_PANEL_WIDTH_PX)
+        popover_host(trigger, props.panel, props.bounds, theme::WIDTH_392_PX)
             .min_w_0()
             .flex_shrink_1(),
     )

@@ -40,7 +40,7 @@ pub fn intent_button(
 }
 
 pub fn row() -> Div {
-    h_flex().h(px(theme::DIFF_ROW_HEIGHT_PX)).items_center().gap_2().px_2()
+    h_flex().h(px(theme::CONTROL_H_SM_PX)).items_center().gap_2().px_2()
 }
 
 fn state_tone(state: ReviewThreadState) -> BadgeTone {
@@ -250,7 +250,7 @@ impl ThreadFace<'_> {
             .child(
                 div()
                     .px_2()
-                    .pl(px(theme::INLINE_THREAD_INDENT_PX))
+                    .pl(px(theme::SPACE_24_PX))
                     .child(comment_body(self.body_id(index), &comment.segments)),
             )
             .children(comment.shows_reactions().then(|| self.reactions(index, comment)))

@@ -17,7 +17,7 @@ fn meta(text: String, color: u32) -> gpui::Div {
     div()
         .flex_none()
         .font_features(theme::tabular_figures())
-        .text_size(px(theme::FILE_META_TEXT_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .text_color(rgb(color))
         .child(SharedString::from(text))
 }
@@ -62,7 +62,7 @@ fn stats_cell(file: &FileEntry) -> Option<Stateful<gpui::Div>> {
             .when_some(stats_tooltip(file), |cell, reason| cell.hint(reason))
             .flex()
             .flex_none()
-            .gap(px(theme::FILE_ROW_GAP_PX))
+            .gap(px(theme::SPACE_6_PX))
             .children(cells.into_iter().map(|(text, color)| meta(text, color)))
     })
 }
@@ -74,7 +74,7 @@ fn trailing_slot(
 ) -> Option<gpui::Div> {
     let stats = stats_cell(file);
     (stats.is_some() || reveal.is_some()).then(|| {
-        let slot = div().flex().flex_none().items_center().gap(px(theme::FILE_ROW_GAP_PX));
+        let slot = div().flex().flex_none().items_center().gap(px(theme::SPACE_6_PX));
         let Some(RowReveal { revealed, action }) = reveal else {
             return slot.children(stats);
         };
@@ -115,10 +115,10 @@ pub fn changed_file_row(
             .flex()
             .size_full()
             .items_center()
-            .gap(px(theme::FILE_ROW_GAP_PX))
-            .pl(px(theme::PANEL_PADDING_X_PX + depth as f32 * theme::DETAIL_TREE_INDENT_PX))
-            .pr(px(theme::PANEL_PADDING_X_PX))
-            .text_size(px(theme::FILE_ROW_TEXT_PX))
+            .gap(px(theme::SPACE_6_PX))
+            .pl(px(theme::SPACE_16_PX + depth as f32 * theme::SPACE_12_PX))
+            .pr(px(theme::SPACE_16_PX))
+            .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
             .when_some(file_row_fill(selected), |row, fill| row.bg(fill.rgba()))
             .child(
                 div()

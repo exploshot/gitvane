@@ -29,7 +29,7 @@ const TITLE_FIELD: RunFieldSpec = RunFieldSpec {
     id: FLOW_RUN_TITLE_ID,
     label: copy::FLOW_RUN_TITLE_LABEL,
     placeholder: copy::FLOW_RUN_TITLE_PLACEHOLDER,
-    min_height_px: theme::SETTINGS_TEXT_MIN_HEIGHT_PX,
+    min_height_px: theme::CONTROL_H_PX,
     field: RunField::Title,
 };
 
@@ -37,7 +37,7 @@ const BRIEF_FIELD: RunFieldSpec = RunFieldSpec {
     id: FLOW_RUN_BRIEF_ID,
     label: copy::FLOW_RUN_BRIEF_LABEL,
     placeholder: copy::FLOW_RUN_BRIEF_PLACEHOLDER,
-    min_height_px: theme::FLOW_RUN_BRIEF_MIN_HEIGHT_PX,
+    min_height_px: theme::HEIGHT_72_PX,
     field: RunField::Brief,
 };
 
@@ -45,7 +45,7 @@ const BRANCH_FIELD: RunFieldSpec = RunFieldSpec {
     id: FLOW_RUN_BRANCH_ID,
     label: copy::FLOW_RUN_BRANCH_LABEL,
     placeholder: copy::FLOW_RUN_BRANCH_LABEL,
-    min_height_px: theme::SETTINGS_TEXT_MIN_HEIGHT_PX,
+    min_height_px: theme::CONTROL_H_PX,
     field: RunField::TargetBranch,
 };
 
@@ -53,7 +53,7 @@ const PLAN_FIELD: RunFieldSpec = RunFieldSpec {
     id: FLOW_RUN_PLAN_ID,
     label: copy::FLOW_RUN_PLAN_LABEL,
     placeholder: copy::FLOW_RUN_PLAN_PLACEHOLDER,
-    min_height_px: theme::FLOW_RUN_PLAN_MIN_HEIGHT_PX,
+    min_height_px: theme::HEIGHT_120_PX,
     field: RunField::Plan,
 };
 

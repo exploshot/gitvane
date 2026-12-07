@@ -40,7 +40,7 @@ fn account_menu(
     .hint(copy::ACCOUNT_MENU);
     let panel = open.then(|| {
         v_flex()
-            .p(px(theme::MENU_PADDING_PX))
+            .p(px(theme::SPACE_4_PX))
             .children(accounts.iter().enumerate().map(|(index, (kind, login))| {
                 div()
                     .debug_selector(move || account_line_selector(index))
@@ -63,7 +63,7 @@ fn account_menu(
         RAIL_ACCOUNT_ID,
         trigger,
         panel,
-        theme::ACCOUNT_MENU_WIDTH_PX,
+        theme::WIDTH_210_PX,
         DropdownAlign::StartAbove,
         move |_, _, cx| dismiss(ChromeAction::DismissAccountMenu, cx),
     )
@@ -83,8 +83,8 @@ pub fn icon_rail(
     let rail = v_flex()
         .items_center()
         .gap_2()
-        .w(px(theme::RAIL_WIDTH_PX))
-        .p(px(theme::RAIL_PADDING_PX))
+        .w(px(theme::PANE_RAIL_PX))
+        .p(px(theme::SPACE_8_PX))
         .h_full()
         .border_r_1()
         .border_color(rgb(theme::palette().border))

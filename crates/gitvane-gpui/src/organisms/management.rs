@@ -136,11 +136,9 @@ fn health_line(label: SharedString, status: SharedString, numbers: [SharedString
         .items_center()
         .gap_2()
         .child(div().flex_1().min_w_0().truncate().child(label))
-        .child(health_cell(theme::HEALTH_STATUS_WIDTH_PX, status))
+        .child(health_cell(theme::WIDTH_96_PX, status))
         .children(
-            numbers
-                .into_iter()
-                .map(|text| health_cell(theme::HEALTH_NUMBER_WIDTH_PX, text).text_right()),
+            numbers.into_iter().map(|text| health_cell(theme::WIDTH_44_PX, text).text_right()),
         )
 }
 
@@ -255,7 +253,7 @@ pub fn health_base_picker(
             .id(MANAGEMENT_HEALTH_BASE_ROWS_ID)
             .flex()
             .flex_col()
-            .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
+            .max_h(px(theme::HEIGHT_300_PX))
             .overflow_y_scroll()
             .children(choices.iter().enumerate().map(|(index, (name, _))| {
                 menu_row(
@@ -273,7 +271,7 @@ pub fn health_base_picker(
             MANAGEMENT_HEALTH_BASE_ID,
             trigger,
             panel,
-            theme::MENU_WIDTH_PX,
+            theme::WIDTH_200_PX,
             DropdownAlign::Start,
             move |_, _, cx| dismiss(ManagementAction::SetHealthBaseMenu(false), cx),
         )

@@ -11,10 +11,10 @@ use gpui_base::v_flex;
 
 fn section(label: &'static str, body: impl IntoElement) -> Div {
     v_flex()
-        .gap(px(theme::COMMIT_CARD_FIELD_GAP_PX))
+        .gap(px(theme::SPACE_4_PX))
         .child(
             div()
-                .text_size(px(theme::COMMIT_CARD_LABEL_TEXT_PX))
+                .text_size(px(theme::TEXT_10_PX))
                 .text_color(rgb(theme::palette().text_muted))
                 .child(label),
         )
@@ -28,12 +28,12 @@ pub fn branch_hovercard(card: &BranchCardView) -> impl IntoElement {
         .flex()
         .flex_col()
         .items_start()
-        .gap(px(theme::COMMIT_CARD_IDENTITY_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .child(ref_chip(SharedString::from(entry.name.clone()), entry.tone, entry.kind))
         .child(
             div()
                 .flex_none()
-                .text_size(px(theme::COMMIT_CARD_TEXT_PX))
+                .text_size(px(theme::TYPE_CAPTION_PX))
                 .font_weight(gpui::FontWeight::NORMAL)
                 .text_color(rgb(palette.text_muted))
                 .child(entry.kind_label()),
@@ -45,7 +45,7 @@ pub fn branch_hovercard(card: &BranchCardView) -> impl IntoElement {
     let tip = div()
         .flex()
         .items_baseline()
-        .gap(px(theme::COMMIT_CARD_IDENTITY_ROW_GAP_PX))
+        .gap(px(theme::SPACE_6_PX))
         .child(
             div()
                 .flex_none()
@@ -56,8 +56,8 @@ pub fn branch_hovercard(card: &BranchCardView) -> impl IntoElement {
         .child(div().flex_1().min_w_0().truncate().child(card.tip_summary.clone()));
     hovercard_frame(BRANCH_CARD_ID).child(header).child(
         v_flex()
-            .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
-            .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
+            .gap(px(theme::SPACE_12_PX))
+            .p(px(theme::SPACE_14_PX))
             .children(relation)
             .child(section(copy::BRANCH_CARD_TIP, tip)),
     )

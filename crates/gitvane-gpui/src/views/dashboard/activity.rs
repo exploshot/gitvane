@@ -15,7 +15,7 @@ const RUN_SLUG: &str = "run";
 
 impl DashboardView {
     fn activity_note(line: &'static str) -> Div {
-        div().px(px(theme::PANEL_PADDING_X_PX)).pb_3().child(meta_text(line))
+        div().px(px(theme::SPACE_16_PX)).pb_3().child(meta_text(line))
     }
 
     fn programme_rows(&self, choices: &[MultiplanChoice], cx: &Context<Self>) -> Vec<Div> {
@@ -29,7 +29,7 @@ impl DashboardView {
                         .gap_1()
                         .child(meta_text(SharedString::from(copy::plan_steps(done, total))))
                         .child(progress_bar(
-                            (done as f32 * theme::PROGRESS_FULL_PERCENT / total as f32) as u8,
+                            (done as f32 * theme::PERCENT_100 / total as f32) as u8,
                         )),
                     _ => meta_text(copy::ACTIVITY_ACTIVE),
                 };
@@ -99,18 +99,10 @@ impl DashboardView {
             .debug_selector(|| ACTIVITY_PANEL_SELECTOR.to_owned())
             .child(panel_header(copy::ACTIVITY_TITLE))
             .child(
-                div()
-                    .px(px(theme::PANEL_PADDING_X_PX))
-                    .pb_2()
-                    .child(meta_text(copy::ACTIVITY_PROGRAMMES)),
+                div().px(px(theme::SPACE_16_PX)).pb_2().child(meta_text(copy::ACTIVITY_PROGRAMMES)),
             )
             .children(programme_body)
-            .child(
-                div()
-                    .px(px(theme::PANEL_PADDING_X_PX))
-                    .py_2()
-                    .child(meta_text(copy::ACTIVITY_RUNS)),
-            )
+            .child(div().px(px(theme::SPACE_16_PX)).py_2().child(meta_text(copy::ACTIVITY_RUNS)))
             .children(run_body)
     }
 }

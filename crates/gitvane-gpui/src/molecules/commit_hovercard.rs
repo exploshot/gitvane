@@ -33,9 +33,9 @@ pub struct CommitHovercard<'a> {
 }
 
 fn field(label: &'static str) -> Div {
-    v_flex().gap(px(theme::COMMIT_CARD_FIELD_GAP_PX)).child(
+    v_flex().gap(px(theme::SPACE_4_PX)).child(
         div()
-            .text_size(px(theme::COMMIT_CARD_LABEL_TEXT_PX))
+            .text_size(px(theme::TEXT_10_PX))
             .text_color(rgb(theme::palette().text_muted))
             .child(label),
     )
@@ -58,7 +58,7 @@ pub fn identity(
     div()
         .flex()
         .items_center()
-        .gap(px(theme::COMMIT_CARD_IDENTITY_ROW_GAP_PX))
+        .gap(px(theme::SPACE_6_PX))
         .child(avatar(initials.clone(), theme::COMMIT_CARD_AVATAR_PX).image(picture))
         .child(person(name, detail))
 }
@@ -89,8 +89,8 @@ pub fn issue_pill(
     div()
         .flex()
         .items_center()
-        .gap(px(theme::COMMIT_CARD_FIELD_GAP_PX))
-        .mt(px(theme::COMMIT_CARD_ISSUE_MARGIN_TOP_PX))
+        .gap(px(theme::SPACE_4_PX))
+        .mt(px(theme::SPACE_6_PX))
         .child(
             pressable(
                 div()
@@ -115,7 +115,7 @@ fn oid_line(sha: &str, on_copy: &HashAction) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(theme::COMMIT_CARD_FIELD_GAP_PX))
+        .gap(px(theme::SPACE_4_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .child(div().min_w_0().child(SharedString::from(sha.to_owned())))
         .child(copy_target(commit_card_copy_selector(sha), sha, on_copy))
@@ -127,7 +127,7 @@ fn parents(card: &CommitCardView, on_copy: &HashAction) -> Div {
         div().text_color(rgb(palette.text_secondary)).child(copy::COMMIT_CARD_ROOT)
     } else {
         v_flex()
-            .gap(px(theme::COMMIT_CARD_PARENT_LINE_GAP_PX))
+            .gap(px(theme::SPACE_8_PX))
             .children(card.parents.iter().map(|parent| oid_line(parent, on_copy)))
     };
     field(copy::COMMIT_CARD_PARENTS).child(lines)
@@ -136,8 +136,8 @@ fn parents(card: &CommitCardView, on_copy: &HashAction) -> Div {
 fn refs(card: &CommitCardView, on_copy: &HashAction) -> Option<Div> {
     (!card.refs.is_empty()).then(|| {
         field(copy::COMMIT_CARD_REFS).child(
-            div().flex().flex_wrap().gap(px(theme::COMMIT_CARD_CHIP_GAP_PX)).children(
-                card.refs.iter().map(|entry| {
+            div().flex().flex_wrap().gap(px(theme::SPACE_5_PX)).children(card.refs.iter().map(
+                |entry| {
                     let action = std::rc::Rc::clone(on_copy);
                     let target = entry.id.clone();
                     let selector = commit_card_ref_selector(&entry.id);
@@ -155,8 +155,8 @@ fn refs(card: &CommitCardView, on_copy: &HashAction) -> Option<Div> {
                         SharedString::from(selector),
                         press(move |_, _, cx| action(&target, cx)),
                     )
-                }),
-            ),
+                },
+            )),
         )
     })
 }
@@ -168,7 +168,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
     let header = hovercard_header()
         .flex()
         .items_start()
-        .gap(px(theme::COMMIT_CARD_IDENTITY_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .child(div().flex_1().min_w_0().child(card.summary.clone()))
         .children(pinned.then(|| {
             div()
@@ -184,7 +184,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
             .id(COMMIT_CARD_BODY_ID)
             .max_h(px(theme::COMMIT_CARD_BODY_MAX_HEIGHT_PX))
             .overflow_y_scroll()
-            .text_size(px(theme::COMMIT_CARD_TEXT_PX))
+            .text_size(px(theme::TYPE_CAPTION_PX))
             .text_color(rgb(palette.text_secondary))
             .child(body.clone())
     });
@@ -198,24 +198,24 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
         field(copy::COMMIT_CARD_COMMITTER).child(person(&card.committer, &card.committer_email));
     let identities = div()
         .flex()
-        .gap(px(theme::COMMIT_CARD_FIELDS_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .child(div().flex_1().min_w_0().child(author))
         .child(div().flex_1().min_w_0().child(committer));
     let status = copied.then(|| {
         div()
             .debug_selector(|| COMMIT_CARD_STATUS_SELECTOR.to_owned())
-            .text_size(px(theme::COMMIT_CARD_LABEL_TEXT_PX))
+            .text_size(px(theme::TEXT_10_PX))
             .text_color(rgb(palette.text_secondary))
             .child(copy::COMMIT_CARD_COPIED)
     });
     let content = v_flex()
-        .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
-        .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
-        .text_size(px(theme::COMMIT_CARD_TEXT_PX))
+        .gap(px(theme::SPACE_12_PX))
+        .p(px(theme::SPACE_14_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .children(body)
         .child(
             v_flex()
-                .gap(px(theme::COMMIT_CARD_FIELDS_GAP_PX))
+                .gap(px(theme::SPACE_8_PX))
                 .child(identities)
                 .child(field(copy::COMMIT_CARD_DATE).child(div().child(card.when.clone())))
                 .child(field(copy::COMMIT_CARD_COMMIT).child(oid_line(&card.sha, on_copy)))

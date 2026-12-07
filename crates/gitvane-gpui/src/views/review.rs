@@ -2184,7 +2184,7 @@ impl ReviewView {
         );
         Some(hovercard_host(
             panel.into_any_element(),
-            theme::COMMIT_CARD_WIDTH_PX,
+            theme::WIDTH_380_PX,
             self.preview_card.anchor(),
             on_hover,
             None,
@@ -2652,7 +2652,7 @@ impl Render for ReviewView {
             Rc::new(move || {
                 v_flex()
                     .gap_1()
-                    .px(px(theme::PANEL_PADDING_X_PX))
+                    .px(px(theme::SPACE_16_PX))
                     .child(muted_text(title.clone()))
                     .child(draft_editor(
                         DraftEditor {
@@ -2667,7 +2667,7 @@ impl Render for ReviewView {
                             },
                             cancel_label: copy::REVIEW_DRAFT_CANCEL,
                             buffer: &body,
-                            height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
+                            height_px: theme::HEIGHT_120_PX,
                             blocked,
                             busy,
                             readonly: busy,

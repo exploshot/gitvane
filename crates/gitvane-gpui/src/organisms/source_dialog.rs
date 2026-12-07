@@ -55,7 +55,7 @@ fn list(rows: Vec<AnyElement>) -> Stateful<Div> {
         .id(SOURCE_LIST_ID)
         .flex()
         .flex_col()
-        .max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
+        .max_h(px(theme::HEIGHT_220_PX))
         .overflow_y_scroll()
         .children(rows)
 }
@@ -319,7 +319,7 @@ pub fn source_dialog(form: &SourceForm, on_action: &Handler, focus: &FocusRing, 
     };
     dialog_panel(palette.border)
         .debug_selector(|| SOURCE_DIALOG_SELECTOR.to_owned())
-        .w(px(theme::SOURCE_DIALOG_WIDTH_PX))
+        .w(px(theme::WIDTH_392_PX))
         .child(section_title(form.kind().title()))
         .children(tabs)
         .children(body)

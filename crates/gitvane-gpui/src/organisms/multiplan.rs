@@ -107,7 +107,7 @@ fn work_queue(
     section(copy::MULTIPLAN_QUEUE, Some(copy::multiplan_matching(matching, total)))
         .debug_selector(|| MULTIPLAN_BOARD_SELECTOR.to_owned())
         .flex_1()
-        .child(div().w(px(theme::MULTIPLAN_SEARCH_WIDTH_PX)).child(input_field(search)))
+        .child(div().w(px(theme::WIDTH_320_PX)).child(input_field(search)))
         .children((total > 0 && groups.is_empty()).then(|| muted_text(copy::MULTIPLAN_NO_MATCH)))
         .children(groups.iter().map(|group| queue_group(tab, graph, group, on)))
 }
@@ -131,7 +131,7 @@ fn do_next(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div {
                 press(tap(on, MultiplanAction::Pick(id.clone()))),
             )))
     });
-    let then = view.next.iter().skip(1).take(theme::MULTIPLAN_THEN_ROWS).map(|next| {
+    let then = view.next.iter().skip(1).take(theme::ROWS_2).map(|next| {
         let id = &next.row.id;
         multiplan_queue_row(
             &next.row,
@@ -143,7 +143,7 @@ fn do_next(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div {
     });
     section(copy::MULTIPLAN_NEXT, None)
         .debug_selector(|| MULTIPLAN_NEXT_SELECTOR.to_owned())
-        .w(px(theme::MULTIPLAN_NEXT_WIDTH_PX))
+        .w(px(theme::WIDTH_380_PX))
         .flex_none()
         .children(view.next.is_empty().then(|| muted_text(copy::MULTIPLAN_NOTHING_NEXT)))
         .children(lead)
@@ -228,12 +228,7 @@ fn programme_page(
     let add = |kind| add_popover(kind, tab, on);
     let header = inline_row()
         .gap_3()
-        .child(
-            div()
-                .min_w(px(theme::MULTIPLAN_TITLE_MIN_WIDTH_PX))
-                .truncate()
-                .child(heading(view.title.clone())),
-        )
+        .child(div().min_w(px(theme::WIDTH_120_PX)).truncate().child(heading(view.title.clone())))
         .child(
             div()
                 .flex_none()
@@ -243,7 +238,7 @@ fn programme_page(
         .child(
             div()
                 .flex_1()
-                .min_w(px(theme::MULTIPLAN_GOAL_MIN_WIDTH_PX))
+                .min_w(px(theme::WIDTH_160_PX))
                 .overflow_hidden()
                 .child(goal_line(tab, on)),
         )
@@ -310,7 +305,7 @@ fn graph_node(node: &MultiplanGraphNodeView, focused: bool, rect: Rect, scale: f
         selected: focused,
         state: node.row.pills.first().map(|pill| (pill.tone, pill.label.as_str())),
         scale,
-        label_lines: theme::MULTIPLAN_LABEL_LINES,
+        label_lines: theme::LINES_2,
     })
 }
 
@@ -328,8 +323,8 @@ fn legend(path_line: Option<&str>) -> Div {
         |swatch: Div, label: SharedString| inline_row().child(swatch).child(meta_text(label));
     surface(SurfaceVariant::Island)
         .absolute()
-        .left(px(theme::CANVAS_CONTROL_MARGIN_PX))
-        .bottom(px(theme::CANVAS_CONTROL_MARGIN_PX))
+        .left(px(theme::SPACE_16_PX))
+        .bottom(px(theme::SPACE_16_PX))
         .p_2()
         .flex_row()
         .gap_3()
@@ -403,7 +398,7 @@ fn create_form(tab: &MultiplanTab, on: &Act) -> Div {
     };
     inline_row()
         .child(
-            div().w(px(theme::MULTIPLAN_NAME_FIELD_WIDTH_PX)).child(
+            div().w(px(theme::WIDTH_280_PX)).child(
                 text_input(
                     MULTIPLAN_TITLE_ID,
                     &tab.title,
@@ -490,7 +485,7 @@ fn stack_picker(tab: &MultiplanTab, on: &Act) -> Div {
 fn window_editor(tab: &MultiplanTab, on: &Act) -> Div {
     let busy = tab.busy();
     let text_field = |field: WindowField, id: &'static str, placeholder: &'static str| {
-        div().w(px(theme::MULTIPLAN_WINDOW_FIELD_WIDTH_PX)).child(text_input(
+        div().w(px(theme::WIDTH_120_PX)).child(text_input(
             id,
             tab.window_field(field),
             placeholder,
@@ -574,7 +569,7 @@ fn window_chip(
         MULTIPLAN_WINDOW_CHIP_ID,
         chip,
         editor,
-        theme::MULTIPLAN_POPOVER_WIDTH_PX,
+        theme::WIDTH_420_PX,
         DropdownAlign::Start,
         on_dismiss,
     )
@@ -634,7 +629,7 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, on: &Act) -> Div {
             press(tap(on, MultiplanAction::Popover(MultiplanPopover::Add))),
         ),
         panel,
-        theme::MULTIPLAN_POPOVER_WIDTH_PX,
+        theme::WIDTH_420_PX,
         DropdownAlign::Start,
         dismiss(on),
     )

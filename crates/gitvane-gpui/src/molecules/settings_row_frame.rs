@@ -65,11 +65,7 @@ pub fn setting_row_frame(
         details.push(column.w_full().min_w_0().justify_start().into_any_element());
     } else {
         controls.push(
-            column
-                .flex_shrink_0()
-                .justify_end()
-                .min_w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
-                .into_any_element(),
+            column.flex_shrink_0().justify_end().min_w(px(theme::WIDTH_320_PX)).into_any_element(),
         );
     }
     let bar: Hsla =
@@ -155,7 +151,7 @@ pub fn select_row<A: Clone + 'static>(
             selector,
             trigger,
             panel,
-            theme::MENU_WIDTH_PX,
+            theme::WIDTH_200_PX,
             DropdownAlign::End,
             move |_, _, cx| dismiss(close.clone(), cx),
         )

@@ -15,7 +15,7 @@ pub fn flow_palette(on_action: &ActionHandler<FlowAction>) -> Div {
         .debug_selector(|| FLOW_PALETTE_SELECTOR.to_owned())
         .flex_none()
         .flex_wrap()
-        .gap(px(theme::FLOW_PALETTE_GAP_PX))
+        .gap(px(theme::SPACE_6_PX))
         .child(muted_text(copy::FLOW_PALETTE_TITLE))
         .children(FLOW_NODE_KINDS.into_iter().map(|kind| {
             let label = flow_kind_label(kind);

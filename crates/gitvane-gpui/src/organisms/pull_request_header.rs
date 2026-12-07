@@ -121,7 +121,7 @@ fn scope<A: Clone + 'static>(spec: HeaderScope<A>, on_action: &ActionHandler<A>)
             label,
             badge: None,
             align: DropdownAlign::Start,
-            width_px: theme::MENU_WIDTH_PX,
+            width_px: theme::WIDTH_200_PX,
             panel: open.then(|| {
                 switcher_panel(SwitcherPanel {
                     title: copy::PR_HEADER_SCOPE_TITLE,

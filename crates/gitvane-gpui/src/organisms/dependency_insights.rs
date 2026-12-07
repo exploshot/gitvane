@@ -51,14 +51,14 @@ fn bar(padding_y: f32) -> Div {
         .items_center()
         .gap_2()
         .py(px(padding_y))
-        .px(px(theme::DEPENDENCY_BAR_PADDING_X_PX))
+        .px(px(theme::SPACE_12_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().panel_border))
         .bg(rgb(theme::palette().panel_background))
 }
 
 fn toolbar(search: Div, sidebar_open: bool, on_action: &ActionHandler<DependencyAction>) -> Div {
-    bar(theme::DEPENDENCY_TOOLBAR_PADDING_Y_PX)
+    bar(theme::SPACE_8_PX)
         .child(icon_button(
             DEPENDENCIES_SIDEBAR_TOGGLE_ID,
             IconName::ListFilter,
@@ -138,7 +138,7 @@ fn table_body(
         props.scroll,
         total,
         window,
-        theme::DEPENDENCY_ROW_HEIGHT_PX,
+        theme::CONTROL_H_PX,
         items.collect(),
     ))
 }
@@ -155,11 +155,11 @@ fn footer(view: &DependencyInventoryView) -> Div {
         .items_center()
         .gap_3()
         .py_1p5()
-        .px(px(theme::DEPENDENCY_BAR_PADDING_X_PX))
+        .px(px(theme::SPACE_12_PX))
         .border_t_1()
         .border_color(rgb(palette.panel_border))
         .bg(rgb(palette.panel_background))
-        .text_size(px(theme::DEPENDENCY_VERSION_TEXT_PX))
+        .text_size(px(theme::TEXT_11_5_PX))
         .text_color(rgb(palette.text_faint))
         .child(copy::dependency_footer_count(shown, view.packages))
         .child(div().ml_auto().child(copy::DEPENDENCY_KEYBOARD_HINT))
@@ -198,7 +198,7 @@ pub fn dependency_inventory_panel(
         .flex_1()
         .min_h_0()
         .child(toolbar)
-        .child(bar(theme::DEPENDENCY_CHIPS_PADDING_Y_PX).child(dependency_chips(view, on_action)))
+        .child(bar(theme::SPACE_7_PX).child(dependency_chips(view, on_action)))
         .child(
             div()
                 .flex()
@@ -206,10 +206,7 @@ pub fn dependency_inventory_panel(
                 .min_h_0()
                 .children(sidebar.map(|sidebar| column(sidebar.border_r_1())))
                 .child(div().flex().flex_col().flex_1().min_w_0().child(table))
-                .child(
-                    column(div().w(px(theme::DEPENDENCY_DETAIL_WIDTH_PX)).border_l_1())
-                        .child(detail),
-                ),
+                .child(column(div().w(px(theme::WIDTH_420_PX)).border_l_1()).child(detail)),
         )
         .when(view.packages > 0, |panel| panel.child(footer(view)))
 }

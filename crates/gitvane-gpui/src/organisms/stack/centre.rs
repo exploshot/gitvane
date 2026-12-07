@@ -71,7 +71,7 @@ fn toolbar(title: &StackTitle, sections: &StackSections, on_action: &StackHandle
                                 .min_w_0()
                                 .text_lg()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .line_clamp(theme::STACK_TITLE_MAX_LINES)
+                                .line_clamp(theme::LINES_2)
                                 .child(title.name.clone()),
                         )
                         .child(text_action(

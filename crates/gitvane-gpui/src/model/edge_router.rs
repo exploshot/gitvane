@@ -525,7 +525,7 @@ pub fn place_labels(
     height: f32,
     strict: bool,
 ) -> Vec<Option<Point2>> {
-    let gap = if strict { theme::CANVAS_LABEL_GAP_PX } else { 0.0 };
+    let gap = if strict { theme::SPACE_4_PX } else { 0.0 };
     let wires: Vec<(usize, Rect)> = routes
         .iter()
         .enumerate()

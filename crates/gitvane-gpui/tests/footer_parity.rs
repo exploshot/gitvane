@@ -513,7 +513,7 @@ fn toast_host_uses_the_vue_width_and_clears_the_status_bar_by_sixteen() {
     let toast = support::bounds(mounted.cx, MESSAGE_TOAST_SELECTOR.to_owned()).expect("toast");
     let status = support::bounds(mounted.cx, STATUS_BAR_SELECTOR.to_owned()).expect("status bar");
     assert_eq!(f32::from(toast.size.width), theme::TOAST_WIDTH_PX);
-    assert!(toast.bottom() + px(theme::TOAST_STATUS_BAR_GAP_PX) <= status.top() + px(1.0));
+    assert!(toast.bottom() + px(theme::SPACE_16_PX) <= status.top() + px(1.0));
 }
 
 #[test]
@@ -667,8 +667,8 @@ fn warning_toasts_expire_on_the_notice_lifetime_while_errors_outlast_it() {
         messages.push_severity(MessageSeverity::Warning, TOAST_DETAIL, None, None, cx)
     });
     assert_eq!(queued_toasts(&mut mounted), 2);
-    assert!(theme::TOAST_NOTICE_DURATION < theme::TOAST_ERROR_DURATION);
-    executor.advance_clock(theme::TOAST_NOTICE_DURATION + std::time::Duration::from_secs(1));
+    assert!(theme::DURATION_5000_MS < theme::TOAST_ERROR_DURATION);
+    executor.advance_clock(theme::DURATION_5000_MS + std::time::Duration::from_secs(1));
     mounted.redraw();
     let remaining =
         mounted.messages.read_with(&*mounted.cx, |messages, _| messages.toast_summaries());

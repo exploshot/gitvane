@@ -525,8 +525,8 @@ impl RepositoryView {
             review_side: SplitLayout::new(SplitSide::ReviewSide),
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
             diff_height_saved: theme::DIFF_DEFAULT_HEIGHT_PX,
-            sidebar_width_saved: theme::SIDEBAR_DEFAULT_WIDTH_PX,
-            inspector_width_saved: theme::INSPECTOR_DEFAULT_WIDTH_PX,
+            sidebar_width_saved: theme::PANE_NAV_DEFAULT_PX,
+            inspector_width_saved: theme::PANE_ASIDE_DEFAULT_PX,
             diff_pane_touched: false,
             diff_pane_save: Rc::default(),
             pin_save: Rc::default(),
@@ -1098,7 +1098,7 @@ impl RepositoryView {
     }
 
     fn first_visible_anchor(&self) -> Option<ScrollAnchor> {
-        let row = scrolled_top(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+        let row = scrolled_top(&self.graph_scroll, theme::CONTROL_H_PX);
         if row == 0 {
             return None;
         }
@@ -1114,7 +1114,7 @@ impl RepositoryView {
         let Some(row) = self.graph.display_index(&anchor.sha) else {
             return;
         };
-        let shift = px((row as f32 - anchor.row as f32) * theme::COMMIT_ROW_HEIGHT_PX);
+        let shift = px((row as f32 - anchor.row as f32) * theme::CONTROL_H_PX);
         self.graph_scroll.set_offset(gpui::point(px(0.0), self.graph_scroll.offset().y - shift));
     }
 
@@ -1241,7 +1241,7 @@ impl RepositoryView {
                 .top_0()
                 .right_0()
                 .bottom_0()
-                .w(px(theme::MANAGEMENT_OVERLAY_WIDTH_PX))
+                .w(px(theme::WIDTH_520_PX))
                 .occlude()
                 .overflow_y_scroll()
                 .border_l_1()
@@ -1540,9 +1540,8 @@ impl RepositoryView {
 
     fn stash_centre(&self, preview: &StashPreview, cx: &mut Context<Self>) -> Div {
         let on_command: ActionHandler<StashCommand> = Self::bind(&cx.entity(), Self::stash_command);
-        let files = (self.diff.status() == DiffStatus::Ready).then(|| {
-            self.diff_file_list(cx).flex_none().w(px(theme::STASH_FILES_WIDTH_PX)).h_full()
-        });
+        let files = (self.diff.status() == DiffStatus::Ready)
+            .then(|| self.diff_file_list(cx).flex_none().w(px(theme::WIDTH_280_PX)).h_full());
         let reference = preview.reference();
         let meta = preview.meta(chrono::Utc::now().timestamp());
         let base = short_oid(&preview.stash().parent_oid);
@@ -1817,7 +1816,7 @@ impl RepositoryView {
             let header = stops.iter().find(|stop| stop.target == SidebarTarget::Section(kind));
             if let Some(header) = header {
                 let offset = self.sidebar_scroll.offset();
-                let top = -(header.row as f32 * theme::REF_ROW_HEIGHT_PX);
+                let top = -(header.row as f32 * theme::CONTROL_H_PX);
                 self.sidebar_scroll.set_offset(gpui::point(offset.x, px(top)));
             }
         }
@@ -2723,8 +2722,7 @@ impl RepositoryView {
         let generation = self.insight_loads.begin();
         let message =
             Some(self.composer.commit_summary().trim().to_owned()).filter(|text| !text.is_empty());
-        let delay =
-            if message.is_some() { theme::MESSAGE_INSIGHTS_DEBOUNCE } else { Duration::ZERO };
+        let delay = if message.is_some() { theme::DURATION_250_MS } else { Duration::ZERO };
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(delay).await;
             if let Some(view) = this.upgrade() {
@@ -2975,7 +2973,7 @@ impl RepositoryView {
         self.close_panels();
         self.switcher_menu = None;
         self.show_subview(RepositorySubview::History, cx);
-        reveal_row(&self.graph_scroll, row, theme::COMMIT_ROW_HEIGHT_PX);
+        reveal_row(&self.graph_scroll, row, theme::CONTROL_H_PX);
         self.management.open_branch_form(sha);
         cx.notify();
     }
@@ -3312,7 +3310,7 @@ impl RepositoryView {
             },
             panel,
             DropdownAlign::End,
-            theme::TOOLBAR_MENU_WIDTH_PX,
+            theme::WIDTH_220_PX,
             cx,
         )
         .into_any_element()
@@ -3700,28 +3698,28 @@ impl RepositoryView {
                 COMPOSER_SUMMARY_ID,
                 self.composer.summary(),
                 copy::COMPOSER_SUMMARY_PLACEHOLDER,
-                theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
+                theme::CONTROL_H_PX,
                 false,
             ),
             ComposerField::Description => (
                 COMPOSER_DESCRIPTION_ID,
                 self.composer.description(),
                 copy::COMPOSER_DESCRIPTION_PLACEHOLDER,
-                theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX,
+                theme::HEIGHT_56_PX,
                 true,
             ),
             ComposerField::AuthorName => (
                 COMPOSER_AUTHOR_NAME_ID,
                 self.composer.author_name(),
                 copy::COMPOSER_AUTHOR_NAME_PLACEHOLDER,
-                theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
+                theme::CONTROL_H_PX,
                 false,
             ),
             ComposerField::AuthorEmail => (
                 COMPOSER_AUTHOR_EMAIL_ID,
                 self.composer.author_email(),
                 copy::COMPOSER_AUTHOR_EMAIL_PLACEHOLDER,
-                theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
+                theme::CONTROL_H_PX,
                 false,
             ),
         };
@@ -3923,7 +3921,7 @@ impl RepositoryView {
                 press(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_history_menu(cx))),
             ),
             panel,
-            theme::HISTORY_MENU_WIDTH_PX,
+            theme::WIDTH_210_PX,
             DropdownAlign::End,
             cx.listener(|this, _: &MouseDownEvent, _, cx| this.close_history_menu(cx)),
         );
@@ -4487,11 +4485,7 @@ impl RepositoryView {
                 let files = (history
                     && self.comparing()
                     && self.diff.status() == DiffStatus::Ready)
-                    .then(|| {
-                        self.diff_file_list(cx)
-                            .flex_none()
-                            .max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
-                    });
+                    .then(|| self.diff_file_list(cx).flex_none().max_h(px(theme::HEIGHT_220_PX)));
                 let detail_pane = self.dependency_detail_pane(cx);
                 let banner = self.dependency_banner(cx);
                 if files.is_none() && detail_pane.is_none() && banner.is_none() {
@@ -4718,7 +4712,7 @@ impl RepositoryView {
         div()
             .flex()
             .items_center()
-            .gap(px(theme::TOOLBAR_GAP_PX))
+            .gap(px(theme::SPACE_8_PX))
             .min_w_0()
             .children((!active.is_empty()).then(|| segmented_control(active)))
             .children(menu)
@@ -4778,7 +4772,7 @@ impl RepositoryView {
             },
             repository_panel,
             DropdownAlign::Start,
-            theme::GRAPH_MENU_WIDTH_PX,
+            theme::WIDTH_360_PX,
             cx,
         );
         let branch_label = match &self.state {
@@ -4804,14 +4798,14 @@ impl RepositoryView {
             },
             branch_panel,
             DropdownAlign::Start,
-            theme::GRAPH_MENU_WIDTH_PX,
+            theme::WIDTH_360_PX,
             cx,
         );
         let start = div()
             .flex()
             .flex_shrink_1()
             .items_center()
-            .gap(px(theme::TOOLBAR_GAP_PX))
+            .gap(px(theme::SPACE_8_PX))
             .min_w_0()
             .children(self.parent_link(cx))
             .child(repository)
@@ -4824,9 +4818,9 @@ impl RepositoryView {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(px(theme::TOOLBAR_GAP_PX))
-            .px(px(theme::TOOLBAR_PADDING_X_PX))
-            .min_h(px(theme::TOOLBAR_HEIGHT_PX))
+            .gap(px(theme::SPACE_8_PX))
+            .px(px(theme::SPACE_8_PX))
+            .min_h(px(theme::CONTROL_H_LG_PX))
             .child(start)
             .child(self.toolbar_actions(compact, cx))
     }
@@ -5253,7 +5247,7 @@ impl RepositoryView {
                 .into_any_element(),
             None => content,
         };
-        v_flex().flex_1().min_h_0().gap(px(theme::ISLAND_GAP_PX)).child(content)
+        v_flex().flex_1().min_h_0().gap(px(theme::SPACE_10_PX)).child(content)
     }
 }
 
@@ -5356,12 +5350,9 @@ impl Render for RepositoryView {
                     - self.sidebar.rendered_width()
                     - self.inspector.rendered_width(),
             );
-            let window = scrolled_rows(
-                &self.graph_scroll,
-                self.graph.display_len(),
-                theme::COMMIT_ROW_HEIGHT_PX,
-            );
-            let viewport = viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+            let window =
+                scrolled_rows(&self.graph_scroll, self.graph.display_len(), theme::CONTROL_H_PX);
+            let viewport = viewport_rows(&self.graph_scroll, theme::CONTROL_H_PX);
             self.open_probe.mark(REPOSITORY_FIRST_RENDER_EVENT);
             if !self.graph.is_empty() {
                 self.open_probe.rows_rendered();
@@ -5460,7 +5451,7 @@ impl Render for RepositoryView {
                 .size_full()
                 .flex()
                 .flex_col()
-                .gap(px(theme::ISLAND_GAP_PX))
+                .gap(px(theme::SPACE_10_PX))
                 .bg(rgb(theme::palette().background))
                 .on_mouse_move(
                     cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)),

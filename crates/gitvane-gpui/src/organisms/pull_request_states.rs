@@ -27,7 +27,7 @@ pub fn repository_loading_body() -> Div {
         let column = v_flex()
             .min_h_0()
             .p_3()
-            .rounded(px(theme::ISLAND_RADIUS_PX))
+            .rounded(px(theme::RADIUS_LG_PX))
             .bg(rgb(theme::composite(palette.background, palette.island_background)))
             .child(skeleton_rows(rows));
         match width {
@@ -40,10 +40,10 @@ pub fn repository_loading_body() -> Div {
         .flex()
         .flex_1()
         .min_h_0()
-        .gap(px(theme::ISLAND_GAP_PX))
-        .child(pane(Some(theme::SIDEBAR_DEFAULT_WIDTH_PX), theme::REPOSITORY_SKELETON_SIDEBAR_ROWS))
-        .child(pane(None, theme::REPOSITORY_SKELETON_GRAPH_ROWS))
-        .child(pane(Some(theme::INSPECTOR_DEFAULT_WIDTH_PX), theme::PR_DETAIL_SKELETON_LINES))
+        .gap(px(theme::SPACE_10_PX))
+        .child(pane(Some(theme::PANE_NAV_DEFAULT_PX), theme::REPOSITORY_SKELETON_SIDEBAR_ROWS))
+        .child(pane(None, theme::ROWS_24))
+        .child(pane(Some(theme::PANE_ASIDE_DEFAULT_PX), theme::PR_DETAIL_SKELETON_LINES))
 }
 
 pub fn pull_request_loading_card() -> Div {
@@ -61,13 +61,13 @@ pub fn pull_request_loading_card() -> Div {
         .bg(rgb(theme::palette().surface))
         .child(section_title(copy::PR_CARD_TITLE))
         .child(progress_bar_indeterminate())
-        .child(skeleton_rows(theme::PR_SKELETON_ROWS))
+        .child(skeleton_rows(theme::ROWS_8))
 }
 
 pub fn pull_request_detail_loading() -> AnyElement {
     div()
         .debug_selector(|| REPO_PR_DETAIL_LOADING_SELECTOR.to_owned())
-        .p(px(theme::DETAIL_PADDING_PX))
+        .p(px(theme::SPACE_16_PX))
         .child(skeleton_rows(theme::PR_DETAIL_SKELETON_LINES))
         .into_any_element()
 }

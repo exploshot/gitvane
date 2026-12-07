@@ -436,7 +436,7 @@ fn header(view: Option<&LocalReviewView<'_>>, on_action: &LocalReviewHandler) ->
         .flex()
         .items_center()
         .gap_3()
-        .h(px(theme::REVIEW_HEADER_META_HEIGHT_PX))
+        .h(px(theme::CONTROL_H_SM_PX))
         .children(view.map(|view| {
             muted_text(SharedString::from(format!(
                 "{}{}{}",
@@ -500,7 +500,7 @@ fn side(view: &LocalReviewView<'_>, width: f32, on_action: &LocalReviewHandler) 
 
 fn centre(diff: Option<Div>) -> Div {
     let column =
-        surface(SurfaceVariant::Island).flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
+        surface(SurfaceVariant::Island).flex_1().min_w(px(theme::PANE_CENTRE_MIN_PX)).min_h_0();
     match diff {
         Some(diff) => column.child(diff.flex_1().min_h_0()),
         None => column
@@ -540,7 +540,7 @@ pub fn local_review_workspace(
             .flex()
             .flex_1()
             .min_h_0()
-            .py(px(theme::ISLAND_GAP_PX))
+            .py(px(theme::SPACE_10_PX))
             .child(tree(view, props.tree_width, on_action, on_file_context))
             .child(gutters.tree)
             .child(centre(props.diff))

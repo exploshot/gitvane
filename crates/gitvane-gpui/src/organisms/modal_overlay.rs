@@ -18,7 +18,7 @@ fn backdrop() -> Div {
 }
 
 pub fn modal_frame(content: Div) -> Div {
-    modal_frame_sized(content, theme::CONFIRM_MODAL_WIDTH_PX)
+    modal_frame_sized(content, theme::WIDTH_420_PX)
 }
 
 pub fn scrim_modal(content: Div) -> AnyElement {
@@ -147,7 +147,7 @@ pub fn modal_find_bar(
     placeholder: &'static str,
     on_edit: impl Fn(String, &mut Window, &mut App) + 'static,
 ) -> Div {
-    modal_bar().child(div().w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).flex_none().child(text_input(
+    modal_bar().child(div().w(px(theme::WIDTH_240_PX)).flex_none().child(text_input(
         id,
         query,
         placeholder,
@@ -180,7 +180,7 @@ pub fn modal_outline(id: &'static str) -> Stateful<Div> {
         .flex()
         .flex_col()
         .flex_none()
-        .w(px(theme::CHECK_LOG_OUTLINE_WIDTH_PX))
+        .w(px(theme::WIDTH_220_PX))
         .py_2()
         .overflow_y_scroll()
         .border_r_1()
@@ -198,6 +198,6 @@ pub fn modal_footer() -> Div {
         .py_1()
         .border_t_1()
         .border_color(rgb(palette.border))
-        .text_size(px(theme::CHECK_LOG_FOOTER_TEXT_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .text_color(rgb(palette.text_faint))
 }

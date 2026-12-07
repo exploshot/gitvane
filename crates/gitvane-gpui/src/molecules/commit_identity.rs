@@ -16,7 +16,7 @@ pub fn commit_identity(
         .debug_selector(|| DETAIL_IDENTITY_SELECTOR.to_owned())
         .flex()
         .items_center()
-        .gap(px(theme::DETAIL_IDENTITY_GAP_PX))
+        .gap(px(theme::SPACE_9_PX))
         .line_height(relative(theme::DETAIL_IDENTITY_LINE_HEIGHT))
         .child(avatar(initials.clone(), theme::AVATAR_DETAIL_PX).image(picture))
         .child(
@@ -32,7 +32,7 @@ pub fn commit_identity(
                 )
                 .child(
                     div()
-                        .text_size(px(theme::DETAIL_IDENTITY_META_TEXT_PX))
+                        .text_size(px(theme::TEXT_11_5_PX))
                         .text_color(rgb(palette.text_muted))
                         .child(committed.clone()),
                 ),

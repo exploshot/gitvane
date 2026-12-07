@@ -34,7 +34,7 @@ pub fn code_search_panel(model: &CodeSearchModel, reveal: &CodeSearchReveal) -> 
         .child(
             div()
                 .id(CODE_SEARCH_HITS_ID)
-                .max_h(px(theme::CODE_SEARCH_PANEL_MAX_HEIGHT_PX))
+                .max_h(px(theme::HEIGHT_220_PX))
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()

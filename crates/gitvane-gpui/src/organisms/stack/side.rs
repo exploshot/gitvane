@@ -31,7 +31,7 @@ fn inspector_header(inspector: &StackInspector, on_action: &StackHandler) -> Div
             div()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
-                .line_clamp(theme::STACK_TITLE_MAX_LINES)
+                .line_clamp(theme::LINES_2)
                 .child(SharedString::from(inspector.title.clone())),
         )
         .child(

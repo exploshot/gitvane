@@ -7,7 +7,7 @@ use crate::model::{RowHeights, scroll_into_view};
 use crate::theme;
 
 pub fn visible_rows(row_px: f32, offset_px: f32, viewport_px: f32, total: usize) -> Range<usize> {
-    RowHeights::uniform(total, row_px).window(offset_px, viewport_px, theme::COMMIT_OVERSCAN_ROWS)
+    RowHeights::uniform(total, row_px).window(offset_px, viewport_px, theme::ROWS_8)
 }
 
 pub fn scrolled_top(handle: &ScrollHandle, row_px: f32) -> usize {

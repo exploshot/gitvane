@@ -109,13 +109,13 @@ fn column_frame(spec: &ColumnSpec) -> Div {
 
 fn row_frame() -> Div {
     div()
-        .h(px(theme::DEPENDENCY_ROW_HEIGHT_PX))
+        .h(px(theme::CONTROL_H_PX))
         .w_full()
-        .px(px(theme::DEPENDENCY_BAR_PADDING_X_PX))
+        .px(px(theme::SPACE_12_PX))
         .flex()
         .items_center()
         .gap_2()
-        .text_size(px(theme::DEPENDENCY_TABLE_TEXT_PX))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
 }
 
 fn empty_cell() -> Div {
@@ -125,7 +125,7 @@ fn empty_cell() -> Div {
 fn version_text(text: Option<&str>, color: u32) -> Div {
     match text {
         Some(text) => mono_text(SharedString::from(text.to_owned()), color)
-            .text_size(px(theme::DEPENDENCY_VERSION_TEXT_PX))
+            .text_size(px(theme::TEXT_11_5_PX))
             .font_features(theme::tabular_figures()),
         None => empty_cell(),
     }
@@ -238,7 +238,7 @@ fn menu_trigger(
     let key = row.key;
     let open = row.menu_open;
     let toggle = Rc::clone(on_action);
-    let trigger = div().absolute().top_0().bottom_0().right(px(theme::DEPENDENCY_BAR_PADDING_X_PX));
+    let trigger = div().absolute().top_0().bottom_0().right(px(theme::SPACE_12_PX));
     hover_reveal(trigger.flex().items_center(), ROW_GROUP, row.selected || open).child(icon_button(
         dependencies_part_id(DEPENDENCIES_PART_MENU, key),
         IconName::Ellipsis,
@@ -280,7 +280,7 @@ pub fn dependency_inventory_row(
         dependencies_row_id(key),
         graph_row_states(pressed, row.selected, false, false, false),
         row.menu_open.then(|| row_menu(row, on_action)),
-        theme::MENU_WIDTH_PX,
+        theme::WIDTH_200_PX,
         DropdownAlign::End,
         move |_, _, cx| dismiss(DependencyAction::CloseRowMenu, cx),
     )

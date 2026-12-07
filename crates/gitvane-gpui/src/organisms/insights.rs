@@ -122,8 +122,8 @@ fn dashboard_bar(
         .flex_wrap()
         .items_center()
         .gap_2()
-        .px(px(theme::INSIGHTS_PANEL_PADDING_PX))
-        .py(px(theme::INSIGHTS_DASHBOARD_BAR_PADDING_Y_PX))
+        .px(px(theme::SPACE_8_PX))
+        .py(px(theme::SPACE_8_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface))
@@ -136,8 +136,8 @@ fn dashboard_bar(
                 .items_center()
                 .gap_2()
                 .child(range_tabs(preset, on_action))
-                .child(div().w(px(theme::INSIGHTS_FIELD_WIDTH_PX)).child(fields.0))
-                .child(div().w(px(theme::INSIGHTS_FIELD_WIDTH_PX)).child(fields.1)),
+                .child(div().w(px(theme::WIDTH_180_PX)).child(fields.0))
+                .child(div().w(px(theme::WIDTH_180_PX)).child(fields.1)),
         )
         .child(
             div()
@@ -337,12 +337,11 @@ fn dependencies_panel(frame: &Frame, rows: &[DependencyRowView]) -> Div {
         PanelState::Ready(
             v_flex()
                 .gap_1()
-                .children(rows.iter().take(theme::INSIGHTS_DEPENDENCY_ROWS).map(dependency_row))
-                .children((rows.len() > theme::INSIGHTS_DEPENDENCY_ROWS).then(|| {
-                    meta_text(copy::insights_more_rows(
-                        rows.len() - theme::INSIGHTS_DEPENDENCY_ROWS,
-                    ))
-                }))
+                .children(rows.iter().take(theme::ROWS_8).map(dependency_row))
+                .children(
+                    (rows.len() > theme::ROWS_8)
+                        .then(|| meta_text(copy::insights_more_rows(rows.len() - theme::ROWS_8))),
+                )
                 .into_any_element(),
         )
     };
@@ -474,10 +473,10 @@ pub fn insights_panel(props: InsightsDashboard, on_action: &InsightsHandler) -> 
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .p(px(theme::INSIGHTS_PANEL_PADDING_PX))
+                .p(px(theme::SPACE_8_PX))
                 .flex()
                 .flex_col()
-                .gap(px(theme::INSIGHTS_GRID_GAP_PX))
+                .gap(px(theme::SPACE_12_PX))
                 .children(rows),
         )
 }

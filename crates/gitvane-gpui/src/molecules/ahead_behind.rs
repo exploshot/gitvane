@@ -22,9 +22,9 @@ pub fn ahead_behind(branch: &FooterBranch) -> Div {
         .debug_selector(|| FOOTER_SYNC_SELECTOR.to_owned())
         .flex()
         .items_center()
-        .gap(px(theme::STATUS_BAR_SYNC_GAP_PX))
+        .gap(px(theme::SPACE_6_PX))
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::STATUS_BAR_SYNC_TEXT_PX));
+        .text_size(px(theme::TYPE_CAPTION_PX));
     if !branch.diverged() {
         return base.child(working_tree(branch.changes));
     }

@@ -17,7 +17,7 @@ use crate::molecules::{
 use crate::theme;
 
 fn row() -> Div {
-    div().flex().flex_wrap().items_center().gap(px(theme::REVIEW_SUMMARY_GAP_PX))
+    div().flex().flex_wrap().items_center().gap(px(theme::SPACE_8_PX))
 }
 
 pub(super) fn mergeability(id: &'static str, view: &MergeabilityView) -> Stateful<Div> {
@@ -97,8 +97,8 @@ pub fn review_summary(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
         .flex()
         .flex_none()
         .flex_col()
-        .gap(px(theme::REVIEW_SUMMARY_GAP_PX))
-        .p(px(theme::REVIEW_SUMMARY_PADDING_PX))
+        .gap(px(theme::SPACE_8_PX))
+        .p(px(theme::SPACE_12_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().panel_border))
         .child(

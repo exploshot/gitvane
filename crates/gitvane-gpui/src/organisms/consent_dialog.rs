@@ -25,7 +25,7 @@ fn detail(label: &str, value: String) -> Div {
         .child(
             div()
                 .flex_none()
-                .w(px(theme::CONSENT_LABEL_WIDTH_PX))
+                .w(px(theme::WIDTH_140_PX))
                 .child(muted_text(SharedString::from(format!("{label}:")))),
         )
         .child(div().flex_1().min_w_0().text_sm().child(SharedString::from(value)))
@@ -86,7 +86,7 @@ fn digest_detail(id: (&'static str, usize), sha256: &str) -> Div {
         .child(
             div()
                 .flex_none()
-                .w(px(theme::CONSENT_LABEL_WIDTH_PX))
+                .w(px(theme::WIDTH_140_PX))
                 .child(muted_text(SharedString::from(format!("{}:", copy::CONSENT_DIGEST)))),
         )
         .child(

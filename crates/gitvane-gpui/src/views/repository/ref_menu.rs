@@ -38,9 +38,7 @@ impl RepositoryView {
             return;
         }
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor()
-                .timer(Duration::from_millis(theme::GRAPH_HOVER_DELAY_MS))
-                .await;
+            cx.background_executor().timer(Duration::from_millis(theme::MS_500)).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.graph_hover_epoch == epoch {

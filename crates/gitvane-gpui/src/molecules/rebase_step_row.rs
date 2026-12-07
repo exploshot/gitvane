@@ -51,7 +51,7 @@ impl Render for DragPreview {
 
 fn action_menu(index: usize, on_pick: &ActionHandler<RebaseAction>) -> AnyElement {
     v_flex()
-        .p(px(theme::MENU_PADDING_PX))
+        .p(px(theme::SPACE_4_PX))
         .children(REBASE_ACTIONS.into_iter().map(|action| {
             let pick = Rc::clone(on_pick);
             let id = rebase_action_item_id(index, action);
@@ -114,17 +114,15 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                 .flex()
                 .items_center()
                 .gap_3()
-                .h(gpui::px(theme::REBASE_STEP_ROW_HEIGHT_PX))
-                .child(div().w(px(theme::REBASE_ACTION_WIDTH_PX)).flex_shrink_0().child(
-                    dropdown_host(
-                        rebase_step_id(row.index),
-                        trigger,
-                        menu,
-                        theme::REBASE_ACTION_WIDTH_PX,
-                        DropdownAlign::Start,
-                        move |event, window, cx| on_dismiss(event, window, cx),
-                    ),
-                ))
+                .h(gpui::px(theme::CONTROL_H_PX))
+                .child(div().w(px(theme::WIDTH_80_PX)).flex_shrink_0().child(dropdown_host(
+                    rebase_step_id(row.index),
+                    trigger,
+                    menu,
+                    theme::WIDTH_80_PX,
+                    DropdownAlign::Start,
+                    move |event, window, cx| on_dismiss(event, window, cx),
+                )))
                 .child(sha_text(
                     graph_cell(&columns, GraphColumn::Sha, true),
                     row.short.clone(),
@@ -142,8 +140,7 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                 }))
                 .children(row.when.clone().map(|when| {
                     when_text(
-                        graph_cell(&columns, GraphColumn::When, true)
-                            .w(px(theme::REBASE_WHEN_WIDTH_PX)),
+                        graph_cell(&columns, GraphColumn::When, true).w(px(theme::WIDTH_120_PX)),
                         when,
                     )
                 }))
@@ -176,7 +173,7 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                 copy::REBASE_MESSAGE_PLACEHOLDER,
                 edit_action(&on_edit, |text| text),
             )
-            .multiline(theme::REBASE_MESSAGE_MIN_HEIGHT_PX)
+            .multiline(theme::HEIGHT_56_PX)
         }))
 }
 
@@ -188,7 +185,7 @@ pub fn rebase_preview_row(row: &RebasePreviewRow) -> Div {
         .gap_3()
         .child(
             div()
-                .w(px(theme::REBASE_ACTION_WIDTH_PX))
+                .w(px(theme::WIDTH_80_PX))
                 .flex_shrink_0()
                 .child(badge(row.label, BadgeTone::Neutral)),
         )

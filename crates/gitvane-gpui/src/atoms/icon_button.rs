@@ -24,17 +24,16 @@ pub fn icon_button(
     let hoverable = on_click.is_some() && !matches!(kind, IconButtonKind::Toggle { .. });
     let (frame, color) = match kind {
         IconButtonKind::Chrome => (
-            div().size(px(theme::CHROME_BUTTON_PX)).rounded(px(theme::CHROME_RADIUS_PX)),
+            div().size(px(theme::CONTROL_H_LG_PX)).rounded(px(theme::RADIUS_MD_PX)),
             palette.text_secondary,
         ),
         IconButtonKind::Compact => (
-            div().size(px(theme::SIDEBAR_ACTION_PX)).rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX)),
+            div().size(px(theme::CONTROL_H_SM_PX)).rounded(px(theme::RADIUS_SM_PX)),
             palette.text_secondary,
         ),
-        IconButtonKind::Tinted { color } => (
-            div().size(px(theme::SIDEBAR_ACTION_PX)).rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX)),
-            color,
-        ),
+        IconButtonKind::Tinted { color } => {
+            (div().size(px(theme::CONTROL_H_SM_PX)).rounded(px(theme::RADIUS_SM_PX)), color)
+        }
         IconButtonKind::Toggle { pressed } => {
             let (background, color): (Rgba, u32) = if pressed {
                 (palette.accent_bg.rgba(), palette.accent)
@@ -43,7 +42,7 @@ pub fn icon_button(
             };
             let frame = div()
                 .p(px(theme::ICON_BUTTON_PADDING_PX))
-                .rounded(px(theme::CENTRE_TAB_RADIUS_PX))
+                .rounded(px(theme::RADIUS_MD_PX))
                 .bg(background);
             (frame, color)
         }

@@ -86,7 +86,7 @@ pub fn agent_environment_panel(model: &AgentEnvironmentModel, on_action: &Handle
     };
     v_flex()
         .debug_selector(|| AGENT_ENV_PANEL_SELECTOR.to_owned())
-        .gap(gpui::px(theme::AGENT_INSPECTOR_GAP_PX))
+        .gap(gpui::px(theme::SPACE_16_PX))
         .child(toolbar(model, on_action))
         .child(body)
         .into_any_element()

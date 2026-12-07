@@ -66,7 +66,7 @@ fn technical_details(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(theme::TOAST_DETAILS_TOGGLE_GAP_PX))
+                    .gap(px(theme::SPACE_4_PX))
                     .child(icon_sized(IconName::ChevronRight, IconSize::Tiny, color))
                     .child(copy::TOAST_DETAILS),
                 toast_details_id(props.id),
@@ -78,7 +78,7 @@ fn technical_details(
             message_detail(text)
                 .id((TOAST_DETAILS_TEXT_ID, props.id as usize))
                 .debug_selector(|| TOAST_DETAILS_TEXT_ID.to_owned())
-                .mt(px(theme::TOAST_GAP_PX))
+                .mt(px(theme::SPACE_8_PX))
                 .max_h(px(props.details_max_height_px))
                 .overflow_y_scroll()
         }))
@@ -120,13 +120,13 @@ pub fn toast_card(
     .id(toast_card_id(props.id))
     .debug_selector(|| MESSAGE_TOAST_SELECTOR.to_owned())
     .flex_none()
-    .p(px(theme::TOAST_PADDING_PX))
-    .rounded(px(theme::TOAST_RADIUS_PX))
+    .p(px(theme::SPACE_12_PX))
+    .rounded(px(theme::RADIUS_MD_PX))
     .border_1()
     .border_color(rgb(props.kind.border()))
     .bg(rgb(palette.panel_background))
     .shadow(vec![theme::elevation_shadow()])
-    .text_size(px(theme::TOAST_TEXT_PX))
+    .text_size(px(theme::TYPE_ROW_PRIMARY_PX))
     .text_color(rgb(palette.text))
 }
 

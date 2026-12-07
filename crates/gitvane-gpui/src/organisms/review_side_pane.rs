@@ -185,7 +185,7 @@ fn thread_card(
     side_card()
         .gap_2()
         .p_2()
-        .min_h(px(theme::REVIEW_THREAD_MIN_HEIGHT_PX))
+        .min_h(px(theme::HEIGHT_52_PX))
         .child(thread_location(index, thread, on_action))
         .children(face.comments())
 }
@@ -438,7 +438,7 @@ fn group_file_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<Any
         .iter()
         .map(|file| match file {
             GroupFile::Loaded(index, entry) => div()
-                .h(px(theme::REF_ROW_HEIGHT_PX))
+                .h(px(theme::CONTROL_H_PX))
                 .child(changed_file_row(
                     review_group_file_id(*index),
                     entry.path.clone(),
@@ -453,8 +453,8 @@ fn group_file_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<Any
                 .flex()
                 .items_center()
                 .gap_2()
-                .h(px(theme::REF_ROW_HEIGHT_PX))
-                .px(px(theme::PANEL_PADDING_X_PX))
+                .h(px(theme::CONTROL_H_PX))
+                .px(px(theme::SPACE_16_PX))
                 .text_sm()
                 .child(div().flex_1().min_w_0().truncate().child(SharedString::from(*path)))
                 .child(meta_text(copy::REVIEW_GROUP_FILE_UNLOADED))

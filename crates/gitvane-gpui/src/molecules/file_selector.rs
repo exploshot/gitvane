@@ -29,7 +29,7 @@ pub fn file_selector<A: Clone + 'static>(
             let selector_id = id.clone();
             let context = on_context.cloned();
             div()
-                .h(px(theme::ROW_H_DENSE_PX))
+                .h(px(theme::CONTROL_H_SM_PX))
                 .debug_selector(move || selector_id.to_string())
                 .child(changed_file_row(
                     id,

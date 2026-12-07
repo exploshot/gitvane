@@ -202,7 +202,7 @@ fn anchored_lines(
 }
 
 pub fn hunk_tail(lines: &[HunkLine]) -> &[HunkLine] {
-    lines.split_at(lines.len().saturating_sub(theme::INLINE_THREAD_HUNK_ROWS)).1
+    lines.split_at(lines.len().saturating_sub(theme::ROWS_4)).1
 }
 
 fn segment_rows(segment: &BodySegment, wrap_chars: usize) -> usize {
@@ -211,7 +211,7 @@ fn segment_rows(segment: &BodySegment, wrap_chars: usize) -> usize {
             text.lines().map(|line| line.chars().count().div_ceil(wrap_chars).max(1)).sum()
         }
         BodySegment::Suggestion { original, suggested } => {
-            theme::INLINE_THREAD_LABEL_ROWS + original.len() + suggested.len().max(1)
+            theme::ROWS_1 + original.len() + suggested.len().max(1)
         }
     }
 }
@@ -223,11 +223,11 @@ fn comment_rows(
     index: usize,
 ) -> usize {
     if comment.is_minimized() && !display.expanded.contains(&index) {
-        return theme::INLINE_THREAD_COLLAPSED_COMMENT_ROWS;
+        return theme::ROWS_1;
     }
-    let prompt_rows = usize::from(display.prompt_for(index) == Some(CommentPromptKind::Minimize))
-        * theme::INLINE_THREAD_MINIMIZE_PROMPT_EXTRA_ROWS;
-    theme::INLINE_THREAD_COMMENT_CHROME_ROWS
+    let prompt_rows =
+        usize::from(display.prompt_for(index) == Some(CommentPromptKind::Minimize)) * theme::ROWS_1;
+    theme::ROWS_2
         + prompt_rows
         + comment.control_rows()
         + comment.segments.iter().map(|segment| segment_rows(segment, wrap_chars)).sum::<usize>()
@@ -241,7 +241,7 @@ pub fn estimated_rows(
     display: &ThreadDisplay,
 ) -> usize {
     if !open {
-        return theme::INLINE_THREAD_HEADER_ROWS;
+        return theme::ROWS_1;
     }
     let hunk = thread.hunk.iter().filter(|_| grouped).flat_map(|lines| hunk_tail(lines)).count();
     let comments: usize = thread
@@ -250,9 +250,9 @@ pub fn estimated_rows(
         .enumerate()
         .map(|(index, comment)| comment_rows(comment, wrap_chars, display, index))
         .sum();
-    theme::INLINE_THREAD_HEADER_ROWS + hunk + comments + thread.control_rows()
+    theme::ROWS_1 + hunk + comments + thread.control_rows()
 }
 
 pub fn block_rows(estimated: usize) -> usize {
-    estimated.min(theme::INLINE_THREAD_MAX_ROWS)
+    estimated.min(theme::ROWS_24)
 }

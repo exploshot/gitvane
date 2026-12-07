@@ -73,7 +73,7 @@ fn slot_labels(
     div()
         .flex()
         .w_full()
-        .h(px(theme::INSIGHTS_X_LABEL_HEIGHT_PX))
+        .h(px(theme::HEIGHT_16_PX))
         .child(div().w(px(left_gutter_px)).flex_none())
         .child(div().flex_1().min_w_0().flex().gap(px(gap_px)).children((0..count).map(
             move |index| {
@@ -92,11 +92,11 @@ fn slot_labels(
 
 fn weekday_gutter(row_labels: impl Fn(usize) -> Option<&'static str>) -> Div {
     div()
-        .w(px(theme::INSIGHTS_WEEKDAY_GUTTER_PX))
+        .w(px(theme::SPACE_32_PX))
         .flex_none()
         .flex()
         .flex_col()
-        .gap(px(theme::INSIGHTS_CELL_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .children(copy::INSIGHTS_WEEKDAYS.iter().enumerate().map(move |(row, _)| {
             div()
                 .h(px(theme::INSIGHTS_HEAT_ROW_PX))
@@ -126,7 +126,7 @@ pub fn heat_calendar(
         .flex_1()
         .min_w_0()
         .flex()
-        .gap(px(theme::INSIGHTS_CELL_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .children(columns.iter().enumerate().map(|(index, column)| {
             div()
                 .debug_selector(move || insights_calendar_column_selector(index))
@@ -134,7 +134,7 @@ pub fn heat_calendar(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(theme::INSIGHTS_CELL_GAP_PX))
+                .gap(px(theme::SPACE_8_PX))
                 .children(column.iter().map(|cell| {
                     match cell {
                         Some(cell) => pressable(
@@ -170,8 +170,8 @@ pub fn heat_calendar(
         .child(slot_labels(
             months.len(),
             |index| months.get(index).copied().flatten().map(SharedString::from),
-            theme::INSIGHTS_WEEKDAY_GUTTER_PX,
-            theme::INSIGHTS_CELL_GAP_PX,
+            theme::SPACE_32_PX,
+            theme::SPACE_8_PX,
         ))
         .child(
             div()
@@ -186,37 +186,34 @@ pub fn heat_calendar(
 }
 
 pub fn punch_grid(cells: &[PunchCell], hours: usize, on_action: &InsightsHandler) -> Div {
-    let grid =
-        div().flex_1().min_w_0().flex().flex_col().gap(px(theme::INSIGHTS_CELL_GAP_PX)).children(
-            cells.chunks(hours).map(|row| {
-                div().w_full().flex().gap(px(theme::INSIGHTS_CELL_GAP_PX)).children(row.iter().map(
-                    |cell| {
-                        div().flex_1().min_w_0().child(
-                            pressable(
-                                heat_fill(cell.selected, cell.opacity, theme::palette().accent),
-                                insights_punch_id(cell.weekday, cell.hour),
-                                press_if(
-                                    cell.commits > 0,
-                                    action_click(
-                                        on_action,
-                                        InsightsAction::Pick(InsightsPick::Punch {
-                                            weekday: cell.weekday,
-                                            hour: cell.hour,
-                                        }),
-                                    ),
-                                ),
-                            )
-                            .hint(copy::insights_slot_tooltip(
-                                copy::INSIGHTS_WEEKDAYS
-                                    [usize::from(cell.weekday) % copy::INSIGHTS_WEEKDAYS.len()],
-                                cell.hour,
-                                &group_thousands(cell.commits),
-                            )),
-                        )
-                    },
-                ))
-            }),
-        );
+    let grid = div().flex_1().min_w_0().flex().flex_col().gap(px(theme::SPACE_8_PX)).children(
+        cells.chunks(hours).map(|row| {
+            div().w_full().flex().gap(px(theme::SPACE_8_PX)).children(row.iter().map(|cell| {
+                div().flex_1().min_w_0().child(
+                    pressable(
+                        heat_fill(cell.selected, cell.opacity, theme::palette().accent),
+                        insights_punch_id(cell.weekday, cell.hour),
+                        press_if(
+                            cell.commits > 0,
+                            action_click(
+                                on_action,
+                                InsightsAction::Pick(InsightsPick::Punch {
+                                    weekday: cell.weekday,
+                                    hour: cell.hour,
+                                }),
+                            ),
+                        ),
+                    )
+                    .hint(copy::insights_slot_tooltip(
+                        copy::INSIGHTS_WEEKDAYS
+                            [usize::from(cell.weekday) % copy::INSIGHTS_WEEKDAYS.len()],
+                        cell.hour,
+                        &group_thousands(cell.commits),
+                    )),
+                )
+            }))
+        }),
+    );
     div()
         .w_full()
         .flex()
@@ -235,14 +232,14 @@ pub fn punch_grid(cells: &[PunchCell], hours: usize, on_action: &InsightsHandler
                 (hour % theme::INSIGHTS_HOUR_LABEL_STRIDE == 0)
                     .then(|| SharedString::from(format!("{hour:02}")))
             },
-            theme::INSIGHTS_WEEKDAY_GUTTER_PX,
-            theme::INSIGHTS_CELL_GAP_PX,
+            theme::SPACE_32_PX,
+            theme::SPACE_8_PX,
         ))
 }
 
 fn axis_gutter(axis: &Axis) -> f32 {
     let widest = axis.ticks.iter().map(|tick| tick.label.chars().count()).fold(0, usize::max);
-    widest as f32 * theme::INSIGHTS_AXIS_CHAR_PX + theme::INSIGHTS_AXIS_GUTTER_PAD_PX
+    widest as f32 * theme::INSIGHTS_AXIS_CHAR_PX + theme::SPACE_8_PX
 }
 
 fn y_axis(axis: &Axis) -> Div {

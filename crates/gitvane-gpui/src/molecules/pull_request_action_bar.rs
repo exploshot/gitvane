@@ -81,7 +81,7 @@ fn overflow_menu<A: Clone + 'static>(
         REPO_PR_MORE_ID,
         trigger,
         panel,
-        theme::MENU_WIDTH_PX,
+        theme::WIDTH_200_PX,
         DropdownAlign::End,
         move |_, _, cx| dismiss(wrap(PullRequestBarAction::SetOverflow(false)), cx),
     )
@@ -135,7 +135,7 @@ fn merge_split<A: Clone + 'static>(
             .flex()
             .items_center()
             .h(px(theme::CONTROL_H_PX))
-            .px(px(theme::CONTROL_PAD_X_PX))
+            .px(px(theme::SPACE_12_PX))
             .bg(palette.accent_bg.rgba())
             .text_sm()
             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -168,7 +168,7 @@ fn merge_split<A: Clone + 'static>(
         REPO_PR_MERGE_METHODS_ID,
         split_button(primary, chevron),
         panel,
-        theme::MENU_WIDTH_PX,
+        theme::WIDTH_200_PX,
         DropdownAlign::Start,
         move |_, _, cx| dismiss(wrap(PullRequestBarAction::SetMergeMenu(false)), cx),
     )

@@ -18,10 +18,10 @@ fn current_pill() -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .h(px(theme::REF_CHIP_HEIGHT_PX))
-        .gap(px(theme::REF_CHIP_GAP_PX))
-        .px(px(theme::REF_CHIP_PADDING_X_PX))
-        .rounded(px(theme::REF_CHIP_RADIUS_PX))
+        .h(px(theme::HEIGHT_19_PX))
+        .gap(px(theme::SPACE_5_PX))
+        .px(px(theme::SPACE_7_PX))
+        .rounded(px(theme::RADIUS_SM_PX))
         .border_1()
         .border_color(rgb(color))
         .font_weight(FontWeight::SEMIBOLD)
@@ -59,17 +59,17 @@ pub fn ref_menu_row(
         .flex()
         .flex_none()
         .items_center()
-        .h(px(theme::GRAPH_MENU_ROW_HEIGHT_PX))
-        .gap(px(theme::GRAPH_MENU_ROW_GAP_PX))
-        .px(px(theme::GRAPH_MENU_ROW_PADDING_X_PX))
-        .text_size(px(theme::GRAPH_MENU_ROW_TEXT_PX))
+        .h(px(theme::HEIGHT_40_PX))
+        .gap(px(theme::SPACE_6_PX))
+        .px(px(theme::SPACE_8_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .text_color(rgb(palette.text))
         .child(icon_sized(ref_glyph(entry.kind), IconSize::Chip, text))
         .child(
             v_flex().flex_1().min_w_0().child(div().truncate().child(title)).child(
                 div()
                     .truncate()
-                    .text_size(px(theme::GRAPH_MENU_DETAIL_TEXT_PX))
+                    .text_size(px(theme::TYPE_CAPTION_PX))
                     .text_color(rgb(palette.text_muted))
                     .child(SharedString::from(detail)),
             ),
@@ -96,7 +96,7 @@ pub fn ref_menu_row(
             row.child(
                 div()
                     .flex_none()
-                    .text_size(px(theme::GRAPH_MENU_READ_ONLY_TEXT_PX))
+                    .text_size(px(theme::TEXT_10_PX))
                     .text_color(rgb(palette.text_muted))
                     .child(copy::GRAPH_REF_MENU_READ_ONLY),
             )

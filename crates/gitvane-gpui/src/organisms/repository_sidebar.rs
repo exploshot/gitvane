@@ -54,7 +54,7 @@ fn leaf_row(
     let container = div()
         .group(STASH_ROW_GROUP)
         .relative()
-        .pl(px(theme::REF_ROW_INDENT_PX * depth as f32))
+        .pl(px(theme::SPACE_14_PX * depth as f32))
         .flex()
         .items_center();
     if confirming && stash.is_some() {
@@ -268,9 +268,9 @@ fn sticky_header(
         .collect::<Vec<_>>();
     let tops = headers
         .iter()
-        .map(|(position, ..)| *position as f32 * theme::REF_ROW_HEIGHT_PX + scrolled)
+        .map(|(position, ..)| *position as f32 * theme::CONTROL_H_PX + scrolled)
         .collect::<Vec<f32>>();
-    let sticky = sticky_section(&tops, 0.0, theme::SECTION_HEADER_HEIGHT_PX)?;
+    let sticky = sticky_section(&tops, 0.0, theme::CONTROL_H_PX)?;
     let (_, index, entry) = headers.get(sticky.index)?;
     let expanded = entry.expanded(frame.section_states);
     Some(
@@ -279,7 +279,7 @@ fn sticky_header(
             .top(px(sticky.offset_px))
             .left_0()
             .right_0()
-            .h(px(theme::SECTION_HEADER_HEIGHT_PX))
+            .h(px(theme::CONTROL_H_PX))
             .bg(rgb(theme::palette().panel_background))
             .border_b_1()
             .border_color(rgb(theme::palette().border))
@@ -355,10 +355,10 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
         return shell.child(rail(frame, actions));
     }
     let rows = sidebar_rows(frame.sections, frame.section_states, frame.collapsed_folders);
-    let window = scrolled_rows(frame.scroll, rows.len(), theme::REF_ROW_HEIGHT_PX);
+    let window = scrolled_rows(frame.scroll, rows.len(), theme::CONTROL_H_PX);
     let body = if frame.sections.is_empty() {
         empty_state(copy::SIDEBAR_EMPTY, Some(copy::SIDEBAR_EMPTY_DETAIL), SIDEBAR_EMPTY_SELECTOR)
-            .px(px(theme::PANEL_PADDING_X_PX))
+            .px(px(theme::SPACE_16_PX))
             .into_any_element()
     } else {
         div()
@@ -383,14 +383,14 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
                     frame.scroll,
                     rows.len(),
                     window.clone(),
-                    theme::REF_ROW_HEIGHT_PX,
+                    theme::CONTROL_H_PX,
                     rows.get(window)
                         .into_iter()
                         .flatten()
                         .map(|row| sidebar_row(row, frame, actions))
                         .collect(),
                 )
-                .pb(px(theme::SIDEBAR_BOTTOM_PADDING_PX)),
+                .pb(px(theme::SPACE_24_PX)),
             )
             .children(sticky_header(&rows, frame, actions))
             .into_any_element()
@@ -399,8 +399,8 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
         .child(
             v_flex()
                 .flex_none()
-                .gap(px(theme::SIDEBAR_BLOCK_GAP_PX))
-                .p(px(theme::SIDEBAR_BLOCK_PADDING_PX))
+                .gap(px(theme::SPACE_8_PX))
+                .p(px(theme::SPACE_8_PX))
                 .border_b_1()
                 .border_color(rgb(theme::palette().border))
                 .children(frame.chip.map(|chip| {

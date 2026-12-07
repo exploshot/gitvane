@@ -63,7 +63,7 @@ pub fn overflow_menu(
         trigger_id,
         trigger,
         panel,
-        theme::TAB_MENU_WIDTH_PX,
+        theme::WIDTH_238_PX,
         DropdownAlign::Start,
         on_dismiss,
     ))

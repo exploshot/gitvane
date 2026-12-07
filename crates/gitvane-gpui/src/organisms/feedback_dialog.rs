@@ -53,7 +53,7 @@ fn feedback_field_row(
     .tab_navigates()
     .autofocus(field == FeedbackField::Summary)
     .invalid(field == FeedbackField::Email && form.email_invalid())
-    .multiline_when(field.multiline(), theme::FEEDBACK_DESCRIPTION_MIN_HEIGHT_PX);
+    .multiline_when(field.multiline(), theme::HEIGHT_96_PX);
     if field.multiline() {
         return labeled_input(field.label(), input);
     }
@@ -230,7 +230,7 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
     };
     dialog_panel(palette.border)
         .debug_selector(|| FEEDBACK_DIALOG_SELECTOR.to_owned())
-        .w(px(theme::FEEDBACK_DIALOG_WIDTH_PX))
+        .w(px(theme::WIDTH_520_PX))
         .max_h_full()
         .overflow_hidden()
         .child(

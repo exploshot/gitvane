@@ -44,7 +44,7 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
         .min_w_0()
         .overflow_hidden()
         .items_center()
-        .gap(px(theme::TAB_STATUS_GAP_PX));
+        .gap(px(theme::SPACE_6_PX));
     match status {
         TabStatus::Local => pills.child(status_badge(
             tab_local_selector(index),
@@ -59,7 +59,7 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
             };
             let selector = tab_remote_health_selector(index);
             pills
-                .max_w(px(theme::TAB_REMOTE_STATUS_MAX_WIDTH_PX))
+                .max_w(px(theme::WIDTH_96_PX))
                 .child(
                     div()
                         .min_w_0()
@@ -94,8 +94,8 @@ pub fn workspace_tab(
     let selector = id.to_string();
     let status = props.repository.as_ref().map(|repository| &repository.status);
     let max_width = match status {
-        Some(TabStatus::Remote { .. }) => theme::TAB_REMOTE_WIDTH_PX,
-        _ => theme::TAB_MAX_WIDTH_PX,
+        Some(TabStatus::Remote { .. }) => theme::WIDTH_280_PX,
+        _ => theme::WIDTH_238_PX,
     };
     let unavailable = matches!(status, Some(TabStatus::Unavailable));
     let close_label = format!("{}{}", copy::TAB_CLOSE_PREFIX, props.label);
@@ -109,15 +109,15 @@ pub fn workspace_tab(
             .min_w_0()
             .items_center()
             .when(!show_label, |member| member.justify_center())
-            .gap(px(theme::TAB_STATUS_GAP_PX))
+            .gap(px(theme::SPACE_6_PX))
             .h_full()
             .px_2()
-            .text_size(px(theme::TAB_TEXT_PX))
+            .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
             .text_color(rgb(color))
             .child(icon(props.icon, color))
             .when(show_label, |member| {
                 member
-                    .min_w(px(theme::TAB_LABEL_MIN_WIDTH_PX))
+                    .min_w(px(theme::WIDTH_80_PX))
                     .child(div().min_w_0().truncate().child(props.label))
             }),
         id,
@@ -136,10 +136,10 @@ pub fn workspace_tab(
         .flex()
         .flex_1()
         .items_center()
-        .h(px(theme::CHROME_BUTTON_PX))
-        .min_w(px(theme::TAB_MIN_WIDTH_PX))
+        .h(px(theme::CONTROL_H_LG_PX))
+        .min_w(px(theme::WIDTH_72_PX))
         .max_w(px(max_width))
-        .rounded(px(theme::CHROME_RADIUS_PX))
+        .rounded(px(theme::RADIUS_MD_PX))
         .border_1()
         .border_color(if props.current {
             Hsla::from(rgb(palette.border))
@@ -162,9 +162,9 @@ pub fn workspace_tab(
                             .flex_none()
                             .items_center()
                             .justify_center()
-                            .size(px(theme::TAB_CLOSE_PX))
+                            .size(px(theme::CONTROL_H_SM_PX))
                             .mr_1()
-                            .rounded(px(theme::CHROME_RADIUS_PX))
+                            .rounded(px(theme::RADIUS_MD_PX))
                             .opacity(if props.current {
                                 theme::REVEAL_VISIBLE_OPACITY
                             } else {

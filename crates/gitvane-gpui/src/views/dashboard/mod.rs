@@ -1160,8 +1160,8 @@ impl Render for DashboardView {
             )
             .flex()
             .flex_col()
-            .gap(px(theme::DASHBOARD_GAP_PX))
-            .p(px(theme::DASHBOARD_PADDING_PX))
+            .gap(px(theme::SPACE_16_PX))
+            .p(px(theme::SPACE_16_PX))
             .size_full()
             .overflow_y_scroll()
             .child(self.render_header(cx))
@@ -1170,13 +1170,13 @@ impl Render for DashboardView {
                     .flex()
                     .flex_wrap()
                     .items_start()
-                    .gap(px(theme::GRID_GAP_PX))
+                    .gap(px(theme::SPACE_20_PX))
                     .child(
                         div()
                             .debug_selector(|| DASHBOARD_QUEUE_COLUMN_SELECTOR.to_owned())
                             .flex_grow_1()
                             .flex_basis(px(theme::QUEUE_COLUMN_BASIS_PX))
-                            .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
+                            .min_w(px(theme::PANE_CENTRE_MIN_PX))
                             .child(self.render_queue(queue_focused, cx)),
                     )
                     .child(
@@ -1185,9 +1185,9 @@ impl Render for DashboardView {
                             .flex()
                             .flex_col()
                             .flex_grow_1()
-                            .flex_basis(px(theme::COLUMN_MIN_WIDTH_PX))
-                            .gap(px(theme::GRID_GAP_PX))
-                            .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
+                            .flex_basis(px(theme::PANE_CENTRE_MIN_PX))
+                            .gap(px(theme::SPACE_20_PX))
+                            .min_w(px(theme::PANE_CENTRE_MIN_PX))
                             .child(self.render_recents(cx))
                             .child(self.render_activity(cx)),
                     ),

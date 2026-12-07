@@ -118,7 +118,7 @@ fn worktree_label(branch: Option<&String>, path: &str) -> String {
 }
 
 fn layout(columns: &[Column], count: usize) -> (Vec<Rect>, Vec<SceneFrame>) {
-    let card = flow_card_height(true, theme::MULTIPLAN_LABEL_LINES);
+    let card = flow_card_height(true, theme::LINES_2);
     let mut rects = vec![Rect::new(0.0, 0.0, 0.0, 0.0); count];
     let mut frames = Vec::new();
     let mut tops = std::collections::BTreeMap::new();
@@ -130,12 +130,12 @@ fn layout(columns: &[Column], count: usize) -> (Vec<Rect>, Vec<SceneFrame>) {
                 frame.x,
                 frame.y
                     + theme::MULTIPLAN_COLUMN_HEADER_PX
-                    + offset as f32 * (card + theme::MULTIPLAN_NODE_GAP_PX),
+                    + offset as f32 * (card + theme::SPACE_8_PX),
                 frame.width,
                 card,
             );
         }
-        *top += frame.height + theme::AGENT_MAP_FRAME_GAP_PX;
+        *top += frame.height + theme::SPACE_24_PX;
         frames.push(SceneFrame { rect: frame, title: column.title.to_owned() });
     }
     (rects, frames)

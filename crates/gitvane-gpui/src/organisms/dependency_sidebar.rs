@@ -158,7 +158,7 @@ fn ref_row(
             trigger,
             panel,
             DropdownAlign::Start,
-            theme::MENU_WIDTH_PX,
+            theme::WIDTH_200_PX,
             move |_, _, cx| dismiss(DependencyAction::SetRefMenu(None), cx),
         )
         .w_full(),
@@ -264,9 +264,9 @@ pub fn dependency_sidebar(
         .flex_col()
         .flex_none()
         .gap_4()
-        .w(px(theme::DEPENDENCY_SIDEBAR_WIDTH_PX))
+        .w(px(theme::WIDTH_240_PX))
         .h_full()
-        .p(px(theme::DEPENDENCY_BAR_PADDING_X_PX))
+        .p(px(theme::SPACE_12_PX))
         .id(DEPENDENCIES_SIDEBAR_SELECTOR)
         .overflow_y_scroll()
         .child(view_section(&props, on_action))

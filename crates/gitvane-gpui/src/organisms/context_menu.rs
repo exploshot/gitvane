@@ -171,7 +171,7 @@ pub fn context_menu(
                 .id(CONTEXT_MENU_ID)
                 .debug_selector(|| CONTEXT_MENU_SELECTOR.to_owned())
                 .occlude()
-                .w(px(theme::CONTEXT_MENU_WIDTH_PX))
+                .w(px(theme::WIDTH_360_PX))
                 .max_h(props.max_height)
                 .overflow_y_scroll()
                 .on_mouse_down_out(move |_, _, cx| dismiss(ContextAction::Dismiss, cx))

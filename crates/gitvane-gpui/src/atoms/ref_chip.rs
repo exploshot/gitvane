@@ -45,7 +45,7 @@ pub fn tone_colors(tone: RefTone) -> ChipColors {
         },
         RefTone::Tag => ChipColors {
             text: palette.text_secondary,
-            fill: theme::tint(palette.text_secondary, theme::REF_NEUTRAL_FILL_PERCENT),
+            fill: theme::tint(palette.text_secondary, theme::PERCENT_10),
             edge: theme::tint(palette.text_secondary, theme::REF_NEUTRAL_EDGE_PERCENT),
         },
     }
@@ -60,14 +60,14 @@ pub fn ref_chip(label: impl Into<SharedString>, tone: RefTone, kind: RefRowKind)
         .items_center()
         .max_w_full()
         .min_w_0()
-        .h(px(theme::REF_CHIP_HEIGHT_PX))
-        .gap(px(theme::REF_CHIP_GAP_PX))
-        .px(px(theme::REF_CHIP_PADDING_X_PX))
-        .rounded(px(theme::REF_CHIP_RADIUS_PX))
+        .h(px(theme::HEIGHT_19_PX))
+        .gap(px(theme::SPACE_5_PX))
+        .px(px(theme::SPACE_7_PX))
+        .rounded(px(theme::RADIUS_SM_PX))
         .border_1()
         .border_color(colors.edge.rgba())
         .bg(colors.fill.rgba())
-        .text_size(px(theme::REF_CHIP_TEXT_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(colors.text))
         .child(icon_sized(ref_glyph(kind), IconSize::Chip, colors.text))

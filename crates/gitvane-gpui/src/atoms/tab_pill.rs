@@ -23,10 +23,10 @@ fn tab_frame<E: Styled>(element: E, text_px: f32) -> E {
     element
         .flex()
         .items_center()
-        .gap(px(theme::CENTRE_TAB_GAP_PX))
-        .h(px(theme::CENTRE_TAB_HEIGHT_PX))
-        .px(px(theme::CENTRE_TAB_PADDING_X_PX))
-        .rounded(px(theme::CENTRE_TAB_RADIUS_PX))
+        .gap(px(theme::SPACE_4_PX))
+        .h(px(theme::CONTROL_H_SM_PX))
+        .px(px(theme::SPACE_8_PX))
+        .rounded(px(theme::RADIUS_MD_PX))
         .text_size(px(text_px))
 }
 
@@ -41,7 +41,7 @@ pub fn toolbar_tab<E: Styled>(element: E, selected: bool) -> E {
     } else {
         (gpui::transparent_black(), palette.text_muted)
     };
-    tab_frame(element, theme::TOOLBAR_TEXT_PX)
+    tab_frame(element, theme::TYPE_ROW_PRIMARY_PX)
         .font_weight(tab_weight(selected))
         .text_color(rgb(text))
         .bg(background)
@@ -54,7 +54,7 @@ pub fn compact_tab<E: Styled>(element: E, selected: bool) -> E {
     } else {
         (rgb(palette.background), palette.text_secondary)
     };
-    tab_frame(element, theme::CENTRE_TAB_TEXT_PX)
+    tab_frame(element, theme::TYPE_CAPTION_PX)
         .font_weight(tab_weight(selected))
         .text_color(rgb(text))
         .bg(background)
@@ -71,12 +71,12 @@ pub fn underline_tab<E: Styled>(element: E, selected: bool) -> E {
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(theme::CENTRE_TAB_GAP_PX))
-        .px(px(theme::UNDERLINE_TAB_PADDING_X_PX))
-        .py(px(theme::UNDERLINE_TAB_PADDING_Y_PX))
+        .gap(px(theme::SPACE_4_PX))
+        .px(px(theme::SPACE_10_PX))
+        .py(px(theme::SPACE_8_PX))
         .border_b_2()
         .border_color(underline)
-        .text_size(px(theme::CENTRE_TAB_TEXT_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .font_weight(tab_weight(selected))
         .text_color(rgb(text))
 }

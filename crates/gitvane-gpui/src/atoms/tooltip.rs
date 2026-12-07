@@ -22,8 +22,8 @@ fn now_ms() -> u64 {
 
 fn open_delay() -> Duration {
     let last = LAST_SHOWN_MS.load(Ordering::Relaxed);
-    let warm = last != NEVER_SHOWN && now_ms().saturating_sub(last) < theme::TOOLTIP_WARM_MS;
-    Duration::from_millis(if warm { 0 } else { theme::TOOLTIP_OPEN_MS })
+    let warm = last != NEVER_SHOWN && now_ms().saturating_sub(last) < theme::MS_300;
+    Duration::from_millis(if warm { 0 } else { theme::MS_300 })
 }
 
 struct CardTooltip(TooltipCard);
@@ -35,7 +35,7 @@ fn title_overflows(window: &Window, title: &str, weight: FontWeight) -> bool {
     title.split('\n').any(|line| {
         let shaped = window.text_system().shape_line(
             SharedString::from(line),
-            px(theme::TOOLTIP_TEXT_PX),
+            px(theme::TYPE_CAPTION_PX),
             &[style.to_run(line.len())],
             None,
         );
@@ -50,11 +50,11 @@ impl Render for CardTooltip {
         let rows = self.0.rows.iter().map(|row| {
             div()
                 .flex()
-                .gap(px(theme::TOOLTIP_ROW_GAP_PX))
+                .gap(px(theme::SPACE_8_PX))
                 .child(
                     div()
                         .flex_none()
-                        .w(px(theme::TOOLTIP_LABEL_WIDTH_PX))
+                        .w(px(theme::WIDTH_56_PX))
                         .text_color(rgb(palette.text_muted))
                         .child(SharedString::from(row.label.clone())),
                 )
@@ -70,13 +70,13 @@ impl Render for CardTooltip {
         let title_weight = if structured { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
         let wrapped = title_overflows(window, &title, title_weight);
         opaque_surface(SurfaceVariant::Island)
-            .when(wrapped, |root| root.w(px(theme::TOOLTIP_MAX_WIDTH_PX)))
-            .min_w(px(theme::TOOLTIP_MIN_WIDTH_PX))
-            .max_w(px(theme::TOOLTIP_MAX_WIDTH_PX))
-            .px(px(theme::TOOLTIP_PADDING_X_PX))
-            .py(px(theme::TOOLTIP_PADDING_Y_PX))
-            .gap(px(theme::TOOLTIP_ROW_GAP_PX))
-            .text_size(px(theme::TOOLTIP_TEXT_PX))
+            .when(wrapped, |root| root.w(px(theme::WIDTH_360_PX)))
+            .min_w(px(theme::WIDTH_96_PX))
+            .max_w(px(theme::WIDTH_360_PX))
+            .px(px(theme::SPACE_8_PX))
+            .py(px(theme::SPACE_4_PX))
+            .gap(px(theme::SPACE_8_PX))
+            .text_size(px(theme::TYPE_CAPTION_PX))
             .text_color(rgb(palette.text))
             .child(div().font_weight(title_weight).child(title))
             .children(rows)

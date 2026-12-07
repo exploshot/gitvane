@@ -157,7 +157,7 @@ fn file_row(file: &FileHeader) -> Div {
         .h_full()
         .items_center()
         .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
+        .px(px(theme::SPACE_16_PX))
         .bg(rgb(theme::palette().surface_raised))
         .text_sm()
         .child(div().truncate().child(file.title.clone()))
@@ -172,7 +172,7 @@ fn pinned_header(text: SharedString) -> Div {
         .top_0()
         .left_0()
         .right_0()
-        .h(px(theme::DIFF_ROW_HEIGHT_PX))
+        .h(px(theme::CONTROL_H_SM_PX))
         .flex()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
@@ -195,16 +195,16 @@ fn row_slice(slice: usize, content: impl IntoElement) -> Div {
             .absolute()
             .left_0()
             .right_0()
-            .top(px(-(slice as f32) * theme::DIFF_ROW_HEIGHT_PX))
+            .top(px(-(slice as f32) * theme::CONTROL_H_SM_PX))
             .child(content),
     )
 }
 
 fn block_slice(slice: usize, rows: usize, content: impl IntoElement) -> Div {
-    let remaining = rows.saturating_sub(slice) as f32 * theme::DIFF_ROW_HEIGHT_PX;
+    let remaining = rows.saturating_sub(slice) as f32 * theme::CONTROL_H_SM_PX;
     div().relative().w_full().h_full().child(
         div().absolute().top_0().left_0().right_0().h(px(remaining)).overflow_hidden().child(
-            div().relative().top(px(-(slice as f32) * theme::DIFF_ROW_HEIGHT_PX)).child(content),
+            div().relative().top(px(-(slice as f32) * theme::CONTROL_H_SM_PX)).child(content),
         ),
     )
 }
@@ -367,10 +367,9 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             .child(side(old, true, props))
             .child(side(new, false, props))
             .into_any_element(),
-        DiffRow::Binary => div()
-            .px(px(theme::PANEL_PADDING_X_PX))
-            .child(muted_text(copy::DIFF_BINARY))
-            .into_any_element(),
+        DiffRow::Binary => {
+            div().px(px(theme::SPACE_16_PX)).child(muted_text(copy::DIFF_BINARY)).into_any_element()
+        }
         DiffRow::Thread { slice, block } if *slice == 0 || leads_window => {
             block_slice(*slice, block.rows, inline_thread(block, props.on_thread))
                 .into_any_element()
@@ -379,10 +378,8 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
         DiffRow::Composer { slice } if *slice == 0 || leads_window => match props.composer {
             Some(build) => block_slice(
                 *slice,
-                theme::DIFF_COMPOSER_ROWS,
-                div()
-                    .h(px(theme::DIFF_COMPOSER_ROWS as f32 * theme::DIFF_ROW_HEIGHT_PX))
-                    .child(build()),
+                theme::ROWS_8,
+                div().h(px(theme::ROWS_8 as f32 * theme::CONTROL_H_SM_PX)).child(build()),
             )
             .into_any_element(),
             None => div().into_any_element(),
@@ -391,7 +388,7 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
         DiffRow::OutdatedHeading { count } => div()
             .flex()
             .items_center()
-            .px(px(theme::PANEL_PADDING_X_PX))
+            .px(px(theme::SPACE_16_PX))
             .child(muted_text(copy::diff_outdated_heading(*count)))
             .into_any_element(),
         DiffRow::ImageSlice { slice, before, after } => {
@@ -564,7 +561,7 @@ fn wrap_toggle(model: &DiffModel, on_wrap: &FocusAction) -> Div {
 
 fn inspect_toggles(tools: DiffTools) -> Div {
     h_flex()
-        .gap(px(theme::DIFF_TOOLBAR_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .child(toggle(DIFF_BLAME_ID, copy::DETAIL_BLAME, tools.blame.enabled(), tools.on_blame))
         .child(toggle(
             DIFF_HISTORY_ID,
@@ -612,8 +609,8 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(theme::DIFF_TOOLBAR_GAP_PX))
-        .px(px(theme::PANEL_PADDING_X_PX))
+        .gap(px(theme::SPACE_8_PX))
+        .px(px(theme::SPACE_16_PX))
         .py_1()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
@@ -630,7 +627,7 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
             div()
                 .flex()
                 .items_center()
-                .gap(px(theme::DIFF_TOOLBAR_GAP_PX))
+                .gap(px(theme::SPACE_8_PX))
                 .children(diff_mode.then(|| hunk_navigation(props, top)).flatten())
                 .children((diff_mode && model.has_expanded_context()).then(|| {
                     let less = Rc::clone(props.on_less_all);
@@ -678,7 +675,7 @@ fn file_body(file: FileText<'_>) -> AnyElement {
     source_editor(SourceEditor {
         path: file.path,
         input: text_input(FILE_VIEW_ID, file.content, copy::SOURCE_PLACEHOLDER, |_, _, _| {})
-            .multiline(theme::SOURCE_EDITOR_MIN_HEIGHT_PX)
+            .multiline(theme::HEIGHT_120_PX)
             .readonly(true)
             .into_any_element(),
         dirty: false,
@@ -713,7 +710,7 @@ fn inspection_list(
         tools.inspection_scroll,
         total,
         window,
-        theme::DIFF_ROW_HEIGHT_PX,
+        theme::CONTROL_H_SM_PX,
         rows,
     )
     .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
@@ -732,7 +729,7 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
         }
         InspectionStatus::Ready => {
             let total = inspection.len();
-            let window = scrolled_rows(tools.inspection_scroll, total, theme::DIFF_ROW_HEIGHT_PX);
+            let window = scrolled_rows(tools.inspection_scroll, total, theme::CONTROL_H_SM_PX);
             let rows = inspection
                 .visible(window.clone())
                 .iter()
@@ -760,7 +757,7 @@ fn blame_file_body(tools: DiffTools) -> AnyElement {
         return notice_body(copy::INSPECTION_NO_LINES, None);
     }
     let total = blame.len();
-    let window = scrolled_rows(tools.inspection_scroll, total, theme::DIFF_ROW_HEIGHT_PX);
+    let window = scrolled_rows(tools.inspection_scroll, total, theme::CONTROL_H_SM_PX);
     let rows =
         blame.visible(window.clone()).iter().map(|line| blame_file_row(tools, line)).collect();
     inspection_list(tools, total, window, rows)

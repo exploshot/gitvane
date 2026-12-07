@@ -53,7 +53,7 @@ pub(crate) fn dependency_card_host<V: 'static>(
         })
     };
     let panel = dependency_hovercard(card, state.pinned(), on_close, details).into_any_element();
-    hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, state.anchor(), on_hover, None)
+    hovercard_host(panel, theme::WIDTH_380_PX, state.anchor(), on_hover, None)
 }
 
 pub(crate) fn drive_hover_card<V: 'static>(

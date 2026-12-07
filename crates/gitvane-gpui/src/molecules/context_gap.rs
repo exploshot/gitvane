@@ -41,7 +41,7 @@ pub fn context_gap(row: &GapRow, on_intent: &GapAction) -> Div {
         SharedString::from(copy::DIFF_CONTEXT_ALL_SHOWN)
     };
     hunk_band()
-        .gap(px(theme::DIFF_CONTEXT_GAP_PX))
+        .gap(px(theme::SPACE_12_PX))
         .when(row.allow_up && row.count > 0, |band| {
             band.child(chevron(
                 row,

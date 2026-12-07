@@ -22,7 +22,7 @@ pub fn settings_live_effect(cards: &[EffectCard]) -> Div {
         .flex()
         .flex_col()
         .gap_3()
-        .w(px(theme::SETTINGS_ASIDE_WIDTH_PX))
+        .w(px(theme::PANE_NAV_DEFAULT_PX))
         .flex_none()
         .p_4()
         .border_l_1()

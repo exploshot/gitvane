@@ -22,8 +22,8 @@ pub fn directory_row(
             .size_full()
             .items_center()
             .gap_2()
-            .pl(px(theme::PANEL_PADDING_X_PX + depth as f32 * theme::DETAIL_TREE_INDENT_PX))
-            .pr(px(theme::PANEL_PADDING_X_PX))
+            .pl(px(theme::SPACE_16_PX + depth as f32 * theme::SPACE_12_PX))
+            .pr(px(theme::SPACE_16_PX))
             .text_sm()
             .child(muted_text(marker))
             .child(

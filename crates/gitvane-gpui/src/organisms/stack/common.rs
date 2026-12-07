@@ -57,12 +57,9 @@ pub fn loading_body() -> Div {
         .flex()
         .flex_1()
         .min_h_0()
-        .gap(px(theme::STACK_CENTRE_GAP_PX))
+        .gap(px(theme::SPACE_12_PX))
         .child(
-            div()
-                .flex_none()
-                .w(px(theme::STACK_RAIL_WIDTH_PX))
-                .child(skeleton_rows(theme::STACK_RAIL_SKELETON_ROWS)),
+            div().flex_none().w(px(theme::PANE_NAV_DEFAULT_PX)).child(skeleton_rows(theme::ROWS_4)),
         )
         .child(div().flex_1().min_w_0().child(skeleton_rows(theme::STACK_SKELETON_ROWS)))
 }

@@ -71,7 +71,7 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
     let row = |height: f32, text: f32| {
         div().flex_none().flex().items_center().h(px(height * scale)).text_size(px(text * scale))
     };
-    let kind_row = row(theme::FLOW_NODE_KIND_ROW_PX, theme::FLOW_NODE_KIND_TEXT_PX)
+    let kind_row = row(theme::FLOW_NODE_KIND_ROW_PX, theme::TYPE_CAPTION_PX)
         .justify_between()
         .child(
             div()
@@ -80,21 +80,18 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
                 .child(SharedString::from(props.kind.to_owned())),
         )
         .children(props.state.map(|(tone, label)| badge_scaled(label.to_owned(), tone, scale)));
-    let label_row = row(
-        theme::FLOW_NODE_LABEL_ROW_PX * props.label_lines as f32,
-        theme::FLOW_NODE_LABEL_TEXT_PX,
-    )
-    .child(
-        div()
-            .w_full()
-            .when(props.label_lines > 1, |label| {
-                label.line_clamp(props.label_lines).text_ellipsis()
-            })
-            .when(props.label_lines <= 1, |label| label.truncate())
-            .child(SharedString::from(props.label.to_owned())),
-    );
+    let label_row =
+        row(theme::FLOW_NODE_LABEL_ROW_PX * props.label_lines as f32, theme::TYPE_TITLE_PX).child(
+            div()
+                .w_full()
+                .when(props.label_lines > 1, |label| {
+                    label.line_clamp(props.label_lines).text_ellipsis()
+                })
+                .when(props.label_lines <= 1, |label| label.truncate())
+                .child(SharedString::from(props.label.to_owned())),
+        );
     let meta_row = (!props.meta.is_empty()).then(|| {
-        row(theme::FLOW_NODE_META_ROW_PX, theme::FLOW_NODE_META_TEXT_PX).child(
+        row(theme::FLOW_NODE_META_ROW_PX, theme::TEXT_10_PX).child(
             div()
                 .truncate()
                 .text_color(rgb(palette.text_muted))
@@ -110,10 +107,10 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
         .h(px(props.rect.height))
         .flex()
         .flex_col()
-        .gap(px(theme::CANVAS_CARD_GAP_PX * scale))
+        .gap(px(theme::SPACE_4_PX * scale))
         .overflow_hidden()
-        .p(px(theme::CANVAS_CARD_PADDING_PX * scale))
-        .rounded(px(theme::CANVAS_CARD_RADIUS_PX * scale))
+        .p(px(theme::SPACE_8_PX * scale))
+        .rounded(px(theme::RADIUS_MD_PX * scale))
         .border_1()
         .border_color(rgb(if props.selected { palette.accent } else { palette.border }))
         .bg(rgb(palette.surface_raised))

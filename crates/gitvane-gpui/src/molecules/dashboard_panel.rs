@@ -27,7 +27,7 @@ impl PanelState {
                 .into_any_element(),
             Self::Empty(line) => div()
                 .flex_1()
-                .min_h(px(theme::INSIGHTS_STATE_HEIGHT_PX))
+                .min_h(px(theme::HEIGHT_96_PX))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -53,7 +53,7 @@ pub fn panel_title(title: &'static str, extras: Vec<AnyElement>) -> AnyElement {
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(theme::PANEL_TITLE_TEXT_PX))
+                .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(SharedString::from(title)),
         )
@@ -71,29 +71,22 @@ pub fn panel(selector: &'static str, header: AnyElement, body: Option<AnyElement
                 .flex()
                 .items_center()
                 .flex_none()
-                .h(px(theme::INSIGHTS_PANEL_TITLE_HEIGHT_PX))
-                .px(px(theme::INSIGHTS_PANEL_PADDING_PX))
+                .h(px(theme::CONTROL_H_PX))
+                .px(px(theme::SPACE_8_PX))
                 .when(has_body, |header| {
                     header.border_b_1().border_color(rgb(theme::palette().panel_border))
                 })
                 .child(header),
         )
         .children(body.map(|body| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p(px(theme::INSIGHTS_PANEL_PADDING_PX))
-                .child(body)
+            div().flex_1().min_w_0().flex().flex_col().gap_2().p(px(theme::SPACE_8_PX)).child(body)
         }))
 }
 
 pub fn skeleton() -> AnyElement {
     div()
         .w_full()
-        .h(px(theme::INSIGHTS_SKELETON_HEIGHT_PX))
+        .h(px(theme::HEIGHT_96_PX))
         .rounded_md()
         .bg(rgb(theme::palette().surface_raised))
         .into_any_element()
@@ -103,20 +96,17 @@ pub fn dashboard_row(stacked: bool, items: Vec<(f32, AnyElement)>) -> Div {
     let filled: f32 = items.iter().map(|(span, _)| span).sum();
     let rest = theme::INSIGHTS_SPAN_FULL - filled;
     let filler = (!stacked && rest > 0.0).then(|| (rest, div().into_any_element()));
-    div()
-        .w_full()
-        .flex()
-        .gap(px(theme::INSIGHTS_GRID_GAP_PX))
-        .when(stacked, |row| row.flex_col())
-        .children(items.into_iter().chain(filler).map(|(span, item)| {
+    div().w_full().flex().gap(px(theme::SPACE_12_PX)).when(stacked, |row| row.flex_col()).children(
+        items.into_iter().chain(filler).map(|(span, item)| {
             div()
                 .min_w_0()
                 .flex()
                 .flex_col()
                 .when(stacked, |cell| cell.w_full())
                 .when(!stacked, |cell| {
-                    cell.flex_basis(px((span - 1.0) * theme::INSIGHTS_GRID_GAP_PX)).flex_grow(span)
+                    cell.flex_basis(px((span - 1.0) * theme::SPACE_12_PX)).flex_grow(span)
                 })
                 .child(item)
-        }))
+        }),
+    )
 }

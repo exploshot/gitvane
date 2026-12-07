@@ -21,7 +21,7 @@ fn rail_buttons(sections: &StackSections, on_action: &StackHandler) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(theme::STACK_RAIL_BUTTON_GAP_PX))
+        .gap(px(theme::SPACE_6_PX))
         .child(
             stack_button(
                 STACK_PLAN_ENTRY_ID,
@@ -97,7 +97,7 @@ pub fn stack_rail(sections: &StackSections, draft: bool, on_action: &StackHandle
         .flex_col()
         .gap_2()
         .flex_none()
-        .w(px(theme::STACK_RAIL_WIDTH_PX))
+        .w(px(theme::PANE_NAV_DEFAULT_PX))
         .h_full()
         .min_h_0()
         .border_r_1()

@@ -57,8 +57,8 @@ fn node(spec: Node, on_click: Option<ClickHandler>) -> Stateful<Div> {
         .min_w_0()
         .items_center()
         .gap_2()
-        .h(px(theme::PR_NAV_NODE_HEIGHT_PX))
-        .px(px(theme::PR_NAV_NODE_PADDING_X_PX))
+        .h(px(theme::CONTROL_H_PX))
+        .px(px(theme::SPACE_8_PX))
         .rounded_md()
         .text_sm()
         .when(cursor, |frame| frame.bg(rgb(palette.wash_hover)));

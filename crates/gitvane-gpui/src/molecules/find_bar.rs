@@ -43,7 +43,7 @@ pub fn find_bar(
         .items_center()
         .gap_1()
         .px_1()
-        .rounded(px(theme::CENTRE_TAB_RADIUS_PX))
+        .rounded(px(theme::RADIUS_MD_PX))
         .bg(palette.accent_bg.rgba())
         .child(input)
         .child(scope)

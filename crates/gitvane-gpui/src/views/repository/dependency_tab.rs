@@ -518,7 +518,7 @@ impl RepositoryView {
     }
 
     fn scroll_dependency_line_into_view(&self, line: usize) {
-        let row_px = theme::DEPENDENCY_ROW_HEIGHT_PX;
+        let row_px = theme::CONTROL_H_PX;
         let top = scrolled_top(&self.dependency_scroll, row_px);
         let last_visible = top + viewport_rows(&self.dependency_scroll, row_px).saturating_sub(1);
         let target = if line < top {
@@ -568,8 +568,7 @@ impl RepositoryView {
         let handler = self.dependency_handler(cx);
         let model = self.history_deps();
         let scroll = &self.dependency_scroll;
-        let view = model
-            .inventory_view(|total| scrolled_rows(scroll, total, theme::DEPENDENCY_ROW_HEIGHT_PX));
+        let view = model.inventory_view(|total| scrolled_rows(scroll, total, theme::CONTROL_H_PX));
         let comparing = model.comparing_refs();
         let search = self.search_field(DEPENDENCIES_SEARCH_ID);
         let detail = match model.delta_detail_view() {

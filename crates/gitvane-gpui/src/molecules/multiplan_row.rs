@@ -55,10 +55,7 @@ pub fn multiplan_queue_row(
                 .child(meta_text(pill.label.clone()))
         }));
     pressable(
-        selected_wash(
-            div().min_h(px(theme::MULTIPLAN_QUEUE_ROW_HEIGHT_PX)).flex().items_center().gap_2(),
-            selected,
-        ),
+        selected_wash(div().min_h(px(theme::HEIGHT_44_PX)).flex().items_center().gap_2(), selected),
         row_id,
         press(move |event, window, cx| on_row(event, window, cx)),
     )

@@ -161,7 +161,7 @@ fn push_file_group(rows: &mut Vec<DiffRow>, placement: &Placement, file: usize) 
 }
 
 fn push_composer(rows: &mut Vec<DiffRow>) {
-    rows.extend((0..theme::DIFF_COMPOSER_ROWS).map(|slice| DiffRow::Composer { slice }));
+    rows.extend((0..theme::ROWS_8).map(|slice| DiffRow::Composer { slice }));
 }
 
 pub fn weave_threads(

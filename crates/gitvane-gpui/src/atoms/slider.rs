@@ -56,7 +56,7 @@ pub fn value_slider(
     let percentage = state.read(cx).percentage();
     let thumb = SliderThumb::new(state)
         .absolute()
-        .top(px(-(theme::SLIDER_THUMB_PX - theme::SLIDER_TRACK_HEIGHT_PX) / 2.0))
+        .top(px(-(theme::SLIDER_THUMB_PX - theme::HEIGHT_4_PX) / 2.0))
         .left(relative(percentage.end))
         .ml(px(-theme::SLIDER_THUMB_PX / 2.0))
         .size(px(theme::SLIDER_THUMB_PX))
@@ -71,7 +71,7 @@ pub fn value_slider(
     let indicator = SliderIndicator::new(state)
         .relative()
         .w_full()
-        .h(px(theme::SLIDER_TRACK_HEIGHT_PX))
+        .h(px(theme::HEIGHT_4_PX))
         .rounded_full()
         .bg(rgb(palette.border))
         .child(fill)
@@ -81,7 +81,7 @@ pub fn value_slider(
             .flex()
             .items_center()
             .w_full()
-            .h(px(theme::SLIDER_HIT_HEIGHT_PX))
+            .h(px(theme::HEIGHT_16_PX))
             .child(indicator),
     )
 }

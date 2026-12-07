@@ -13,7 +13,7 @@ impl DashboardView {
     pub(super) fn render_search(&self) -> Div {
         div()
             .debug_selector(|| SEARCH_FIELD_SELECTOR.to_owned())
-            .min_w(px(theme::SEARCH_FIELD_MIN_WIDTH_PX))
+            .min_w(px(theme::WIDTH_240_PX))
             .children(self.search().map(|search| input_field(search.state())))
     }
 

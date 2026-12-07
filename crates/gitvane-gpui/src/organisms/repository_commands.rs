@@ -167,7 +167,7 @@ fn command_button(kind: CommandKind, state: &ToolbarState, handlers: &ToolbarHan
 
 fn menu_panel(menu: ToolbarMenu, on_menu: &MenuHandler) -> AnyElement {
     v_flex()
-        .p(px(theme::MENU_PADDING_PX))
+        .p(px(theme::SPACE_4_PX))
         .children(menu.items().into_iter().map(|item| {
             let id = toolbar_menu_item_id(&item.slug);
             div()
@@ -220,7 +220,7 @@ fn menu_split(
         toolbar_action_id(menu.slug()),
         ghost_split(primary, chevron),
         panel,
-        theme::TOOLBAR_MENU_WIDTH_PX,
+        theme::WIDTH_220_PX,
         DropdownAlign::Start,
         move |_, _, cx| dismiss(MenuAction::Dismiss, cx),
     )
@@ -257,7 +257,7 @@ pub fn repository_toolbar_actions(
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(theme::TOOLBAR_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .children(state.remote_host.clone().map(|location| {
             div()
                 .id(REMOTE_HOST_SELECTOR)
@@ -267,7 +267,7 @@ pub fn repository_toolbar_actions(
                 .hint(location.clone())
                 .child(
                     icon_badge(IconName::Server, location, BadgeTone::Accent)
-                        .max_w(px(theme::REMOTE_LOCATION_MAX_WIDTH_PX)),
+                        .max_w(px(theme::WIDTH_240_PX)),
                 )
         }))
         .child(toolbar_button(ToolbarAction::Refresh, state, handlers.toolbar))
@@ -353,15 +353,15 @@ fn command_panel(
         .debug_selector(|| COMMAND_PANEL_SELECTOR.to_owned())
         .flex()
         .flex_col()
-        .gap(px(theme::SPACE_3_PX))
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .py(px(theme::SPACE_3_PX))
+        .gap(px(theme::SPACE_12_PX))
+        .px(px(theme::SPACE_16_PX))
+        .py(px(theme::SPACE_12_PX))
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(theme::SPACE_3_PX))
+                .gap(px(theme::SPACE_12_PX))
                 .child(section_title(kind.label()))
                 .children(ref_pair(panel, chosen)),
         )
@@ -376,7 +376,7 @@ fn command_panel(
             div()
                 .flex()
                 .justify_end()
-                .gap(px(theme::SPACE_2_PX))
+                .gap(px(theme::SPACE_8_PX))
                 .child(state.focusable(
                     secondary_button(
                         COMMAND_CANCEL_ID,
@@ -418,7 +418,7 @@ fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
             .flex()
             .min_w_0()
             .items_center()
-            .gap(px(theme::SPACE_2_PX))
+            .gap(px(theme::SPACE_8_PX))
             .child(ref_chip(branch.to_owned(), RefTone::Head, RefRowKind::LocalBranch))
             .children(target.into_iter().flat_map(|target| {
                 [
@@ -430,7 +430,7 @@ fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
 }
 
 fn option_group(title: &'static str, rows: impl Iterator<Item = Stateful<Div>>) -> Div {
-    v_flex().gap(px(theme::SPACE_1_PX)).child(caps_title(title)).children(rows)
+    v_flex().gap(px(theme::SPACE_4_PX)).child(caps_title(title)).children(rows)
 }
 
 fn remote_group(
@@ -486,8 +486,8 @@ fn toggle_row(
         .debug_selector(move || id.to_owned());
     option_row(label, state.focusable(switch, id))
         .justify_between()
-        .px(px(theme::SPACE_3_PX))
-        .py(px(theme::SPACE_2_PX))
+        .px(px(theme::SPACE_12_PX))
+        .py(px(theme::SPACE_8_PX))
 }
 
 fn command_host(
@@ -503,12 +503,7 @@ fn command_host(
         .filter(|panel| owns.contains(&panel.kind))
         .map(|panel| command_panel(panel, state, handlers));
     let dismiss = Rc::clone(handlers.command);
-    dropdown_host(
-        id,
-        trigger,
-        panel,
-        theme::COMMAND_PANEL_WIDTH_PX,
-        DropdownAlign::Start,
-        move |_, _, cx| dismiss(CommandAction::Close, cx),
-    )
+    dropdown_host(id, trigger, panel, theme::WIDTH_520_PX, DropdownAlign::Start, move |_, _, cx| {
+        dismiss(CommandAction::Close, cx)
+    })
 }

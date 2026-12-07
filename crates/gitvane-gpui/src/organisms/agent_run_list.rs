@@ -80,7 +80,7 @@ fn group_section(
 fn skeleton() -> Div {
     v_flex()
         .gap_3()
-        .p(px(theme::FLOW_RAIL_SEARCH_PADDING_PX))
+        .p(px(theme::SPACE_8_PX))
         .children((0..SKELETON_ROWS).map(|_| skeleton_line(SKELETON_WIDTH)))
 }
 
@@ -121,7 +121,7 @@ pub fn agent_run_list(
         .w(px(width_px))
         .child(
             div()
-                .px(px(theme::FLOW_RAIL_SEARCH_PADDING_PX))
+                .px(px(theme::SPACE_8_PX))
                 .pb_2()
                 .child(input_field(search).id(AGENT_RUNS_SEARCH_ID)),
         )

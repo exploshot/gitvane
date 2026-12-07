@@ -42,7 +42,7 @@ fn list_field(label: &'static str, items: &[CardValue]) -> Div {
 }
 
 pub fn card_sections(card: &CardView) -> Div {
-    v_flex().gap(px(theme::COMMIT_CARD_SECTION_GAP_PX)).children(
+    v_flex().gap(px(theme::SPACE_12_PX)).children(
         card.sections
             .iter()
             .filter(|(_, lines)| !lines.is_empty())
@@ -57,8 +57,8 @@ pub fn issue_hovercard(card: &CardView) -> impl IntoElement + use<> {
         .child(hovercard_header().child(card.heading.clone()))
         .child(
             v_flex()
-                .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
-                .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
+                .gap(px(theme::SPACE_12_PX))
+                .p(px(theme::SPACE_14_PX))
                 .children(card.description.as_ref().map(|text| {
                     div()
                         .max_h(px(theme::COMMIT_CARD_BODY_MAX_HEIGHT_PX))
@@ -89,8 +89,8 @@ pub fn issue_hovercard_loading() -> impl IntoElement + use<> {
         .child(hovercard_header().child(copy::ISSUE_PILL_JOB))
         .child(
             v_flex()
-                .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
-                .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
+                .gap(px(theme::SPACE_12_PX))
+                .p(px(theme::SPACE_14_PX))
                 .child(skeleton_line(theme::ISSUE_CARD_SKELETON_LONG))
                 .child(skeleton_line(theme::ISSUE_CARD_SKELETON_SHORT)),
         )

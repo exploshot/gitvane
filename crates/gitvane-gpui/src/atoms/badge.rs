@@ -77,10 +77,8 @@ impl BadgeTone {
             Self::Info => (palette.ref_blue_edge.rgba(), palette.ref_blue.rgba()),
             Self::Quiet => return PillColors::quiet(),
             Self::Teal | Self::Pink | Self::Critical => {
-                return self.tinted_colors(
-                    theme::DEPENDENCY_PILL_BORDER_PERCENT,
-                    theme::DEPENDENCY_PILL_BACKGROUND_PERCENT,
-                );
+                return self
+                    .tinted_colors(theme::DEPENDENCY_PILL_BORDER_PERCENT, theme::PERCENT_14);
             }
         };
         PillColors { text: self.color(), border, background }
@@ -96,13 +94,13 @@ fn frame_with(colors: PillColors) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .h(px(theme::STATUS_PILL_HEIGHT_PX))
-        .px(px(theme::STATUS_PILL_PADDING_X_PX))
-        .rounded(px(theme::STATUS_PILL_RADIUS_PX))
+        .h(px(theme::HEIGHT_19_PX))
+        .px(px(theme::SPACE_7_PX))
+        .rounded(px(theme::RADIUS_FULL_PX))
         .border_1()
         .border_color(colors.border)
         .bg(colors.background)
-        .text_size(px(theme::STATUS_PILL_TEXT_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(colors.text))
         .whitespace_nowrap()
@@ -124,14 +122,14 @@ pub fn chord_badges(tokens: impl IntoIterator<Item = SharedString>) -> Div {
 
 pub fn badge_scaled(label: impl Into<SharedString>, tone: BadgeTone, scale: f32) -> Div {
     badge(label, tone)
-        .h(px(theme::STATUS_PILL_HEIGHT_PX * scale))
-        .px(px(theme::STATUS_PILL_PADDING_X_PX * scale))
-        .rounded(px(theme::STATUS_PILL_RADIUS_PX * scale))
-        .text_size(px(theme::STATUS_PILL_TEXT_PX * scale))
+        .h(px(theme::HEIGHT_19_PX * scale))
+        .px(px(theme::SPACE_7_PX * scale))
+        .rounded(px(theme::RADIUS_FULL_PX * scale))
+        .text_size(px(theme::TYPE_CAPTION_PX * scale))
 }
 
 pub fn tinted_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
-    outline_badge(label, tone, theme::DEPENDENCY_PILL_BACKGROUND_PERCENT)
+    outline_badge(label, tone, theme::PERCENT_14)
 }
 
 pub fn outline_badge(
@@ -140,7 +138,7 @@ pub fn outline_badge(
     background_percent: u32,
 ) -> Div {
     frame_with(tone.tinted_colors(theme::DEPENDENCY_PILL_BORDER_PERCENT, background_percent))
-        .h(px(theme::DEPENDENCY_PILL_HEIGHT_PX))
+        .h(px(theme::HEIGHT_18_PX))
         .font_weight(FontWeight::MEDIUM)
         .child(label.into())
 }
@@ -149,11 +147,7 @@ pub fn label_badge(name: impl Into<SharedString>, color: Option<u32>) -> Div {
     match color {
         Some(color) => frame_with(PillColors {
             text: theme::palette().text,
-            ..PillColors::tinted(
-                color,
-                theme::DEPENDENCY_PILL_BORDER_PERCENT,
-                theme::DEPENDENCY_PILL_BACKGROUND_PERCENT,
-            )
+            ..PillColors::tinted(color, theme::DEPENDENCY_PILL_BORDER_PERCENT, theme::PERCENT_14)
         })
         .child(name.into()),
         None => badge(name, BadgeTone::Info),
@@ -162,11 +156,11 @@ pub fn label_badge(name: impl Into<SharedString>, color: Option<u32>) -> Div {
 
 pub fn soft_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
     let color = tone.color();
-    let background = theme::tint(color, theme::SOFT_BADGE_BACKGROUND_PERCENT).rgba();
+    let background = theme::tint(color, theme::PERCENT_14).rgba();
     frame_with(PillColors { text: color, border: background, background })
         .border_0()
-        .h(px(theme::SOFT_BADGE_HEIGHT_PX))
-        .text_size(px(theme::SOFT_BADGE_TEXT_PX))
+        .h(px(theme::HEIGHT_16_PX))
+        .text_size(px(theme::TEXT_10_5_PX))
         .child(label.into())
 }
 
@@ -177,19 +171,16 @@ pub enum ChipSize {
 }
 
 pub fn outline_chip(label: impl Into<SharedString>, tone: BadgeTone, size: ChipSize) -> Div {
-    frame_with(tone.tinted_colors(
-        theme::DEPENDENCY_CHIP_BORDER_PERCENT,
-        theme::DEPENDENCY_CHIP_BACKGROUND_PERCENT,
-    ))
-    .when(size == ChipSize::Compact, |chip| {
-        chip.h(px(theme::DEPENDENCY_PILL_HEIGHT_PX))
-            .px(px(theme::DEPENDENCY_CHIP_PADDING_X_PX))
-            .font_weight(FontWeight::NORMAL)
-    })
-    .rounded(px(theme::RADIUS_SM_PX))
-    .text_size(px(theme::DEPENDENCY_CHIP_TEXT_PX))
-    .font_family(theme::MONO_FONT_FAMILY)
-    .child(label.into())
+    frame_with(tone.tinted_colors(theme::PERCENT_40, theme::PERCENT_10))
+        .when(size == ChipSize::Compact, |chip| {
+            chip.h(px(theme::HEIGHT_18_PX))
+                .px(px(theme::SPACE_6_PX))
+                .font_weight(FontWeight::NORMAL)
+        })
+        .rounded(px(theme::RADIUS_SM_PX))
+        .text_size(px(theme::TEXT_10_5_PX))
+        .font_family(theme::MONO_FONT_FAMILY)
+        .child(label.into())
 }
 
 pub fn icon_badge(name: IconName, label: impl Into<SharedString>, tone: BadgeTone) -> Div {

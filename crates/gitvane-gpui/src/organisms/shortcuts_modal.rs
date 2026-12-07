@@ -59,7 +59,7 @@ pub fn shortcuts_modal(
         .flex()
         .flex_col()
         .gap_2()
-        .w(px(theme::SHORTCUTS_MODAL_WIDTH_PX))
+        .w(px(theme::WIDTH_420_PX))
         .max_h(max_height)
         .p_3()
         .rounded_md()

@@ -71,9 +71,9 @@ fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
         .debug_selector(move || selector)
         .flex()
         .flex_none()
-        .gap(px(theme::GRAPH_WIP_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::GRAPH_WIP_TEXT_PX))
+        .text_size(px(theme::TEXT_10_PX))
         .children(
             entries.into_iter().filter(|entry| entry.count > 0 || !entry.hidden_when_zero).map(
                 |entry| {
@@ -98,8 +98,8 @@ fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> Stateful<Div
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(theme::GRAPH_WIP_OPEN_GAP_PX))
-            .text_size(px(theme::GRAPH_WIP_TEXT_PX))
+            .gap(px(theme::SPACE_4_PX))
+            .text_size(px(theme::TEXT_10_PX))
             .text_color(rgb(palette.accent))
             .child(SharedString::from(copy::GRAPH_WIP_OPEN_WORKTREE))
             .child(icon_sized(IconName::ExternalLink, IconSize::Tiny, palette.accent)),
@@ -123,7 +123,7 @@ fn current_marker(path: &str) -> Div {
     div()
         .debug_selector(move || selector)
         .truncate()
-        .text_size(px(theme::GRAPH_WIP_TEXT_PX))
+        .text_size(px(theme::TEXT_10_PX))
         .text_color(rgb(theme::palette().text_muted))
         .child(SharedString::from(copy::GRAPH_WIP_CURRENT))
 }
@@ -135,7 +135,7 @@ fn unavailable_marker(path: &str, reason: Option<WorktreeUnavailableReason>) -> 
         .id(UNAVAILABLE_TOOLTIP_ID)
         .debug_selector(move || selector)
         .truncate()
-        .text_size(px(theme::GRAPH_WIP_TEXT_PX))
+        .text_size(px(theme::TEXT_10_PX))
         .text_color(rgb(theme::palette().text_muted))
         .hint(SharedString::from(tooltip))
         .child(SharedString::from(copy::WORKTREE_ROW_UNAVAILABLE))
@@ -161,7 +161,7 @@ fn branch_label(path: &str, branch: String) -> Div {
         .debug_selector(move || selector)
         .min_w_0()
         .truncate()
-        .text_size(px(theme::GRAPH_WIP_NAME_TEXT_PX))
+        .text_size(px(theme::TEXT_10_5_PX))
         .text_color(rgb(theme::palette().teal))
         .child(SharedString::from(branch))
 }
@@ -190,7 +190,7 @@ pub fn uncommitted_row(
         .flex()
         .items_center()
         .w_full()
-        .h(px(theme::COMMIT_ROW_HEIGHT_PX))
+        .h(px(theme::CONTROL_H_PX))
         .child(
             faded(graph_cell(columns, GraphColumn::Refs, true), dim)
                 .id(REFS_TOOLTIP_ID)
@@ -210,7 +210,7 @@ pub fn uncommitted_row(
             faded(graph_cell(columns, GraphColumn::Message, true), dim)
                 .flex()
                 .items_center()
-                .gap(px(theme::GRAPH_WIP_GAP_PX))
+                .gap(px(theme::SPACE_8_PX))
                 .overflow_hidden()
                 .child(badge(SharedString::from(copy::GRAPH_WIP_LABEL), BadgeTone::Warning))
                 .child(match worktree.readout {

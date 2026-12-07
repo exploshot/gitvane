@@ -38,7 +38,7 @@ pub fn settings_page(header: Option<SettingsPageHeader>, body: impl IntoElement)
             v_flex()
                 .gap_4()
                 .w_full()
-                .max_w(px(theme::SETTINGS_PAGE_MAX_WIDTH_PX))
+                .max_w(px(theme::PAGE_MAX_FORM_PX))
                 .children(heading_block)
                 .child(body),
         )
@@ -73,7 +73,7 @@ pub fn settings_shell(
     v_flex().size_full().child(header).child(
         div().flex().flex_1().min_h_0().child(tree).child(page).child(match aside {
             Some(aside) => aside.into_any_element(),
-            None => div().flex_none().w(px(theme::SETTINGS_ASIDE_WIDTH_PX)).into_any_element(),
+            None => div().flex_none().w(px(theme::PANE_NAV_DEFAULT_PX)).into_any_element(),
         }),
     )
 }

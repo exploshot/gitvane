@@ -587,7 +587,7 @@ pub fn flatten(
             encoding: entry.encoding.map(encoding_label),
         }));
         if previewable(entry) && blob_oids(entry).next().is_some() {
-            rows.extend((0..theme::DIFF_IMAGE_BLOCK_ROWS).map(|slice| DiffRow::ImageSlice {
+            rows.extend((0..theme::ROWS_8).map(|slice| DiffRow::ImageSlice {
                 slice,
                 before: blob_oid(&entry.old_blob).cloned(),
                 after: blob_oid(&entry.new_blob).cloned(),
@@ -991,26 +991,26 @@ impl DiffModel {
     }
 
     pub fn text_width_px(&self, list_px: f32) -> f32 {
-        let fixed = theme::DIFF_BAR_WIDTH_PX
-            + theme::DIFF_GUTTER_WIDTH_PX
+        let fixed = theme::WIDTH_2_PX
+            + theme::WIDTH_56_PX
             + theme::DIFF_MARKER_WIDTH_PX
             + self.gutter_px.get();
         match self.layout {
-            DiffLayout::Unified => list_px - fixed - theme::DIFF_GUTTER_WIDTH_PX,
+            DiffLayout::Unified => list_px - fixed - theme::WIDTH_56_PX,
             DiffLayout::Split => list_px / 2.0 - fixed,
         }
     }
 
     pub fn wrap_columns(&self, list_px: f32) -> Option<usize> {
-        self.flow.columns(self.text_width_px(list_px), theme::DIFF_FONT_PX)
+        self.flow.columns(self.text_width_px(list_px), theme::TYPE_ROW_SECONDARY_PX)
     }
 
     pub fn row_heights(&self, list_px: f32) -> Rc<RowHeights> {
-        self.flow.heights(theme::DIFF_ROW_HEIGHT_PX, self.wrap_columns(list_px))
+        self.flow.heights(theme::CONTROL_H_SM_PX, self.wrap_columns(list_px))
     }
 
     pub fn max_hscroll(&self, list_px: f32) -> f32 {
-        self.flow.max_scroll(theme::DIFF_FONT_PX, self.text_width_px(list_px))
+        self.flow.max_scroll(theme::TYPE_ROW_SECONDARY_PX, self.text_width_px(list_px))
     }
 
     fn laid_out(&self, files: &[DiffFile]) -> Vec<DiffRow> {

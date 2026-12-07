@@ -61,7 +61,7 @@ fn toolbar(run: &AgentRun, on_action: &Handler) -> Div {
     h_flex()
         .flex_none()
         .gap_3()
-        .px(px(theme::PANEL_PADDING_X_PX))
+        .px(px(theme::SPACE_16_PX))
         .py_2()
         .border_b_1()
         .border_color(rgb(palette.border))
@@ -230,7 +230,7 @@ fn console(
         )
         .child(
             log_box(AGENT_RUN_CONSOLE_ID, AGENT_RUN_CONSOLE_SELECTOR, console_lines(model))
-                .h(px(theme::AGENT_CONSOLE_HEIGHT_PX))
+                .h(px(theme::HEIGHT_300_PX))
                 .track_scroll(scroll),
         )
 }
@@ -278,7 +278,7 @@ pub fn agent_run_inspector(
     } else {
         let rows = model.timeline(now_seconds);
         v_flex()
-            .gap(px(theme::AGENT_INSPECTOR_GAP_PX))
+            .gap(px(theme::SPACE_16_PX))
             .child(facts(model, now_seconds, on_action))
             .when(!rows.is_empty(), |body| {
                 body.child(
@@ -296,8 +296,8 @@ pub fn agent_run_inspector(
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p(px(theme::PANEL_PADDING_X_PX))
-            .child(v_flex().gap(px(theme::AGENT_INSPECTOR_GAP_PX)).child(tabs).child(body)),
+            .p(px(theme::SPACE_16_PX))
+            .child(v_flex().gap(px(theme::SPACE_16_PX)).child(tabs).child(body)),
     )
 }
 

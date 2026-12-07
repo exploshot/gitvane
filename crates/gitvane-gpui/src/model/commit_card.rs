@@ -214,11 +214,7 @@ impl CommitCard {
         if entered && open || !entered && (!open || self.pinned) {
             return None;
         }
-        let delay_ms = if entered {
-            theme::COMMIT_CARD_OPEN_DELAY_MS
-        } else {
-            theme::COMMIT_CARD_CLOSE_DELAY_MS
-        };
+        let delay_ms = if entered { theme::MS_500 } else { theme::MS_300 };
         Some(CardTimer { epoch: self.epoch, delay_ms, show: entered })
     }
 
@@ -231,9 +227,9 @@ impl CommitCard {
 
     fn in_safe_triangle(&self, pointer: Point<Pixels>) -> bool {
         let apex = self.anchor;
-        let left = apex.x + px(theme::HOVERCARD_OFFSET_X_PX);
-        let top = apex.y + px(theme::HOVERCARD_OFFSET_Y_PX);
-        let right = left + px(theme::COMMIT_CARD_WIDTH_PX);
+        let left = apex.x + px(theme::SPACE_12_PX);
+        let top = apex.y + px(theme::SPACE_16_PX);
+        let right = left + px(theme::WIDTH_380_PX);
         let bottom = top + px(theme::HOVERCARD_SAFE_HEIGHT_PX);
         let side = |a: Point<Pixels>, b: Point<Pixels>| {
             let (ax, ay) = (f32::from(a.x), f32::from(a.y));

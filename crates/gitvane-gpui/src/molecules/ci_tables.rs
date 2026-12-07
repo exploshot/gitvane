@@ -65,7 +65,7 @@ fn slow_row(row: &CiSlowRow) -> Div {
         .relative()
         .flex_1()
         .min_w_0()
-        .h(px(theme::CI_BAR_HEIGHT_PX))
+        .h(px(theme::HEIGHT_6_PX))
         .rounded_full()
         .bg(rgb(palette.surface_sunken))
         .children(row.previous.map(|previous| bar(previous, palette.control_border)))
@@ -77,7 +77,7 @@ fn slow_row(row: &CiSlowRow) -> Div {
         .gap_2()
         .child(
             div()
-                .w(px(theme::CI_NAME_WIDTH_PX))
+                .w(px(theme::WIDTH_120_PX))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -99,7 +99,7 @@ fn axis_row(ticks: &[String]) -> Div {
     div()
         .flex()
         .gap_2()
-        .child(div().w(px(theme::CI_NAME_WIDTH_PX)).flex_none())
+        .child(div().w(px(theme::WIDTH_120_PX)).flex_none())
         .child(
             div()
                 .flex_1()

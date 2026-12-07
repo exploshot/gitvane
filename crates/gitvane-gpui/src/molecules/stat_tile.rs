@@ -16,20 +16,19 @@ fn tone_color(tone: StatTone) -> u32 {
 
 fn stat_value(value: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(theme::INSIGHTS_STAT_VALUE_PX))
+        .text_size(px(theme::TYPE_STAT_PX))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(theme::palette().text))
         .child(value.into())
 }
 
 fn stat_row(value: Div, spark: Div) -> Div {
-    div().flex().items_center().gap_3().child(div().flex_1().min_w_0().child(value)).child(
-        div()
-            .flex_none()
-            .w(px(theme::INSIGHTS_STAT_SPARK_WIDTH_PX))
-            .h(px(theme::INSIGHTS_SPARK_HEIGHT_PX))
-            .child(spark),
-    )
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(div().flex_1().min_w_0().child(value))
+        .child(div().flex_none().w(px(theme::WIDTH_120_PX)).h(px(theme::CONTROL_H_PX)).child(spark))
 }
 
 fn stat_tile(tile: &StatTile) -> Div {

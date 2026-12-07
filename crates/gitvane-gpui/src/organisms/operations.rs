@@ -401,7 +401,7 @@ pub fn conflicts_panel(
             .child(empty_state(copy::CONFLICTS_EMPTY, None, CONFLICTS_EMPTY_SELECTOR))
             .child(footer);
     };
-    let files = v_flex().w(px(theme::CONFLICT_FILES_WIDTH_PX)).flex_none().children(
+    let files = v_flex().w(px(theme::PANE_NAV_DEFAULT_PX)).flex_none().children(
         model.files().iter().enumerate().map(|(index, file)| {
             let resolved = if file.is_resolved() {
                 copy::marked(copy::MARK_DONE, &file.path)
@@ -471,7 +471,7 @@ pub fn conflicts_panel(
                 .id(CONFLICT_HUNK_LIST_ID)
                 .flex()
                 .flex_col()
-                .max_h(px(theme::CONFLICT_HUNKS_MAX_HEIGHT_PX))
+                .max_h(px(theme::HEIGHT_120_PX))
                 .overflow_y_scroll()
                 .track_scroll(hunk_scroll)
                 .children(hunk_rows(editor, selected.hunk_cursor(), on_action))

@@ -139,7 +139,7 @@ pub fn flow_rail(
             v_flex()
                 .flex_none()
                 .gap_1()
-                .p(px(theme::FLOW_RAIL_SEARCH_PADDING_PX))
+                .p(px(theme::SPACE_8_PX))
                 .child(
                     input_field(search)
                         .id(FLOW_SEARCH_ID)

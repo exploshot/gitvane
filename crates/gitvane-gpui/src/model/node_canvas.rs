@@ -416,9 +416,9 @@ impl Minimap {
 }
 
 fn fit_control_frame(canvas: Point2) -> Rect {
-    let reach = theme::CANVAS_CONTROL_MARGIN_PX + theme::ICON_TINY_PX;
-    let width = reach + theme::CONTROL_BUTTON_PADDING_X_PX * 2.0;
-    Rect::new(canvas.0 - width, 0.0, width, reach + theme::CONTROL_BUTTON_PADDING_Y_PX * 2.0)
+    let reach = theme::SPACE_16_PX + theme::ICON_SM_PX;
+    let width = reach + theme::SPACE_8_PX * 2.0;
+    Rect::new(canvas.0 - width, 0.0, width, reach + theme::SPACE_4_PX * 2.0)
 }
 
 pub fn minimap_frame(canvas: Point2) -> Rect {

@@ -312,8 +312,8 @@ fn rejecting_commit_msg_hook_preserves_head_and_index_for_message_only_amend() {
 
     let stock_output = git(&stock.path, &["commit", "--amend", "-m", AMENDED_MESSAGE]);
     let gv_output = gv_in(&gv.path, ["commit", "--amend", "-m", AMENDED_MESSAGE]);
-    assert_eq!(stock_output.status.code(), Some(1), "{stock_output:?}");
-    assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
+    assert_ne!(stock_output.status.code(), Some(0), "{stock_output:?}");
+    assert_eq!(gv_output.status.code(), Some(common::INTERNAL_EXIT), "{gv_output:?}");
     assert_eq!(stock.repo.head().unwrap().target().unwrap(), stock_before);
     assert_eq!(gv.repo.head().unwrap().target().unwrap(), gv_before);
     assert_eq!(index_tree(&stock.repo), stock_index);

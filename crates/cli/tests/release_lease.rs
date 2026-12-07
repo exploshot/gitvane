@@ -271,6 +271,7 @@ fn launcher_preserves_occupied_fd_63() {
     command
         .args(["--exact", "release_lease::launcher_preserves_occupied_fd_63", "--nocapture"])
         .env(OCCUPIED_FD_TEST_CHILD, "1")
+        .env("GITVANE_DATA_DIR", root.path().join("data"))
         .env(OCCUPIED_FD_PATH_ENV, &occupied);
     unsafe {
         command.pre_exec(move || {
@@ -335,6 +336,7 @@ fn symlinked_releases_with_another_name_launches_current_and_resolves_helper() {
     assert_eq!(resolve_running_executable(&retired).unwrap(), vanished);
     assert!(!releases.join(HELPER_NAME).exists());
     let mut command = Command::new(alias.join(LAUNCHER_NAME));
+    command.env("GITVANE_DATA_DIR", root.path().join("data"));
     let output = retry_executable_file_busy(|| command.output()).unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout, LAUNCH_MARKER.as_bytes());
@@ -393,7 +395,11 @@ fn launcher_waits_for_rollback_to_restore_current() {
     flock(&install_lock, FlockOperation::LockExclusive).unwrap();
 
     let mut running = retry_executable_file_busy(|| {
-        Command::new(&launcher).arg("--help").stdout(Stdio::piped()).spawn()
+        Command::new(&launcher)
+            .arg("--help")
+            .env("GITVANE_DATA_DIR", root.path().join("data"))
+            .stdout(Stdio::piped())
+            .spawn()
     })
     .unwrap();
     std::thread::sleep(ROLLBACK_LOCK_WINDOW);

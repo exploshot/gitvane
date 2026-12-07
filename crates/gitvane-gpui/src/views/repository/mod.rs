@@ -29,26 +29,27 @@ use workspace_runtime::repository_watch_hub::HubSubscription;
 use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
-    SearchInput, SurfaceVariant, TextInput, adorned_input_field, flow_width_px, icon_button,
-    icon_sized, jump_to_row, keep_top, muted_text, press, press_if, reveal_row, scrolled_rows,
-    scrolled_top, secondary_button, section_title, split_gutter, split_pane_handle, surface,
-    text_action, text_input, toolbar_divider, viewport_rows,
+    SearchInput, SurfaceVariant, TextInput, TooltipExt, adorned_input_field, flow_width_px,
+    icon_button, icon_sized, jump_to_row, keep_top, muted_text, press, press_if, reveal_row,
+    scrolled_rows, scrolled_top, secondary_button, section_title, split_gutter, split_pane_handle,
+    surface, text_action, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
-    BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_SCOPE_ID, COMPARE_FILES_ID,
-    COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
-    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID,
-    DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID,
-    HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID,
-    ISSUES_BUTTON_ID, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB, MANAGEMENT_OVERLAY_ID,
-    REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR,
-    REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID,
-    REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR,
-    REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID,
-    SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID,
-    VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id,
-    hunk_revert_id, hunk_stage_id, hunk_unstage_id, view_menu_item_id,
+    BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_SCOPE_ID, COMMIT_SEARCH_SCOPE_ID,
+    COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID,
+    COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID,
+    DEPENDENCIES_SEARCH_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID,
+    HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, INSIGHTS_OPEN_ID,
+    INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB,
+    MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID,
+    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
+    REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
+    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
+    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
+    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
+    compare_file_id, hunk_discard_id, hunk_revert_id, hunk_stage_id, hunk_unstage_id,
+    view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -118,7 +119,7 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::diff_images::load_diff_images;
-use gpui_base::v_flex;
+use gpui_base::{h_flex, v_flex};
 use worktree_inspection::{InspectedWorktree, WorkingTarget};
 
 const REVEAL_RETRY_LIMIT: u32 = 3;
@@ -1576,9 +1577,12 @@ impl RepositoryView {
         self.reveal_commit(&revision, cx);
     }
 
-    fn toggle_find_scope(&mut self, cx: &mut Context<Self>) {
+    fn select_find_scope(&mut self, scoped: bool, cx: &mut Context<Self>) {
+        if self.code_search.is_scoped() == scoped {
+            return;
+        }
         self.code_search.toggle_scope();
-        if self.code_search.is_scoped() && !self.find.query().is_empty() {
+        if scoped && !self.find.query().is_empty() {
             self.run_code_search(cx);
         }
         self.focus_find(cx);
@@ -4872,12 +4876,30 @@ impl RepositoryView {
                     })
                     .on_key_down(on_find_key)
                 },
-                mode_pill(
-                    CODE_SEARCH_SCOPE_ID,
-                    copy::CODE_SEARCH_SCOPE,
-                    self.code_search.is_scoped(),
-                    cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_find_scope(cx)),
-                ),
+                h_flex()
+                    .gap_1()
+                    .child(
+                        mode_pill(
+                            COMMIT_SEARCH_SCOPE_ID,
+                            copy::COMMIT_SEARCH_SCOPE,
+                            !code_scoped,
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.select_find_scope(false, cx)
+                            }),
+                        )
+                        .hint(copy::HISTORY_FIND_PLACEHOLDER),
+                    )
+                    .child(
+                        mode_pill(
+                            CODE_SEARCH_SCOPE_ID,
+                            copy::CODE_SEARCH_SCOPE,
+                            code_scoped,
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.select_find_scope(true, cx)
+                            }),
+                        )
+                        .hint(copy::CODE_SEARCH_PLACEHOLDER),
+                    ),
                 find_counter,
                 !found.is_empty() && !code_scoped,
                 FindBarHandlers {

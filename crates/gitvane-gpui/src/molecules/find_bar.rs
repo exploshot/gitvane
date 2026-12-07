@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, Keystroke, SharedString, Stateful, px};
+use gpui::{Div, Keystroke, SharedString, px};
 
 use crate::atoms::{ClickHandler, IconButtonKind, IconName, icon_button, search_counter};
 use crate::copy;
@@ -30,7 +30,7 @@ pub fn find_key(keystroke: &Keystroke) -> Option<FindKey> {
 
 pub fn find_bar(
     field: impl FnOnce(Div) -> Div,
-    scope: Stateful<Div>,
+    scope: Div,
     counter: SharedString,
     stepping: bool,
     handlers: FindBarHandlers,

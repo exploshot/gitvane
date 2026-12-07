@@ -104,7 +104,8 @@ pub const COMPARE_FORM_ACTION: &str = "Compare revisions…";
 pub const COMPARE_LOAD: &str = "Load";
 pub const COMPARE_OLD_PLACEHOLDER: &str = "Old SHA or ref";
 pub const COMPARE_NEW_PLACEHOLDER: &str = "New SHA or ref";
-pub const HISTORY_FIND_PLACEHOLDER: &str = "Filter commits";
+pub const HISTORY_FIND_PLACEHOLDER: &str = "Filter commits by message, author or SHA";
+pub const CODE_SEARCH_PLACEHOLDER: &str = "Search added or removed code in all history";
 pub const FIND_PREVIOUS: &str = "Previous match";
 pub const FIND_NEXT: &str = "Next match";
 pub const FIND_CLOSE: &str = "Clear find";
@@ -132,7 +133,8 @@ pub fn compare_subject(old: &str, new: &str) -> String {
     format!("{old}..{new}")
 }
 pub const SEARCH_FIELD_CLEAR: &str = "Clear";
-pub const CODE_SEARCH_SCOPE: &str = "Code history";
+pub const COMMIT_SEARCH_SCOPE: &str = "Commits";
+pub const CODE_SEARCH_SCOPE: &str = "Code changes";
 pub const CODE_SEARCH_EMPTY: &str = "No matching commits";
 pub const CODE_SEARCH_FOUND: &str = "Matching commits";
 pub const CODE_SEARCH_TRUNCATED: &str = "Search stopped at its commit or result bound";

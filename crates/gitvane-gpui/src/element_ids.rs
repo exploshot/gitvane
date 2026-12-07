@@ -627,6 +627,7 @@ pub fn graph_column_handle_id(label: &str) -> SharedString {
     SharedString::from(graph_column_handle_selector(label))
 }
 
+pub const COMMIT_SEARCH_SCOPE_ID: &str = "commit-search-scope";
 pub const CODE_SEARCH_SCOPE_ID: &str = "code-search-scope";
 pub const SEARCH_FIELD_CLEAR_ID_PREFIX: &str = "search-field-clear-";
 pub const CODE_SEARCH_HITS_ID: &str = "code-search-hits";

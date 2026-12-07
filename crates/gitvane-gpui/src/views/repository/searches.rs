@@ -225,6 +225,12 @@ impl RepositoryView {
         let switcher_placeholder = self.switcher_menu.map(|menu| switcher_spec(menu).placeholder);
         self.retitle_search(SWITCHER_SEARCH_ID, switcher_placeholder, window, cx);
         self.retitle_search(CONTEXT_PROMPT_ID, self.context.prompt_label(), window, cx);
+        let find_placeholder = if self.code_search.is_scoped() {
+            copy::CODE_SEARCH_PLACEHOLDER
+        } else {
+            copy::HISTORY_FIND_PLACEHOLDER
+        };
+        self.retitle_search(GRAPH_FIND_ID, Some(find_placeholder), window, cx);
         if let Some(search) = self.search_focus_pending.take().and_then(|id| self.searches.get(id))
         {
             search.focus(window, cx);

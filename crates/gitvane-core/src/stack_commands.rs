@@ -2027,18 +2027,13 @@ pub enum LiveRefState {
     Missing,
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct StaleTip {
     pub branch_name: String,
     pub stored_tip_oid: String,
     pub live_ref: LiveRefState,
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ShownStack {
-    #[serde(flatten)]
     pub stack: Stack,
     pub stale_tips: Vec<StaleTip>,
 }

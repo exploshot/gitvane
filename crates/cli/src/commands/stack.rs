@@ -482,7 +482,7 @@ enum StackResult {
         stacks: Vec<Stack>,
         rejected: Vec<DiscoveryRejection>,
     },
-    Show(Box<stack_commands::ShownStack>),
+    Show(Box<Stack>),
     Create(Box<Stack>),
     Update(Box<Stack>),
     Rename(Box<Stack>),
@@ -847,7 +847,7 @@ async fn show(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
     let shown = blocking(move || stack_commands::resolve_live_tips(&repo_path, stored)).await?;
     let text = views::stack::show(&shown.stack) + &views::stack::stale_lines(&shown.stale_tips);
-    let result = StackResult::Show(Box::new(shown));
+    let result = StackResult::Show(Box::new(shown.stack));
     Output::new(SHOW_COMMAND, &result, text)
 }
 

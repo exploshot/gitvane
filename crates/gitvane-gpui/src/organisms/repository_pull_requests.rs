@@ -3,8 +3,8 @@ use gpui::{Div, ScrollHandle, SharedString, Stateful, div};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, mono_text,
-    muted_text, press, press_if, scrolled_rows, section_title, status_dot, text_action,
-    text_input, virtual_list,
+    muted_text, press, press_if, scrolled_rows, section_title, status_dot, text_action, text_input,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{

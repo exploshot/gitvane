@@ -325,6 +325,7 @@ pub use load_gate::Begin;
 pub use local_pull_request_form::{
     LocalPullRequestDraft, LocalPullRequestField, LocalPullRequestForm,
 };
+pub use local_pull_requests::{LocalPullRequestGroup, local_pull_request_count};
 pub use local_review::{
     AgentReviewDigest, AgentSuggestionRow, CheckRowView, CheckSeverity, LocalReviewAction,
     LocalReviewField, LocalReviewMeta, LocalReviewModel, LocalReviewSnapshot, LocalReviewTab,
@@ -438,7 +439,6 @@ pub use repository_commands::{
     ToolbarAction, ToolbarMenu, ToolbarReadiness, command_unavailable, default_remote_name,
     policy_hint, policy_label, push_warning_lines,
 };
-pub use local_pull_requests::{LocalPullRequestGroup, local_pull_request_count};
 pub use repository_pull_requests::{
     FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PrDensity, PullRequestFilter,
     PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,

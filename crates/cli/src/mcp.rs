@@ -64,6 +64,7 @@ const LAYER_REMOVE_TOOL: &str = "layer.remove";
 const FILE_READ_TOOL: &str = "git.file.read";
 const PATCH_APPLY_TOOL: &str = "git.patch.apply";
 const PATCH_FROM_COMMIT_TOOL: &str = "git.patch.from-commit";
+const AGENT_RUN_AUTHOR_TOOL: &str = "agent.run.author";
 const CONFLICT_RESOLVE_TOOL: &str = "git.conflicts.resolve-plan";
 const INPUT_FILE_ARG: &str = "input_file";
 const STDIN_PATH: &str = "-";
@@ -734,6 +735,14 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             all_of.push(source_clause);
         } else {
             schema["allOf"] = json!([source_clause]);
+        }
+    }
+    if tool == AGENT_RUN_AUTHOR_TOOL {
+        let selection = json!({"anyOf": [{"required": ["run_id"]}, {"required": ["title"]}]});
+        if let Some(all_of) = schema["allOf"].as_array_mut() {
+            all_of.push(selection);
+        } else {
+            schema["allOf"] = json!([selection]);
         }
     }
     if matches!(tool, LAYER_FETCH_TOOL | LAYER_REMOVE_TOOL) {

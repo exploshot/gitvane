@@ -42,6 +42,25 @@ const OUTCOME_ACCEPTED: &str = "accepted";
 const OUTCOME_PASSED: &str = "passed";
 const GREEN_GATE: &str = "Green";
 
+struct StoredProgress {
+    store: Arc<store::SqlStore>,
+    revision: tokio::sync::Mutex<u64>,
+}
+
+impl FlowProgress for StoredProgress {
+    fn persist<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut revision = self.revision.lock().await;
+            self.store.update_flow_execution(execution.clone(), *revision).await?;
+            *revision = execution.revision;
+            Ok(())
+        })
+    }
+}
+
 struct PreparedFlowRunner {
     live: LiveFlowRunner,
     failed_author: Option<String>,
@@ -77,10 +96,9 @@ impl FlowNodeRunner for PreparedFlowRunner {
                     result.outcome = OUTCOME_PASSED.to_owned();
                     result.gate_result = Some(GREEN_GATE.to_owned());
                 }
-                FlowNodeType::DeliveryHarvest => {
+                FlowNodeType::DeliveryHarvest | FlowNodeType::DeliveryCleanup => {
                     return self.live.execute(node, execution, progress).await;
                 }
-                FlowNodeType::DeliveryCleanup => {}
                 _ => return Err(Error::Flow { reason: FlowRejection::UnknownNode }),
             }
             Ok(result)
@@ -210,7 +228,7 @@ async fn deliver_with_authors(
         workspace_runtime::agent_run_launch::RunLaunchConfig::default(),
     )?;
     let runner = PreparedFlowRunner {
-        live: LiveFlowRunner::new(Arc::new(services), store, None),
+        live: LiveFlowRunner::new(Arc::new(services), Arc::clone(&store), None),
         failed_author: if failed_latest {
             Some("alternative-author".to_owned())
         } else {
@@ -274,7 +292,12 @@ async fn deliver_with_authors(
         },
         START_TIME,
     )?;
-    flow_execution::drive(&runner, &mut execution, START_TIME).await?;
+    execution = store.create_flow_execution(execution).await?;
+    let progress = StoredProgress {
+        store: Arc::clone(&store),
+        revision: tokio::sync::Mutex::new(execution.revision),
+    };
+    flow_execution::drive_with_progress(&runner, &progress, &mut execution, START_TIME).await?;
     assert_eq!(execution.state, FlowExecutionState::WaitingReview);
     if let Some(failed) = alternate {
         let alternative = execution
@@ -289,9 +312,9 @@ async fn deliver_with_authors(
             .find(|node| node.node_id == "implement")
             .ok_or("first author missing")?;
         assert_eq!(first.attempts, 1);
-        assert_eq!(first.local_pull_request_ids().count(), usize::from(!failed));
+        assert_eq!(first.local_pull_request_ids().count(), usize::from(failed_latest || !failed));
     }
-    flow_execution::approve(&runner, &mut execution, REVIEW_TIME).await?;
+    flow_execution::approve_with_progress(&runner, &progress, &mut execution, REVIEW_TIME).await?;
     if failed_latest {
         assert_eq!(execution.state, FlowExecutionState::Unavailable);
         let failure = execution.events.last().ok_or("harvest failure missing")?;
@@ -318,7 +341,8 @@ async fn deliver_with_authors(
     assert!(delivery.gate_results.len() >= POPULATION_FLOOR);
     assert!(delivery.gate_results.iter().all(|gate| gate == GREEN_GATE));
     assert_eq!(repository.refname_to_id(TARGET_REF)?, base);
-    flow_execution::approve(&runner, &mut execution, DELIVERY_TIME).await?;
+    flow_execution::approve_with_progress(&runner, &progress, &mut execution, DELIVERY_TIME)
+        .await?;
     assert_eq!(execution.state, FlowExecutionState::Completed);
     assert!(execution.events.len() >= EVENT_POPULATION_FLOOR);
     assert!(execution.events.iter().all(|event| event.state != FlowNodeState::Failed));

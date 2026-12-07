@@ -2842,7 +2842,7 @@ fn remove_with_branch_preserves_independently_bound_missing_cleanup_checkout() {
         assert!(
             matches!(ordinary, shared_errors::Error::Git { operation: "delete_branch", detail }
             if detail.contains("worktree reservation state could not be verified")
-                && detail.contains("Missing"))
+                && detail.contains("the worktree directory is missing"))
         );
         assert!(unrelated.join("tracked").is_file());
 

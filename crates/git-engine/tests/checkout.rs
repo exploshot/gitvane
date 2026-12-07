@@ -50,6 +50,9 @@ fn checkout(
     )
 }
 
+const UNMERGED_DETAIL: &str = "is not merged into HEAD, its upstream or any remote branch";
+const MISSING_WORKTREE_DETAIL: &str = "the worktree directory is missing";
+
 fn delete(fixture: &BareRemoteFixture, name: &str, force: bool) -> Result<(), Error> {
     delete_branch(
         repo_path(fixture),
@@ -79,6 +82,12 @@ fn context_target_reports_merge_reachability_and_refuses_a_stale_branch_tip() {
     let initial = fixture.local.head().unwrap().target().unwrap();
     create(&fixture, "merged", &initial.to_string()).unwrap();
     let topic = remote_topic(&fixture);
+    fixture
+        .local
+        .find_reference(TRACKING_REF)
+        .unwrap()
+        .set_target(initial, "fixture upstream behind topic")
+        .unwrap();
     let unmerged =
         inspect_context_target(repo_path(&fixture), &topic.to_string(), Some(TOPIC)).unwrap();
     assert_eq!(unmerged.branch_merged, Some(false));
@@ -392,7 +401,7 @@ fn delete_uses_upstream_when_head_does_not_contain_branch() {
 }
 
 #[test]
-fn delete_refusal_names_upstream_when_neither_target_contains_branch() {
+fn delete_refusal_says_unmerged_when_no_target_contains_branch() {
     let fixture = BareRemoteFixture::new("branch-delete-upstream-unmerged");
     let initial = fixture.local.head().unwrap().target().unwrap();
     remote_topic(&fixture);
@@ -410,7 +419,7 @@ fn delete_refusal_names_upstream_when_neither_target_contains_branch() {
         .unwrap();
     let error = delete(&fixture, TOPIC, false).unwrap_err();
     assert!(matches!(error, Error::BranchMutationRefused { detail, .. }
-        if detail.contains(TRACKING_REF)));
+        if detail.contains(UNMERGED_DETAIL)));
     assert!(fixture.local.find_branch(TOPIC, BranchType::Local).is_ok());
 }
 
@@ -467,7 +476,7 @@ fn delete_at_tip_refuses_unavailable_worktree_without_removing_branch() {
         error,
         Error::Git { operation: "delete_branch", detail }
             if detail.contains("worktree reservation state could not be verified")
-                && detail.contains("Missing")
+                && detail.contains(MISSING_WORKTREE_DETAIL)
     ));
     assert_eq!(
         fixture.local.find_branch(TOPIC, BranchType::Local).unwrap().get().target(),

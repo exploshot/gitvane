@@ -316,8 +316,13 @@ const CPU_COUNT_KEY: &str = "sandboxing.cpuCount";
 const MEMORY_BYTES_KEY: &str = "sandboxing.memoryBytes";
 const OUTPUT_BYTES_KEY: &str = "sandboxing.outputBytes";
 pub const MICROVM_SCRATCH_ROOT_KEY: &str = "sandboxing.microvmScratchRoot";
-pub const MICRO_VM_ONLY_KEYS: [&str; 5] =
-    [NETWORK_POLICY_KEY, CPU_COUNT_KEY, MEMORY_BYTES_KEY, OUTPUT_BYTES_KEY, MICROVM_SCRATCH_ROOT_KEY];
+pub const MICRO_VM_ONLY_KEYS: [&str; 5] = [
+    NETWORK_POLICY_KEY,
+    CPU_COUNT_KEY,
+    MEMORY_BYTES_KEY,
+    OUTPUT_BYTES_KEY,
+    MICROVM_SCRATCH_ROOT_KEY,
+];
 pub const AGENT_CLI_KEYS: [&str; 3] = [REVIEWER_CLI_KEY, FEATURE_CLI_KEY, CONFLICT_CLI_KEY];
 const CLI_OPTIONS: &[SettingOption] = &[
     SettingOption { value: CODEX_CLI_OPTION, label: "Codex" },

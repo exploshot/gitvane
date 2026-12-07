@@ -207,9 +207,9 @@ const STACK_RESTORE_POINT_RETENTION_PER_STACK: usize = 5;
 const COMPLETE_STACK_RESTACK_COMMAND: &str = "complete_stack_restack";
 const RESTACK_STEP_REF_TARGET_MISMATCH: &str =
     "a completed ref-update step targets a ref other than the node's own branch";
+const ADOPT_BRANCH_NOT_IN_STACK: &str = "adopt-rewritten names a branch that is not in the stack";
 // see NGG-593: merge_base always returns an ancestor of both tips, so this
 // only fires for unrelated histories, which validate_stack would reject too.
-const ADOPT_BRANCH_NOT_IN_STACK: &str = "adopt-rewritten names a branch that is not in the stack";
 const RESTACK_EDGE_FORK_MERGE_BASE_MISSING: &str =
     "no merge base exists between the parent and child branch tips";
 

@@ -887,7 +887,6 @@ async fn update(local: &Local, stack_id: String, payload: String) -> Result<Outp
 async fn rename(local: &Local, stack_id: String, name: String) -> Result<Output, Failure> {
     let identity = identity_path(local)?;
     let store = open_store().await?;
-    let remedy_stack_id = stack_id.clone();
     let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
     let updated = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, _job_context| {
@@ -929,7 +928,9 @@ fn with_adopt_remedy(failure: Failure, stack_id: &str) -> Failure {
                 reason: shared_errors::StackRejection::ExpectedTipMismatch { branch_name, .. },
             } => {
                 let warning = format!(
-                    "{ADOPT_REWRITTEN_REMEDY} `gv stack sync {stack_id} --adopt-rewritten {branch_name}`"
+                    "{ADOPT_REWRITTEN_REMEDY} `gv stack sync {} --adopt-rewritten {}`",
+                    crate::views::shell_quote(stack_id),
+                    crate::views::shell_quote(branch_name)
                 );
                 Failure::LocalWithWarning { error: Box::new(error), warning }
             }
@@ -984,6 +985,7 @@ async fn sync(
     let repo_path = repo_path_string(local)?;
     let identity = identity_path(local)?;
     let store = open_store().await?;
+    let remedy_stack_id = stack_id.clone();
     let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
     let updated = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
@@ -1038,8 +1040,7 @@ async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {
                 )
             },
         )
-        .await
-        .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
+        .await?;
     if let StackOperationState::Paused { pauses } = &operation.state {
         let branches: Vec<String> = pauses
             .iter()

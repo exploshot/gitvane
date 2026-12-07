@@ -132,7 +132,7 @@ pub fn bounded_report(value: &str, limit_bytes: usize) -> String {
     safe
 }
 
-fn shell_quote(value: &str) -> String {
+pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 

@@ -39,7 +39,12 @@ fn effective_owner_keeps_the_single_link_rule() {
     let root = tempfile::tempdir().unwrap();
     let path = file_with_mode(root.path(), "original", 0o755);
     fs::hard_link(&path, root.path().join("alias")).unwrap();
-    assert!(!unwritable_by_others_file(&fs::metadata(path).unwrap(), effective_uid()));
+    let trusted = unwritable_by_others_file(&fs::metadata(path).unwrap(), effective_uid());
+    if rustix::process::geteuid().is_root() {
+        assert!(trusted, "root-owned hard links are trusted");
+    } else {
+        assert!(!trusted, "a hard-linked file owned by a non-root user is refused");
+    }
 }
 
 #[test]

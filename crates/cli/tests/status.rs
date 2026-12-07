@@ -14,6 +14,7 @@ const NESTED_UNTRACKED_ONE: &str = "untracked/one.txt";
 const NESTED_UNTRACKED_TWO: &str = "untracked/two.txt";
 const UNTRACKED_DIRECTORY: &str = "untracked/";
 const SHOW_UNTRACKED_FILES_CONFIG: &str = "status.showUntrackedFiles";
+const SHOW_UNTRACKED_FILES_KEY: &str = "status.showuntrackedfiles";
 const CONCURRENT_READERS: usize = 4;
 const SOURCE_BRANCH: &str = "external-source";
 const SOURCE_CONTENT: &str = "incoming\n";
@@ -163,33 +164,40 @@ fn status_untracked_modes_match_stock_git_in_json_and_table() {
         std::fs::write(fixture.path.join(path), "new\n").unwrap();
     }
 
-    for (mode, stock_mode, expected_paths) in [
-        ("no", "no", vec![TRACKED]),
-        ("normal", "normal", vec![TRACKED, UNTRACKED_DIRECTORY]),
-        ("all", "all", vec![TRACKED, NESTED_UNTRACKED_ONE, NESTED_UNTRACKED_TWO]),
-        ("false", "no", vec![TRACKED]),
-        ("true", "normal", vec![TRACKED, UNTRACKED_DIRECTORY]),
+    let mut compared_modes = Vec::new();
+    for (mode, expected_paths) in [
+        ("no", vec![TRACKED]),
+        ("normal", vec![TRACKED, UNTRACKED_DIRECTORY]),
+        ("all", vec![TRACKED, NESTED_UNTRACKED_ONE, NESTED_UNTRACKED_TWO]),
+        ("false", vec![TRACKED]),
+        ("true", vec![TRACKED, UNTRACKED_DIRECTORY]),
     ] {
-        fixture.repo.config().unwrap().set_str(SHOW_UNTRACKED_FILES_CONFIG, stock_mode).unwrap();
+        fixture.repo.config().unwrap().set_str(SHOW_UNTRACKED_FILES_CONFIG, mode).unwrap();
         let stock = Command::new("git")
             .current_dir(&fixture.path)
             .args(["status", "--porcelain=v1"])
             .output()
             .unwrap();
-        assert_eq!(
-            stock.status.code(),
-            Some(0),
-            "{mode}: {}",
-            String::from_utf8_lossy(&stock.stderr)
-        );
+        if !stock.status.success() {
+            assert!(
+                String::from_utf8_lossy(&stock.stderr).contains(SHOW_UNTRACKED_FILES_KEY),
+                "{mode}: {}",
+                String::from_utf8_lossy(&stock.stderr)
+            );
+            let (exit, reply) = json_in(&fixture.path, ["status"]);
+            assert_ne!(exit, 0, "gv status {mode}: {reply}");
+            assert_eq!(reply["status"], "failure", "gv status {mode}: {reply}");
+            let message = reply["message"].as_str().unwrap().to_ascii_lowercase();
+            assert!(message.contains(SHOW_UNTRACKED_FILES_KEY), "gv status {mode}: {reply}");
+            continue;
+        }
+        compared_modes.push(mode);
         let stock_text = String::from_utf8(stock.stdout).unwrap();
         let mut stock_paths: Vec<_> = stock_text.lines().map(|line| &line[3..]).collect();
         stock_paths.sort_unstable();
         let mut expected_paths = expected_paths;
         expected_paths.sort_unstable();
         assert_eq!(stock_paths, expected_paths, "stock git {mode}");
-        fixture.repo.config().unwrap().set_str(SHOW_UNTRACKED_FILES_CONFIG, mode).unwrap();
-
         let (exit, reply) = json_in(&fixture.path, ["status"]);
         assert_eq!(exit, 0, "gv status {mode}: {reply}");
         assert_success(&reply, "status", "status");
@@ -209,6 +217,9 @@ fn status_untracked_modes_match_stock_git_in_json_and_table() {
             .collect();
         human_paths.sort_unstable();
         assert_eq!(human_paths, stock_paths, "gv status table {mode}");
+    }
+    for mode in ["no", "normal", "all"] {
+        assert!(compared_modes.contains(&mode), "{mode} was not compared against stock git");
     }
 }
 

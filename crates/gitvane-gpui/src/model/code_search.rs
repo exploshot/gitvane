@@ -60,6 +60,10 @@ impl CodeSearchModel {
         self.scoped
     }
 
+    pub fn has_output(&self) -> bool {
+        self.scoped && (self.status.line().is_some() || !self.hits.is_empty())
+    }
+
     pub fn toggle_scope(&mut self) {
         self.scoped = !self.scoped;
         self.clear();

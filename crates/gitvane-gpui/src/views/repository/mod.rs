@@ -4980,7 +4980,7 @@ impl RepositoryView {
         };
         let code_panel = self
             .code_search
-            .is_scoped()
+            .has_output()
             .then(|| code_search_panel(&self.code_search, &code_reveal));
         let compare_run: CompareRun = Self::view_action(&entity, Self::run_compare_form);
         let compare_panel = self.compare_form.is_open().then(|| {

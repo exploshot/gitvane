@@ -325,7 +325,6 @@ pub enum InvalidationDiscontinuitySource {
     SinkOverflow,
     ClientQueueOverflow,
     WatchFailure,
-    WatchCleanupFailure,
     WorkerStreamFailure,
 }
 
@@ -335,7 +334,6 @@ impl std::fmt::Display for InvalidationDiscontinuitySource {
             Self::SinkOverflow => "sink-overflow",
             Self::ClientQueueOverflow => "client-queue-overflow",
             Self::WatchFailure => "watch-failure",
-            Self::WatchCleanupFailure => "watch-cleanup-failure",
             Self::WorkerStreamFailure => "worker-stream-failure",
         };
         formatter.write_str(source)

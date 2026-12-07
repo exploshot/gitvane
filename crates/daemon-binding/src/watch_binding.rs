@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use git_engine::RepositoryWatchSnapshotReader;
-use providers_remote::{Cancellation, InvalidationDiscontinuitySource, PendingInvalidation};
+use providers_remote::{Cancellation, PendingInvalidation};
 use shared_errors::{Error, Result};
 use shared_types::remote_events::{
     InvalidationKind, InvalidationMethod, MAX_CHANGED_REFS, MAX_REF_BYTES, MAX_REF_PAYLOAD_BYTES,
@@ -248,15 +248,8 @@ impl DaemonWatchHub {
         let inactive = repository.checkpoint().is_err();
         let watch_failed = result.is_err() && !inactive;
         let cleanup_failed = cleanup.is_err() || queue_closed.is_err() || route_removed.is_err();
-        if cleanup_failed {
-            eprintln!(
-                "remote invalidation discontinuity source={} grant={}",
-                InvalidationDiscontinuitySource::WatchCleanupFailure,
-                queue.binding().owner.grant.as_str()
-            );
-        }
         if watch_failed || cleanup_failed {
-            sink.close()?;
+            sink.discontinue()?;
         }
         cleanup?;
         route_removed?;

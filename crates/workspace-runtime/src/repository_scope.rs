@@ -827,11 +827,11 @@ impl RepositoryScope {
             Some(grant) => {
                 if grant.source == GrantSource::LinkedWorktree {
                     let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
-                    git_pointer_metadata(&canonical)?;
                     let common =
                         grant.granted_common.as_deref().ok_or_else(|| refuse_repository(path))?;
-                    if !git_engine::linked_worktree_registration_intact(common, &canonical)
-                        .map_err(|error| unavailable_at(error, path))?
+                    if git_pointer_metadata(&canonical)?.is_file()
+                        && !git_engine::linked_worktree_registration_intact(common, &canonical)
+                            .map_err(|error| unavailable_at(error, path))?
                     {
                         return Err(refuse_repository(path));
                     }

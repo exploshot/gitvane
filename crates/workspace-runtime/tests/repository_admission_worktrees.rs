@@ -18,6 +18,7 @@ const REMOVED_NAME: &str = "removed";
 const PRESENT_NAME: &str = "present";
 const EXPECTED_OUTSIDE_WORKTREES: usize = 4;
 const CORRUPT_HEAD: &str = "corrupt";
+const ALTERED_COMMONDIR_SUFFIX: &[u8] = b"\n";
 
 #[test]
 fn linked_checkout_batch_grants_registered_paths_and_rejects_unrelated_paths() {
@@ -375,6 +376,15 @@ fn corrupt_registration_head(main: &Path, name: &str) -> (std::path::PathBuf, St
     (head, original)
 }
 
+fn alter_registration_commondir(main: &Path, name: &str) -> (std::path::PathBuf, Vec<u8>) {
+    let commondir = main.join(".git").join("worktrees").join(name).join("commondir");
+    let original = std::fs::read(&commondir).expect("registration commondir");
+    let mut altered = original.clone();
+    altered.extend_from_slice(ALTERED_COMMONDIR_SUFFIX);
+    std::fs::write(&commondir, altered).expect("alter registration commondir");
+    (commondir, original)
+}
+
 #[test]
 fn transient_git_failure_on_a_granted_linked_worktree_is_typed_unavailable() {
     let (_root, main, linked) = fixture();
@@ -384,9 +394,9 @@ fn transient_git_failure_on_a_granted_linked_worktree_is_typed_unavailable() {
         .expect("common directory");
     scope.grant_linked_worktree(&common, &linked).expect("linked grant");
     scope.admit(&linked).expect("admitted before the transient failure");
-    corrupt_registration_head(&main, LINKED_NAME);
+    alter_registration_commondir(&main, LINKED_NAME);
 
-    let failure = scope.admit(&linked).expect_err("linked HEAD is unreadable");
+    let failure = scope.admit(&linked).expect_err("linked registration is altered");
 
     assert!(
         shared_errors::is_repository_unavailable_code(failure.code()),
@@ -402,10 +412,10 @@ fn reopening_a_linked_worktree_after_a_transient_unavailable_state_is_admitted()
     let common = git_engine::repository_identity(main.to_str().expect("main path"))
         .expect("common directory");
     scope.grant_linked_worktree(&common, &linked).expect("linked grant");
-    let (head, original) = corrupt_registration_head(&main, LINKED_NAME);
-    let failure = scope.admit(&linked).expect_err("linked HEAD is unreadable");
+    let (commondir, original) = alter_registration_commondir(&main, LINKED_NAME);
+    let failure = scope.admit(&linked).expect_err("linked registration is altered");
     assert!(shared_errors::is_repository_unavailable_code(failure.code()));
-    std::fs::write(&head, original).expect("restore registration HEAD");
+    std::fs::write(&commondir, original).expect("restore registration commondir");
 
     let reopened = scope.admit(&linked);
 

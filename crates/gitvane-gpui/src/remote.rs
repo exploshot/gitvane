@@ -17,7 +17,8 @@ use gitvane_core::remote_reconnect::ReconnectSupervision;
 use gitvane_core::remote_reopen::{
     RemoteHostSummary, RemoteRepositoryDisplay, RemoteSession, SessionClone, SessionRemoteReopener,
     cancel_session_clone, consent_target_for_recent, launch_session_worker,
-    list_session_worker_profiles, session_worktree_blocked, start_session_clone,
+    list_session_worker_profiles, restart_session_watch, session_worktree_blocked,
+    start_session_clone,
 };
 use gitvane_core::remote_repository_events::RepositoryEvents;
 use gitvane_core::remote_workers::{
@@ -263,6 +264,15 @@ impl RemoteRuntime {
 
     pub fn worker_output_ended(&self, endpoint: &str) -> Result<Option<String>> {
         self.session(endpoint)?.worker_output_ended()
+    }
+
+    pub fn restart_watch(&self, endpoint: &str) -> RuntimeFuture<()> {
+        let session = self.session(endpoint);
+        let endpoint = endpoint.to_owned();
+        run_on(
+            &self.handle,
+            async move { restart_session_watch(session?.as_ref(), &endpoint).await },
+        )
     }
 
     pub fn worker_profiles(&self, endpoint: &str) -> RuntimeFuture<Vec<RemoteWorkerProfile>> {

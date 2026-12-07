@@ -57,6 +57,7 @@ const LOCATION_SEPARATOR: char = ':';
 const SESSION_STATE: &str = "remote reopen sessions";
 const SESSION_OWNER: &str = "gitvane_core::remote_reopen";
 const LEASE_RESULT_MISMATCH: &str = "remote lease result mismatch";
+const WATCH_RESULT_MISMATCH: &str = "remote watch restart result mismatch";
 const TASK_ID_ENTROPY_BYTES: usize = 16;
 const OUTPUT_STATE: &str = "remote worker output";
 const SESSION_CAPACITY_REACHED: &str = "remote reopen session capacity reached";
@@ -157,6 +158,14 @@ pub async fn list_session_worker_profiles(
     list_worker_profiles_impl(|operation| session.request(endpoint.to_owned(), operation))
         .await
         .map_err(RemoteWorkerFailure::into_error)
+}
+
+pub async fn restart_session_watch(session: &dyn RemoteSession, endpoint: &str) -> Result<()> {
+    let response = session.request(endpoint.to_owned(), RepositoryOperation::RestartWatch).await?;
+    match settle_response(response)? {
+        RepositoryResult::WatchRestarted => Ok(()),
+        _ => Err(Error::RemoteTransport { reason: WATCH_RESULT_MISMATCH }),
+    }
 }
 
 pub async fn launch_session_worker(
@@ -571,6 +580,7 @@ impl RemoteSession for HeadlessSession {
     fn shutdown(&self) -> SessionFuture<'_, ()> {
         Box::pin(async move {
             self.forwarding.abort();
+            self.invalidation_forwarding.abort();
             match self.connection.write().await.take() {
                 Some(connection) => connection.shutdown().await,
                 None => Ok(()),

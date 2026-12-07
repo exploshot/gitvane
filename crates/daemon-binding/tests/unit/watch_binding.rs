@@ -111,7 +111,7 @@ async fn exhausted_watch_publishes_watch_stopped_for_grant()
         }
     })
     .await?;
-    assert!(binding.lifecycle.watch_retries_exhausted.load(Ordering::Acquire));
+    assert!(!binding.lifecycle.watch_exhausted.lock().unwrap().is_empty());
     assert!(!session.invalidations.closure_requested()?);
     let mut stopped = tokio::time::timeout(DEADLINE, events.next()).await??;
     while stopped.kind != InvalidationKind::WatchStopped {
@@ -123,6 +123,73 @@ async fn exhausted_watch_publishes_watch_stopped_for_grant()
         tokio::time::timeout(DEADLINE, binding.shutdown_and_drain()).await?,
         Err(Error::RemoteWatchRetriesExhausted { attempts: WATCH_RETRY_MAX_ATTEMPTS, .. })
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn restart_watch_resyncs_exhausted_grant()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (root, scope, scheduler, mut binding) = fixture();
+    let welcome = welcome(WATCH_FAILURE_SESSION);
+    binding.session_opened(&welcome)?;
+    let grant_id = binding.grant_repository(&welcome.session_id, root.path()).await?;
+    let session = binding.session(&welcome.session_id)?;
+    let grant = session.grants.lock().unwrap().get(&grant_id).cloned().unwrap();
+    let mut events =
+        binding.take_invalidations(&welcome)?.ok_or("missing invalidation receiver")?;
+    let head = std::fs::read(root.path().join(WATCH_HEAD_PATH))?;
+    std::fs::remove_file(root.path().join(WATCH_HEAD_PATH))?;
+    binding.watches = Some(DaemonWatchHub::new(scope, scheduler));
+    binding.start_watch(&welcome.session_id, &session, &grant_id, &grant)?;
+    assert_eq!(binding.lifecycle.watches.load(Ordering::Acquire), 1);
+    tokio::time::timeout(WATCH_RETRY_DEADLINE, async {
+        loop {
+            let notified = binding.lifecycle.watches_drained.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if binding.lifecycle.watches.load(Ordering::Acquire) == 0 {
+                break;
+            }
+            notified.await;
+        }
+    })
+    .await?;
+    assert!(!binding.lifecycle.watch_exhausted.lock().unwrap().is_empty());
+    assert!(!session.invalidations.closure_requested()?);
+    let mut stopped = tokio::time::timeout(DEADLINE, events.next()).await??;
+    while stopped.kind != InvalidationKind::WatchStopped {
+        assert_eq!(stopped.kind, InvalidationKind::ResyncRequired);
+        stopped = tokio::time::timeout(DEADLINE, events.next()).await??;
+    }
+    assert_eq!(stopped.grant_id, grant_id);
+    assert_eq!(session.invalidations.latest_kind(&grant_id)?, Some(InvalidationKind::WatchStopped));
+    std::fs::write(root.path().join(WATCH_HEAD_PATH), head)?;
+    let restart = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: welcome.session_id.clone(),
+        incarnation: welcome.incarnation.clone(),
+        id: RequestId::new(1)?,
+        grant_id: grant_id.clone(),
+        method: RpcMethod::RepositoryMutation,
+        params: RepositoryOperation::RestartWatch,
+    };
+    assert!(matches!(
+        binding.execute(restart, Cancellation::default()).await?,
+        RepositoryResult::WatchRestarted
+    ));
+    assert!(binding.lifecycle.watch_exhausted.lock().unwrap().is_empty());
+    let mut resync = tokio::time::timeout(DEADLINE, events.next()).await??;
+    while resync.kind != InvalidationKind::ResyncRequired {
+        resync = tokio::time::timeout(DEADLINE, events.next()).await??;
+    }
+    assert_eq!(resync.grant_id, grant_id);
+    assert_eq!(
+        session.invalidations.latest_kind(&grant_id)?,
+        Some(InvalidationKind::ResyncRequired)
+    );
+    binding.close_session(&welcome.session_id)?;
+    tokio::time::timeout(DEADLINE, binding.shutdown_and_drain()).await??;
     Ok(())
 }
 

@@ -121,6 +121,7 @@ const CANCELLED: &str = "remote request was cancelled";
 const INDEX_JOIN_FAILED: &str = "remote history index did not stop";
 const CONTROL_JOIN_FAILED: &str = "remote control operation did not finish";
 const WATCH_FAILED: &str = "remote watcher failed";
+const WATCH_NOT_STOPPED: &str = "remote watcher is not stopped";
 const WATCH_RESTARTED: &str = "watcher repeatedly requested a restart";
 const WATCH_RETRY_MAX_ATTEMPTS: u32 = 8;
 const WATCH_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
@@ -971,8 +972,7 @@ struct Lifecycle {
     watches: AtomicUsize,
     watches_drained: Notify,
     watch_failed: AtomicBool,
-    watch_retries_exhausted: AtomicBool,
-    watch_failure_reason: Mutex<Option<String>>,
+    watch_exhausted: Mutex<BTreeMap<RemoteGrantId, String>>,
     workers: AtomicUsize,
     workers_drained: Notify,
     worker_failed: AtomicBool,
@@ -1212,6 +1212,26 @@ impl DaemonReadBinding {
         Ok(binding)
     }
 
+    fn restart_watch(&self, request: &RpcRequest<RepositoryOperation>) -> Result<RepositoryResult> {
+        let (session, grant) = self.grant(request)?;
+        let Some(reason) = cleanup_lock(&self.lifecycle.watch_exhausted)?.remove(&request.grant_id)
+        else {
+            return Err(refusal(WATCH_NOT_STOPPED));
+        };
+        if let Err(error) =
+            self.start_watch(&request.session_id, &session, &request.grant_id, &grant)
+        {
+            record_watch_exhaustion(&self.lifecycle, &session, &request.grant_id, reason)?;
+            return Err(error);
+        }
+        session.invalidations.publish_resync_after_restart(
+            &session.id,
+            &session.incarnation,
+            &request.grant_id,
+        )?;
+        Ok(RepositoryResult::WatchRestarted)
+    }
+
     fn start_watches(&self, session_id: &RemoteSessionId, session: &Arc<Session>) -> Result<()> {
         let grants = lock(&session.grants)?;
         for (grant_id, grant) in grants.iter() {
@@ -1266,10 +1286,15 @@ impl DaemonReadBinding {
             .await;
             let notified = match &result {
                 Err(Error::RemoteWatchRetriesExhausted { reason, .. }) => {
-                    lifecycle.watch_retries_exhausted.store(true, Ordering::Release);
-                    match cleanup_lock(&lifecycle.watch_failure_reason) {
-                        Ok(mut reason_slot) => *reason_slot = Some(reason.clone()),
-                        Err(_) => lifecycle.cleanup_failed.store(true, Ordering::Release),
+                    if record_watch_exhaustion(
+                        &lifecycle,
+                        &repository.session,
+                        &owner.grant,
+                        reason.clone(),
+                    )
+                    .is_err()
+                    {
+                        lifecycle.cleanup_failed.store(true, Ordering::Release);
                     }
                     repository.session.invalidations.publish_discontinuity(
                         &owner.session,
@@ -1280,7 +1305,8 @@ impl DaemonReadBinding {
                 }
                 _ => Ok(()),
             };
-            if result.is_err() {
+            if result.is_err() && !matches!(result, Err(Error::RemoteWatchRetriesExhausted { .. }))
+            {
                 lifecycle.watch_failed.store(true, Ordering::Release);
             }
             if notified.is_err() {
@@ -1307,6 +1333,8 @@ impl DaemonReadBinding {
 
     pub async fn shutdown_and_drain(&self) -> Result<()> {
         self.lifecycle.closed.store(true, Ordering::Release);
+        let exhausted_watch =
+            cleanup_lock(&self.lifecycle.watch_exhausted)?.values().next().cloned();
         let sessions: Vec<_> = cleanup_lock(&self.sessions)?
             .iter()
             .map(|(id, session)| (id.clone(), session_owner_scope(id, &session.incarnation)))
@@ -1352,18 +1380,13 @@ impl DaemonReadBinding {
                 if self.lifecycle.cleanup_failed.load(Ordering::Acquire) {
                     return Err(Error::RemoteCleanupLockPoisoned);
                 }
+                if let Some(reason) = exhausted_watch {
+                    return Err(Error::RemoteWatchRetriesExhausted {
+                        attempts: WATCH_RETRY_MAX_ATTEMPTS,
+                        reason,
+                    });
+                }
                 if self.lifecycle.watch_failed.load(Ordering::Acquire) {
-                    if self.lifecycle.watch_retries_exhausted.load(Ordering::Acquire) {
-                        let reason =
-                            match cleanup_lock(&self.lifecycle.watch_failure_reason)?.as_ref() {
-                                Some(reason) => reason.clone(),
-                                None => WATCH_FAILED.to_owned(),
-                            };
-                        return Err(Error::RemoteWatchRetriesExhausted {
-                            attempts: WATCH_RETRY_MAX_ATTEMPTS,
-                            reason,
-                        });
-                    }
                     return Err(refusal(WATCH_FAILED));
                 }
                 if self.lifecycle.worker_failed.load(Ordering::Acquire) {
@@ -1506,6 +1529,7 @@ impl DaemonReadBinding {
             grant.withdrawn.request();
             let workers = cancel_workers(&session, Some(grant_id), Some(&grant));
             grants.remove(grant_id);
+            cleanup_lock(&self.lifecycle.watch_exhausted)?.remove(grant_id);
             (grant, workers?)
         };
         self.fence_history_owners(owner.key());
@@ -2824,6 +2848,12 @@ impl DaemonReadBinding {
                         grant.active.store(false, Ordering::Release);
                         grant.revoked.request();
                     }
+                    match cleanup_lock(&self.lifecycle.watch_exhausted) {
+                        Ok(mut exhausted) => {
+                            exhausted.retain(|grant_id, _| !grants.contains_key(grant_id))
+                        }
+                        Err(error) => cleanup_error = Some(error),
+                    }
                     grants.clear();
                 }
                 Err(error) => cleanup_error = Some(error),
@@ -3069,6 +3099,9 @@ impl ReadHandler for DaemonReadBinding {
         }
         if matches!(request.params, RepositoryOperation::LiveControl(_)) {
             return Box::pin(self.execute_live_control(request, cancellation)).await;
+        }
+        if matches!(request.params, RepositoryOperation::RestartWatch) {
+            return self.restart_watch(&request);
         }
         if matches!(request.params, RepositoryOperation::LocalCheck(_)) {
             return Box::pin(self.execute_local_check(request, cancellation)).await;
@@ -3388,6 +3421,7 @@ impl ReadHandler for DaemonReadBinding {
                 RepositoryOperation::HostClone(_)
                 | RepositoryOperation::LiveControl(_)
                 | RepositoryOperation::PreviewMapping
+                | RepositoryOperation::RestartWatch
                 | RepositoryOperation::JobProgress(_)
                 | RepositoryOperation::JobCancel(_)
                 | RepositoryOperation::LeaseControl(_)
@@ -3507,6 +3541,18 @@ fn random_id() -> Result<String> {
         text.push(HEX_DIGITS[(byte & 15) as usize] as char);
     }
     Ok(text)
+}
+fn record_watch_exhaustion(
+    lifecycle: &Lifecycle,
+    session: &Session,
+    grant_id: &RemoteGrantId,
+    reason: String,
+) -> Result<()> {
+    let grants = cleanup_lock(&session.grants)?;
+    if grants.get(grant_id).is_some_and(|grant| grant.active.load(Ordering::Acquire)) {
+        cleanup_lock(&lifecycle.watch_exhausted)?.insert(grant_id.clone(), reason);
+    }
+    Ok(())
 }
 fn cleanup_lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
     mutex.lock().map_err(|_| Error::RemoteCleanupLockPoisoned)

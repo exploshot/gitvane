@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-test-support = ["agents/test-support", "store/test-support"]
+test-support = ["agents/test-support", "providers-remote/test-support", "store/test-support"]
 
 [dependencies]
 agents = { workspace = true }

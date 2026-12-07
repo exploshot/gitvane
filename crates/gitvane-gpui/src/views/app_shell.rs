@@ -23,11 +23,13 @@ use crate::element_ids::{
 };
 use crate::jobs::{spawn_tracked, track};
 use crate::managed::ManagedBackend;
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
+use crate::messages::{
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction, deliver_from_task,
+};
 use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
     LocalPullRequestGroup, ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
-    PaletteTarget, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
+    PaletteTarget, RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
     RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewTarget,
     RunDraft, SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation,
     ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey,
@@ -420,8 +422,11 @@ impl AppShell {
             while let Some(event) = events.recv().await {
                 let Some(shell) = this.upgrade() else { return };
                 shell.update(cx, |shell, cx| {
+                    let before = shell.remote_health.health(Path::new(event.endpoint()));
                     shell.remote_health.apply(&event);
-                    shell.apply_remote_invalidation(&event, cx);
+                    let after = shell.remote_health.health(Path::new(event.endpoint()));
+                    let newly_stopped = after == Some(RemoteHealth::NotWatching) && before != after;
+                    shell.apply_remote_invalidation(&event, newly_stopped, cx);
                     cx.notify();
                 });
             }
@@ -429,7 +434,12 @@ impl AppShell {
         .detach();
     }
 
-    fn apply_remote_invalidation(&mut self, event: &RemoteRepositoryEvent, cx: &mut Context<Self>) {
+    fn apply_remote_invalidation(
+        &mut self,
+        event: &RemoteRepositoryEvent,
+        newly_stopped: bool,
+        cx: &mut Context<Self>,
+    ) {
         let RemoteRepositoryEventKind::Invalidated { kind, .. } = event.event() else { return };
         match kind {
             InvalidationKind::Changed | InvalidationKind::ResyncRequired => {
@@ -440,16 +450,69 @@ impl AppShell {
                     .filter(|open| open.path().and_then(Path::to_str) == Some(event.endpoint()))
                     .filter_map(OpenRepository::view);
                 for view in views {
-                    view.update(cx, |view, cx| view.remote_invalidated(cx));
+                    view.update(cx, |view, cx| view.schedule_watch_refresh(cx));
                 }
             }
-            InvalidationKind::WatchStopped => {
-                let endpoint = event.endpoint().to_owned();
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::REMOTE_WATCH_STOPPED, Some(endpoint), cx)
+            InvalidationKind::WatchStopped if newly_stopped => {
+                self.report_watch_stopped(event.endpoint().to_owned(), cx)
+            }
+            InvalidationKind::WatchStopped => {}
+        }
+    }
+
+    fn report_watch_stopped(&mut self, endpoint: String, cx: &mut Context<Self>) {
+        let remote = self.remote_runtime();
+        let name = match repository_display(Path::new(&endpoint), remote.as_deref()) {
+            Ok(display) => display.name,
+            Err(error) => return self.report(copy::REMOTE_WATCH_STOPPED, error, cx),
+        };
+        let shell = cx.weak_entity();
+        let messages = self.messages.clone();
+        let action = ToastAction::new(copy::REWATCH_REMOTE, move |_, cx| {
+            let endpoint = endpoint.clone();
+            if shell.update(cx, |shell, cx| shell.restart_watch(endpoint, cx)).is_err() {
+                messages
+                    .update(cx, |messages, cx| messages.push(copy::REMOTE_WATCH_STOPPED, None, cx));
+            }
+        });
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(
+                MessageSeverity::Error,
+                copy::REMOTE_WATCH_STOPPED,
+                Some(name),
+                Some(action),
+                cx,
+            )
+        });
+    }
+
+    fn restart_watch(&mut self, endpoint: String, cx: &mut Context<Self>) {
+        if !matches!(
+            self.remote_health.health(Path::new(&endpoint)),
+            Some(RemoteHealth::NotWatching)
+        ) {
+            return;
+        }
+        let Some(remote) = self.remote_runtime() else {
+            let reason = copy::REMOTE_RUNTIME_UNAVAILABLE.to_owned();
+            return self.report(copy::REMOTE_WATCH_STOPPED, Error::Validation { reason }, cx);
+        };
+        let restarting = remote.restart_watch(&endpoint);
+        let messages = self.messages.clone();
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_REWATCHING_REMOTE, restarting, cx).await;
+            if outcome.is_ok()
+                && let Some(shell) = this.upgrade()
+            {
+                shell.update(cx, |shell, cx| {
+                    shell.remote_health.rewatched(&endpoint);
+                    cx.notify();
                 });
             }
-        }
+        })
+        .detach();
     }
 
     pub fn with_settings(

@@ -1333,11 +1333,7 @@ impl RepositoryView {
         }
     }
 
-    pub fn remote_invalidated(&mut self, cx: &mut Context<Self>) {
-        self.schedule_watch_refresh(cx);
-    }
-
-    fn schedule_watch_refresh(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn schedule_watch_refresh(&mut self, cx: &mut Context<Self>) {
         let since = self.watch_refresh.as_ref().map_or_else(Instant::now, |(since, _)| *since);
         let wait = theme::WATCH_REFRESH_DEBOUNCE
             .min(theme::WATCH_REFRESH_MAX_WAIT.saturating_sub(since.elapsed()));

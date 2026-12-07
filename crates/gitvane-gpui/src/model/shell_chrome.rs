@@ -114,6 +114,12 @@ impl RemoteHealthBoard {
         }
     }
 
+    pub fn rewatched(&mut self, endpoint: &str) {
+        if self.observed.get(endpoint) == Some(&RemoteHealth::NotWatching) {
+            self.observed.remove(endpoint);
+        }
+    }
+
     pub fn health(&self, path: &Path) -> Option<RemoteHealth> {
         path.to_str().and_then(|endpoint| self.observed.get(endpoint)).copied()
     }

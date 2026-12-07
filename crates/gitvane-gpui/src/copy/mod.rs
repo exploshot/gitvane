@@ -126,6 +126,10 @@ pub const TAB_HEALTH_CONNECTED: &str = "Connected";
 pub const TAB_HEALTH_RECONNECTING: &str = "Reconnecting";
 pub const TAB_HEALTH_DISCONNECTED: &str = "Disconnected";
 pub const TAB_HEALTH_NOT_WATCHING: &str = "Not watching";
+pub const REWATCH_REMOTE: &str = "Re-watch";
+pub const JOB_REWATCHING_REMOTE: &str = "Restarting remote watcher";
+pub const REMOTE_RUNTIME_UNAVAILABLE: &str =
+    "No remote connection is available to restart the watcher";
 pub const REMOTE_WATCH_STOPPED: &str = "Remote repository changes are no longer tracked";
 pub const TAB_HOST_LOOKUP_FAILED: &str = "Could not resolve the remote host of an open tab";
 pub const TAB_UNAVAILABLE: &str = "Unavailable";

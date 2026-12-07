@@ -255,6 +255,41 @@ impl InvalidationSink {
         grant_id: &RemoteGrantId,
         kind: InvalidationKind,
     ) -> Result<()> {
+        self.publish_grant_discontinuity(session_id, incarnation, grant_id, kind, true)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn latest_kind(&self, grant_id: &RemoteGrantId) -> Result<Option<InvalidationKind>> {
+        self.channel
+            .state
+            .lock()
+            .map(|state| state.latest.get(grant_id).map(|event| event.kind.clone()))
+            .map_err(|_| transport("invalidation sink state unavailable"))
+    }
+
+    pub fn publish_resync_after_restart(
+        &self,
+        session_id: &RemoteSessionId,
+        incarnation: &RemoteIncarnationId,
+        grant_id: &RemoteGrantId,
+    ) -> Result<()> {
+        self.publish_grant_discontinuity(
+            session_id,
+            incarnation,
+            grant_id,
+            InvalidationKind::ResyncRequired,
+            false,
+        )
+    }
+
+    fn publish_grant_discontinuity(
+        &self,
+        session_id: &RemoteSessionId,
+        incarnation: &RemoteIncarnationId,
+        grant_id: &RemoteGrantId,
+        kind: InvalidationKind,
+        keep_watch_stopped: bool,
+    ) -> Result<()> {
         let mut state = self
             .channel
             .state
@@ -264,9 +299,8 @@ impl InvalidationSink {
             return Ok(());
         }
         let previous = state.latest.get(grant_id).cloned();
-        let kind = if previous
-            .as_ref()
-            .is_some_and(|event| event.kind == InvalidationKind::WatchStopped)
+        let kind = if keep_watch_stopped
+            && previous.as_ref().is_some_and(|event| event.kind == InvalidationKind::WatchStopped)
         {
             InvalidationKind::WatchStopped
         } else {

@@ -1,13 +1,11 @@
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, Div, SharedString, div, px};
-use workspace_runtime::dashboard_view::DashboardSummary;
+use gpui::{ClickEvent, Context, Div, div, px};
 
-use crate::atoms::{ButtonKind, button, heading, input_field, meta_text, press, press_if};
+use crate::atoms::{ButtonKind, button, heading, input_field, press, press_if};
 use crate::copy;
 use crate::element_ids::{OPEN_REPOSITORY_ID, REFRESH_ACTION_ID, SEARCH_FIELD_SELECTOR};
 use crate::theme;
 use crate::views::DashboardView;
-use gpui_base::v_flex;
 
 impl DashboardView {
     pub(super) fn render_search(&self) -> Div {
@@ -15,13 +13,6 @@ impl DashboardView {
             .debug_selector(|| SEARCH_FIELD_SELECTOR.to_owned())
             .min_w(px(theme::SEARCH_FIELD_MIN_WIDTH_PX))
             .children(self.search().map(|search| input_field(search.state())))
-    }
-
-    fn render_subtitle(&self) -> Option<Div> {
-        let summary = DashboardSummary::from_snapshot(&self.snapshot);
-        (summary.total > 0).then(|| {
-            meta_text(SharedString::from(copy::repositories_checked(summary.ready, summary.total)))
-        })
     }
 
     pub(super) fn render_header(&self, cx: &Context<Self>) -> Div {
@@ -32,7 +23,7 @@ impl DashboardView {
             .items_center()
             .justify_between()
             .gap_3()
-            .child(v_flex().child(heading(copy::TAB_DASHBOARD)).children(self.render_subtitle()))
+            .child(heading(copy::TAB_DASHBOARD))
             .child(
                 div()
                     .flex()

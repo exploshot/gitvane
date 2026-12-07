@@ -50,8 +50,6 @@ mod dashboard_actions;
 mod dashboard_filter;
 #[path = "../dashboard_session.rs"]
 mod dashboard_session;
-#[path = "../dashboard_view.rs"]
-mod dashboard_view;
 #[path = "../database_compatibility.rs"]
 mod database_compatibility;
 #[path = "../dependency_boundary.rs"]

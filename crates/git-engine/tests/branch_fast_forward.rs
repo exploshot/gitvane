@@ -133,8 +133,8 @@ fn checked_out_main_worktree_is_refused_with_path() {
 }
 
 #[test]
-fn checked_out_linked_worktree_is_refused_with_path() {
-    let (root, _, _, _) = fixture();
+fn checked_out_clean_linked_worktree_is_fast_forwarded_in_place() {
+    let (root, repo, _, advanced) = fixture();
     let linked = root.path().join(LINKED_WORKTREE);
     let output = Command::new("git")
         .args(["worktree", "add"])
@@ -144,14 +144,9 @@ fn checked_out_linked_worktree_is_refused_with_path() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let error = git_engine::fast_forward_branch(
-        root.path().to_str().unwrap(),
-        &request(Some(TARGET), None),
-    )
-    .unwrap_err();
-    assert!(
-        matches!(error, Error::BranchFastForwardRefused { detail, .. } if detail.contains(linked.to_str().unwrap()))
-    );
+    git_engine::fast_forward_branch(root.path().to_str().unwrap(), &request(Some(TARGET), None))
+        .unwrap();
+    assert_eq!(tip(&repo), advanced);
 }
 
 #[test]

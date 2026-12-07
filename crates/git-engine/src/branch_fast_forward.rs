@@ -164,6 +164,9 @@ fn scan_worktrees(repo_path: &str, branch_name: &str) -> Result<WorktreeScan, Er
     let mut occupant = None;
     for worktree in worktrees {
         if worktree.branch_name.as_deref() == Some(branch_name) {
+            if worktree.unavailable_reason.is_some() {
+                return Err(occupied(branch_name, &worktree.path));
+            }
             occupant.get_or_insert(worktree.path);
             continue;
         }

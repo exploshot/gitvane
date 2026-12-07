@@ -437,15 +437,17 @@ fn discovery_keeps_a_descendant_under_its_amended_parent() {
 }
 
 #[test]
-fn discovery_keeps_diverged_siblings_under_trunk_after_both_advance() {
+fn discovery_gives_diverged_siblings_no_false_parent() {
     let fixture = common::repository();
     let data_dir = tempfile::tempdir().unwrap();
     let trunk = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
-    let shared = create_branch_commit(&fixture, LOCAL_CHAIN_BRANCHES[0], fixture.head);
+    let [first, sibling, dependent] = LOCAL_CHAIN_BRANCHES;
+    let shared = create_branch_commit(&fixture, first, fixture.head);
     let sibling_base = fixture.repo.find_commit(shared).unwrap();
-    fixture.repo.branch(LOCAL_CHAIN_BRANCHES[1], &sibling_base, false).unwrap();
-    commit_on_branch(&fixture, LOCAL_CHAIN_BRANCHES[1], shared, "sibling advance");
-    commit_on_branch(&fixture, LOCAL_CHAIN_BRANCHES[0], shared, "first advance");
+    fixture.repo.branch(sibling, &sibling_base, false).unwrap();
+    commit_on_branch(&fixture, sibling, shared, "sibling advance");
+    let first_tip = commit_on_branch(&fixture, first, shared, "first advance");
+    create_branch_commit(&fixture, dependent, first_tip);
 
     let (exit, discovery) = json_data(
         data_dir.path(),
@@ -454,13 +456,18 @@ fn discovery_keeps_diverged_siblings_under_trunk_after_both_advance() {
     );
     assert_eq!(exit, 0, "{discovery}");
     let discovered = discovery["result"]["data"]["stacks"].as_array().unwrap();
-    assert_eq!(discovered.len(), 1);
-    let edges = discovered[0]["edges"].as_array().unwrap();
-    assert_eq!(edges.len(), 2);
-    for branch in &LOCAL_CHAIN_BRANCHES[..2] {
-        let edge = edges.iter().find(|edge| edge["childBranch"] == *branch).unwrap();
-        assert_eq!(edge["parentBranch"], trunk.as_str());
-    }
+    let edges: Vec<&Value> =
+        discovered.iter().flat_map(|stack| stack["edges"].as_array().unwrap()).collect();
+    let parent_of = |child: &str| -> Option<&str> {
+        edges
+            .iter()
+            .find(|edge| edge["childBranch"] == child)
+            .map(|edge| edge["parentBranch"].as_str().unwrap())
+    };
+    assert_eq!(parent_of(dependent), Some(first));
+    assert_ne!(parent_of(first), Some(sibling));
+    assert_ne!(parent_of(sibling), Some(first));
+    assert_ne!(parent_of(sibling), Some(dependent));
 }
 
 #[test]

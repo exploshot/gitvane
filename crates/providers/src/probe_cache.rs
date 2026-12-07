@@ -45,11 +45,16 @@ pub(crate) struct ProbeCache<K, P> {
     entries: Mutex<Vec<Entry<K, P>>>,
     clock: Arc<dyn Clock>,
     min_probe_interval_seconds: i64,
+    unprobed: fn(P) -> P,
 }
 
 impl<K: PartialEq, P: Clone> ProbeCache<K, P> {
-    pub(crate) fn new(clock: Arc<dyn Clock>, min_probe_interval_seconds: i64) -> Self {
-        Self { entries: Mutex::new(Vec::new()), clock, min_probe_interval_seconds }
+    pub(crate) fn new(
+        clock: Arc<dyn Clock>,
+        min_probe_interval_seconds: i64,
+        unprobed: fn(P) -> P,
+    ) -> Self {
+        Self { entries: Mutex::new(Vec::new()), clock, min_probe_interval_seconds, unprobed }
     }
 
     pub(crate) async fn unchanged_or_refetch<Probe, Refresh>(
@@ -74,7 +79,7 @@ impl<K: PartialEq, P: Clone> ProbeCache<K, P> {
             return Ok(None);
         };
         if now.saturating_sub(stored) < self.min_probe_interval_seconds {
-            return Ok(Some(page));
+            return Ok(Some((self.unprobed)(page)));
         }
         match probe.await {
             Ok(response) if change_marker(&response.value, connection) == marker => {

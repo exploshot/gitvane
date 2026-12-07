@@ -67,6 +67,10 @@ pub trait PullRequestInboxSource: TeamMembershipSource + Send + Sync {
     fn poll_signal(&self) -> SourceFuture<'_, InboxSignalPoll>;
 
     fn commit_signal(&self, pending: &[ValidatorCapture]) -> Result<(), Error>;
+
+    fn forget_cached_pages(&self) -> SourceFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 pub struct ConnectionInboxSource {
@@ -104,6 +108,13 @@ impl PullRequestInboxSource for ConnectionInboxSource {
 
     fn commit_signal(&self, pending: &[ValidatorCapture]) -> Result<(), Error> {
         self.connection.adapter.commit_inbox_signal(pending)
+    }
+
+    fn forget_cached_pages(&self) -> SourceFuture<'_, ()> {
+        Box::pin(async {
+            self.connection.adapter.forget_cached_inbox_pages().await;
+            Ok(())
+        })
     }
 }
 
@@ -391,6 +402,11 @@ pub async fn sweep_pull_request_inbox_with<S: PullRequestInboxSource>(
     reconnect: &[ReconnectAccount],
     clock: &dyn Clock,
 ) -> Result<PrInboxSyncSummary, Error> {
+    for account in accounts {
+        if let Ok(source) = &account.source {
+            source.forget_cached_pages().await?;
+        }
+    }
     let adapted: Vec<_> = accounts
         .iter()
         .map(|account| InboxSweepAccount {

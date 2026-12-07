@@ -250,7 +250,6 @@ const GRAPHQL_ERROR_NOT_FOUND: &str = "not_found";
 const GRAPHQL_ERROR_RATE_LIMITED: &str = "rate_limited";
 const GRAPHQL_RATE_LIMIT_FIELD: &str = "rateLimit";
 const GRAPHQL_RESET_AT_FIELD: &str = "resetAt";
-const GRAPHQL_COST_FIELD: &str = "cost";
 const GRAPHQL_RESET_AT_MALFORMED: &str = "; resetAt malformed";
 const TRANSPORT_OPERATION: &str = "transport";
 const GRAPHQL_ERROR_INVALID: &str = "invalid";
@@ -2502,11 +2501,13 @@ fn graphql_cost(call: SpendCall, body: &[u8]) -> HeaderReading {
     if call.graphql_operation.is_none() {
         return HeaderReading::Absent;
     }
-    let cost = serde_json::from_slice::<CostEnvelope>(body)
-        .ok()
-        .and_then(|envelope| envelope.data)
-        .and_then(|data| data.rate_limit)
-        .and_then(|rate_limit| rate_limit.cost);
+    let envelope = match serde_json::from_slice::<CostEnvelope>(body) {
+        Ok(envelope) => envelope,
+        Err(error) if error.is_data() => return HeaderReading::Malformed,
+        Err(_) => return HeaderReading::Absent,
+    };
+    let cost =
+        envelope.data.and_then(|data| data.rate_limit).and_then(|rate_limit| rate_limit.cost);
     match cost {
         None | Some(Value::Null) => HeaderReading::Absent,
         Some(cost) => match cost.as_u64() {

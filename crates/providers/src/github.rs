@@ -195,10 +195,15 @@ impl GithubAdapter {
             return Err(wire::rejected(INVALID_GHES_ORIGINS));
         }
         Ok(Self {
-            sync_pages: ProbeCache::new(Arc::clone(&client.clock), NO_MIN_PROBE_INTERVAL_SECONDS),
+            sync_pages: ProbeCache::new(
+                Arc::clone(&client.clock),
+                NO_MIN_PROBE_INTERVAL_SECONDS,
+                |page| page,
+            ),
             inbox_pages: ProbeCache::new(
                 Arc::clone(&client.clock),
                 INBOX_MIN_PROBE_INTERVAL_SECONDS,
+                PullRequestInboxPage::without_rate_limit,
             ),
             client,
         })

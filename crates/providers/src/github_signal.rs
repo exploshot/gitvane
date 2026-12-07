@@ -29,15 +29,21 @@ impl GithubAdapter {
                 if !value.is_array() {
                     return Err(Error::Validation { reason: MALFORMED_NOTIFICATIONS.to_owned() });
                 }
+                self.forget_cached_inbox_pages().await;
                 Ok(InboxSignalPoll {
                     signal: InboxSignal::Changed { poll_interval },
                     pending: vec![validator],
                 })
             }
             ConditionalOutcome::Unavailable => {
+                self.forget_cached_inbox_pages().await;
                 Ok(InboxSignalPoll { signal: InboxSignal::Unsupported, pending: Vec::new() })
             }
         }
+    }
+
+    pub async fn forget_cached_inbox_pages(&self) {
+        self.inbox_pages.forget_where(|_| true).await;
     }
 
     pub fn commit_inbox_signal(&self, pending: &[ValidatorCapture]) -> Result<()> {

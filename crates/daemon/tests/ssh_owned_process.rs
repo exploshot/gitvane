@@ -200,6 +200,7 @@ const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-
 const LABEL: &str = "Composed repository";
 const ARTIFACT: &[u8] = b"unrelated immutable artifact";
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
+static HOST_RUNTIME_BASE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn fixture_resources(root: &Path) -> PathBuf {
     let resources = root.join(RESOURCE_DIRECTORY);
@@ -448,6 +449,7 @@ async fn actual_prepared_daemon_launcher_reads_and_joins_before_owned_runtime_cl
 
 #[tokio::test]
 async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate() {
+    let _host_runtime_base = HOST_RUNTIME_BASE.lock().await;
     use shared_types::daemon_probe::DaemonProbeIdentity;
     use shared_types::remote_connect::decode_remote_connect_intent;
     let fixture = Fixture::prepared();
@@ -557,6 +559,7 @@ async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate(
 
 #[tokio::test]
 async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans_runtime() {
+    let _host_runtime_base = HOST_RUNTIME_BASE.lock().await;
     use providers_remote::prepare_and_launch;
     use shared_types::remote_connect::decode_remote_connect_intent;
     let temporary = tempfile::tempdir().unwrap();
@@ -804,6 +807,7 @@ fn native_coordinator_forwarder() {
 
 #[tokio::test]
 async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cleanup() {
+    let _host_runtime_base = HOST_RUNTIME_BASE.lock().await;
     use providers_remote::{SshConnectConfig, connect_owned_remote};
     use shared_types::remote_connect::decode_remote_connect_intent;
     let temporary = tempfile::tempdir().unwrap();

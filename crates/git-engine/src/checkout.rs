@@ -30,7 +30,7 @@ const INVALID_STATE: &str =
     "branch mutation requires a repository without an operation in progress";
 const CURRENT_BRANCH: &str = "cannot delete the current HEAD branch";
 const BRANCH_EXISTS: &str = "branch already exists";
-const UNMERGED_BRANCH: &str = "is not reachable from its upstream or any remote branch";
+const UNMERGED_BRANCH: &str = "is not merged into HEAD, its upstream or any remote branch";
 const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
 const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
 const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";

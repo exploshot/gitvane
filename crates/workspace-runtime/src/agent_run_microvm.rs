@@ -32,7 +32,6 @@ use std::fs::{self, File};
 use std::io::Read;
 #[cfg(target_os = "macos")]
 use std::io::Write;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
@@ -94,7 +93,6 @@ const DISKUTIL_APFS_LIST_ARGS: [&str; 3] = ["apfs", "list", "-plist"];
 const PLUTIL_RAW_FORMAT: &str = "raw";
 #[cfg(target_os = "macos")]
 const PLUTIL_JSON_FORMAT: &str = "json";
-const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;
 const RUNTIME_DIRECTORY: &str = "microvm-runtime";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const WRITABLE_MODE_BITS: u32 = 0o222;
@@ -831,9 +829,8 @@ impl MicroVmBundle {
         .with_user_layer(user_layer)
         .with_base_view_lease(base_view_lease);
         artifacts.verify(architecture, &manifest_digest)?;
-        let scratch_directory = scratch_directory(app_data_dir)?;
-        let scratch_root = ScratchRoot::new(scratch_directory).map_err(scratch_root_invalid)?;
-        verify_scratch(app_data_dir, &scratch_root).map_err(scratch_root_invalid)?;
+        let scratch_root = open_scratch_root(app_data_dir)?;
+        verify_scratch(app_data_dir, &scratch_root)?;
         Ok(Self {
             architecture,
             manifest_digest,
@@ -1161,30 +1158,62 @@ fn secure_directory(path: PathBuf) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn scratch_directory(app_data_dir: &Path) -> Result<PathBuf> {
-    let configured = match std::env::var_os(SCRATCH_ROOT_ENVIRONMENT) {
+enum ScratchDirectory {
+    Configured(PathBuf),
+    Default(PathBuf),
+}
+
+fn blank(raw: &std::ffi::OsStr) -> bool {
+    raw.to_str().is_some_and(|text| text.trim().is_empty())
+}
+
+fn scratch_directory(app_data_dir: &Path) -> Result<ScratchDirectory> {
+    let environment = std::env::var_os(SCRATCH_ROOT_ENVIRONMENT).filter(|raw| !blank(raw));
+    #[cfg(target_os = "macos")]
+    let configured = match environment {
         Some(raw) => Some(raw),
-        None => store::read_global_settings_in(app_data_dir)?
-            .and_then(|settings| settings.sandboxing.microvm_scratch_root)
-            .map(std::ffi::OsString::from),
+        None => {
+            store::configured_microvm_scratch_root_in(app_data_dir)?.map(std::ffi::OsString::from)
+        }
     };
+    #[cfg(not(target_os = "macos"))]
+    let configured = environment;
     let Some(raw) = configured else {
         #[cfg(target_os = "macos")]
         return Err(artifact_error(MicroVmRefusal::ScratchRootMissing));
         #[cfg(not(target_os = "macos"))]
-        return secure_directory(app_data_dir.join(SCRATCH_DIRECTORY));
+        return secure_directory(app_data_dir.join(SCRATCH_DIRECTORY))
+            .map(ScratchDirectory::Default);
     };
-    let path = PathBuf::from(raw);
-    if path.as_os_str().as_bytes().is_empty()
-        || path.as_os_str().as_bytes().len() > MAX_SCRATCH_ROOT_PATH_BYTES
-        || !path.is_absolute()
-        || !path.components().all(|component| {
-            matches!(component, std::path::Component::RootDir | std::path::Component::Normal(_))
-        })
-    {
+    if !raw.to_str().is_some_and(shared_types::durable::scratch_root_shape_valid) {
         return Err(artifact_error(MicroVmRefusal::ScratchRootInvalid));
     }
-    Ok(path)
+    Ok(ScratchDirectory::Configured(PathBuf::from(raw)))
+}
+
+fn open_scratch_root(app_data_dir: &Path) -> Result<ScratchRoot> {
+    match scratch_directory(app_data_dir)? {
+        ScratchDirectory::Configured(path) => ScratchRoot::new(path).map_err(scratch_root_invalid),
+        ScratchDirectory::Default(path) => ScratchRoot::new(path),
+    }
+}
+
+pub fn scratch_root_refusal(app_data_dir: &Path) -> Result<Option<MicroVmRefusal>> {
+    let verified = open_scratch_root(app_data_dir).and_then(|root| {
+        #[cfg(target_os = "macos")]
+        return verify_external_scratch(app_data_dir, &root);
+        #[cfg(not(target_os = "macos"))]
+        Ok(drop(root))
+    });
+    match verified {
+        Ok(()) => Ok(None),
+        Err(Error::MicroVmRefused {
+            reason:
+                reason @ (MicroVmRefusal::ScratchRootMissing | MicroVmRefusal::ScratchRootInvalid),
+            ..
+        }) => Ok(Some(reason)),
+        Err(error) => Err(error),
+    }
 }
 
 fn scratch_root_invalid(error: Error) -> Error {
@@ -1224,26 +1253,27 @@ fn verify_external_scratch_with(
 ) -> Result<()> {
     let scratch_device = root.device()?;
     if scratch_device == app_device {
-        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+        return Err(artifact_error(MicroVmRefusal::ScratchRootInvalid));
     }
     let mounted_device = root.mounted_device()?;
     if !valid_disk_device(&mounted_device) {
-        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+        return Err(artifact_error(MicroVmRefusal::ScratchRootInvalid));
     }
     let info_args = [DISKUTIL_INFO_ARGS[0], DISKUTIL_INFO_ARGS[1], mounted_device.as_str()];
     let info = run_diskutil(diskutil_path, &info_args)?;
-    let external = disk_property(&info, DISK_INTERNAL_KEY)?;
-    let device = disk_property(&info, DISK_DEVICE_KEY)?;
+    let external = disk_property(&info, DISK_INTERNAL_KEY).map_err(scratch_root_invalid)?;
+    let device = disk_property(&info, DISK_DEVICE_KEY).map_err(scratch_root_invalid)?;
     let physical = run_diskutil(diskutil_path, &DISKUTIL_EXTERNAL_PHYSICAL_ARGS)?;
-    let physical_devices: Vec<String> = disk_array_property(&physical, DISK_LIST_KEY)?;
+    let physical_devices: Vec<String> =
+        disk_array_property(&physical, DISK_LIST_KEY).map_err(scratch_root_invalid)?;
     let mounted_identifier = mounted_device
         .strip_prefix(DISK_DEVICE_DIRECTORY_PREFIX)
-        .ok_or_else(|| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+        .ok_or_else(|| artifact_error(MicroVmRefusal::ScratchRootInvalid))?;
     let stores = if physical_devices.iter().any(|device| device == mounted_identifier) {
         Vec::new()
     } else {
         let apfs = run_diskutil(diskutil_path, &DISKUTIL_APFS_LIST_ARGS)?;
-        apfs_physical_stores(&apfs, mounted_identifier)?
+        apfs_physical_stores(&apfs, mounted_identifier).map_err(scratch_root_invalid)?
     };
     verify_external_scratch_device(
         app_device,
@@ -1254,6 +1284,7 @@ fn verify_external_scratch_with(
         &physical_devices,
         &stores,
     )
+    .map_err(scratch_root_invalid)
 }
 
 #[cfg(target_os = "macos")]

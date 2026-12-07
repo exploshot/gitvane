@@ -6,8 +6,8 @@ use serde_json::Value;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::durable::check_keyboard_bindings;
 use shared_types::settings_schema::{
-    NumberUnit, OS_SANDBOX_AGENTS_KEY, SETTING_DESCRIPTORS, STRUCTURAL_MERGE_KEY,
-    SettingDescriptor, SettingKind, SettingOption, SettingScope,
+    MICROVM_SCRATCH_ROOT_KEY, NumberUnit, OS_SANDBOX_AGENTS_KEY, SETTING_DESCRIPTORS,
+    STRUCTURAL_MERGE_KEY, SettingDescriptor, SettingKind, SettingOption, SettingScope,
 };
 use shared_types::{
     AppSettings, Ecosystem, REVIEW_RELATION_KINDS, RepositorySettings, ReviewDerivationRule,
@@ -285,7 +285,10 @@ fn written_value(
         }
         (SettingKind::Choice { .. }, SettingValue::Choice(choice)) => Ok(Value::String(choice)),
         (SettingKind::Number { .. }, SettingValue::Number(number)) => Ok(Value::from(number)),
-        (SettingKind::Text, SettingValue::Text(text)) if text.is_empty() && existing.is_null() => {
+        (SettingKind::Text, SettingValue::Text(text))
+            if text.trim().is_empty()
+                && (existing.is_null() || key == MICROVM_SCRATCH_ROOT_KEY) =>
+        {
             Ok(Value::Null)
         }
         (SettingKind::Text, SettingValue::Text(text)) => Ok(Value::String(text)),

@@ -549,7 +549,10 @@ where
     };
     let (effective_backend, fallback_reason, layers) =
         match guest_status(data_dir.to_path_buf()).await {
-            Ok(layers) => (Some(preferred), None, layers),
+            Ok(layers) => match scratch_root_refusal(data_dir).await? {
+                Some(reason) => (host_isolation_fallback(), Some(reason), Vec::new()),
+                None => (Some(preferred), None, layers),
+            },
             Err(error) => {
                 (host_isolation_fallback(), Some(recoverable_guest_refusal(error)?), Vec::new())
             }
@@ -569,6 +572,15 @@ where
         mcp_endpoint_enabled: false,
         mcp_endpoint_address: None,
     })
+}
+
+async fn scratch_root_refusal(data_dir: &Path) -> Result<Option<MicroVmRefusal>> {
+    let data_dir = data_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        workspace_runtime::agent_run_microvm::scratch_root_refusal(&data_dir)
+    })
+    .await
+    .map_err(|_| Error::Ipc { detail: MODEL_PROVIDER_SNAPSHOT_TASK_FAILED.to_owned() })?
 }
 
 fn recoverable_guest_refusal(error: Error) -> Result<MicroVmRefusal> {

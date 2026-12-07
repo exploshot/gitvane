@@ -83,8 +83,13 @@ pub fn global_path(store: &SqlStore) -> Result<PathBuf> {
     Ok(directory.join(SETTINGS_FILE_NAME))
 }
 
-pub fn read_global_in(app_data_dir: &Path) -> Result<Option<shared_types::AppSettings>> {
-    read(&app_data_dir.join(SETTINGS_FILE_NAME), SettingScope::Global)
+pub fn configured_microvm_scratch_root_in(app_data_dir: &Path) -> Result<Option<String>> {
+    let path = app_data_dir.join(SETTINGS_FILE_NAME);
+    let Some(settings) = read::<shared_types::AppSettings>(&path, SettingScope::Global)? else {
+        return Ok(None);
+    };
+    settings.validated().map_err(|error| rejection(&path, "", None, error.to_string()))?;
+    Ok(settings.sandboxing.microvm_scratch_root.filter(|root| !root.trim().is_empty()))
 }
 
 pub(crate) fn admitted_repository(identity: &str) -> Result<&Path> {

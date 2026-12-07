@@ -93,7 +93,7 @@ mod repository_settings;
 mod settings_file;
 pub use settings_file::{
     SETTINGS_FILE_NAME, SavedSettings, SettingsMigrationFailure, SettingsMigrationReport,
-    global_path as global_settings_path, read_global_in as read_global_settings_in,
+    configured_microvm_scratch_root_in, global_path as global_settings_path,
     repository_path as repository_settings_path,
 };
 mod review_marks;

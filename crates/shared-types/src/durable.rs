@@ -509,6 +509,19 @@ pub struct AppSettings {
     pub worktrees: WorktreeSettings,
 }
 
+pub const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;
+
+pub fn scratch_root_shape_valid(raw: &str) -> bool {
+    let path = std::path::Path::new(raw);
+    !raw.is_empty()
+        && raw.len() <= MAX_SCRATCH_ROOT_PATH_BYTES
+        && path.is_absolute()
+        && path.components().all(|component| {
+            matches!(component, std::path::Component::RootDir | std::path::Component::Normal(_))
+        })
+}
+
+const INVALID_SCRATCH_ROOT: &str = "micro VM scratch root must be a bounded absolute path";
 const INVALID_AGENT_LIMITS: &str = "agent settings exceed runtime limits";
 const INVALID_WORKTREE_SETTINGS: &str = "invalid worktree settings";
 const WORKTREE_PARENT_PLACEHOLDERS: [&str; 2] = ["{repo}", "{branch}"];
@@ -572,6 +585,14 @@ impl AppSettings {
                 .contains(&self.sandboxing.output_bytes)
         {
             return Err(invalid(INVALID_AGENT_LIMITS.to_owned()));
+        }
+        if self
+            .sandboxing
+            .microvm_scratch_root
+            .as_deref()
+            .is_some_and(|root| !root.trim().is_empty() && !scratch_root_shape_valid(root))
+        {
+            return Err(invalid(INVALID_SCRATCH_ROOT.to_owned()));
         }
         self.review_order.validated()?;
         self.dependency_insights.validated()?;

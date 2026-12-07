@@ -616,6 +616,7 @@ fn show_reports_the_live_tip_of_a_branch_committed_after_the_stack_was_stored() 
     assert_eq!(stale.len(), 1, "expected one stale tip: {reply}");
     assert_eq!(stale[0]["branchName"], stacked.node_branch);
     assert_eq!(stale[0]["storedTipOid"], stored_tip.to_string());
+    assert_eq!(stale[0]["liveRef"], "moved");
     let text = human_data(
         stacked.data_dir.path(),
         &stacked.fixture.path,
@@ -623,6 +624,27 @@ fn show_reports_the_live_tip_of_a_branch_committed_after_the_stack_was_stored() 
     );
     assert!(text.contains(&stored_tip.to_string()), "{text}");
     assert!(text.contains(&new_tip.to_string()), "{text}");
+}
+
+#[test]
+fn show_keeps_the_stored_tip_and_marks_a_deleted_branch_ref_missing() {
+    let stacked = stacked_fixture();
+    let node_ref = format!("refs/heads/{}", stacked.node_branch);
+    let stored_tip = stacked.fixture.repo.refname_to_id(&node_ref).unwrap();
+    stacked.fixture.repo.find_reference(&node_ref).unwrap().delete().unwrap();
+    let (exit, reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "show", stacked.stack_id.as_str()],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1, "expected one stack node: {reply}");
+    assert_eq!(nodes[0]["tipOid"], stored_tip.to_string());
+    let stale = reply["result"]["data"]["staleTips"].as_array().unwrap();
+    assert_eq!(stale.len(), 1, "expected one stale tip: {reply}");
+    assert_eq!(stale[0]["liveRef"], "missing");
+    assert_eq!(stale[0]["storedTipOid"], stored_tip.to_string());
 }
 
 #[test]

@@ -2020,6 +2020,53 @@ pub fn adopt_stack_candidate_impl(
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LiveRefState {
+    Moved,
+    Missing,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaleTip {
+    pub branch_name: String,
+    pub stored_tip_oid: String,
+    pub live_ref: LiveRefState,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShownStack {
+    #[serde(flatten)]
+    pub stack: Stack,
+    pub stale_tips: Vec<StaleTip>,
+}
+
+pub fn resolve_live_tips(repo_path: &str, mut stack: Stack) -> shared_errors::Result<ShownStack> {
+    let repository =
+        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+    let mut stale_tips = Vec::new();
+    for node in &mut stack.nodes {
+        let (live_ref, live_tip) = match repository.branch_tip(&node.branch_name) {
+            Ok(live) if live == node.tip_oid => continue,
+            Ok(live) => (LiveRefState::Moved, Some(live)),
+            Err(Error::GitRefNotFound { .. }) => (LiveRefState::Missing, None),
+            Err(error) => return Err(error),
+        };
+        let stored_tip_oid = match live_tip {
+            Some(live) => std::mem::replace(&mut node.tip_oid, live),
+            None => node.tip_oid.clone(),
+        };
+        stale_tips.push(StaleTip {
+            branch_name: node.branch_name.clone(),
+            stored_tip_oid,
+            live_ref,
+        });
+    }
+    Ok(ShownStack { stack, stale_tips })
+}
+
 pub async fn get_stack_impl(
     services: &StackServices,
     store: &store::SqlStore,

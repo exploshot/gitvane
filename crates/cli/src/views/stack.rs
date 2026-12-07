@@ -1,5 +1,5 @@
-use crate::commands::stack::ShownStack;
 use crate::views::{render_table, sanitize};
+use gitvane_core::stack_commands::{LiveRefState, ShownStack};
 use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt, StackLandState};
 use gitvane_core::stack_plan::{layer_bases, layer_faults, stack_name_fault};
 use gitvane_core::stack_provider_binding::StackProviderBindPreview;
@@ -123,6 +123,7 @@ pub fn list_rejections(rejected: &[shared_types::StackDiscoveryRejection]) -> St
 const SHOW_TITLE_PREFIX: &str = "Stack ";
 const SHOW_HEADERS: [&str; 2] = ["BRANCH", "TIP"];
 
+const MISSING_REF_PREFIX: &str = "live ref is missing: ";
 const STALE_TIP_PREFIX: &str = "stored tip differs from live ref: ";
 
 pub fn show(shown: &ShownStack) -> String {
@@ -139,8 +140,12 @@ pub fn show(shown: &ShownStack) -> String {
         .collect();
     let mut text = render_table(&title, SHOW_HEADERS, rows);
     for stale in &shown.stale_tips {
+        let prefix = match stale.live_ref {
+            LiveRefState::Moved => STALE_TIP_PREFIX,
+            LiveRefState::Missing => MISSING_REF_PREFIX,
+        };
         text.push_str(&format!(
-            "{STALE_TIP_PREFIX}{} (stored {})\n",
+            "{prefix}{} (stored {})\n",
             sanitize(&stale.branch_name),
             sanitize(&stale.stored_tip_oid)
         ));

@@ -11,17 +11,16 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECK_RERUN_CONFIRMATION, REVIEW_CHECKS_EMPTY_SELECTOR,
-    REVIEW_DISCARD_ID, REVIEW_DRAFTS_ID, REVIEW_GROUPS_TOGGLE_ID, REVIEW_PENDING_EMPTY_SELECTOR,
+    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_DISCARD_ID,
+    REVIEW_DRAFTS_ID, REVIEW_GROUPS_TOGGLE_ID, REVIEW_PENDING_EMPTY_SELECTOR,
     REVIEW_PENDING_FOOTER_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
     REVIEW_STACK_EMPTY_SELECTOR, REVIEW_THREADS_EMPTY_SELECTOR, review_check_bar_id,
-    review_check_browser_id, review_check_id, review_check_jump_id, review_check_open_log_id,
-    review_check_rerun_id, review_group_file_id, review_group_id, review_pending_body_id,
-    review_pending_cancel_id, review_pending_delete_id, review_pending_edit_id,
-    review_pending_field_id, review_pending_recovery_id, review_pending_save_id,
-    review_stack_layer_id, review_thread_id,
+    review_check_browser_id, review_check_id, review_group_file_id, review_group_id,
+    review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
+    review_pending_edit_id, review_pending_field_id, review_pending_recovery_id,
+    review_pending_save_id, review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, ComparisonView, DraftPhase, DraftRecovery,
@@ -37,8 +36,7 @@ use crate::molecules::{
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::{
-    RepositoryPullRequestsHandler, ci_insights_content, danger_tint_panel, discard_confirmation,
-    preview_comparison_panel,
+    RepositoryPullRequestsHandler, ci_insights_content, danger_tint_panel, preview_comparison_panel,
 };
 use crate::shortcuts::{REVIEW_NEXT_THREAD_KEY, REVIEW_PREVIOUS_THREAD_KEY};
 use crate::theme;
@@ -65,7 +63,6 @@ pub struct ReviewSide<'a> {
     pub checks: &'a [ReviewCheck],
     pub check_runs: &'a [CheckRun],
     pub now_seconds: i64,
-    pub rerun: RerunUi<'a>,
     pub ci: Option<&'a CiInsightsBody>,
     pub pending: &'a [PendingRow],
     pub pending_phase: DraftPhase,
@@ -238,55 +235,23 @@ pub(super) fn check_badge(state: ReviewCheckState) -> Div {
     }
 }
 
-fn check_actions(
-    index: usize,
-    check: &ReviewCheck,
-    rerun: RerunUi<'_>,
-    on_action: &ReviewHandler,
-) -> Vec<AnyElement> {
-    match (&check.job_id, check.state) {
-        (Some(job_id), ReviewCheckState::Failed) => [
+fn check_actions(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> Vec<AnyElement> {
+    if check.job_id.is_some() {
+        return Vec::new();
+    }
+    check
+        .url
+        .clone()
+        .map(|url| {
             text_action(
-                review_check_open_log_id(index),
-                copy::REVIEW_CHECK_OPEN_LOG,
-                press(action_click(on_action, ReviewAction::OpenCheck(job_id.clone()))),
-            )
-            .into_any_element(),
-            text_action(
-                review_check_jump_id(index),
-                copy::REVIEW_CHECK_JUMP_TO_ERROR,
-                press(action_click(on_action, ReviewAction::JumpToCheckError(job_id.clone()))),
-            )
-            .into_any_element(),
-        ]
-        .into_iter()
-        .chain((!check.outdated).then(|| {
-            text_action(
-                review_check_rerun_id(index),
-                copy::REVIEW_CHECK_RERUN,
-                press_if(
-                    !rerun.in_flight,
-                    action_click(on_action, ReviewAction::RerunCheckJob(job_id.clone())),
-                ),
+                review_check_browser_id(index),
+                copy::REPO_PR_OPEN_BROWSER,
+                press(action_click(on_action, ReviewAction::OpenCheckUrl(url))),
             )
             .into_any_element()
-        }))
-        .collect(),
-        (Some(_), _) => Vec::new(),
-        (None, _) => check
-            .url
-            .clone()
-            .map(|url| {
-                text_action(
-                    review_check_browser_id(index),
-                    copy::REPO_PR_OPEN_BROWSER,
-                    press(action_click(on_action, ReviewAction::OpenCheckUrl(url))),
-                )
-                .into_any_element()
-            })
-            .into_iter()
-            .collect(),
-    }
+        })
+        .into_iter()
+        .collect()
 }
 
 fn check_bar_row(index: usize, check: &ReviewCheck) -> Option<AnyElement> {
@@ -309,12 +274,7 @@ fn failure_excerpt(excerpt: SharedString) -> Div {
     muted_text(excerpt).font_family(theme::MONO_FONT_FAMILY).min_w_0().truncate()
 }
 
-fn check_row(
-    index: usize,
-    check: &ReviewCheck,
-    rerun: RerunUi<'_>,
-    on_action: &ReviewHandler,
-) -> AnyElement {
+fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> AnyElement {
     let failed = check.state == ReviewCheckState::Failed;
     let name = div()
         .flex_1()
@@ -332,29 +292,19 @@ fn check_row(
         .children(check.workflow.clone().map(meta_text))
         .children(check.duration.label().map(meta_text));
     let skipped = check.state == ReviewCheckState::Skipped;
-    let head = match (&check.job_id, failed || skipped) {
-        (Some(job_id), false) => pressable(
-            head,
-            review_check_id(index),
-            press(action_click(on_action, ReviewAction::OpenCheck(job_id.clone()))),
-        )
-        .into_any_element(),
+    let head = match (&check.job_id, skipped) {
+        (Some(job_id), false) => {
+            let action = if failed {
+                ReviewAction::JumpToCheckError(job_id.clone())
+            } else {
+                ReviewAction::OpenCheck(job_id.clone())
+            };
+            pressable(head, review_check_id(index), press(action_click(on_action, action)))
+                .into_any_element()
+        }
         _ => head.into_any_element(),
     };
-    let confirming = check.job_id.is_some() && check.job_id.as_deref() == rerun.confirming;
-    let actions =
-        if confirming { Vec::new() } else { check_actions(index, check, rerun, on_action) };
-    let confirmation = confirming.then(|| {
-        discard_confirmation(
-            REVIEW_CHECK_RERUN_CONFIRMATION,
-            copy::REVIEW_CHECK_RERUN_TITLE,
-            &check.name,
-            copy::REVIEW_CHECK_RERUN_WARNING,
-            copy::REVIEW_CHECK_RERUN,
-            Box::new(action_click(on_action, ReviewAction::ConfirmRerunCheckJob)),
-            Box::new(action_click(on_action, ReviewAction::CancelRerunCheckJob)),
-        )
-    });
+    let actions = check_actions(index, check, on_action);
     let row = if failed { danger_tint_panel().gap_1() } else { v_flex().gap_1().px_3() };
     row.child(head)
         .children(check_bar_row(index, check))
@@ -362,7 +312,6 @@ fn check_row(
         .children(
             (!actions.is_empty()).then(|| div().flex().items_center().gap_3().children(actions)),
         )
-        .children(confirmation)
         .into_any_element()
 }
 
@@ -403,7 +352,7 @@ fn check_run_section(run: &CheckRun, props: &ReviewSide<'_>, on_action: &ReviewH
         .enumerate()
         .skip(run.rows.start)
         .take(run.rows.len())
-        .map(|(index, check)| check_row(index, check, props.rerun, on_action));
+        .map(|(index, check)| check_row(index, check, on_action));
     v_flex()
         .gap_2()
         .child(

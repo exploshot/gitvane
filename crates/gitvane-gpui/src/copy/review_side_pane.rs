@@ -47,8 +47,6 @@ pub const REVIEW_CHECK_RERUN_TITLE: &str = "Re-run job";
 pub const REVIEW_CHECK_RERUN_WARNING: &str = "Starts a new attempt of this job on the provider.";
 pub const REVIEW_CHECK_RERUN_QUEUED: &str = "queued \u{b7} progress in Background jobs";
 pub const REVIEW_CHECK_OUTDATED: &str = "Outdated";
-pub const REVIEW_CHECK_OPEN_LOG: &str = "Open log";
-pub const REVIEW_CHECK_JUMP_TO_ERROR: &str = "Jump to error";
 pub const REVIEW_CHECK_OTHER_CHECKS: &str = "Other checks";
 pub const REVIEW_FACT_SEPARATOR: &str = " \u{b7} ";
 pub fn attempt_label(attempt: u32) -> String {

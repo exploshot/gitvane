@@ -240,10 +240,7 @@ pub(crate) fn classify_connect_error(
     use shared_errors::RemoteConnectError as Error;
     match error {
         Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) } => {
-            match session_connect_error(stderr, phase) {
-                Some(classified) => classified,
-                None => Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) },
-            }
+            session_connect_error(stderr, phase)
         }
         exited @ Error::Exited { phase: shared_errors::RemoteConnectPhase::Preparation, code } => {
             match refusal_reason(stderr) {
@@ -257,10 +254,7 @@ pub(crate) fn classify_connect_error(
             }
         }
         Error::Io { phase, operation: SSH_STDIN_OPERATION, source } => {
-            match session_connect_error(stderr, phase) {
-                Some(classified) => classified,
-                None => Error::Io { phase, operation: SSH_STDIN_OPERATION, source },
-            }
+            session_connect_error(stderr, phase)
         }
         Error::CleanupFailed { primary, cleanup } => Error::CleanupFailed {
             primary: Box::new(classify_connect_error(*primary, stderr)),
@@ -291,19 +285,21 @@ fn refusal_reason(stderr: &[u8]) -> Option<String> {
 pub(crate) fn session_connect_error(
     stderr: &[u8],
     phase: shared_errors::RemoteConnectPhase,
-) -> Option<shared_errors::RemoteConnectError> {
+) -> shared_errors::RemoteConnectError {
     use shared_errors::RemoteConnectError as Error;
     if String::from_utf8_lossy(stderr)
         .lines()
         .any(|line| line.trim_end_matches('\r') == HOST_KEY_CHANGED_MARKER)
     {
-        return Some(Error::HostKeyChanged { phase });
+        return Error::HostKeyChanged { phase };
     }
     match classify_session_failure(stderr) {
-        SessionFailure::HostKeyUnverified => Some(Error::HostKeyUnverified { phase }),
-        SessionFailure::AuthenticationFailed => Some(Error::AuthenticationRefused { phase }),
-        SessionFailure::HostUnreachable => Some(Error::HostUnreachable { phase }),
-        SessionFailure::SessionFailed => None,
+        SessionFailure::HostKeyUnverified => Error::HostKeyUnverified { phase },
+        SessionFailure::AuthenticationFailed => Error::AuthenticationRefused { phase },
+        SessionFailure::HostUnreachable => Error::HostUnreachable { phase },
+        SessionFailure::SessionFailed => {
+            Error::SessionFailed { phase, tail: shared_errors::StderrTail::from_stderr(stderr) }
+        }
     }
 }
 

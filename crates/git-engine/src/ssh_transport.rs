@@ -151,39 +151,6 @@ const MAX_SSH_CONFIG_BYTES: u64 = 64 * 1024;
 const MAX_ADVERTISEMENT_BYTES: u64 = 4096;
 const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
 const SSH_BATCH_COMMAND: &str = "ssh -o BatchMode=yes";
-const STDERR_DETAIL_LIMIT: usize = 200;
-const STDERR_REDACTED: &str = "<redacted>";
-const STDERR_BOILERPLATE: [&str; 5] = [
-    "could not read from remote repository",
-    "please make sure you have the correct access rights",
-    "and the repository exists",
-    "the remote end hung up unexpectedly",
-    "failed to push some refs",
-];
-const STDERR_URL_MARKER: &str = "://";
-const STDERR_ACCOUNT_MARKER: char = '@';
-const STDERR_LABEL_MARKER: char = ':';
-const STDERR_HOST_MARKER: char = '.';
-const STDERR_HOME_ALIAS: &str = "~";
-const STDERR_TRIMMED: [char; 5] = ['.', ',', ';', '"', '\''];
-const STDERR_TOKEN_MIN_LEN: usize = 24;
-const STDERR_TOKEN_EXTRA: [char; 4] = ['-', '_', '+', '='];
-const FORMAT_CHARACTER_RANGES: [(u32, u32); 14] = [
-    (0xAD, 0xAD),
-    (0x600, 0x605),
-    (0x61C, 0x61C),
-    (0x6DD, 0x6DD),
-    (0x70F, 0x70F),
-    (0x180E, 0x180E),
-    (0x200B, 0x200F),
-    (0x202A, 0x202E),
-    (0x2060, 0x2064),
-    (0x2066, 0x206F),
-    (0xFEFF, 0xFEFF),
-    (0xFFF9, 0xFFFB),
-    (0xE0001, 0xE0001),
-    (0xE0020, 0xE007F),
-];
 const GIT_SSH_VARIANT: &str = "GIT_SSH_VARIANT";
 const OPENSSH_VARIANT: &str = "ssh";
 const NO_FOLLOW_TAGS_FLAG: &str = "--no-follow-tags";
@@ -1252,58 +1219,14 @@ fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error {
         NO_SUCH_REMOTE,
     ];
     let Some(detail) = markers.iter().find(|marker| local.contains(**marker)).copied() else {
-        return match sanitized_detail(stderr) {
-            Ok(detail) if detail.is_empty() => transport_failed(),
-            Ok(detail) => Error::Git { operation, detail },
-            Err(error) => error,
+        let tail = shared_errors::StderrTail::from_stderr(stderr);
+        return if tail.as_str().is_empty() {
+            transport_failed()
+        } else {
+            Error::Git { operation, detail: tail.to_string() }
         };
     };
     Error::Git { operation, detail: detail.to_owned() }
-}
-
-fn is_invisible(character: char) -> bool {
-    let code = u32::from(character);
-    character.is_control()
-        || FORMAT_CHARACTER_RANGES.iter().any(|(low, high)| (*low..=*high).contains(&code))
-}
-
-fn is_sensitive_word(word: &str) -> bool {
-    let trimmed = word.trim_matches(&STDERR_TRIMMED[..]);
-    let interior_label =
-        trimmed.trim_end_matches(STDERR_LABEL_MARKER).contains(STDERR_LABEL_MARKER);
-    let bare_host = !trimmed.contains(PATH_SEPARATOR) && trimmed.contains(STDERR_HOST_MARKER);
-    let token = trimmed.len() >= STDERR_TOKEN_MIN_LEN
-        && trimmed.chars().all(|c| c.is_alphanumeric() || STDERR_TOKEN_EXTRA.contains(&c));
-    trimmed.contains(STDERR_URL_MARKER)
-        || trimmed.contains(STDERR_ACCOUNT_MARKER)
-        || interior_label
-        || bare_host
-        || token
-}
-
-fn sanitized_detail(stderr: &[u8]) -> Result<String, Error> {
-    let home = current_user_home()?;
-    let home = home.to_string_lossy();
-    let text = String::from_utf8_lossy(stderr);
-    let cause = text
-        .lines()
-        .map(|line| line.chars().filter(|c| !is_invisible(*c)).collect::<String>())
-        .find(|line| {
-            let lower = line.to_ascii_lowercase();
-            line.chars().any(char::is_alphanumeric)
-                && !lower.trim_start().starts_with(REMOTE_STDERR_PREFIX)
-                && !STDERR_BOILERPLATE.iter().any(|boilerplate| lower.contains(boilerplate))
-        })
-        .map(|line| line.replace(&*home, STDERR_HOME_ALIAS));
-    Ok(cause
-        .iter()
-        .flat_map(|line| line.split_whitespace())
-        .map(|word| if is_sensitive_word(word) { STDERR_REDACTED } else { word })
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(STDERR_DETAIL_LIMIT)
-        .collect())
 }
 
 fn classify_network_error(error: Error, url: &str) -> Error {

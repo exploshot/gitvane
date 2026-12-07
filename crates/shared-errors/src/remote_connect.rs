@@ -98,6 +98,8 @@ pub enum RemoteConnectError {
     AuthenticationRefused { phase: RemoteConnectPhase },
     #[error("remote host was unreachable during {phase}")]
     HostUnreachable { phase: RemoteConnectPhase },
+    #[error("remote ssh session failed during {phase}: {tail}")]
+    SessionFailed { phase: RemoteConnectPhase, tail: crate::StderrTail },
     #[error("remote connection was cancelled")]
     Cancelled,
     #[error("remote launcher supervisor stopped before ownership was discharged")]
@@ -188,7 +190,8 @@ impl RemoteConnectError {
             | Self::HostKeyChanged { phase }
             | Self::HostKeyUnverified { phase }
             | Self::AuthenticationRefused { phase }
-            | Self::HostUnreachable { phase } => *phase,
+            | Self::HostUnreachable { phase }
+            | Self::SessionFailed { phase, .. } => *phase,
             Self::StagingCleanup { source, .. } => source.phase(),
             Self::CleanupFailed { primary, .. } => primary.phase(),
             Self::Diagnosed { source, .. } => source.phase(),
@@ -262,6 +265,7 @@ impl RemoteConnectError {
                 ("remote_connect_authentication_refused", Class::Credential)
             }
             Self::HostUnreachable { .. } => ("remote_connect_host_unreachable", Class::Transport),
+            Self::SessionFailed { .. } => ("remote_connect_session_failed", Class::Transport),
             Self::Cancelled => ("remote_connect_cancelled", Class::Refused),
             Self::SupervisorStopped => ("remote_connect_supervisor_stopped", Class::Unavailable),
             Self::CleanupRetentionLimitReached => {

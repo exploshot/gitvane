@@ -64,6 +64,7 @@ pub fn reconnectable(error: &RemoteConnectError) -> bool {
         RemoteConnectError::Io { .. }
             | RemoteConnectError::Timeout { .. }
             | RemoteConnectError::Exited { .. }
+            | RemoteConnectError::SessionFailed { .. }
     )
 }
 

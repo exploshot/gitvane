@@ -87,6 +87,10 @@ const MAX_TRACKED_GRANTS: usize = 64;
 #[derive(Default)]
 pub struct InvalidationOrder(std::collections::BTreeMap<RemoteGrantId, (RequestId, RequestId)>);
 impl InvalidationOrder {
+    pub fn forget(&mut self, grant_id: &RemoteGrantId) {
+        self.0.remove(grant_id);
+    }
+
     pub fn accept(
         &mut self,
         event: &RepositoryInvalidation,

@@ -97,6 +97,14 @@ impl InvalidationReceiver {
             .map_err(|_| transport("invalidation sink state unavailable"))
     }
 
+    pub(crate) fn revoked_grants(&self) -> Result<Vec<RemoteGrantId>> {
+        self.channel
+            .state
+            .lock()
+            .map(|state| state.revoked.iter().cloned().collect())
+            .map_err(|_| transport("invalidation sink state unavailable"))
+    }
+
     pub(crate) fn grant_revoked(&self, grant_id: &RemoteGrantId) -> Result<bool> {
         self.channel
             .state

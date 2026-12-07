@@ -418,6 +418,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                         let Some(events) = event_receiver.as_mut() else { return Err(transport("invalidation stream closed")); };
                         validating = None;
                         for event in events.rearm(&welcome, &catalog.repositories)? {
+                            forget_revoked(&mut event_order, events)?;
                             event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
                             let bytes = serde_json::to_vec(&event).map_err(|_| transport("invalidation encoding failed"))?;
                             send(&mut socket, connection::message(bytes)?).await?;
@@ -454,6 +455,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                         if events.discontinuity_pending()? {
                             continue;
                         }
+                        forget_revoked(&mut event_order, events)?;
                         event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
                         let bytes = serde_json::to_vec(&event).map_err(|_| transport("invalidation encoding failed"))?;
                         send(&mut socket, connection::message(bytes)?).await?;
@@ -800,4 +802,11 @@ fn failure(
         typed: Some(Box::new(typed)),
         git_exit: None,
     })
+}
+
+fn forget_revoked(order: &mut InvalidationOrder, events: &InvalidationReceiver) -> Result<()> {
+    for grant_id in events.revoked_grants()? {
+        order.forget(&grant_id);
+    }
+    Ok(())
 }

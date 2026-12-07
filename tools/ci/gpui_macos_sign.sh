@@ -7,19 +7,20 @@ bundle=$3
 certificate=/run/secrets/apple-certificate-base64
 password=/run/secrets/apple-certificate-password
 api_key=/run/secrets/app-store-connect-api-key
+elf_resources='Contents/Resources/daemon-bundles/*-linux-musl/**'
 
 mode=adhoc
 if [ -f "$certificate" ]; then
   trap 'rm -f /tmp/apple-certificate.p12' EXIT
   base64 -d "$certificate" > /tmp/apple-certificate.p12
-  rcodesign sign --p12-file /tmp/apple-certificate.p12 --p12-password-file "$password" --for-notarization "$app"
+  rcodesign sign --p12-file /tmp/apple-certificate.p12 --p12-password-file "$password" --for-notarization --exclude "$elf_resources" "$app"
   mode=signed
   if [ -f "$api_key" ]; then
     rcodesign notary-submit --api-key-file "$api_key" --wait --staple "$app"
     mode=notarized
   fi
 else
-  rcodesign sign "$app"
+  rcodesign sign --exclude "$elf_resources" "$app"
 fi
 echo "gpui-macos-bundle: signing mode $mode" >&2
 

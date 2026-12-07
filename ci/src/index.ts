@@ -171,6 +171,8 @@ const TEST_BINARY_ARCHITECTURES = ['x86_64', 'aarch64']
 const TEST_BINARY_PLATFORMS: Record<string, Platform | undefined> = { x86_64: ENGINE_PLATFORM_AMD64, aarch64: ENGINE_PLATFORM_ARM64 }
 const TEST_BINARY_ARCH_UNSUPPORTED = 'test binaries support x86_64, aarch64, or native architecture'
 const MUSL_LINT_TARGET = 'x86_64-unknown-linux-musl'
+const MACOS_PACKAGE_DAEMON_TARGETS = [DAEMON_MACOS_TARGET, MUSL_TARGET_X86_64, MUSL_TARGET_AARCH64]
+const MACOS_DAEMON_RESOURCE_DIRECTORY = 'daemon-bundles'
 const CARGO_FETCH_TARGETS = [MUSL_TARGET_AARCH64, MUSL_TARGET_X86_64, ...Object.keys(MACOS_ARCHITECTURES)]
 const MUSL_GATED_TEST_SOURCE = 'crates/daemon/tests/ssh_owned_process.rs'
 const MUSL_DAEMON_TESTS = ['probe', 'process', 'dependency_boundary', 'prepare_bootstrap', 'owned_process', 'ssh_owned_process']
@@ -1795,7 +1797,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `version=$(grep -m 1 '^version = ' Cargo.toml | cut -d '"' -f 2)`,
       `sed -e "s/@APP_ID@/${APP_ID}/" -e "s/@MINIMUM_SYSTEM_VERSION@/${MACOS_DEPLOYMENT_TARGET}/" -e "s/@REVISION@/${sourceRevision}/" -e "s/@VERSION@/$version/" packaging/macos/Info.plist.template > ${contents}/Info.plist`,
     ]
-    return this.gpuiReleaseOutput(builder, binaryPath, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
+    let packaged = this.gpuiReleaseOutput(builder, binaryPath, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
+    for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS) {
+      const bundle = daemonTarget === DAEMON_MACOS_TARGET ? await this.daemonMacosBuildBody(source, macosSdk) : await this.daemonBuildBody(source, daemonTarget)
+      packaged = packaged.withDirectory(`${MACOS_APP_CONTENTS}/Resources/${MACOS_DAEMON_RESOURCE_DIRECTORY}/${daemonTarget}`, bundle)
+    }
+    return packaged
   }
 
   @func()

@@ -45,6 +45,18 @@ class GpuiMacosBinaryTests(unittest.TestCase):
         self.assertIn('sha256sum', method(self.module, 'gpuiReleaseOutput'))
         self.assertIn('this.fetchCargoRegistry(source)', method(self.module, 'gpuiMacosReleaseBinary'))
 
+    def test_package_ships_three_daemon_targets(self):
+        targets = re.search(r"MACOS_PACKAGE_DAEMON_TARGETS = \[([^\]]*)\]", self.module).group(1).split(', ')
+        self.assertEqual(targets, ['DAEMON_MACOS_TARGET', 'MUSL_TARGET_X86_64', 'MUSL_TARGET_AARCH64'])
+        body = method(self.module, 'gpuiMacosReleaseBinaryBody')
+        self.assertIn('this.daemonMacosBuildBody(source, macosSdk)', body)
+        self.assertIn('this.daemonBuildBody(source, daemonTarget)', body)
+        validator = (ROOT / 'tools/ci/gpui_macos_validate.py').read_text()
+        for target in ('aarch64-apple-darwin', 'x86_64-unknown-linux-musl', 'aarch64-unknown-linux-musl'):
+            self.assertIn(f"'{target}'", validator)
+        signer = (ROOT / 'tools/ci/gpui_macos_sign.sh').read_text()
+        self.assertEqual(signer.count('--exclude "$elf_resources"'), 2)
+
     def test_make_target_calls_function_and_exports_to_dist(self):
         recipe = self.makefile.split('\ngpui-macos-binary:\n', 1)[1].split('\n\n', 1)[0]
         self.assertIn('$(DAGGER_RUN) gpui-macos-release-binary --source=. --macos-sdk="$$sdk" --source-revision="$$revision"', recipe)

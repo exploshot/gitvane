@@ -741,7 +741,12 @@ async fn sync_refuses_a_stack_changed_after_its_snapshot_was_loaded() {
     assert_eq!(exit, 0, "{persisted}");
     let nodes = persisted["result"]["data"]["nodes"].as_array().unwrap();
     assert_eq!(nodes.len(), 1, "expected one stored node: {persisted}");
-    assert_eq!(nodes[0]["tipOid"], original_tip.to_string());
+    let text = human_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "show", stacked.stack_id.as_str()],
+    );
+    assert!(text.contains(&format!("{} (stored {original_tip})", stacked.node_branch)), "{text}");
     let frozen = persisted["result"]["data"]["frozenBranches"].as_array().unwrap();
     assert_eq!(frozen.len(), 1, "expected one retained frozen branch: {persisted}");
     assert_eq!(frozen[0], stacked.node_branch);

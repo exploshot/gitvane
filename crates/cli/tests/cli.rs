@@ -1914,7 +1914,11 @@ fn binary_help_version_and_human_errors_follow_clap_conventions() {
     let version_output = String::from_utf8(version.stdout).unwrap();
     let label =
         version_output.strip_prefix("gv ").and_then(|rest| rest.strip_suffix('\n')).unwrap();
-    let commit = label.strip_prefix(env!("CARGO_PKG_VERSION")).unwrap();
+    let schema = format!(" schema {}", store::engine::ENGINE_FORMAT);
+    let commit = label
+        .strip_prefix(env!("CARGO_PKG_VERSION"))
+        .and_then(|rest| rest.strip_suffix(schema.as_str()))
+        .unwrap();
     let hash = commit.strip_prefix(" (").and_then(|rest| rest.strip_suffix(')'));
     assert!(
         commit.is_empty()

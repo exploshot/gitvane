@@ -209,6 +209,9 @@ const RESTACK_STEP_REF_TARGET_MISMATCH: &str =
     "a completed ref-update step targets a ref other than the node's own branch";
 // see NGG-593: merge_base always returns an ancestor of both tips, so this
 // only fires for unrelated histories, which validate_stack would reject too.
+const ADOPT_REWRITTEN_REMEDY: &str =
+    "if the rewrite is intended, run `gv stack sync <stack-id> --adopt-rewritten`";
+const ADOPT_BRANCH_NOT_IN_STACK: &str = "adopt-rewritten names a branch that is not in the stack";
 const RESTACK_EDGE_FORK_MERGE_BASE_MISSING: &str =
     "no merge base exists between the parent and child branch tips";
 
@@ -335,6 +338,47 @@ fn applied_branches(
 // see NGG-593: the fork is recomputed from merge_base(parent tip, child tip)
 // rather than the step's recorded new_oid, so a completed operation whose
 // refs are already published never fails on a stale persistence comparison.
+fn recompute_edge_forks(
+    stack: &mut Stack,
+    touched: &BTreeSet<String>,
+    repository: &git_engine::StackRepository,
+) -> shared_errors::Result<()> {
+    for edge in &mut stack.edges {
+        if !touched.contains(&edge.child_branch) {
+            continue;
+        }
+        let parent_tip = repository.branch_tip(&edge.parent_branch)?;
+        let child_tip = repository.branch_tip(&edge.child_branch)?;
+        edge.fork_oid =
+            repository.merge_base(&parent_tip, &child_tip)?.ok_or_else(|| Error::Validation {
+                reason: format!(
+                    "{RESTACK_EDGE_FORK_MERGE_BASE_MISSING}: {} .. {}",
+                    edge.parent_branch, edge.child_branch
+                ),
+            })?;
+    }
+    Ok(())
+}
+
+fn name_adopt_remedy(error: Error) -> Error {
+    match error {
+        Error::Stack {
+            reason:
+                shared_errors::StackRejection::ExpectedTipMismatch {
+                    branch_name,
+                    expected_oid,
+                    observed_oid,
+                },
+        } => Error::Validation {
+            reason: format!(
+                "branch '{branch_name}' is at '{observed_oid}', expected '{expected_oid}'; \
+                 {ADOPT_REWRITTEN_REMEDY} {branch_name}"
+            ),
+        },
+        other => other,
+    }
+}
+
 fn restacked_stack(
     workspace: &RestackWorkspace,
     stack: &Stack,
@@ -351,20 +395,7 @@ fn restacked_stack(
             node.tip_oid = repository.branch_tip(&node.branch_name)?;
         }
     }
-    for edge in &mut restacked.edges {
-        if !touched.contains(&edge.child_branch) {
-            continue;
-        }
-        let parent_tip = repository.branch_tip(&edge.parent_branch)?;
-        let child_tip = repository.branch_tip(&edge.child_branch)?;
-        edge.fork_oid =
-            repository.merge_base(&parent_tip, &child_tip)?.ok_or_else(|| Error::Validation {
-                reason: format!(
-                    "{RESTACK_EDGE_FORK_MERGE_BASE_MISSING}: {} .. {}",
-                    edge.parent_branch, edge.child_branch
-                ),
-            })?;
-    }
+    recompute_edge_forks(&mut restacked, &touched, &repository)?;
     git_engine::validate_stack(&restacked, &repository)?;
     Ok(restacked)
 }
@@ -679,7 +710,7 @@ pub fn preview_stack_subtree_restack_impl(
     let target = repo_path.clone();
     let repository_identity = path_to_utf8_owned(&identity_path)?;
     verify_stack_repository_identity(&stack, &repository_identity, PREVIEW_STACK_RESTACK_COMMAND)?;
-    let validated = validated_stack(&target, &stack)?;
+    let validated = validated_stack(&target, &stack).map_err(name_adopt_remedy)?;
     git_engine::preview_subtree_restack(
         &target,
         &validated,
@@ -687,9 +718,22 @@ pub fn preview_stack_subtree_restack_impl(
         root_branch.as_deref(),
         workspace_runtime::repository_settings::policy_at(&target)?,
     )
+    .map_err(name_adopt_remedy)
 }
 
 pub fn apply_stack_restack_impl(
+    scope: StackExecutionScope<'_>,
+    stack: Stack,
+    preview: StackPreview,
+    job: JobId,
+    cancellation: &'static dyn StackRestackCancellationSource,
+    job_context: &dyn StackJobContext,
+) -> shared_errors::Result<StackOperation> {
+    apply_stack_restack_checked(scope, stack, preview, job, cancellation, job_context)
+        .map_err(name_adopt_remedy)
+}
+
+fn apply_stack_restack_checked(
     scope: StackExecutionScope<'_>,
     stack: Stack,
     preview: StackPreview,
@@ -1476,10 +1520,8 @@ pub fn sync_stack_impl(
         .iter()
         .find(|branch| !stack.nodes.iter().any(|node| &node.branch_name == *branch))
     {
-        return Err(Error::Stack {
-            reason: shared_errors::StackRejection::BranchTipMissing {
-                branch_name: unknown.clone(),
-            },
+        return Err(Error::Validation {
+            reason: format!("{ADOPT_BRANCH_NOT_IN_STACK}: {unknown}"),
         });
     }
     let stack_id = stack.id.as_str().to_string();
@@ -1517,16 +1559,18 @@ pub fn sync_stack_impl(
                 &current_tip_oid,
             )?
         {
-            return Err(Error::Stack {
+            return Err(name_adopt_remedy(Error::Stack {
                 reason: shared_errors::StackRejection::ExpectedTipMismatch {
                     branch_name: node.branch_name.clone(),
                     expected_oid: node.tip_oid.clone(),
                     observed_oid: current_tip_oid,
                 },
-            });
+            }));
         }
         node.tip_oid = current_tip_oid;
     }
+    let adopted: BTreeSet<String> = adopted_rewrites.iter().cloned().collect();
+    recompute_edge_forks(&mut stack, &adopted, &repository)?;
     git_engine::validate_stack(&stack, &repository)?;
     validated_stack(&repo_path, &stack)?;
     let mut siblings =

@@ -931,19 +931,12 @@ where
         )?)?,
     });
     let common = admission.common().to_path_buf();
-    let tip_watch = match crate::stack_tip_watch::rewrites_branch_tip(&operation) {
-        true => {
-            crate::stack_tip_watch::StackTipWatch::begin(admission.canonical().to_path_buf())
-                .await?
-        }
-        false => None,
-    };
     let interruption = if matches!(&operation, MutationOperation::PurgeHistory { .. }) {
         MutationInterruption::ResumableAtSafePoint
     } else {
         MutationInterruption::Unsupported
     };
-    let result = scheduler
+    scheduler
         .run_mutation(interruption, Some(common), job, move |context| {
             scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;
@@ -998,11 +991,7 @@ where
             crate::lease_gate::discard_removed_worktrees(&scope, &admission, removed, &mut result)?;
             Ok(result)
         })
-        .await?;
-    if let Some(watch) = tip_watch {
-        watch.settle().await?;
-    }
-    Ok(result)
+        .await
 }
 
 fn dispatch_mutation(

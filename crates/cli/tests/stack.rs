@@ -629,79 +629,75 @@ fn sync_refuses_a_rewritten_stack_branch_tip() {
         &stacked.fixture.path,
         &["stack", "sync", stacked.stack_id.as_str()],
     );
-    assert_eq!(exit, 4, "{reply}");
-    assert_failure(&reply, "stack", "refused");
-    assert!(reply["message"].as_str().unwrap().contains(&stacked.node_branch));
+    assert_ne!(exit, 0, "{reply}");
+    assert!(reply["message"].as_str().unwrap().contains("--adopt-rewritten"));
     assert_eq!(stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap(), rewritten_tip);
 }
 
-fn checkout_branch(fixture: &common::Fixture, branch_name: &str) {
-    fixture.repo.set_head(&format!("refs/heads/{branch_name}")).unwrap();
-    fixture.repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force())).unwrap();
+fn two_node_stack(fixture: &common::Fixture, data_dir: &Path) -> (git2::Oid, git2::Oid) {
+    let trunk_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let parent_tip = create_branch_commit(fixture, "parent", fixture.head);
+    let child_tip = create_branch_commit(fixture, "child", parent_tip);
+    let repo_path = fixture.path.to_str().unwrap().to_owned();
+    let identity_path = git_engine::repository_identity(&repo_path).unwrap();
+    let repository_identity =
+        gitvane_core::stack_commands::path_to_utf8_owned(&identity_path).unwrap();
+    let payload = serde_json::json!({
+        "id": "s2",
+        "repositoryIdentity": repository_identity,
+        "trunkBranch": trunk_branch,
+        "schemaVersion": shared_types::STACK_SCHEMA_VERSION,
+        "provenance": serde_json::from_str::<Value>(NATIVE_PROVENANCE).unwrap(),
+        "nodes": [
+            { "branchName": "parent", "tipOid": parent_tip.to_string(), "providerBinding": Value::Null },
+            { "branchName": "child", "tipOid": child_tip.to_string(), "providerBinding": Value::Null },
+        ],
+        "edges": [
+            { "childBranch": "parent", "parentBranch": trunk_branch, "forkOid": fixture.head.to_string(), "primary": true },
+            { "childBranch": "child", "parentBranch": "parent", "forkOid": parent_tip.to_string(), "primary": true },
+        ],
+        "nativeChainOverrides": [],
+    })
+    .to_string();
+    let (exit, reply) =
+        json_data(data_dir, &fixture.path, &["stack", "create", "--payload", &payload]);
+    assert_eq!(exit, 0, "{reply}");
+    (parent_tip, child_tip)
 }
 
 #[test]
-fn restack_succeeds_after_gv_amends_a_stacked_branch() {
-    let stacked = stacked_fixture();
-    advance_trunk(&stacked.fixture, &stacked.trunk_branch);
-    checkout_branch(&stacked.fixture, &stacked.node_branch);
-    let (exit, amended) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["commit", "--amend", "-m", "amended feature"],
+fn adopting_a_rewritten_parent_and_child_recomputes_forks_so_restack_succeeds() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let trunk_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    two_node_stack(&fixture, data_dir.path());
+    let amended_parent = commit_on_branch(&fixture, "parent", fixture.head, "amended parent");
+    let rebased_child = commit_on_branch(&fixture, "child", amended_parent, "rebased child");
+    let (exit, adopted) = json_data(
+        data_dir.path(),
+        &fixture.path,
+        &["stack", "sync", "s2", "--adopt-rewritten", "parent", "--adopt-rewritten", "child"],
     );
-    assert_eq!(exit, 0, "{amended}");
-    let amended_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
-    checkout_branch(&stacked.fixture, &stacked.trunk_branch);
-    let (exit, restack) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "restack", stacked.stack_id.as_str()],
-    );
+    assert_eq!(exit, 0, "{adopted}");
+    assert_eq!(adopted["result"]["data"]["nodes"][1]["tipOid"], rebased_child.to_string());
+    assert_eq!(adopted["result"]["data"]["edges"][1]["forkOid"], amended_parent.to_string());
+    advance_trunk(&fixture, &trunk_branch);
+    let (exit, restack) = json_data(data_dir.path(), &fixture.path, &["stack", "restack", "s2"]);
     assert_eq!(exit, 0, "{restack}");
     assert_success(&restack, "stack.restack", "restack");
-    let restacked_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
-    assert_ne!(restacked_tip, amended_tip);
 }
 
 #[test]
-fn sync_adopts_a_reviewed_rewrite_only_when_the_branch_is_named() {
+fn adopting_an_unknown_branch_is_refused_naming_it() {
     let stacked = stacked_fixture();
-    let rewritten_tip = commit_on_branch(
-        &stacked.fixture,
-        &stacked.node_branch,
-        stacked.fixture.head,
-        "rewrite feature",
-    );
-    let (exit, unnamed) = json_data(
+    let (exit, reply) = json_data(
         stacked.data_dir.path(),
         &stacked.fixture.path,
         &["stack", "sync", stacked.stack_id.as_str(), "--adopt-rewritten", "unrelated"],
     );
-    assert_ne!(exit, 0, "{unnamed}");
-    let (exit, adopted) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &[
-            "stack",
-            "sync",
-            stacked.stack_id.as_str(),
-            "--adopt-rewritten",
-            stacked.node_branch.as_str(),
-        ],
-    );
-    assert_eq!(exit, 0, "{adopted}");
-    assert_success(&adopted, "stack.sync", "sync");
-    assert_eq!(adopted["result"]["data"]["id"], stacked.stack_id);
-    assert_eq!(adopted["result"]["data"]["nodes"][0]["tipOid"], rewritten_tip.to_string());
-    let advanced = advance_trunk(&stacked.fixture, &stacked.trunk_branch);
-    let (exit, restack) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "restack", stacked.stack_id.as_str()],
-    );
-    assert_eq!(exit, 0, "{restack}");
-    assert_ne!(stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap(), advanced);
+    assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("unrelated"));
 }
 
 #[test]

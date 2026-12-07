@@ -1106,7 +1106,17 @@ pub fn configured_fetch_refspecs(
     }
     ssh_transport::effective_fetch_url(repo_path, &name, environment)?;
     let key = format!("remote.{name}{FETCH_CONFIG_SUFFIX}");
-    caller_fetch_values(&repo, &key, environment)
+    let refspecs = caller_fetch_values(&repo, &key, environment)?;
+    if refspecs.is_empty() {
+        match repo.find_remote(&name) {
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                return Err(Error::GitRefNotFound { operation: OP_FETCH, git_ref: name });
+            }
+            Err(error) => return Err(git_err(OP_FIND_REMOTE, error)),
+        }
+    }
+    Ok(refspecs)
 }
 
 pub fn push_branch(

@@ -10,7 +10,7 @@ fn cells(count: usize, color: u32) -> impl Iterator<Item = Div> {
         div()
             .w(px(theme::STAT_CELL_WIDTH_PX))
             .h(px(theme::STAT_CELL_HEIGHT_PX))
-            .rounded(px(theme::STAT_CELL_RADIUS_PX))
+            .rounded(px(theme::RADIUS_SM_PX))
             .bg(rgb(color))
     })
 }
@@ -19,7 +19,7 @@ pub fn segment_bar(segments: &[(usize, u32)]) -> Div {
     div()
         .flex()
         .flex_none()
-        .gap(px(theme::STAT_CELL_GAP_PX))
+        .gap(px(theme::SPACE_2_PX))
         .children(segments.iter().flat_map(|(count, color)| cells(*count, *color)))
 }
 
@@ -37,7 +37,7 @@ pub fn change_bar(counts: LineCounts) -> Div {
 
 fn summary_text(text: impl Into<SharedString>, color: u32) -> Div {
     div()
-        .text_size(px(theme::STAT_SUMMARY_TEXT_PX))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(color))
         .child(text.into())
@@ -47,16 +47,16 @@ pub fn stat_summary(file_count: usize, counts: Option<LineCounts>) -> Div {
     let palette = theme::palette();
     let Some(counts) = counts else {
         return div()
-            .px(px(theme::STAT_SUMMARY_PADDING_X_PX))
-            .py(px(theme::STAT_SUMMARY_PLAIN_PADDING_Y_PX))
+            .px(px(theme::SPACE_16_PX))
+            .py(px(theme::SPACE_8_PX))
             .child(summary_text(copy::detail_files(file_count), palette.text_muted));
     };
     div()
         .flex()
         .items_center()
-        .gap(px(theme::STAT_SUMMARY_GAP_PX))
-        .px(px(theme::STAT_SUMMARY_PADDING_X_PX))
-        .py(px(theme::STAT_SUMMARY_PADDING_Y_PX))
+        .gap(px(theme::SPACE_9_PX))
+        .px(px(theme::SPACE_16_PX))
+        .py(px(theme::SPACE_12_PX))
         .border_y_1()
         .border_color(rgb(palette.border))
         .child(summary_text(copy::detail_files(file_count), palette.text_secondary))

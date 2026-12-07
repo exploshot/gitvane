@@ -49,10 +49,5 @@ pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<Agent
                 press_if(!model.unavailable(), action_click(on_action, AgentRunAction::NewTask)),
             )
         }));
-    v_flex()
-        .flex_none()
-        .gap_2()
-        .p(px(theme::FLOW_RAIL_SEARCH_PADDING_PX))
-        .child(toolbar)
-        .child(tabs)
+    v_flex().flex_none().gap_2().p(px(theme::SPACE_8_PX)).child(toolbar).child(tabs)
 }

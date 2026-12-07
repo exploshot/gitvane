@@ -37,10 +37,10 @@ pub const CARD_MID: (f32, f32) = (300.0, 128.0);
 pub const CARD_NEAR_WIDTH_PX: f32 = 560.0;
 pub const CARD_GUTTERS: usize = 1;
 const CARD_MIN_CODE_LINES: usize = 3;
-pub const NEAR_HEADER_PX: f32 = theme::CANVAS_CARD_PADDING_PX * 2.0
+pub const NEAR_HEADER_PX: f32 = theme::SPACE_8_PX * 2.0
     + theme::CANVAS_TITLE_LINE_PX * theme::CANVAS_TITLE_MAX_LINES as f32
     + theme::CANVAS_META_LINE_PX * CARD_META_ROWS
-    + theme::CANVAS_CARD_GAP_PX * CARD_BODY_GAPS
+    + theme::SPACE_4_PX * CARD_BODY_GAPS
     + theme::CANVAS_PROGRESS_HEIGHT_PX
     + theme::CANVAS_CARD_BORDER_PX * 2.0;
 const CARD_MIN_SIZE: Point2 =
@@ -54,7 +54,7 @@ const TRUNK_LANE_PX: f32 = 5.0;
 const TRUNK_LANES: usize = 3;
 const TRUNK_STUB_PX: f32 = CORNER_RADIUS_PX + theme::CANVAS_ARROW_LENGTH_PX + TRUNK_LANE_PX;
 const TRUNK_GUTTER_PX: f32 = TRUNK_STUB_PX + TRUNK_LANE_PX * TRUNK_LANES as f32;
-const PIN_INSET_PX: f32 = theme::CANVAS_LABEL_PADDING_X_PX;
+const PIN_INSET_PX: f32 = theme::SPACE_4_PX;
 
 const DASH_IMPORT: Dash = (8.0, 4.0);
 const DASH_TEST: Dash = (3.0, 3.0);

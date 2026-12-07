@@ -16,7 +16,7 @@ pub fn inspection_row(index: usize, row: &InspectionRow, navigate: ClickHandler)
         .size_full()
         .items_center()
         .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
+        .px(px(theme::SPACE_16_PX))
         .text_xs()
         .child(
             text_action(inspection_sha_id(index), row.short.clone(), Some(navigate))

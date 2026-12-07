@@ -84,7 +84,7 @@ pub fn flow_workspace(
         .min_w_0()
         .h_full()
         .gap_3()
-        .p(px(theme::PANEL_PADDING_X_PX))
+        .p(px(theme::SPACE_16_PX))
         .children(flow_forms(model, on_action))
         .children(body)
 }

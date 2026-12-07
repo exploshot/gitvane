@@ -401,7 +401,7 @@ pub fn conflicts_panel(
             .child(empty_state(copy::CONFLICTS_EMPTY, None, CONFLICTS_EMPTY_SELECTOR))
             .child(footer);
     };
-    let files = v_flex().w(px(theme::CONFLICT_FILES_WIDTH_PX)).flex_none().children(
+    let files = v_flex().w(px(theme::PANE_NAV_DEFAULT_PX)).flex_none().children(
         model.files().iter().enumerate().map(|(index, file)| {
             let resolved = if file.is_resolved() {
                 copy::marked(copy::MARK_DONE, &file.path)

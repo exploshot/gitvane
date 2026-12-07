@@ -26,12 +26,12 @@ pub fn head_chip(
         .debug_selector(|| SIDEBAR_HEAD_CHIP_ID.to_owned())
         .flex()
         .items_center()
-        .gap(px(theme::HEAD_CHIP_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .w_full()
         .min_w_0()
         .h(px(theme::HEAD_CHIP_HEIGHT_PX))
-        .px(px(theme::HEAD_CHIP_PADDING_X_PX))
-        .rounded(px(theme::HEAD_CHIP_RADIUS_PX))
+        .px(px(theme::SPACE_8_PX))
+        .rounded(px(theme::RADIUS_MD_PX))
         .border_1()
         .border_color(rgb(palette.panel_border))
         .bg(rgb(theme::composite(
@@ -39,12 +39,12 @@ pub fn head_chip(
             theme::tint(palette.teal, theme::HEAD_CHIP_TEAL_PERCENT),
         )))
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::HEAD_CHIP_TEXT_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(theme::HEAD_CHIP_NAME_GAP_PX))
+                .gap(px(theme::SPACE_5_PX))
                 .min_w_0()
                 .text_color(rgb(palette.teal))
                 .child(icon_sized(IconName::GitBranch, IconSize::Branch, palette.teal))
@@ -53,7 +53,7 @@ pub fn head_chip(
         .children(chip.tracking.map(|(ahead, behind)| {
             div()
                 .flex()
-                .gap(px(theme::HEAD_CHIP_STATUS_GAP_PX))
+                .gap(px(theme::SPACE_4_PX))
                 .children((ahead > 0).then(|| counter(copy::AHEAD_PREFIX, ahead, palette.success)))
                 .children((behind > 0).then(|| counter(copy::BEHIND_PREFIX, behind, palette.blue)))
         }))
@@ -62,7 +62,7 @@ pub fn head_chip(
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(theme::HEAD_CHIP_STATUS_GAP_PX))
+                .gap(px(theme::SPACE_4_PX))
                 .ml_auto()
                 .text_color(rgb(status_color))
                 .when(chip.changes == Some(0), |status| {

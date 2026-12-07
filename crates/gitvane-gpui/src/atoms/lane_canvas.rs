@@ -107,7 +107,7 @@ fn paint_node(
     area: Bounds<Pixels>,
     window: &mut Window,
 ) {
-    let radius = theme::GRAPH_NODE_RADIUS_PX;
+    let radius = theme::RADIUS_SM_PX;
     let height = f32::from(area.size.height);
     let center = translated(area, (lane_x(lane), height * HALF));
     let color = tinted(lane, opacity);

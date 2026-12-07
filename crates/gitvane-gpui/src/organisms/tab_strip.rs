@@ -98,7 +98,7 @@ fn tab_width_px(scroll: &TabScroll, count: usize) -> f32 {
     if strip <= 0.0 || count == 0 {
         return f32::MAX;
     }
-    let gaps = theme::TAB_GAP_PX * count.saturating_sub(1) as f32;
+    let gaps = theme::SPACE_8_PX * count.saturating_sub(1) as f32;
     ((strip - gaps) / count as f32).max(theme::TAB_MIN_WIDTH_PX)
 }
 
@@ -150,7 +150,7 @@ fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div 
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(theme::NAV_GAP_PX))
+        .gap(px(theme::SPACE_2_PX))
         .child(icon_button(
             NAV_BACK_ID,
             IconName::ChevronLeft,
@@ -263,7 +263,7 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
                 .min_w_0()
                 .w(px(theme::SEARCH_TRIGGER_WIDTH_PX))
                 .h(px(theme::CHROME_BUTTON_PX))
-                .rounded(px(theme::CHROME_RADIUS_PX))
+                .rounded(px(theme::RADIUS_MD_PX))
                 .bg(rgb(palette.surface_raised))
                 .text_sm()
                 .text_color(rgb(palette.text_secondary))
@@ -301,7 +301,7 @@ pub fn tab_strip(
         .flex()
         .flex_1()
         .min_w_0()
-        .gap(px(theme::TAB_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .id(TAB_STRIP_SCROLL_ID)
         .overflow_x_scroll()
         .track_scroll(&props.scroll.handle)
@@ -322,13 +322,13 @@ pub fn tab_strip(
     div()
         .flex()
         .items_center()
-        .gap(px(theme::TOPBAR_GAP_PX))
+        .gap(px(theme::SPACE_10_PX))
         .flex_none()
         .w_full()
         .min_w_0()
         .h(px(theme::TITLEBAR_HEIGHT_PX))
         .pl(px(theme::TITLEBAR_INSET_PX))
-        .pr(px(theme::TOPBAR_PADDING_X_PX))
+        .pr(px(theme::SPACE_16_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface))

@@ -32,8 +32,8 @@ fn label(text: &'static str) -> Div {
 fn note(text: &'static str, selector: &'static str) -> Div {
     div()
         .debug_selector(move || selector.to_owned())
-        .mt(px(theme::DETAIL_NOTE_GAP_PX))
-        .text_size(px(theme::DETAIL_HASH_TEXT_PX))
+        .mt(px(theme::SPACE_8_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .text_color(rgb(theme::palette().text_secondary))
         .child(text)
 }
@@ -43,7 +43,7 @@ fn row(selector: &'static str) -> Div {
         .debug_selector(move || selector.to_owned())
         .flex()
         .items_center()
-        .gap(px(theme::DETAIL_HASH_CELL_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
 }
 
 fn hash(props: &CommitHeaderProps, sha: &str, explanation: Option<&'static str>) -> Div {
@@ -78,11 +78,11 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
         .flex()
         .flex_col()
         .flex_none()
-        .px(px(theme::DETAIL_PADDING_PX))
-        .pt(px(theme::DETAIL_PADDING_PX))
+        .px(px(theme::SPACE_16_PX))
+        .pt(px(theme::SPACE_16_PX))
         .child(
             div()
-                .text_size(px(theme::DETAIL_SUBJECT_TEXT_PX))
+                .text_size(px(theme::TYPE_TITLE_PX))
                 .line_height(relative(theme::DETAIL_SUBJECT_LINE_HEIGHT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.text))
@@ -94,7 +94,7 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
                     Rc::clone(props.on_issue_hover),
                 )),
         )
-        .child(div().mt(px(theme::DETAIL_SECTION_GAP_PX)).child(commit_identity(
+        .child(div().mt(px(theme::SPACE_12_PX)).child(commit_identity(
             &header.author,
             &header.initials,
             header.picture.clone(),
@@ -102,12 +102,12 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
         )))
         .child(
             div()
-                .mt(px(theme::DETAIL_SECTION_GAP_PX))
+                .mt(px(theme::SPACE_12_PX))
                 .flex()
                 .flex_col()
-                .gap(px(theme::DETAIL_HASH_ROW_GAP_PX))
+                .gap(px(theme::SPACE_4_PX))
                 .font_family(theme::MONO_FONT_FAMILY)
-                .text_size(px(theme::DETAIL_HASH_TEXT_PX))
+                .text_size(px(theme::TYPE_CAPTION_PX))
                 .child(
                     row(DETAIL_COMMIT_ROW_SELECTOR)
                         .child(
@@ -142,9 +142,9 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
         .children(header.body.clone().map(|body| {
             div()
                 .debug_selector(|| DETAIL_BODY_SELECTOR.to_owned())
-                .my(px(theme::DETAIL_SECTION_GAP_PX))
-                .text_size(px(theme::DETAIL_BODY_TEXT_PX))
-                .line_height(relative(theme::DETAIL_BODY_LINE_HEIGHT))
+                .my(px(theme::SPACE_12_PX))
+                .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+                .line_height(relative(theme::TYPE_BODY_LINE))
                 .text_color(rgb(palette.text_secondary))
                 .child(body)
         }))

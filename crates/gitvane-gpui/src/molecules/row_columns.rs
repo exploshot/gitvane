@@ -20,7 +20,7 @@ pub fn graph_cell(columns: &GraphColumns, column: GraphColumn, padded: bool) -> 
     } else {
         div().w(px(width)).flex_none()
     };
-    cell.when(padded && width > 0.0, |cell| cell.px(px(theme::GRAPH_CELL_PADDING_X_PX)))
+    cell.when(padded && width > 0.0, |cell| cell.px(px(theme::SPACE_8_PX)))
         .when(width <= 0.0, |cell| cell.overflow_hidden())
 }
 

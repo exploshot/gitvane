@@ -500,7 +500,7 @@ fn side(view: &LocalReviewView<'_>, width: f32, on_action: &LocalReviewHandler) 
 
 fn centre(diff: Option<Div>) -> Div {
     let column =
-        surface(SurfaceVariant::Island).flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
+        surface(SurfaceVariant::Island).flex_1().min_w(px(theme::PANE_CENTRE_MIN_PX)).min_h_0();
     match diff {
         Some(diff) => column.child(diff.flex_1().min_h_0()),
         None => column

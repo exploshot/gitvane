@@ -67,11 +67,11 @@ pub fn graph_insights(props: &GraphInsightsProps) -> Option<Div> {
         v_flex()
             .flex_none()
             .h(px(theme::GRAPH_INSIGHTS_HEIGHT_PX))
-            .px(px(theme::GRAPH_CELL_PADDING_X_PX))
+            .px(px(theme::SPACE_8_PX))
             .bg(rgb(palette.panel_background))
             .border_b_1()
             .border_color(rgb(palette.panel_border))
-            .text_size(px(theme::GRAPH_HEADER_TEXT_PX))
+            .text_size(px(theme::TYPE_CAPTION_PX))
             .text_color(rgb(palette.text_secondary))
             .child(
                 div()

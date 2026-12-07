@@ -57,7 +57,7 @@ pub fn loading_body() -> Div {
         .flex()
         .flex_1()
         .min_h_0()
-        .gap(px(theme::STACK_CENTRE_GAP_PX))
+        .gap(px(theme::SPACE_12_PX))
         .child(
             div()
                 .flex_none()

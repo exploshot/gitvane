@@ -1002,7 +1002,7 @@ impl DiffModel {
     }
 
     pub fn wrap_columns(&self, list_px: f32) -> Option<usize> {
-        self.flow.columns(self.text_width_px(list_px), theme::DIFF_FONT_PX)
+        self.flow.columns(self.text_width_px(list_px), theme::TYPE_ROW_SECONDARY_PX)
     }
 
     pub fn row_heights(&self, list_px: f32) -> Rc<RowHeights> {
@@ -1010,7 +1010,7 @@ impl DiffModel {
     }
 
     pub fn max_hscroll(&self, list_px: f32) -> f32 {
-        self.flow.max_scroll(theme::DIFF_FONT_PX, self.text_width_px(list_px))
+        self.flow.max_scroll(theme::TYPE_ROW_SECONDARY_PX, self.text_width_px(list_px))
     }
 
     fn laid_out(&self, files: &[DiffFile]) -> Vec<DiffRow> {

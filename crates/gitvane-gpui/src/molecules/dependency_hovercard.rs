@@ -91,16 +91,14 @@ pub fn dependency_hovercard(
             ),
         );
     hovercard_frame(DEPENDENCY_CARD_SELECTOR).child(header).child(
-        v_flex()
-            .gap_2()
-            .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
-            .child(dependency_entry(&view.row))
-            .children(on_details.map(|on_details| {
+        v_flex().gap_2().p(px(theme::SPACE_14_PX)).child(dependency_entry(&view.row)).children(
+            on_details.map(|on_details| {
                 div().flex().justify_end().child(secondary_button(
                     DEPENDENCY_CARD_DETAILS_ID,
                     copy::DEPENDENCY_DETAILS,
                     on_details,
                 ))
-            })),
+            }),
+        ),
     )
 }

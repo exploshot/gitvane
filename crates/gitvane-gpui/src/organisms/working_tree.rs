@@ -61,9 +61,9 @@ fn bulk_button(
     let color = if group == WorkingGroup::Staged { palette.danger } else { palette.success };
     pressable(
         div()
-            .px(px(theme::WORKING_BULK_PADDING_X_PX))
-            .py(px(theme::WORKING_BULK_PADDING_Y_PX))
-            .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
+            .px(px(theme::SPACE_8_PX))
+            .py(px(theme::SPACE_2_PX))
+            .rounded(px(theme::RADIUS_SM_PX))
             .border_1()
             .border_color(rgb(color))
             .text_xs()
@@ -92,7 +92,7 @@ fn header_row(
         .size_full()
         .items_center()
         .justify_between()
-        .px(px(theme::PANEL_PADDING_X_PX))
+        .px(px(theme::SPACE_16_PX))
         .border_b_1()
         .border_color(rgb(palette.border))
         .child(pressable(
@@ -101,7 +101,7 @@ fn header_row(
                 .flex_1()
                 .h_full()
                 .items_center()
-                .gap(px(theme::WORKING_HEADER_GAP_PX))
+                .gap(px(theme::SPACE_4_PX))
                 .child(icon_sized(chevron, IconSize::Tiny, palette.text_muted))
                 .child(muted_text(SharedString::from(copy::group_count(group.label(), count)))),
             working_group_id(group.label()),
@@ -244,15 +244,17 @@ pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) 
         .child(
             panel_header(props.title.clone()).debug_selector(|| WORKING_TITLE_SELECTOR.to_owned()),
         )
-        .children(props.path.clone().map(|path| {
-            div().px(px(theme::PANEL_PADDING_X_PX)).pb_1().truncate().child(muted_text(path))
-        }))
+        .children(
+            props.path.clone().map(|path| {
+                div().px(px(theme::SPACE_16_PX)).pb_1().truncate().child(muted_text(path))
+            }),
+        )
         .children(
             props
                 .ownership
                 .filter(|_| matches!(props.model.status(), WorkingStatus::Ready))
                 .and_then(|ownership| ownership_panel(ownership.rows())),
         )
-        .child(div().px(px(theme::PANEL_PADDING_X_PX)).pb_2().child(filter))
+        .child(div().px(px(theme::SPACE_16_PX)).pb_2().child(filter))
         .child(v_flex().flex_1().min_h_0().child(body))
 }

@@ -71,18 +71,16 @@ fn clock_notice(line: &'static str, detail: Option<&'static str>, sha: Option<&s
             v_flex()
                 .items_center()
                 .p_3()
-                .child(
-                    icon(IconName::Clock, palette.text_muted).size(px(theme::EMPTY_ICON_SIZE_PX)),
-                )
+                .child(icon(IconName::Clock, palette.text_muted).size(px(theme::ICON_EMPTY_PX)))
                 .child(empty_state(line, detail, DETAIL_EMPTY_SELECTOR)),
         )
         .children(sha.map(|sha| {
             div()
                 .debug_selector(|| DETAIL_MISSING_SHA_SELECTOR.to_owned())
-                .px(px(theme::DETAIL_PADDING_PX))
-                .pb(px(theme::DETAIL_SECTION_GAP_PX))
+                .px(px(theme::SPACE_16_PX))
+                .pb(px(theme::SPACE_12_PX))
                 .font_family(theme::MONO_FONT_FAMILY)
-                .text_size(px(theme::DETAIL_HASH_TEXT_PX))
+                .text_size(px(theme::TYPE_CAPTION_PX))
                 .text_color(rgb(palette.text_secondary))
                 .child(SharedString::from(sha.to_owned()))
         }))
@@ -167,9 +165,9 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
     let model = props.model;
     let eyebrow = div()
         .debug_selector(|| DETAIL_FILES_EYEBROW_SELECTOR.to_owned())
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .pt(px(theme::FILES_EYEBROW_PADDING_TOP_PX))
-        .text_size(px(theme::FILES_EYEBROW_TEXT_PX))
+        .px(px(theme::SPACE_16_PX))
+        .pt(px(theme::SPACE_12_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(theme::palette().text_muted))
         .child(copy::DETAIL_FILES_EYEBROW);
@@ -177,9 +175,9 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
         .debug_selector(|| DETAIL_TOOLBAR_SELECTOR.to_owned())
         .flex()
         .items_center()
-        .gap(px(theme::FILES_TOOLBAR_GAP_PX))
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .py(px(theme::FILES_TOOLBAR_PADDING_Y_PX))
+        .gap(px(theme::SPACE_8_PX))
+        .px(px(theme::SPACE_16_PX))
+        .py(px(theme::SPACE_4_PX))
         .child(text_action(
             DETAIL_VIEW_TOGGLE_ID,
             if model.is_tree() { copy::DETAIL_VIEW_LIST } else { copy::DETAIL_VIEW_TREE },

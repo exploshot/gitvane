@@ -34,9 +34,9 @@ pub fn sidebar_header(
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(theme::SIDEBAR_HEADER_GAP_PX))
+        .gap(px(theme::SPACE_4_PX))
         .h(px(theme::SIDEBAR_HEADER_HEIGHT_PX))
-        .px(px(theme::SIDEBAR_HEADER_PADDING_X_PX))
+        .px(px(theme::SPACE_5_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .child(icon_button(
@@ -54,7 +54,7 @@ pub fn sidebar_header(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(theme::SIDEBAR_NAME_TEXT_PX))
+                        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
                         .font_weight(FontWeight::SEMIBOLD)
                         .when_some(path, |name, path| {
                             name.hint(SharedString::from(path.to_owned()))
@@ -102,8 +102,8 @@ pub fn sidebar_rail(
         .flex_col()
         .flex_none()
         .items_center()
-        .gap(px(theme::SIDEBAR_HEADER_GAP_PX))
-        .py(px(theme::SIDEBAR_HEADER_PADDING_X_PX))
+        .gap(px(theme::SPACE_4_PX))
+        .py(px(theme::SPACE_5_PX))
         .child(header_button(
             SIDEBAR_RAIL_HEAD_ID,
             IconName::GitBranch,

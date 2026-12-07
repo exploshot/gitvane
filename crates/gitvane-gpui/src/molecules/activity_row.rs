@@ -17,7 +17,7 @@ pub fn activity_row(
         .flex()
         .items_center()
         .gap_3()
-        .px(px(theme::PANEL_PADDING_X_PX))
+        .px(px(theme::SPACE_16_PX))
         .py(px(theme::palette().row_padding_y_px))
         .border_t_1()
         .border_color(rgb(theme::palette().panel_border))

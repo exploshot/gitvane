@@ -274,9 +274,9 @@ fn grid_row() -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(theme::SPACE_3_PX))
+        .gap(px(theme::SPACE_12_PX))
         .h(px(theme::WORKTREES_ROW_HEIGHT_PX))
-        .px(px(theme::SPACE_3_PX))
+        .px(px(theme::SPACE_12_PX))
         .text_xs()
 }
 
@@ -332,7 +332,7 @@ fn group_header(group: WorktreeGroup, count: usize) -> AnyElement {
     let palette = theme::palette();
     grid_row()
         .id(worktrees_header_id(group.slug()))
-        .gap(px(theme::SPACE_2_PX))
+        .gap(px(theme::SPACE_8_PX))
         .text_color(rgb(palette.text_muted))
         .child(status_dot(group.color()))
         .child(group.label())
@@ -354,10 +354,10 @@ fn entry_actions(entry: &WorktreeEntry, on_action: &WorktreesHandler) -> Div {
     let removable = entry.remove_refusal.is_none();
     div()
         .absolute()
-        .right(px(theme::SPACE_3_PX))
+        .right(px(theme::SPACE_12_PX))
         .flex()
         .items_center()
-        .gap(px(theme::SPACE_1_PX))
+        .gap(px(theme::SPACE_4_PX))
         .bg(rgb(theme::palette().wash_hover))
         .invisible()
         .group_hover(ROW_GROUP, |hover| hover.visible())

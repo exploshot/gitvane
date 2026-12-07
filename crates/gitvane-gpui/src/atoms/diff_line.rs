@@ -170,7 +170,7 @@ fn gutter(number: Option<u32>, origin: Option<DiffLineOrigin>, wrapped: bool) ->
         .flex_none()
         .flex()
         .justify_end()
-        .px(px(theme::DIFF_GUTTER_PADDING_PX))
+        .px(px(theme::SPACE_6_PX))
         .text_color(rgb(theme::palette().text_muted))
         .children(number.map(|number| SharedString::from(number.to_string())))
 }
@@ -323,7 +323,7 @@ fn diff_line_row(
         .whitespace_nowrap()
         .when(!flow.scroll, |row| row.min_w_0().overflow_hidden())
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::DIFF_FONT_PX))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .bg(rgb(line_background(origin)))
         .border_l(px(theme::DIFF_BAR_WIDTH_PX))
         .border_color(line_bar(origin, selected))

@@ -22,7 +22,7 @@ enum Entry<'a> {
 impl Entry<'_> {
     fn height(&self, row_px: f32) -> f32 {
         match self {
-            Self::Caption(_) => theme::PR_GROUP_CAPTION_HEIGHT_PX,
+            Self::Caption(_) => theme::CAPTION_H_PX,
             Self::Row(_) => row_px,
         }
     }
@@ -55,13 +55,7 @@ fn visible(entries: &[Entry<'_>], row_px: f32, offset_px: f32, viewport_px: f32)
 }
 
 fn caption(text: &'static str) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_end()
-        .px_2()
-        .h(px(theme::PR_GROUP_CAPTION_HEIGHT_PX))
-        .child(caps_title(text))
+    div().flex().flex_none().items_end().px_2().h(px(theme::CAPTION_H_PX)).child(caps_title(text))
 }
 
 fn entries<'a>(groups: &[BrowserGroup<'a>]) -> Vec<Entry<'a>> {

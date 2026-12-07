@@ -198,6 +198,6 @@ pub fn modal_footer() -> Div {
         .py_1()
         .border_t_1()
         .border_color(rgb(palette.border))
-        .text_size(px(theme::CHECK_LOG_FOOTER_TEXT_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .text_color(rgb(palette.text_faint))
 }

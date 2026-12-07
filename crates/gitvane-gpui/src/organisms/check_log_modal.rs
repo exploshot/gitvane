@@ -345,7 +345,7 @@ fn log_row(
         .w_full()
         .h_full()
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::TYPE_MONO_PX))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .line_height(px(theme::CHECK_LOG_ROW_PX))
         .text_color(rgb(if failing { palette.danger } else { palette.text }))
         .when(current, |frame| frame.border_1())

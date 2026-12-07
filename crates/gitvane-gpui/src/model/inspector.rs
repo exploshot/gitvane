@@ -15,9 +15,9 @@ pub enum SplitSide {
 impl SplitSide {
     fn bounds(self) -> (f32, f32) {
         match self {
-            Self::Sidebar => (theme::SIDEBAR_MIN_WIDTH_PX, theme::SIDEBAR_MAX_WIDTH_PX),
-            Self::Inspector => (theme::INSPECTOR_MIN_WIDTH_PX, theme::INSPECTOR_MAX_WIDTH_PX),
-            Self::PullRequest => (theme::PR_DETAIL_MIN_WIDTH_PX, theme::PR_DETAIL_MAX_WIDTH_PX),
+            Self::Sidebar => (theme::PANE_NAV_MIN_PX, theme::PANE_NAV_MAX_PX),
+            Self::Inspector => (theme::PANE_ASIDE_MIN_PX, theme::PANE_ASIDE_MAX_PX),
+            Self::PullRequest => (theme::PANE_DETAIL_MIN_PX, theme::PANE_DETAIL_MAX_PX),
             Self::Diff => (theme::DIFF_MIN_HEIGHT_PX, theme::DIFF_MAX_HEIGHT_PX),
             Self::ReviewTree => (theme::REVIEW_TREE_MIN_WIDTH_PX, theme::REVIEW_TREE_MAX_WIDTH_PX),
             Self::ReviewSide => (theme::REVIEW_SIDE_MIN_WIDTH_PX, theme::REVIEW_SIDE_MAX_WIDTH_PX),
@@ -26,9 +26,9 @@ impl SplitSide {
 
     pub fn default_size(self) -> f32 {
         match self {
-            Self::Sidebar => theme::SIDEBAR_DEFAULT_WIDTH_PX,
-            Self::Inspector => theme::INSPECTOR_DEFAULT_WIDTH_PX,
-            Self::PullRequest => theme::PR_DETAIL_DEFAULT_WIDTH_PX,
+            Self::Sidebar => theme::PANE_NAV_DEFAULT_PX,
+            Self::Inspector => theme::PANE_ASIDE_DEFAULT_PX,
+            Self::PullRequest => theme::PANE_DETAIL_DEFAULT_PX,
             Self::Diff => theme::DIFF_DEFAULT_HEIGHT_PX,
             Self::ReviewTree => theme::REVIEW_TREE_DEFAULT_WIDTH_PX,
             Self::ReviewSide => theme::REVIEW_SIDE_DEFAULT_WIDTH_PX,

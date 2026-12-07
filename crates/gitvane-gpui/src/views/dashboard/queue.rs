@@ -107,7 +107,7 @@ impl DashboardView {
                 .child(count_badge(SharedString::from(count.to_string())));
             tab_pill(chip, self.queue_group == group)
         });
-        div().flex().flex_wrap().gap_2().px(px(theme::PANEL_PADDING_X_PX)).pb_3().children(chips)
+        div().flex().flex_wrap().gap_2().px(px(theme::SPACE_16_PX)).pb_3().children(chips)
     }
 
     fn render_queue_row(
@@ -128,7 +128,7 @@ impl DashboardView {
             .flex()
             .items_center()
             .gap_3()
-            .px(px(theme::PANEL_PADDING_X_PX))
+            .px(px(theme::SPACE_16_PX))
             .py(px(palette.row_padding_y_px))
             .border_t_1()
             .border_color(rgb(palette.panel_border))
@@ -191,7 +191,7 @@ impl DashboardView {
             .items_center()
             .justify_between()
             .gap_2()
-            .px(px(theme::PANEL_PADDING_X_PX))
+            .px(px(theme::SPACE_16_PX))
             .py_2()
             .border_t_1()
             .border_color(rgb(theme::palette().panel_border))
@@ -212,18 +212,14 @@ impl DashboardView {
             all_items.iter().filter(|item| group.admits(item.kind)).collect();
         let selected = self.queue_selected.min(items.len().saturating_sub(1));
         let body = if !self.model.queue_settled {
-            div().px(px(theme::PANEL_PADDING_X_PX)).pb_3().child(meta_text(copy::QUEUE_LOADING))
+            div().px(px(theme::SPACE_16_PX)).pb_3().child(meta_text(copy::QUEUE_LOADING))
         } else if items.is_empty() {
             let line = if self.queue_group == QueueGroup::All {
                 copy::QUEUE_EMPTY
             } else {
                 copy::QUEUE_EMPTY_GROUP
             };
-            div().px(px(theme::PANEL_PADDING_X_PX)).child(empty_state(
-                line,
-                None,
-                QUEUE_EMPTY_SELECTOR,
-            ))
+            div().px(px(theme::SPACE_16_PX)).child(empty_state(line, None, QUEUE_EMPTY_SELECTOR))
         } else {
             v_flex().children(items.iter().copied().enumerate().map(|(index, item)| {
                 self.render_queue_row(index, item, focused && index == selected, cx)

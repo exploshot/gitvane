@@ -56,9 +56,9 @@ pub fn agent_run_row(
         .debug_selector(move || selector.to_string())
         .flex()
         .items_center()
-        .gap(px(theme::AGENT_RUN_ROW_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .h(px(theme::AGENT_RUN_ROW_HEIGHT_PX))
-        .px(px(theme::AGENT_RUN_ROW_PADDING_X_PX))
+        .px(px(theme::SPACE_8_PX))
         .when(selected, |body| body.bg(palette.accent_bg.rgba()))
         .hover(|hover| hover.bg(rgb(palette.wash_hover)))
         .child(leading_icon(run.state))
@@ -72,7 +72,7 @@ pub fn agent_run_row(
                 .child(
                     muted_text(run_kind_label(run.kind))
                         .truncate()
-                        .text_size(px(theme::TYPE_META_PX)),
+                        .text_size(px(theme::TYPE_CAPTION_PX)),
                 ),
         )
         .child(hover_reveal(div().flex_none(), ROW_GROUP, selected).child(trailing))

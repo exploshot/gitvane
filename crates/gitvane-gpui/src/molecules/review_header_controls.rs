@@ -28,7 +28,7 @@ fn header_button(
         Some(hover) => button.on_hover(hover),
         None => button.hint(tooltip),
     }
-    .h(px(theme::REVIEW_ACTION_BUTTON_HEIGHT_PX))
+    .h(px(theme::CONTROL_H_PX))
     .debug_selector(|| id.to_owned())
 }
 
@@ -41,12 +41,12 @@ pub fn review_header_controls(
     div()
         .flex()
         .items_center()
-        .gap(px(theme::REVIEW_ACTION_GROUP_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .children((!props.issues.is_empty()).then(|| {
             div()
                 .flex()
                 .items_center()
-                .gap(px(theme::REVIEW_ACTION_GROUP_GAP_PX))
+                .gap(px(theme::SPACE_8_PX))
                 .id(REVIEW_ISSUES_SELECTOR)
                 .hint(copy::REVIEW_REFERENCED_ISSUE)
                 .debug_selector(|| REVIEW_ISSUES_SELECTOR.to_owned())

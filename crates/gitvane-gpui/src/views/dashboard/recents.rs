@@ -99,7 +99,7 @@ impl DashboardView {
                 (&self.row_focus, cx),
             )
         });
-        let padded = |element: Div| element.px(px(theme::PANEL_PADDING_X_PX)).pb_3();
+        let padded = |element: Div| element.px(px(theme::SPACE_16_PX)).pb_3();
         let empty = self.model.empty.and_then(empty_copy).map(|(line, detail)| {
             padded(div()).child(empty_state(line, detail, RECENTS_EMPTY_SELECTOR))
         });

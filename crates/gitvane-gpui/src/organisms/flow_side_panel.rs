@@ -122,7 +122,7 @@ pub fn flow_side_panel(
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
-        .p(px(theme::PANEL_PADDING_X_PX))
+        .p(px(theme::SPACE_16_PX))
         .child(body)
         .into_any_element();
     Some(

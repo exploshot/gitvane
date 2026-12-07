@@ -943,8 +943,7 @@ impl Render for MessageCentre {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_focus(window, cx);
         let viewport = window.viewport_size();
-        let width =
-            theme::TOAST_WIDTH_PX.min(f32::from(viewport.width) - theme::TOAST_VIEWPORT_MARGIN_PX);
+        let width = theme::TOAST_WIDTH_PX.min(f32::from(viewport.width) - theme::SPACE_32_PX);
         let height = f32::from(viewport.height);
         let details_max_height_px = height * theme::TOAST_DETAILS_MAX_HEIGHT_RATIO;
         let hidden = self.toasts.len().saturating_sub(theme::TOAST_VISIBLE_LIMIT);
@@ -956,11 +955,11 @@ impl Render for MessageCentre {
             .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
             .right(px(theme::TOAST_RIGHT_OFFSET_PX))
             .w(px(width))
-            .max_h(px(height - theme::TOAST_BOTTOM_OFFSET_PX - theme::TOAST_VIEWPORT_MARGIN_PX))
+            .max_h(px(height - theme::TOAST_BOTTOM_OFFSET_PX - theme::SPACE_32_PX))
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(theme::TOAST_GAP_PX))
+            .gap(px(theme::SPACE_8_PX))
             .children(
                 toasts
                     .into_iter()

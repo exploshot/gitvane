@@ -37,9 +37,9 @@ fn row(
                 .flex()
                 .items_center()
                 .w_full()
-                .gap(px(theme::SPACE_3_PX))
-                .px(px(theme::SPACE_3_PX))
-                .py(px(theme::SPACE_2_PX))
+                .gap(px(theme::SPACE_12_PX))
+                .px(px(theme::SPACE_12_PX))
+                .py(px(theme::SPACE_8_PX))
                 .rounded(px(theme::RADIUS_MD_PX)),
             selected,
         )

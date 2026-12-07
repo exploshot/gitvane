@@ -20,12 +20,9 @@ pub fn preview_runtime_hovercard(
     } else {
         copy::REVIEW_PREVIEW_RUNTIME_MISSING
     };
-    let body = v_flex()
-        .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
-        .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
-        .child(
-            div().text_color(rgb(palette.text_secondary)).child(copy::REVIEW_PREVIEW_CARD_PURPOSE),
-        );
+    let body = v_flex().gap(px(theme::SPACE_12_PX)).p(px(theme::SPACE_14_PX)).child(
+        div().text_color(rgb(palette.text_secondary)).child(copy::REVIEW_PREVIEW_CARD_PURPOSE),
+    );
     let body = if unsupported {
         body.child(div().child(copy::REVIEW_PREVIEW_BUILD_UNAVAILABLE_DETAIL))
     } else {

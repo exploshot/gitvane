@@ -59,6 +59,6 @@ pub fn agent_map(
         .debug_selector(|| AGENT_MAP_SELECTOR.to_owned())
         .flex_1()
         .min_w_0()
-        .p(px(theme::DASHBOARD_PADDING_PX))
+        .p(px(theme::SPACE_16_PX))
         .child(body)
 }

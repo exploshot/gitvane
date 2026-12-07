@@ -525,8 +525,8 @@ impl RepositoryView {
             review_side: SplitLayout::new(SplitSide::ReviewSide),
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
             diff_height_saved: theme::DIFF_DEFAULT_HEIGHT_PX,
-            sidebar_width_saved: theme::SIDEBAR_DEFAULT_WIDTH_PX,
-            inspector_width_saved: theme::INSPECTOR_DEFAULT_WIDTH_PX,
+            sidebar_width_saved: theme::PANE_NAV_DEFAULT_PX,
+            inspector_width_saved: theme::PANE_ASIDE_DEFAULT_PX,
             diff_pane_touched: false,
             diff_pane_save: Rc::default(),
             pin_save: Rc::default(),
@@ -4718,7 +4718,7 @@ impl RepositoryView {
         div()
             .flex()
             .items_center()
-            .gap(px(theme::TOOLBAR_GAP_PX))
+            .gap(px(theme::SPACE_8_PX))
             .min_w_0()
             .children((!active.is_empty()).then(|| segmented_control(active)))
             .children(menu)
@@ -4811,7 +4811,7 @@ impl RepositoryView {
             .flex()
             .flex_shrink_1()
             .items_center()
-            .gap(px(theme::TOOLBAR_GAP_PX))
+            .gap(px(theme::SPACE_8_PX))
             .min_w_0()
             .children(self.parent_link(cx))
             .child(repository)
@@ -4824,8 +4824,8 @@ impl RepositoryView {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(px(theme::TOOLBAR_GAP_PX))
-            .px(px(theme::TOOLBAR_PADDING_X_PX))
+            .gap(px(theme::SPACE_8_PX))
+            .px(px(theme::SPACE_8_PX))
             .min_h(px(theme::TOOLBAR_HEIGHT_PX))
             .child(start)
             .child(self.toolbar_actions(compact, cx))

@@ -122,8 +122,7 @@ fn measure_layer(bounds: &CanvasBounds) -> impl IntoElement + use<> {
 }
 
 fn label_width(label: &str) -> f32 {
-    label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
-        + 2.0 * theme::CANVAS_LABEL_PADDING_X_PX
+    label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX + 2.0 * theme::SPACE_4_PX
 }
 
 fn edge_label(label: &str, at: Point2) -> Div {
@@ -140,10 +139,10 @@ fn edge_label(label: &str, at: Point2) -> Div {
         .child(
             div()
                 .flex_none()
-                .px(px(theme::CANVAS_LABEL_PADDING_X_PX))
+                .px(px(theme::SPACE_4_PX))
                 .rounded_sm()
                 .bg(rgb(palette.surface))
-                .text_size(px(theme::CANVAS_LABEL_TEXT_PX))
+                .text_size(px(theme::TEXT_10_PX))
                 .text_color(rgb(palette.text_muted))
                 .child(SharedString::from(label.to_owned())),
         )
@@ -159,7 +158,7 @@ fn frame_title(title: &str, rect: &Rect) -> Div {
         .flex()
         .items_center()
         .truncate()
-        .text_size(px(theme::CANVAS_FRAME_TITLE_TEXT_PX))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .text_color(rgb(theme::palette().text_secondary))
         .child(SharedString::from(title.to_owned()))
 }
@@ -231,7 +230,7 @@ fn minimap_layer(
             .w(px(frame.width))
             .h(px(frame.height))
             .overflow_hidden()
-            .rounded(px(theme::CANVAS_CARD_RADIUS_PX))
+            .rounded(px(theme::RADIUS_MD_PX))
             .border_1()
             .border_color(rgb(palette.border))
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
@@ -273,10 +272,10 @@ fn fit_control(
     });
     div()
         .absolute()
-        .top(px(theme::CANVAS_CONTROL_MARGIN_PX))
-        .right(px(theme::CANVAS_CONTROL_MARGIN_PX))
+        .top(px(theme::SPACE_16_PX))
+        .right(px(theme::SPACE_16_PX))
         .flex()
-        .gap(px(theme::TOOLBAR_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(zoom(NODE_CANVAS_ZOOM_OUT_ID, IconName::Minus, copy::SHORTCUT_ZOOM_OUT_LABEL, -1))
         .child(percent)
@@ -472,7 +471,7 @@ pub fn wire_layer(wire: (Point2, Point2)) -> Div {
 
 fn card_skeleton() -> Div {
     let palette = theme::palette();
-    let origin = theme::CANVAS_SKELETON_MARGIN_PX;
+    let origin = theme::SPACE_32_PX;
     let cards = theme::CANVAS_SKELETON_CARDS.iter().map(|(x, y)| {
         div()
             .absolute()
@@ -480,11 +479,11 @@ fn card_skeleton() -> Div {
             .top(px(origin + y))
             .w(px(theme::CANVAS_SKELETON_CARD_WIDTH_PX))
             .h(px(theme::CANVAS_SKELETON_CARD_HEIGHT_PX))
-            .p(px(theme::CANVAS_CARD_PADDING_PX))
+            .p(px(theme::SPACE_8_PX))
             .flex()
             .flex_col()
             .gap_2()
-            .rounded(px(theme::CANVAS_CARD_RADIUS_PX))
+            .rounded(px(theme::RADIUS_MD_PX))
             .border_1()
             .border_color(rgb(palette.border))
             .bg(rgb(palette.surface_raised))
@@ -586,7 +585,7 @@ pub fn framed_canvas(
     div()
         .flex()
         .overflow_hidden()
-        .rounded(px(theme::CANVAS_CARD_RADIUS_PX))
+        .rounded(px(theme::RADIUS_MD_PX))
         .border_1()
         .border_color(rgb(theme::palette().border))
         .child(canvas_frame(focus, bounds, body, on_action))

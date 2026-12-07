@@ -135,7 +135,7 @@ fn merge_split<A: Clone + 'static>(
             .flex()
             .items_center()
             .h(px(theme::CONTROL_H_PX))
-            .px(px(theme::CONTROL_PAD_X_PX))
+            .px(px(theme::SPACE_12_PX))
             .bg(palette.accent_bg.rgba())
             .text_sm()
             .font_weight(gpui::FontWeight::SEMIBOLD)

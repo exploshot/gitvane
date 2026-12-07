@@ -41,9 +41,9 @@ pub fn repository_loading_body() -> Div {
         .flex_1()
         .min_h_0()
         .gap(px(theme::ISLAND_GAP_PX))
-        .child(pane(Some(theme::SIDEBAR_DEFAULT_WIDTH_PX), theme::REPOSITORY_SKELETON_SIDEBAR_ROWS))
+        .child(pane(Some(theme::PANE_NAV_DEFAULT_PX), theme::REPOSITORY_SKELETON_SIDEBAR_ROWS))
         .child(pane(None, theme::REPOSITORY_SKELETON_GRAPH_ROWS))
-        .child(pane(Some(theme::INSPECTOR_DEFAULT_WIDTH_PX), theme::PR_DETAIL_SKELETON_LINES))
+        .child(pane(Some(theme::PANE_ASIDE_DEFAULT_PX), theme::PR_DETAIL_SKELETON_LINES))
 }
 
 pub fn pull_request_loading_card() -> Div {
@@ -67,7 +67,7 @@ pub fn pull_request_loading_card() -> Div {
 pub fn pull_request_detail_loading() -> AnyElement {
     div()
         .debug_selector(|| REPO_PR_DETAIL_LOADING_SELECTOR.to_owned())
-        .p(px(theme::DETAIL_PADDING_PX))
+        .p(px(theme::SPACE_16_PX))
         .child(skeleton_rows(theme::PR_DETAIL_SKELETON_LINES))
         .into_any_element()
 }

@@ -65,13 +65,13 @@ pub fn dependency_facet_chip(
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(theme::DEPENDENCY_CHIP_PADDING_X_PX))
+        .gap(px(theme::SPACE_6_PX))
         .h(px(theme::DEPENDENCY_FACET_CHIP_HEIGHT_PX))
-        .px(px(theme::DEPENDENCY_FACET_CHIP_PADDING_X_PX))
+        .px(px(theme::SPACE_10_PX))
         .rounded_full()
         .border_1()
         .border_color(border)
-        .text_size(px(theme::DEPENDENCY_TABLE_TEXT_PX))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .text_color(rgb(text))
         .map(|chip| {
             if row.selected {

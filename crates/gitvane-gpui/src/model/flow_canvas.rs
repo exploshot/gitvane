@@ -40,8 +40,8 @@ pub fn flow_card_height(meta: bool, label_lines: usize) -> f32 {
         theme::FLOW_NODE_META_ROW_PX,
     ];
     let shown = if meta { rows.len() } else { rows.len() - 1 };
-    let gaps = (shown - 1) as f32 * theme::CANVAS_CARD_GAP_PX;
-    rows.iter().take(shown).sum::<f32>() + gaps + 2.0 * (theme::CANVAS_CARD_PADDING_PX + 1.0)
+    let gaps = (shown - 1) as f32 * theme::SPACE_4_PX;
+    rows.iter().take(shown).sum::<f32>() + gaps + 2.0 * (theme::SPACE_8_PX + 1.0)
 }
 
 pub fn flow_scene(definition: &FlowDefinition) -> Scene {
@@ -110,7 +110,7 @@ pub fn flow_ports(
         .zip(&routes)
         .filter_map(|((from, to, outcome), route)| Some((*from, *to, *outcome, route.as_deref()?)))
         .collect();
-    let pitch = theme::FLOW_PORT_HEIGHT_PX + theme::CANVAS_LABEL_GAP_PX;
+    let pitch = theme::FLOW_PORT_HEIGHT_PX + theme::SPACE_4_PX;
     let mut ports = Vec::new();
     for (slot, (node, world)) in definition.nodes.iter().zip(&scene.nodes).enumerate() {
         let rect = viewport.screen_rect(world);
@@ -149,7 +149,7 @@ pub fn flow_ports(
         for outcome in open {
             let label = copy::flow_outcome_label(outcome);
             let width = label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
-                + 2.0 * theme::FLOW_PORT_PADDING_X_PX;
+                + 2.0 * theme::SPACE_6_PX;
             let chip = |middle: f32| {
                 Rect::new(
                     rect.right() - theme::FLOW_PORT_OVERLAP_PX,
@@ -158,7 +158,7 @@ pub fn flow_ports(
                     theme::FLOW_PORT_HEIGHT_PX,
                 )
             };
-            let gap = theme::CANVAS_LABEL_GAP_PX;
+            let gap = theme::SPACE_4_PX;
             let below = settle(blocked.iter(), chip(next), gap, true);
             let settled = if below.bottom() > rect.bottom() {
                 let up = settle(blocked.iter(), chip(above), gap, false);

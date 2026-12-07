@@ -141,7 +141,7 @@ impl RenderOnce for ImageCompare {
             .w_full()
             .h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::DIFF_ROW_HEIGHT_PX))
             .overflow_hidden()
-            .p(px(theme::DIFF_IMAGE_PADDING_PX))
+            .p(px(theme::SPACE_8_PX))
             .bg(rgb(theme::palette().surface))
             .child(body)
             .children(image_change_line(self.before.as_ref(), self.after.as_ref()).map(meta_text))

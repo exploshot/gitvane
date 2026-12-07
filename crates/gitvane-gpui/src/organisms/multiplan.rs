@@ -328,8 +328,8 @@ fn legend(path_line: Option<&str>) -> Div {
         |swatch: Div, label: SharedString| inline_row().child(swatch).child(meta_text(label));
     surface(SurfaceVariant::Island)
         .absolute()
-        .left(px(theme::CANVAS_CONTROL_MARGIN_PX))
-        .bottom(px(theme::CANVAS_CONTROL_MARGIN_PX))
+        .left(px(theme::SPACE_16_PX))
+        .bottom(px(theme::SPACE_16_PX))
         .p_2()
         .flex_row()
         .gap_3()

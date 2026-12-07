@@ -35,7 +35,7 @@ fn title_overflows(window: &Window, title: &str, weight: FontWeight) -> bool {
     title.split('\n').any(|line| {
         let shaped = window.text_system().shape_line(
             SharedString::from(line),
-            px(theme::TOOLTIP_TEXT_PX),
+            px(theme::TYPE_CAPTION_PX),
             &[style.to_run(line.len())],
             None,
         );
@@ -50,7 +50,7 @@ impl Render for CardTooltip {
         let rows = self.0.rows.iter().map(|row| {
             div()
                 .flex()
-                .gap(px(theme::TOOLTIP_ROW_GAP_PX))
+                .gap(px(theme::SPACE_8_PX))
                 .child(
                     div()
                         .flex_none()
@@ -73,10 +73,10 @@ impl Render for CardTooltip {
             .when(wrapped, |root| root.w(px(theme::TOOLTIP_MAX_WIDTH_PX)))
             .min_w(px(theme::TOOLTIP_MIN_WIDTH_PX))
             .max_w(px(theme::TOOLTIP_MAX_WIDTH_PX))
-            .px(px(theme::TOOLTIP_PADDING_X_PX))
-            .py(px(theme::TOOLTIP_PADDING_Y_PX))
-            .gap(px(theme::TOOLTIP_ROW_GAP_PX))
-            .text_size(px(theme::TOOLTIP_TEXT_PX))
+            .px(px(theme::SPACE_8_PX))
+            .py(px(theme::SPACE_4_PX))
+            .gap(px(theme::SPACE_8_PX))
+            .text_size(px(theme::TYPE_CAPTION_PX))
             .text_color(rgb(palette.text))
             .child(div().font_weight(title_weight).child(title))
             .children(rows)

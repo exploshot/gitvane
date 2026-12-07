@@ -157,7 +157,7 @@ fn file_row(file: &FileHeader) -> Div {
         .h_full()
         .items_center()
         .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
+        .px(px(theme::SPACE_16_PX))
         .bg(rgb(theme::palette().surface_raised))
         .text_sm()
         .child(div().truncate().child(file.title.clone()))
@@ -367,10 +367,9 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             .child(side(old, true, props))
             .child(side(new, false, props))
             .into_any_element(),
-        DiffRow::Binary => div()
-            .px(px(theme::PANEL_PADDING_X_PX))
-            .child(muted_text(copy::DIFF_BINARY))
-            .into_any_element(),
+        DiffRow::Binary => {
+            div().px(px(theme::SPACE_16_PX)).child(muted_text(copy::DIFF_BINARY)).into_any_element()
+        }
         DiffRow::Thread { slice, block } if *slice == 0 || leads_window => {
             block_slice(*slice, block.rows, inline_thread(block, props.on_thread))
                 .into_any_element()
@@ -391,7 +390,7 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
         DiffRow::OutdatedHeading { count } => div()
             .flex()
             .items_center()
-            .px(px(theme::PANEL_PADDING_X_PX))
+            .px(px(theme::SPACE_16_PX))
             .child(muted_text(copy::diff_outdated_heading(*count)))
             .into_any_element(),
         DiffRow::ImageSlice { slice, before, after } => {
@@ -564,7 +563,7 @@ fn wrap_toggle(model: &DiffModel, on_wrap: &FocusAction) -> Div {
 
 fn inspect_toggles(tools: DiffTools) -> Div {
     h_flex()
-        .gap(px(theme::DIFF_TOOLBAR_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .child(toggle(DIFF_BLAME_ID, copy::DETAIL_BLAME, tools.blame.enabled(), tools.on_blame))
         .child(toggle(
             DIFF_HISTORY_ID,
@@ -612,8 +611,8 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(theme::DIFF_TOOLBAR_GAP_PX))
-        .px(px(theme::PANEL_PADDING_X_PX))
+        .gap(px(theme::SPACE_8_PX))
+        .px(px(theme::SPACE_16_PX))
         .py_1()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
@@ -630,7 +629,7 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
             div()
                 .flex()
                 .items_center()
-                .gap(px(theme::DIFF_TOOLBAR_GAP_PX))
+                .gap(px(theme::SPACE_8_PX))
                 .children(diff_mode.then(|| hunk_navigation(props, top)).flatten())
                 .children((diff_mode && model.has_expanded_context()).then(|| {
                     let less = Rc::clone(props.on_less_all);

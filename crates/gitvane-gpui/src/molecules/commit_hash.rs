@@ -69,7 +69,7 @@ pub fn commit_hash(props: &CommitHash) -> Div {
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(theme::DETAIL_HASH_ROW_GAP_PX))
+        .gap(px(theme::SPACE_4_PX))
         .child(
             pressable(
                 div()

@@ -35,7 +35,7 @@ fn text_width_px(chars: usize, font_px: f32) -> f32 {
 }
 
 fn max_scroll_px(longest_chars: usize, font_px: f32, viewport_px: f32) -> f32 {
-    (text_width_px(longest_chars, font_px) + theme::HSCROLL_END_PAD_PX - viewport_px).max(0.0)
+    (text_width_px(longest_chars, font_px) + theme::SPACE_16_PX - viewport_px).max(0.0)
 }
 
 pub fn columns_for(width_px: f32, font_px: f32) -> Option<usize> {

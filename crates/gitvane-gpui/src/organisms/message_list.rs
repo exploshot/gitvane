@@ -61,8 +61,8 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(theme::MESSAGE_ROW_HEAD_GAP_PX))
-        .text_size(px(theme::MESSAGE_META_TEXT_PX))
+        .gap(px(theme::SPACE_6_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .text_color(rgb(palette.text_muted))
         .child(
             div().debug_selector(move || time_selector).child(message_label(row.head.at, &Local)),
@@ -71,7 +71,7 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
             div()
                 .flex()
                 .items_center()
-                .gap(px(theme::MESSAGE_ROW_HEAD_GAP_PX))
+                .gap(px(theme::SPACE_6_PX))
                 .children(row.head.action.clone().map(|action| {
                     div().debug_selector(move || message_action_selector(id)).child(button(
                         ButtonKind::Secondary,
@@ -106,9 +106,9 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
         footer: Some(footer),
     })
     .debug_selector(move || selector)
-    .rounded(px(theme::MESSAGE_ROW_RADIUS_PX))
-    .px(px(theme::MESSAGE_ROW_PADDING_X_PX))
-    .py(px(theme::MESSAGE_ROW_PADDING_Y_PX))
+    .rounded(px(theme::RADIUS_SM_PX))
+    .px(px(theme::SPACE_4_PX))
+    .py(px(theme::SPACE_6_PX))
 }
 
 pub fn message_list(
@@ -127,19 +127,19 @@ pub fn message_list(
         .flex_col()
         .max_h(px(max_height_px))
         .overflow_y_scroll()
-        .p(px(theme::MESSAGE_PANEL_PADDING_PX))
-        .text_size(px(theme::MESSAGE_TEXT_PX))
+        .p(px(theme::SPACE_8_PX))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .text_color(rgb(palette.text))
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .px(px(theme::MESSAGE_HEADER_PADDING_X_PX))
-                .pb(px(theme::MESSAGE_HEADER_PADDING_BOTTOM_PX))
+                .px(px(theme::SPACE_4_PX))
+                .pb(px(theme::SPACE_6_PX))
                 .child(
                     div()
-                        .text_size(px(theme::SECTION_HEADER_TEXT_PX))
+                        .text_size(px(theme::TYPE_CAPTION_PX))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(palette.text_muted))
                         .child(SharedString::from(copy::MESSAGES_TITLE.to_uppercase())),
@@ -161,7 +161,7 @@ pub fn message_list(
         }))
         .child(
             v_flex()
-                .gap(px(theme::MESSAGE_LIST_GAP_PX))
+                .gap(px(theme::SPACE_2_PX))
                 .children(rows.iter().map(|row| entry_row(row, centre))),
         )
 }

@@ -186,13 +186,13 @@ pub(super) fn action_button(
 ) -> AnyElement {
     let selector = id.to_string();
     control_button(id, glyph, Some(label.into()), tooltip.into(), press_if(enabled, on_click))
-        .h(px(theme::REVIEW_ACTION_BUTTON_HEIGHT_PX))
+        .h(px(theme::CONTROL_H_PX))
         .debug_selector(move || selector.clone())
         .into_any_element()
 }
 
 pub(super) fn action_group(buttons: impl IntoIterator<Item = AnyElement>) -> Div {
-    div().flex().items_center().gap(px(theme::REVIEW_ACTION_GROUP_GAP_PX)).children(buttons)
+    div().flex().items_center().gap(px(theme::SPACE_8_PX)).children(buttons)
 }
 
 fn hairline() -> Div {
@@ -204,7 +204,7 @@ fn hairline() -> Div {
 }
 
 pub(super) fn grouped_actions(groups: impl IntoIterator<Item = Div>) -> Div {
-    let row = div().flex().flex_none().items_center().gap(px(theme::REVIEW_ACTION_GROUP_GAP_PX));
+    let row = div().flex().flex_none().items_center().gap(px(theme::SPACE_8_PX));
     groups
         .into_iter()
         .enumerate()
@@ -243,7 +243,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
             action_click(on_action, ReviewAction::SetOverflow(!props.overflow_open)),
         ),
     )
-    .h(px(theme::REVIEW_ACTION_BUTTON_HEIGHT_PX))
+    .h(px(theme::CONTROL_H_PX))
     .debug_selector(|| REVIEW_MORE_ID.to_owned());
     dropdown_host(
         REVIEW_MORE_ID,
@@ -449,7 +449,7 @@ pub(super) fn review_header(
         .flex_none()
         .h(px(theme::REVIEW_HEADER_HEIGHT_PX))
         .py(px(theme::REVIEW_HEADER_PADDING_Y_PX))
-        .px(px(theme::PANEL_PADDING_X_PX))
+        .px(px(theme::SPACE_16_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .child(
@@ -544,7 +544,7 @@ fn tree_header(props: &ReviewWorkspace<'_>) -> Div {
         .items_center()
         .justify_between()
         .h(px(theme::TREE_HEADER_HEIGHT_PX))
-        .px(px(theme::PANEL_PADDING_X_PX))
+        .px(px(theme::SPACE_16_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .child(
@@ -594,26 +594,18 @@ fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div 
     v_flex()
         .gap_1()
         .child(div().flex().items_center().justify_between().child(caption).children(toggle))
-        .child(
-            side_card()
-                .px(px(theme::REVIEW_CARD_PADDING_X_PX))
-                .py(px(theme::REVIEW_CARD_PADDING_Y_PX))
-                .child(clamped_content(
-                    div().text_sm().child(markdown_text(REVIEW_DESCRIPTION_ID, text.clone())),
-                    ElementId::from(format!(
-                        "{REVIEW_DESCRIPTION_OVERFLOW_ID}-{}",
-                        header.head_oid
-                    )),
-                    header.description_overflows,
-                    header.description_expanded,
-                    {
-                        let on_action = Rc::clone(on_action);
-                        move |overflows, cx| {
-                            on_action(ReviewAction::DescriptionOverflow(overflows), cx)
-                        }
-                    },
-                )),
-        )
+        .child(side_card().px(px(theme::SPACE_12_PX)).py(px(theme::SPACE_10_PX)).child(
+            clamped_content(
+                div().text_sm().child(markdown_text(REVIEW_DESCRIPTION_ID, text.clone())),
+                ElementId::from(format!("{REVIEW_DESCRIPTION_OVERFLOW_ID}-{}", header.head_oid)),
+                header.description_overflows,
+                header.description_expanded,
+                {
+                    let on_action = Rc::clone(on_action);
+                    move |overflows, cx| on_action(ReviewAction::DescriptionOverflow(overflows), cx)
+                },
+            ),
+        ))
 }
 
 fn files_row(count: u64, totals: Option<LineCounts>) -> Div {
@@ -623,7 +615,7 @@ fn files_row(count: u64, totals: Option<LineCounts>) -> Div {
         copy::REVIEW_DETAIL_FILES,
         div()
             .flex()
-            .gap(px(theme::REVIEW_DETAIL_VALUE_GAP_PX))
+            .gap(px(theme::SPACE_6_PX))
             .child(mono_text(count.to_string(), theme::palette().text))
             .children(stats.map(|(text, color)| mono_text(text, color))),
     )
@@ -635,7 +627,7 @@ fn base_row(branch: &str, short: &str) -> Div {
         copy::REVIEW_DETAIL_BASE,
         div()
             .flex()
-            .gap(px(theme::REVIEW_DETAIL_VALUE_GAP_PX))
+            .gap(px(theme::SPACE_6_PX))
             .child(mono_text(branch.to_owned(), palette.text))
             .child(mono_text(copy::review_base_commit(short), palette.text_faint)),
     )
@@ -678,11 +670,9 @@ fn details(header: &ReviewHeader, totals: LineCounts) -> Div {
     let count = rows.len();
     let card = side_card().debug_selector(|| REVIEW_DETAILS_SELECTOR.to_owned()).children(
         rows.into_iter().enumerate().map(|(index, row)| {
-            row.px(px(theme::REVIEW_DETAIL_ROW_PADDING_X_PX))
-                .py(px(theme::REVIEW_DETAIL_ROW_PADDING_Y_PX))
-                .when(index > 0, |row| {
-                    row.border_t_1().border_color(rgb(theme::palette().panel_border))
-                })
+            row.px(px(theme::SPACE_10_PX)).py(px(theme::SPACE_5_PX)).when(index > 0, |row| {
+                row.border_t_1().border_color(rgb(theme::palette().panel_border))
+            })
         }),
     );
     v_flex().gap_1().child(section_caption(copy::REVIEW_SIDE_DETAILS, Some(count))).child(card)
@@ -690,10 +680,10 @@ fn details(header: &ReviewHeader, totals: LineCounts) -> Div {
 
 fn overview(header: &ReviewHeader, totals: LineCounts, on_action: &ReviewHandler) -> Div {
     v_flex()
-        .gap(px(theme::REVIEW_BODY_GAP_PX))
-        .px(px(theme::REVIEW_BODY_PADDING_X_PX))
-        .pt(px(theme::REVIEW_BODY_PADDING_TOP_PX))
-        .pb(px(theme::REVIEW_BODY_PADDING_BOTTOM_PX))
+        .gap(px(theme::SPACE_14_PX))
+        .px(px(theme::SPACE_14_PX))
+        .pt(px(theme::SPACE_12_PX))
+        .pb(px(theme::SPACE_16_PX))
         .child(description_section(header, on_action))
         .child(details(header, totals))
         .children((!header.timeline.is_empty()).then(|| {
@@ -714,7 +704,7 @@ pub(super) fn skeleton_column(lines: usize) -> Div {
 
 fn centre(props: &ReviewWorkspace<'_>, diff: Div) -> Div {
     let column =
-        surface(SurfaceVariant::Island).flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
+        surface(SurfaceVariant::Island).flex_1().min_w(px(theme::PANE_CENTRE_MIN_PX)).min_h_0();
     if props.file_count == 0 {
         return column.children(props.files_empty.then(|| {
             empty_state(copy::REVIEW_FILES_EMPTY, None, REVIEW_FILES_EMPTY_SELECTOR).p_3()
@@ -763,12 +753,12 @@ pub(super) fn status_bar(text: SharedString) -> Div {
         .flex_none()
         .items_center()
         .h(px(theme::STATUS_BAR_HEIGHT_PX))
-        .px(px(theme::PANEL_PADDING_X_PX))
+        .px(px(theme::SPACE_16_PX))
         .border_t_1()
         .border_color(rgb(theme::palette().border))
-        .text_size(px(theme::STATUS_BAR_TEXT_PX))
+        .text_size(px(theme::TEXT_11_5_PX))
         .text_color(rgb(theme::palette().text_muted))
-        .gap(px(theme::TOOLBAR_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .child(text)
 }
 
@@ -808,7 +798,7 @@ pub(super) fn loading_panes(tree_width: f32, side_width: f32, gutters: ReviewGut
         .child(
             surface(SurfaceVariant::Island)
                 .flex_1()
-                .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
+                .min_w(px(theme::PANE_CENTRE_MIN_PX))
                 .child(skeleton_column(theme::REVIEW_SKELETON_DIFF_LINES)),
         )
         .child(gutters.side)

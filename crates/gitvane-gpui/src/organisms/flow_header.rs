@@ -75,14 +75,14 @@ pub fn flow_header(
         .debug_selector(|| FLOW_SELECTED_SELECTOR.to_owned())
         .flex_none()
         .justify_between()
-        .gap(px(theme::FLOW_HEADER_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .child(
             v_flex()
                 .min_w_0()
                 .gap_1()
                 .child(
                     h_flex()
-                        .gap(px(theme::FLOW_HEADER_GAP_PX))
+                        .gap(px(theme::SPACE_8_PX))
                         .child(
                             div()
                                 .min_w_0()
@@ -110,7 +110,7 @@ pub fn flow_header(
         .child(
             h_flex()
                 .flex_none()
-                .gap(px(theme::FLOW_HEADER_GAP_PX))
+                .gap(px(theme::SPACE_8_PX))
                 .child(button(
                     ButtonKind::Secondary,
                     FLOW_DISCARD_ID,

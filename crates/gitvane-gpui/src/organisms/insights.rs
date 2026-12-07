@@ -122,8 +122,8 @@ fn dashboard_bar(
         .flex_wrap()
         .items_center()
         .gap_2()
-        .px(px(theme::INSIGHTS_PANEL_PADDING_PX))
-        .py(px(theme::INSIGHTS_DASHBOARD_BAR_PADDING_Y_PX))
+        .px(px(theme::SPACE_8_PX))
+        .py(px(theme::SPACE_8_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface))
@@ -474,10 +474,10 @@ pub fn insights_panel(props: InsightsDashboard, on_action: &InsightsHandler) -> 
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .p(px(theme::INSIGHTS_PANEL_PADDING_PX))
+                .p(px(theme::SPACE_8_PX))
                 .flex()
                 .flex_col()
-                .gap(px(theme::INSIGHTS_GRID_GAP_PX))
+                .gap(px(theme::SPACE_12_PX))
                 .children(rows),
         )
 }

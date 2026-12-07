@@ -114,7 +114,7 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                 .flex()
                 .items_center()
                 .gap_3()
-                .h(gpui::px(theme::REBASE_STEP_ROW_HEIGHT_PX))
+                .h(gpui::px(theme::ROW_H_PX))
                 .child(div().w(px(theme::REBASE_ACTION_WIDTH_PX)).flex_shrink_0().child(
                     dropdown_host(
                         rebase_step_id(row.index),

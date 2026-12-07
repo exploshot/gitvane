@@ -24,13 +24,13 @@ pub fn flow_rail_row(
         .debug_selector(move || selector.to_string())
         .flex()
         .items_center()
-        .gap(px(theme::REF_ROW_GAP_PX))
+        .gap(px(theme::SPACE_6_PX))
         .min_h(px(theme::REF_ROW_HEIGHT_PX))
         .when(view.detail.is_some(), |row| row.py_1())
         .mx(px(theme::REF_ROW_INSET_PX))
-        .px(px(theme::REF_ROW_PADDING_X_PX))
-        .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
-        .text_size(px(theme::REF_ROW_TEXT_PX))
+        .px(px(theme::SPACE_8_PX))
+        .rounded(px(theme::RADIUS_SM_PX))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .text_color(rgb(palette.text))
         .when(view.selected, |row| row.bg(palette.accent_bg.rgba()))
         .child(div().flex_none().child(leading))
@@ -38,7 +38,7 @@ pub fn flow_rail_row(
             view.detail.map(|detail| {
                 div()
                     .truncate()
-                    .text_size(px(theme::REF_ROW_COUNTER_TEXT_PX))
+                    .text_size(px(theme::TYPE_CAPTION_PX))
                     .text_color(rgb(palette.text_muted))
                     .child(detail)
             }),
@@ -46,7 +46,7 @@ pub fn flow_rail_row(
         .children(view.meta.map(|meta| {
             div()
                 .flex_none()
-                .text_size(px(theme::REF_ROW_COUNTER_TEXT_PX))
+                .text_size(px(theme::TYPE_CAPTION_PX))
                 .text_color(rgb(palette.text_muted))
                 .child(meta)
         }));

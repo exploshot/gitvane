@@ -13,7 +13,7 @@ pub fn split_button(primary: Stateful<Div>, chevron: Stateful<Div>) -> Div {
         .flex()
         .items_stretch()
         .overflow_hidden()
-        .rounded(px(theme::CONTROL_BUTTON_RADIUS_PX))
+        .rounded(px(theme::RADIUS_SM_PX))
         .border(px(theme::PANEL_BORDER_PX))
         .border_color(border)
         .child(primary)

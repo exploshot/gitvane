@@ -20,8 +20,8 @@ fn section(title: &'static str, body: Vec<AnyElement>, empty: Option<&'static st
         empty.filter(|_| body.is_empty()).map(|text| muted_text(text).into_any_element());
     v_flex()
         .gap_2()
-        .mt(px(theme::DEPENDENCY_SECTION_MARGIN_PX))
-        .pt(px(theme::DEPENDENCY_SECTION_PADDING_PX))
+        .mt(px(theme::SPACE_16_PX))
+        .pt(px(theme::SPACE_12_PX))
         .border_t_1()
         .border_color(rgb(palette.panel_border))
         .child(caps_title(title).text_color(rgb(palette.text_faint)))
@@ -62,7 +62,7 @@ fn version_row(row: &VersionRowView) -> AnyElement {
         .flex()
         .items_center()
         .gap_2()
-        .text_size(px(theme::DEPENDENCY_TABLE_TEXT_PX))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .child(
             div()
                 .w(px(theme::DEPENDENCY_DETAIL_KEY_PX))
@@ -72,7 +72,7 @@ fn version_row(row: &VersionRowView) -> AnyElement {
         )
         .child(
             mono_text(SharedString::from(row.version.clone()), palette.text)
-                .text_size(px(theme::DEPENDENCY_VERSION_TEXT_PX)),
+                .text_size(px(theme::TEXT_11_5_PX)),
         )
         .children(row.age_days.map(|days| {
             div().text_color(rgb(palette.text_faint)).child(copy::dependency_age_ago(days))

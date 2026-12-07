@@ -24,9 +24,9 @@ fn counters(row: &RefRowView) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(theme::REF_ROW_COUNTER_GAP_PX))
+        .gap(px(theme::SPACE_6_PX))
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::REF_ROW_COUNTER_TEXT_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .when(diverged(row), |element| {
             element
                 .child(counter(copy::ahead_arrow(row.ahead), palette.success))
@@ -47,11 +47,8 @@ pub fn ref_row(
 ) -> Stateful<Div> {
     let selector = ref_row_selector(&row.id);
     let palette = theme::palette();
-    let leading = if indented {
-        theme::REF_ROW_PADDING_X_PX + theme::REF_ROW_INDENT_PX
-    } else {
-        theme::REF_ROW_PADDING_X_PX
-    };
+    let leading =
+        if indented { theme::SPACE_8_PX + theme::REF_ROW_INDENT_PX } else { theme::SPACE_8_PX };
     let label_color = if row.current { palette.text } else { palette.text_muted };
     let highlighted = ref_row_highlighted(row, selected);
     let hover_fill: Rgba =
@@ -61,13 +58,13 @@ pub fn ref_row(
         .relative()
         .flex()
         .items_center()
-        .gap(px(theme::REF_ROW_GAP_PX))
+        .gap(px(theme::SPACE_6_PX))
         .h(px(theme::REF_ROW_HEIGHT_PX))
         .mx(px(theme::REF_ROW_INSET_PX))
         .pl(px(leading))
-        .pr(px(theme::REF_ROW_PADDING_X_PX))
-        .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
-        .text_size(px(theme::REF_ROW_TEXT_PX))
+        .pr(px(theme::SPACE_8_PX))
+        .rounded(px(theme::RADIUS_SM_PX))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .when(row.current, |element| element.font_weight(FontWeight::SEMIBOLD))
         .on_mouse_down(MouseButton::Right, on_context)
         .when(highlighted, |element| element.bg(palette.accent_bg.rgba()))
@@ -94,7 +91,7 @@ pub fn ref_row(
         .children(row.meta.clone().map(|meta| {
             div()
                 .flex_none()
-                .text_size(px(theme::REF_ROW_COUNTER_TEXT_PX))
+                .text_size(px(theme::TYPE_CAPTION_PX))
                 .text_color(rgb(palette.text_muted))
                 .child(SharedString::from(meta))
         }))

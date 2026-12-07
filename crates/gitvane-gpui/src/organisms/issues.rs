@@ -115,7 +115,7 @@ fn issue_table(
 ) -> Div {
     let IssueTable { rows, previews, style, selected, card } = table;
     let total = rows.len().min(previews.len());
-    let window = scrolled_rows(scroll, total, theme::ISSUE_ROW_HEIGHT_PX);
+    let window = scrolled_rows(scroll, total, theme::ROW_H_PX);
     let start = window.start;
     let shown = rows[window.clone()]
         .iter()
@@ -146,9 +146,12 @@ fn issue_table(
             div().child(row).children(panel).into_any_element()
         })
         .collect();
-    v_flex().gap_1().flex_1().min_h_0().child(issue_headings(style.show_source)).child(
-        virtual_list(ISSUES_ROWS_ID, scroll, total, window, theme::ISSUE_ROW_HEIGHT_PX, shown),
-    )
+    v_flex()
+        .gap_1()
+        .flex_1()
+        .min_h_0()
+        .child(issue_headings(style.show_source))
+        .child(virtual_list(ISSUES_ROWS_ID, scroll, total, window, theme::ROW_H_PX, shown))
 }
 
 fn jira_section(
@@ -220,7 +223,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Stateful<Div>
         .flex_none()
         .min_h_0()
         .overflow_y_scroll()
-        .w(px(theme::ISSUE_DETAIL_WIDTH_PX))
+        .w(px(theme::PANE_ASIDE_DEFAULT_PX))
         .gap_2()
         .pl_2()
         .border_l_1()

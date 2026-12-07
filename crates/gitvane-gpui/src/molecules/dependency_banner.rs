@@ -42,7 +42,7 @@ pub fn dependency_banner(
         .flex_none()
         .items_center()
         .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
+        .px(px(theme::SPACE_16_PX))
         .py_1()
         .border_b_1()
         .border_color(rgb(palette.border))

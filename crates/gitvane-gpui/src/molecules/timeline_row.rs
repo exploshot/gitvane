@@ -14,11 +14,11 @@ fn timeline_row(index: usize, row: &TimelineRow, last: bool) -> Div {
     let rail = div()
         .flex_1()
         .w(px(theme::AGENT_TIMELINE_RAIL_PX))
-        .min_h(px(theme::AGENT_TIMELINE_GAP_PX))
+        .min_h(px(theme::SPACE_8_PX))
         .when(!last, |rail| rail.bg(rgb(palette.border)));
     div()
         .flex()
-        .gap(px(theme::AGENT_TIMELINE_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .child(v_flex().flex_none().items_center().child(node).child(rail))
         .child(
             div()
@@ -28,7 +28,7 @@ fn timeline_row(index: usize, row: &TimelineRow, last: bool) -> Div {
                 .items_start()
                 .justify_between()
                 .gap_2()
-                .pb(px(theme::AGENT_TIMELINE_GAP_PX))
+                .pb(px(theme::SPACE_8_PX))
                 .child(
                     v_flex()
                         .min_w_0()

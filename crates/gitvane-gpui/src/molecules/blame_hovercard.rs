@@ -27,20 +27,20 @@ pub fn blame_hovercard(
             .map(|key| issue_pill(key, on_copy, on_issue, on_issue_hover)),
     );
     let sha_line = h_flex()
-        .gap(px(theme::COMMIT_CARD_FIELD_GAP_PX))
+        .gap(px(theme::SPACE_4_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .child(commit.short.clone())
         .child(copy_target(BLAME_CARD_COPY_SELECTOR.to_owned(), &commit.sha, on_copy));
     let actions = h_flex()
-        .gap(px(theme::COMMIT_CARD_FIELDS_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .child(text_action(BLAME_CARD_SHOW_ID, copy::BLAME_SHOW_COMMIT, Some(on_show)))
         .children(on_before.map(|before| {
             text_action(BLAME_CARD_BEFORE_ID, copy::BLAME_BEFORE_CHANGE, Some(before))
         }));
     hovercard_frame(BLAME_CARD_ID).child(header).child(
         v_flex()
-            .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
-            .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
+            .gap(px(theme::SPACE_12_PX))
+            .p(px(theme::SPACE_14_PX))
             .child(identity(&commit.initials, None, &commit.author, &commit.when))
             .child(sha_line)
             .child(actions),

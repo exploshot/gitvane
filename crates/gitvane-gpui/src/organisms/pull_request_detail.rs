@@ -54,8 +54,8 @@ fn section_with_action(
 
 fn body_text(text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(theme::DETAIL_BODY_TEXT_PX))
-        .line_height(gpui::relative(theme::DETAIL_BODY_LINE_HEIGHT))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .line_height(gpui::relative(theme::TYPE_BODY_LINE))
         .text_color(rgb(theme::palette().text_secondary))
         .child(text.into())
 }
@@ -95,7 +95,7 @@ fn header(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -
         .child(
             div()
                 .min_w_0()
-                .text_size(px(theme::DETAIL_SUBJECT_TEXT_PX))
+                .text_size(px(theme::TYPE_TITLE_PX))
                 .line_height(gpui::relative(theme::DETAIL_SUBJECT_LINE_HEIGHT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(SharedString::from(row.title.clone())),
@@ -117,7 +117,7 @@ fn person_row(row: &PullRequestRowView) -> Option<Div> {
         div()
             .flex()
             .items_center()
-            .gap(px(theme::DETAIL_IDENTITY_GAP_PX))
+            .gap(px(theme::SPACE_9_PX))
             .child(
                 avatar(initials(author), theme::AVATAR_DETAIL_PX).image(row.author_picture.clone()),
             )
@@ -134,7 +134,7 @@ fn person_row(row: &PullRequestRowView) -> Option<Div> {
                         column.child(
                             div()
                                 .truncate()
-                                .text_size(px(theme::DETAIL_IDENTITY_META_TEXT_PX))
+                                .text_size(px(theme::TEXT_11_5_PX))
                                 .text_color(rgb(theme::palette().text_muted))
                                 .child(SharedString::from(meta)),
                         )
@@ -229,7 +229,7 @@ pub fn detail_frame(header: Div, body: Div) -> Stateful<Div> {
                 .flex_col()
                 .flex_none()
                 .gap_3()
-                .p(px(theme::DETAIL_PADDING_PX))
+                .p(px(theme::SPACE_16_PX))
                 .border_b_1()
                 .border_color(rgb(theme::palette().border)),
         )
@@ -240,8 +240,8 @@ pub fn detail_frame(header: Div, body: Div) -> Stateful<Div> {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .gap(px(theme::DETAIL_SECTION_GAP_PX))
-                .p(px(theme::DETAIL_PADDING_PX)),
+                .gap(px(theme::SPACE_12_PX))
+                .p(px(theme::SPACE_16_PX)),
         )
 }
 
@@ -294,7 +294,7 @@ fn action_confirmation(
 
 pub fn pull_request_detail_empty() -> AnyElement {
     div()
-        .p(px(theme::DETAIL_PADDING_PX))
+        .p(px(theme::SPACE_16_PX))
         .child(empty_state(
             copy::REPO_PR_SELECT_PROMPT,
             Some(copy::REPO_PR_SELECT_DETAIL),

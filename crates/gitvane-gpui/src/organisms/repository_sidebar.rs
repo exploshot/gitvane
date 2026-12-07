@@ -358,7 +358,7 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
     let window = scrolled_rows(frame.scroll, rows.len(), theme::REF_ROW_HEIGHT_PX);
     let body = if frame.sections.is_empty() {
         empty_state(copy::SIDEBAR_EMPTY, Some(copy::SIDEBAR_EMPTY_DETAIL), SIDEBAR_EMPTY_SELECTOR)
-            .px(px(theme::PANEL_PADDING_X_PX))
+            .px(px(theme::SPACE_16_PX))
             .into_any_element()
     } else {
         div()
@@ -399,8 +399,8 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
         .child(
             v_flex()
                 .flex_none()
-                .gap(px(theme::SIDEBAR_BLOCK_GAP_PX))
-                .p(px(theme::SIDEBAR_BLOCK_PADDING_PX))
+                .gap(px(theme::SPACE_8_PX))
+                .p(px(theme::SPACE_8_PX))
                 .border_b_1()
                 .border_color(rgb(theme::palette().border))
                 .children(frame.chip.map(|chip| {

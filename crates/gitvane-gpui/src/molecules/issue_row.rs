@@ -38,7 +38,7 @@ fn title_cell() -> Div {
 }
 
 fn columns() -> Div {
-    div().flex().items_center().gap(px(theme::CELL_GAP_PX))
+    div().flex().items_center().gap(px(theme::SPACE_12_PX))
 }
 
 fn leading_columns() -> Div {

@@ -20,11 +20,11 @@ impl RepositoryView {
                     view.diff_pane.set_closed(layout.diff_closed);
                     view.sidebar.set_width(
                         (layout.explorer_width as f32)
-                            .clamp(theme::SIDEBAR_MIN_WIDTH_PX, theme::SIDEBAR_MAX_WIDTH_PX),
+                            .clamp(theme::PANE_NAV_MIN_PX, theme::PANE_NAV_MAX_PX),
                     );
                     view.inspector.set_width(
                         (layout.inspector_width as f32)
-                            .clamp(theme::INSPECTOR_MIN_WIDTH_PX, theme::INSPECTOR_MAX_WIDTH_PX),
+                            .clamp(theme::PANE_ASIDE_MIN_PX, theme::PANE_ASIDE_MAX_PX),
                     );
                     view.diff_height = (layout.diff_height as f32)
                         .clamp(theme::DIFF_MIN_HEIGHT_PX, theme::DIFF_MAX_HEIGHT_PX);

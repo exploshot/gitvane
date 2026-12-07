@@ -1225,7 +1225,7 @@ impl AppShell {
                 f32::from(event.position.x) - self.tab_scroll.offset_x(),
                 f32::from(event.position.y),
                 rects,
-                theme::TAB_GAP_PX,
+                theme::SPACE_8_PX,
             )
         });
     }

@@ -77,8 +77,8 @@ pub fn hovercard_host(
                 .occlude()
                 .pt(px(theme::HOVERCARD_OFFSET_Y_PX))
                 .pl(px(theme::HOVERCARD_OFFSET_X_PX))
-                .pr(px(theme::COMMIT_CARD_GAP_PX))
-                .pb(px(theme::COMMIT_CARD_GAP_PX))
+                .pr(px(theme::SPACE_8_PX))
+                .pb(px(theme::SPACE_8_PX))
                 .on_hover(move |hovered, window, cx| {
                     if *hovered {
                         let on_hover = Rc::clone(&on_hover);
@@ -109,10 +109,10 @@ pub fn dropdown_host(
     let open = panel.is_some();
     let focus = Rc::new(RefCell::new(None));
     let (anchor, edge, gap_px) = match align {
-        DropdownAlign::Start => (Anchor::TopLeft, div().left_0().bottom_0(), theme::MENU_GAP_PX),
-        DropdownAlign::End => (Anchor::TopRight, div().right_0().bottom_0(), theme::MENU_GAP_PX),
+        DropdownAlign::Start => (Anchor::TopLeft, div().left_0().bottom_0(), theme::SPACE_4_PX),
+        DropdownAlign::End => (Anchor::TopRight, div().right_0().bottom_0(), theme::SPACE_4_PX),
         DropdownAlign::StartAbove => {
-            (Anchor::BottomLeft, div().left_0().top_0(), -theme::MENU_GAP_PX)
+            (Anchor::BottomLeft, div().left_0().top_0(), -theme::SPACE_4_PX)
         }
     };
     let area = Rc::new(Cell::new(Bounds::<Pixels>::default()));

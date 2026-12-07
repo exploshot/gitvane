@@ -19,12 +19,12 @@ pub fn count_pill(count: impl Into<SharedString>, style: CountStyle) -> Div {
     let palette = theme::palette();
     let badge = div()
         .flex_none()
-        .px(px(theme::COUNT_BADGE_PADDING_X_PX))
-        .text_size(px(theme::COUNT_BADGE_TEXT_PX))
+        .px(px(theme::SPACE_4_PX))
+        .text_size(px(theme::TYPE_CAPTION_PX))
         .font_weight(gpui::FontWeight::MEDIUM);
     let badge = match style {
         CountStyle::Plain => badge
-            .rounded(px(theme::COUNT_BADGE_RADIUS_PX))
+            .rounded(px(theme::RADIUS_SM_PX))
             .bg(rgb(palette.surface))
             .text_color(rgb(palette.text_muted)),
         CountStyle::Pill => {

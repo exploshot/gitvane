@@ -130,7 +130,7 @@ fn layout(columns: &[Column], count: usize) -> (Vec<Rect>, Vec<SceneFrame>) {
                 frame.x,
                 frame.y
                     + theme::MULTIPLAN_COLUMN_HEADER_PX
-                    + offset as f32 * (card + theme::MULTIPLAN_NODE_GAP_PX),
+                    + offset as f32 * (card + theme::SPACE_8_PX),
                 frame.width,
                 card,
             );

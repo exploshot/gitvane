@@ -29,7 +29,7 @@ const TITLE_FIELD: RunFieldSpec = RunFieldSpec {
     id: FLOW_RUN_TITLE_ID,
     label: copy::FLOW_RUN_TITLE_LABEL,
     placeholder: copy::FLOW_RUN_TITLE_PLACEHOLDER,
-    min_height_px: theme::SETTINGS_TEXT_MIN_HEIGHT_PX,
+    min_height_px: theme::CONTROL_H_PX,
     field: RunField::Title,
 };
 
@@ -45,7 +45,7 @@ const BRANCH_FIELD: RunFieldSpec = RunFieldSpec {
     id: FLOW_RUN_BRANCH_ID,
     label: copy::FLOW_RUN_BRANCH_LABEL,
     placeholder: copy::FLOW_RUN_BRANCH_LABEL,
-    min_height_px: theme::SETTINGS_TEXT_MIN_HEIGHT_PX,
+    min_height_px: theme::CONTROL_H_PX,
     field: RunField::TargetBranch,
 };
 

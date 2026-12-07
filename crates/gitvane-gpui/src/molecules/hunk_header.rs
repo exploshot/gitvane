@@ -11,10 +11,10 @@ pub fn hunk_band() -> Div {
         .min_w_0()
         .h_full()
         .items_center()
-        .px(px(theme::DIFF_HEADER_PADDING_X_PX))
+        .px(px(theme::SPACE_12_PX))
         .bg(rgb(theme::composite(palette.diff_surface, palette.diff_hunk_bg)))
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::DIFF_FONT_PX))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .text_color(rgb(palette.text_muted))
 }
 

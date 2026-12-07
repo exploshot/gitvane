@@ -10,7 +10,7 @@ pub fn appearance_preview() -> Div {
     let palette = theme::palette();
     surface(SurfaceVariant::Standard)
         .debug_selector(|| APPEARANCE_PREVIEW_SELECTOR.to_owned())
-        .gap(px(theme::PREVIEW_CARD_GAP_PX))
+        .gap(px(theme::SPACE_8_PX))
         .p_4()
         .mt_3()
         .child(div().font_weight(FontWeight::SEMIBOLD).child(copy::APPEARANCE_PREVIEW_TITLE))

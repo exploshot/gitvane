@@ -2652,7 +2652,7 @@ impl Render for ReviewView {
             Rc::new(move || {
                 v_flex()
                     .gap_1()
-                    .px(px(theme::PANEL_PADDING_X_PX))
+                    .px(px(theme::SPACE_16_PX))
                     .child(muted_text(title.clone()))
                     .child(draft_editor(
                         DraftEditor {

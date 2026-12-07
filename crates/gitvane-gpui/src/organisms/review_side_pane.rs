@@ -454,7 +454,7 @@ fn group_file_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<Any
                 .items_center()
                 .gap_2()
                 .h(px(theme::REF_ROW_HEIGHT_PX))
-                .px(px(theme::PANEL_PADDING_X_PX))
+                .px(px(theme::SPACE_16_PX))
                 .text_sm()
                 .child(div().flex_1().min_w_0().truncate().child(SharedString::from(*path)))
                 .child(meta_text(copy::REVIEW_GROUP_FILE_UNLOADED))

@@ -44,7 +44,7 @@ pub fn agent_pool_panel(model: &AgentEnvironmentModel) -> AnyElement {
     };
     v_flex()
         .debug_selector(|| AGENT_POOL_PANEL_SELECTOR.to_owned())
-        .gap(gpui::px(theme::AGENT_INSPECTOR_GAP_PX))
+        .gap(gpui::px(theme::SPACE_16_PX))
         .child(body)
         .into_any_element()
 }

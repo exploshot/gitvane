@@ -90,7 +90,7 @@ pub fn pr_query_box<A: Clone + 'static>(
         move |_, _, cx| handler(dismiss.clone(), cx),
     );
     v_flex()
-        .gap(px(theme::PR_QUERY_HINT_GAP_PX))
+        .gap(px(theme::SPACE_6_PX))
         .child(host)
         .children(hint.map(|hint| query_hint(&hint, replace, on_action)))
 }

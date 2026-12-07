@@ -324,7 +324,6 @@ fn resync_event(
 pub enum InvalidationDiscontinuitySource {
     SinkOverflow,
     ClientQueueOverflow,
-    WatchFailure,
     WorkerStreamFailure,
 }
 
@@ -333,7 +332,6 @@ impl std::fmt::Display for InvalidationDiscontinuitySource {
         let source = match self {
             Self::SinkOverflow => "sink-overflow",
             Self::ClientQueueOverflow => "client-queue-overflow",
-            Self::WatchFailure => "watch-failure",
             Self::WorkerStreamFailure => "worker-stream-failure",
         };
         formatter.write_str(source)

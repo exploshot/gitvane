@@ -85,7 +85,7 @@ async fn active_snapshot_failure_resyncs_and_keeps_session_open()
 }
 
 #[tokio::test]
-async fn exhausted_production_watch_start_closes_invalidation_stream()
+async fn exhausted_production_watch_start_discontinues_without_closing_session()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let (root, scope, scheduler, mut binding) = fixture();
     let welcome = welcome(WATCH_FAILURE_SESSION);
@@ -99,10 +99,15 @@ async fn exhausted_production_watch_start_closes_invalidation_stream()
     binding.watches = Some(DaemonWatchHub::new(scope, scheduler));
     binding.start_watch(&welcome.session_id, &session, &grant_id, &grant)?;
     assert_eq!(binding.lifecycle.watches.load(Ordering::Acquire), 1);
-    assert!(tokio::time::timeout(WATCH_RETRY_DEADLINE, events.next()).await?.is_err());
+    tokio::time::timeout(WATCH_RETRY_DEADLINE, async {
+        while binding.lifecycle.watches.load(Ordering::Acquire) != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
     assert!(binding.lifecycle.watch_retries_exhausted.load(Ordering::Acquire));
-    assert!(session.invalidations.closure_requested()?);
-    assert!(events.rearm(&welcome, &[]).is_err());
+    assert!(!session.invalidations.closure_requested()?);
+    assert!(events.rearm(&welcome, &[]).is_ok());
     assert!(matches!(
         tokio::time::timeout(DEADLINE, binding.shutdown_and_drain()).await?,
         Err(Error::RemoteWatchRetriesExhausted { attempts: WATCH_RETRY_MAX_ATTEMPTS, .. })

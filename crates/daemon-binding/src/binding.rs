@@ -1272,12 +1272,7 @@ impl DaemonReadBinding {
             }
             if result.is_err() {
                 lifecycle.watch_failed.store(true, Ordering::Release);
-                eprintln!(
-                    "remote invalidation discontinuity source={} grant={}",
-                    InvalidationDiscontinuitySource::WatchFailure,
-                    owner.grant.as_str()
-                );
-                if repository.session.invalidations.close().is_err() {
+                if repository.session.invalidations.discontinue().is_err() {
                     lifecycle.cleanup_failed.store(true, Ordering::Release);
                 }
             }

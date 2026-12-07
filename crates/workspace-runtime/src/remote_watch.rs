@@ -9,6 +9,7 @@ use tokio::sync::Notify;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 
 const MAX_PENDING_INVALIDATIONS: usize = 4;
+const SUBSCRIPTION_CLOSED: &str = "remote watch subscription is closed";
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,7 +81,7 @@ impl RemoteWatchQueue {
         let mut state = self.lock()?;
         self.validate_admission(&mut state)?;
         if state.closed {
-            return Err(invalid("remote watch subscription is closed"));
+            return pending_resync(&state);
         }
         state.sequence = state
             .sequence
@@ -104,7 +105,7 @@ impl RemoteWatchQueue {
         let mut state = self.lock()?;
         self.validate_admission(&mut state)?;
         if state.closed {
-            return Err(invalid("remote watch subscription is closed"));
+            return pending_resync(&state);
         }
         state.sequence = state
             .sequence
@@ -144,7 +145,7 @@ impl RemoteWatchQueue {
                     return Ok(event);
                 }
                 if state.closed {
-                    return Err(invalid("remote watch subscription is closed"));
+                    return Err(invalid(SUBSCRIPTION_CLOSED));
                 }
             }
             notified.await;
@@ -207,6 +208,13 @@ impl RemoteWatchQueue {
 
     fn lock(&self) -> Result<MutexGuard<'_, QueueState>> {
         self.state.lock().map_err(|_| invalid("remote watch state lock poisoned"))
+    }
+}
+
+fn pending_resync(state: &QueueState) -> Result<()> {
+    match state.events.back() {
+        Some(RemoteInvalidation::ResyncRequired { .. }) => Ok(()),
+        _ => Err(invalid(SUBSCRIPTION_CLOSED)),
     }
 }
 

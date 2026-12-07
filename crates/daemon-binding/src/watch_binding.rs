@@ -22,7 +22,6 @@ use workspace_runtime::repository_watch::{RepositoryWatchService, WatchProfile};
 use crate::BoundRepository;
 
 type Routes = Arc<Mutex<BTreeMap<u32, Arc<RemoteWatchQueue>>>>;
-const REMOTE_WATCH_FAILED: &str = "remote watcher failed";
 const BEFORE_FIRST_INVALIDATION_SEQUENCE: u64 = 0;
 
 #[derive(Clone)]
@@ -255,9 +254,6 @@ impl DaemonWatchHub {
                 InvalidationDiscontinuitySource::WatchCleanupFailure,
                 queue.binding().owner.grant.as_str()
             );
-        }
-        if let (true, Err(error)) = (watch_failed, &result) {
-            eprintln!("{REMOTE_WATCH_FAILED}: {error}");
         }
         if watch_failed || cleanup_failed {
             sink.close()?;

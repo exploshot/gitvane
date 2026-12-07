@@ -141,6 +141,30 @@ fn npm_v3_lockfile_walks_hoisted_edges() {
     assert_eq!(deep[0].resolved_version, "2.0.0");
 }
 
+const PNPM_V9_LOCK: &str = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      left:\n        specifier: 1.0.0\n        version: 1.0.0\npackages:\n  left@1.0.0:\n    resolution: {integrity: sha512-left}\n  right@2.0.0:\n    resolution: {integrity: sha512-right}\nsnapshots:\n  left@1.0.0:\n    dependencies:\n      right: 2.0.0\n  right@2.0.0: {}\n";
+
+#[test]
+fn pnpm_v9_snapshot_walks_the_transitive_edge_to_its_direct_parent() {
+    let documents = BTreeMap::from([
+        ("package.json".to_owned(), br#"{"dependencies":{"left":"1.0.0"}}"#.to_vec()),
+        ("pnpm-lock.yaml".to_owned(), PNPM_V9_LOCK.as_bytes().to_vec()),
+        (".npmrc".to_owned(), b"save-exact=true\n".to_vec()),
+    ]);
+    let result = inventory(documents, &[Ecosystem::Npm], OID).expect("pnpm lockfile resolves");
+    let deep = transitive(&result.nodes);
+    assert_eq!(result.nodes.len(), 2);
+    assert_eq!(deep.len(), 1);
+    assert_eq!(deep[0].identity.name, "right");
+    assert_eq!(deep[0].resolved_version, "2.0.0");
+    let DependencyRelation::Transitive { depth, parents } = &deep[0].relation else {
+        panic!("relation must be transitive");
+    };
+    assert_eq!(*depth, 1);
+    assert_eq!(parents.len(), 1);
+    assert_eq!(parents[0].name, "left");
+    assert_eq!(parents[0].version.as_deref(), Some("1.0.0"));
+}
+
 fn two_version_documents(low: &str, high: &str) -> BTreeMap<String, Vec<u8>> {
     let lock = format!(
         "version = 3\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['a', 'b']\n\n{}{}{}{}",

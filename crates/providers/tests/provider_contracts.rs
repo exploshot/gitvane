@@ -22,7 +22,7 @@ use providers::contract::{
 use providers::oauth::config::{OAuthClientConfig, availability};
 use providers::transport::backoff::{MAX_CALL_DEADLINE_SECONDS, MAX_RETRY_ATTEMPTS, RetryStop};
 use providers::transport::diagnostics::{
-    ConnectionFailure, ErrorSignature, MAX_DIAGNOSTIC_CHAIN_BYTES, WriteDelivery,
+    ConnectionFailure, CredentialSource, ErrorSignature, MAX_DIAGNOSTIC_CHAIN_BYTES, WriteDelivery,
     build_diagnostic_chain, classify_status, classify_transport, status_delivery,
 };
 use providers::transport::jitter::Jitter;
@@ -2019,14 +2019,15 @@ async fn a_timeout_after_a_rate_limit_refusal_stops_the_write_uncertain_without_
         response_with(StatusCode::TOO_MANY_REQUESTS, &[]),
         Err(TransportFault::new(ConnectionFailure::Timeout)),
     ]);
+    let clock = RetryTestClock::new();
     let client = client(
         account_scope(ProviderKind::GitLab, Deployment::Cloud, "retry-refusal"),
         transport.clone(),
     )
     .with_retry_environment(
         Arc::new(RateLimitLedger::new().unwrap()),
-        RetryTestClock::new(),
-        Arc::new(StillSleeper),
+        clock.clone(),
+        Arc::new(AdvancingSleeper { clock: clock.clone() }),
         Arc::new(ZeroJitter),
     );
     let outcome = client
@@ -2542,7 +2543,7 @@ async fn expired_or_scope_denied_credentials_do_not_expose_response_bodies() {
         } else {
             ConnectionFailure::Authorization
         };
-        assert_eq!(detail, expected_failure.detail());
+        assert_eq!(detail, expected_failure.detail_for(CredentialSource::Supplied, None));
         transport.assert_exhausted(1);
     }
 }

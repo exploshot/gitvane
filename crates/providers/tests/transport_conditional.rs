@@ -246,6 +246,8 @@ impl HttpTransport for BlockingTransport {
     }
 }
 
+const OBSERVATION_MESSAGE: &str = "provider_rate_limit_observation";
+
 struct ObservationVisitor<'a>(&'a mut Vec<String>);
 
 impl Visit for ObservationVisitor<'_> {
@@ -323,6 +325,9 @@ impl Subscriber for ObservationSubscriber {
     fn event(&self, event: &Event<'_>) {
         let mut fields = Vec::new();
         event.record(&mut ObservationVisitor(&mut fields));
+        if !fields.iter().any(|field| field.contains(OBSERVATION_MESSAGE)) {
+            return;
+        }
         let (release, wait) = blocking_mpsc::channel();
         OBSERVATION_SENDER
             .lock()
@@ -1568,8 +1573,8 @@ async fn inbox_graphql_auth_and_rate_messages_are_classified_without_echoing_the
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
-    let Err(Error::Provider { detail, .. }) = result else {
-        panic!("expected GraphQL provider failure");
+    let Err(Error::RateLimited { detail, .. }) = result else {
+        panic!("expected GraphQL rate limit failure");
     };
     assert_eq!(
         detail,

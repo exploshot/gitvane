@@ -12,10 +12,12 @@ use providers::contract::{
         RepositoryIdentity, RepositoryLocator,
     },
     sync::{
-        MAX_LABELS_SERIALIZED_BYTES, MAX_SYNC_CURSOR_BYTES, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
-        MAX_TITLE_BYTES, PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer,
-        PullRequestReviewerKind, PullRequestReviewerState, PullRequestSyncCursor,
-        PullRequestSyncPage, PullRequestSyncState, SkipReason, SkippedPullRequest, checked_labels,
+        MAX_LABELS_SERIALIZED_BYTES, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_CURSOR_BYTES,
+        MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS, MAX_TITLE_BYTES, PullRequestLabel,
+        PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
+        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncPage, PullRequestSyncState,
+        SYNC_PAGE_SIZE_DIVISOR, SYNC_PAGE_SIZE_FLOOR, SkipReason, SkippedPullRequest,
+        checked_labels,
     },
     time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
@@ -391,7 +393,7 @@ async fn github_null_stack_entry_does_not_claim_unstacked_membership() {
     assert_eq!(page.items[0].facts.is_stacked, None);
     assert_eq!(page.items[0].facts.base_ref_name.as_deref(), Some("feature-parent"));
     assert_eq!(page.items[0].display.stack_position, None);
-    assert_eq!(page.items[0].display.draft, None);
+    assert_eq!(page.items[0].display.draft, Some(false));
     transport.assert_exhausted(1);
 }
 
@@ -1502,15 +1504,32 @@ async fn test_remaining_zero_retains_data_and_rate_limit() {
     transport.assert_exhausted(1);
 }
 
+fn requests_until_minimum_page_exhausted() -> usize {
+    let mut page_size = MAX_PULL_REQUESTS_PER_PAGE;
+    let mut halvings = 0;
+    while page_size > SYNC_PAGE_SIZE_FLOOR {
+        halvings += 1;
+        page_size = (page_size / SYNC_PAGE_SIZE_DIVISOR).max(SYNC_PAGE_SIZE_FLOOR);
+    }
+    halvings + providers::transport::backoff::MAX_RETRY_ATTEMPTS as usize
+}
+
 #[tokio::test]
 async fn test_oversized_response_rejected() {
     let scope = test_cloud_scope("12345");
     let repo = test_repository(&scope, 42);
 
-    let oversized_body = vec![b' '; MAX_RESPONSE_BYTES + 1];
-    let oversized_response =
-        HttpResponse { status: StatusCode::OK, headers: HeaderMap::new(), body: oversized_body };
-    let transport = ScriptedTransport::new(vec![Ok(oversized_response)]);
+    let requests = requests_until_minimum_page_exhausted();
+    let replies = (0..requests)
+        .map(|_| {
+            Ok(HttpResponse {
+                status: StatusCode::OK,
+                headers: HeaderMap::new(),
+                body: vec![b' '; MAX_RESPONSE_BYTES + 1],
+            })
+        })
+        .collect();
+    let transport = ScriptedTransport::new(replies);
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let err = adapter.sync_pull_requests(&repo, cursor).await.unwrap_err();
@@ -1518,7 +1537,7 @@ async fn test_oversized_response_rejected() {
     assert!(message.contains("size limit"));
     assert!(message.contains(&format!("cap={MAX_RESPONSE_BYTES} bytes")));
     assert!(message.contains(&format!("read={} bytes", MAX_RESPONSE_BYTES + 1)));
-    transport.assert_exhausted(1);
+    transport.assert_exhausted(requests);
 }
 
 const BODY_MARKER: &str = "secret-body-marker";
@@ -1526,12 +1545,21 @@ const BODY_MARKER: &str = "secret-body-marker";
 async fn invalid_body_message(body: Vec<u8>) -> String {
     let scope = test_cloud_scope("12345");
     let repo = test_repository(&scope, 42);
-    let reply = HttpResponse { status: StatusCode::OK, headers: HeaderMap::new(), body };
-    let transport = ScriptedTransport::new(vec![Ok(reply)]);
+    let requests = requests_until_minimum_page_exhausted();
+    let replies = (0..requests)
+        .map(|_| {
+            Ok(HttpResponse {
+                status: StatusCode::OK,
+                headers: HeaderMap::new(),
+                body: body.clone(),
+            })
+        })
+        .collect();
+    let transport = ScriptedTransport::new(replies);
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let message = adapter.sync_pull_requests(&repo, cursor).await.unwrap_err().to_string();
-    transport.assert_exhausted(1);
+    transport.assert_exhausted(requests);
     message
 }
 

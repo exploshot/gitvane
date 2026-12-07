@@ -261,7 +261,8 @@ async fn github_rejected_credentials_are_an_error() {
     assert_eq!(status_code, StatusCode::UNAUTHORIZED.as_u16());
     assert_eq!(
         detail,
-        providers::transport::diagnostics::ConnectionFailure::Authentication.detail()
+        providers::transport::diagnostics::ConnectionFailure::Authentication
+            .detail_for(providers::transport::diagnostics::CredentialSource::Supplied, None)
     );
     transport.assert_exhausted(1);
 }

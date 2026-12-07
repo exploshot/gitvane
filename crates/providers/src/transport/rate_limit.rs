@@ -301,7 +301,11 @@ impl RateLimitLedger {
         let limited = status == StatusCode::TOO_MANY_REQUESTS
             || (status == StatusCode::FORBIDDEN && exhausted)
             || is_secondary_rate_limit(status, headers);
-        let cool_off = cool_off_seconds(headers, now, &mut header_faults)?;
+        let cool_off = if limited {
+            cool_off_seconds(headers, now, &mut header_faults)?
+        } else {
+            reset_wait(headers, now, &mut header_faults)
+        };
         let reserve_until = remaining
             .zip(limit)
             .filter(|(left, limit)| *left < limit / BACKGROUND_RESERVE_FLOOR_DIVISOR)

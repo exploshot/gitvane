@@ -1987,7 +1987,6 @@ impl ApiClient {
             graphql_cost = ?graphql_cost(call, &response.body),
             "provider_rate_limit_observation"
         );
-        retry_after?;
         if is_body_secondary_rate_limit(response.status, &response.headers, &response.body) {
             return self.rate_limits.observe_secondary_limit_for(
                 self.scope(),

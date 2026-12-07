@@ -263,13 +263,13 @@ async fn rest_style_429_with_retry_after_carries_a_reset_at() {
             &[("retry-after", "120")],
         )
     };
-    let transport = ScriptedTransport::new(vec![limited(), limited(), limited()]);
+    let transport = ScriptedTransport::new(vec![limited(), limited()]);
     let adapter = adapter(&cloud_scope(), transport.clone());
 
     let reset = expect_reset_at(fetch_first(&adapter, PrInboxBucket::Authored).await);
 
     assert!(reset.is_some_and(|value| value >= NOW_SECONDS + RETRY_AFTER_SECONDS), "{reset:?}");
-    transport.assert_exhausted(3);
+    transport.assert_exhausted(2);
 }
 
 #[tokio::test]
@@ -282,13 +282,13 @@ async fn forbidden_with_exhausted_remaining_carries_the_header_reset() {
             &[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", header_reset.as_str())],
         )
     };
-    let transport = ScriptedTransport::new(vec![limited(), limited(), limited()]);
+    let transport = ScriptedTransport::new(vec![limited()]);
     let adapter = adapter(&cloud_scope(), transport.clone());
 
     let reset = expect_reset_at(fetch_first(&adapter, PrInboxBucket::Authored).await);
 
     assert_eq!(reset, Some(NOW_SECONDS + HEADER_RESET_OFFSET_SECONDS));
-    transport.assert_exhausted(3);
+    transport.assert_exhausted(1);
 }
 
 #[tokio::test]

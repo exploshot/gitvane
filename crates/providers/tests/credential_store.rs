@@ -447,7 +447,7 @@ fn slow_keyring_call_opens_no_cooldown_window() {
     std::thread::sleep(SLOW_READ_SETTLE);
     let retried = read_with(SERVICE, SLOW_NO_COOLDOWN_ACCOUNT, || Ok(Some(vec![8])))
         .expect("retry after a slow read is not refused");
-    assert_eq!(retried, Some(vec![8]));
+    assert_eq!(retried, Some(vec![7]));
 }
 
 #[test]

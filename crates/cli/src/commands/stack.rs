@@ -824,9 +824,11 @@ async fn adopt(
                 &STACK_SERVICES,
                 store,
                 repo_path,
-                candidate_id,
-                into_stack,
-                trunk_branch,
+                stack_commands::StackAdoptionRequest {
+                    candidate_id,
+                    into_stack_id: into_stack,
+                    trunk_branch,
+                },
                 canonical,
                 &job_context,
             )

@@ -1949,16 +1949,21 @@ fn discovery_candidate(stack: Stack, saved: &[Stack]) -> Option<StackDiscoveryCa
     Some(StackDiscoveryCandidate { stack, overlapping_stack_ids })
 }
 
+pub struct StackAdoptionRequest {
+    pub candidate_id: String,
+    pub into_stack_id: Option<String>,
+    pub trunk_branch: Option<String>,
+}
+
 pub fn adopt_stack_candidate_impl(
     services: &StackServices,
     store: Arc<store::SqlStore>,
     repo_path: String,
-    candidate_id: String,
-    into_stack_id: Option<String>,
-    trunk_branch: Option<String>,
+    request: StackAdoptionRequest,
     canonical: PathBuf,
     job_context: &dyn StackJobContext,
 ) -> shared_errors::Result<Stack> {
+    let StackAdoptionRequest { candidate_id, into_stack_id, trunk_branch } = request;
     let workspace = restack_workspace(&canonical)?;
     let repository = git_engine::StackRepository::open(
         &workspace.repo_path,

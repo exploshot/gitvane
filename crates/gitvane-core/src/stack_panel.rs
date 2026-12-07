@@ -412,9 +412,11 @@ pub async fn adopt_candidate(
                 &STACK_SERVICES,
                 store,
                 repo_path,
-                candidate_id,
-                into_stack_id,
-                None,
+                stack_commands::StackAdoptionRequest {
+                    candidate_id,
+                    into_stack_id,
+                    trunk_branch: None,
+                },
                 canonical,
                 &context,
             )

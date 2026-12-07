@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use crate::StructuralPolicy;
-use crate::command_failure::bounded_failure_detail;
+use crate::command_failure::{MAX_ERROR_CHARS, bounded_failure_detail};
 use crate::git_environment::{
     GitEnvironmentPolicy, capture_capped_output, select_repository_location,
 };
@@ -480,5 +480,5 @@ pub(crate) fn process_error(detail: String) -> Error {
 }
 
 pub(crate) fn output_error(output: &Output) -> Error {
-    process_error(bounded_failure_detail(&output.stdout, &output.stderr))
+    process_error(bounded_failure_detail(&output.stdout, &output.stderr, MAX_ERROR_CHARS))
 }

@@ -111,20 +111,20 @@ fn bounded_text(text: &str, budget: usize) -> String {
     result
 }
 
-pub(crate) fn bounded_failure_detail(stdout: &[u8], stderr: &[u8]) -> String {
+pub(crate) fn bounded_failure_detail(stdout: &[u8], stderr: &[u8], budget: usize) -> String {
     let stdout = String::from_utf8_lossy(stdout);
     let stderr = String::from_utf8_lossy(stderr);
     let stdout = stdout.trim();
     let stderr = stderr.trim();
-    let reserved_stdout = stdout.chars().count().min(MAX_ERROR_CHARS / 2);
+    let reserved_stdout = stdout.chars().count().min(budget / 2);
     let separator_chars = usize::from(!stdout.is_empty() && !stderr.is_empty());
-    let stderr_budget = MAX_ERROR_CHARS - reserved_stdout - separator_chars;
+    let stderr_budget = budget - reserved_stdout - separator_chars;
     let mut detail = bounded_text(stderr, stderr_budget);
     if !stdout.is_empty() {
         if !detail.is_empty() {
             detail.push('\n');
         }
-        detail.push_str(&bounded_text(stdout, MAX_ERROR_CHARS - detail.chars().count()));
+        detail.push_str(&bounded_text(stdout, budget - detail.chars().count()));
     }
     detail
 }

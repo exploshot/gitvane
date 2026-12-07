@@ -274,8 +274,6 @@ fn write_commit(
         .output()
         .map_err(|error| spawn_error(COMMIT, &error))?;
     if !output.status.success() {
-        let detail = bounded_failure_detail(&output.stdout, &output.stderr);
-        let detail = if detail.is_empty() { COMMIT_FAILED.to_owned() } else { detail };
         let (prefix, suffix, hook_rejected) = match attribute_hook(trace.path()) {
             Ok(HookAttribution::Hook { name, code }) => {
                 (format!("{name} {HOOK_STATUS_LABEL} {code}: "), String::new(), true)
@@ -287,7 +285,8 @@ fn write_commit(
         };
         let budget =
             MAX_ERROR_CHARS.saturating_sub(prefix.chars().count() + suffix.chars().count());
-        let detail: String = printable(&detail).chars().take(budget).collect();
+        let detail = printable(&bounded_failure_detail(&output.stdout, &output.stderr, budget));
+        let detail = if detail.is_empty() { COMMIT_FAILED.to_owned() } else { detail };
         let message = format!("{prefix}{detail}{suffix}");
         return Err(if hook_rejected {
             hook_rejection_error(&message)

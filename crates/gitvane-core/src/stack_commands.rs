@@ -2020,8 +2020,6 @@ pub fn adopt_stack_candidate_impl(
     }
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
 pub enum LiveRefState {
     Moved,
     Missing,

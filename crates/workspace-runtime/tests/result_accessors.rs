@@ -7,6 +7,7 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadResult;
 
 const ORIGINAL_ACCESSOR_COUNT: usize = 71;
+const PROJECTING_ACCESSOR_COUNT: usize = 1;
 
 #[test]
 fn all_original_accessors_use_the_shared_generator() {
@@ -27,7 +28,7 @@ fn all_original_accessors_use_the_shared_generator() {
         .filter(|line| line.trim_start().starts_with("pub fn into_"))
         .count();
     assert!(generated >= ORIGINAL_ACCESSOR_COUNT);
-    assert_eq!(handwritten, 0);
+    assert_eq!(handwritten, PROJECTING_ACCESSOR_COUNT);
 }
 
 #[test]

@@ -85,6 +85,10 @@ pub fn reset_at(headers: &HeaderMap, now: &Timestamp) -> Result<Option<i64>> {
     if let Some(seconds) = retry_advice(headers, now)?.seconds() {
         return Ok(Some(now.plus_seconds(seconds)?.epoch_seconds()));
     }
+    reset_header_at(headers, now)
+}
+
+fn reset_header_at(headers: &HeaderMap, now: &Timestamp) -> Result<Option<i64>> {
     let HeaderReading::Value(reset) = read_first_numeric_header(headers, &RATE_LIMIT_RESET_HEADERS)
     else {
         return Ok(None);
@@ -309,7 +313,11 @@ impl RateLimitLedger {
         let reserve_needed = remaining
             .zip(limit)
             .is_some_and(|(left, limit)| left < limit / BACKGROUND_RESERVE_FLOOR_DIVISOR);
-        let reserve_until = if reserve_needed { reset_at(headers, now)? } else { None };
+        let reserve_until = match (reserve_needed, limited) {
+            (false, _) => None,
+            (true, true) => reset_at(headers, now)?,
+            (true, false) => reset_header_at(headers, now)?,
+        };
         self.record(
             key,
             RateLimitObservation { remaining, reserve_until, limited, cool_off, header_faults },

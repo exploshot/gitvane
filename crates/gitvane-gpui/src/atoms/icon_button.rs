@@ -41,7 +41,7 @@ pub fn icon_button(
                 (rgb(palette.background), palette.text_secondary)
             };
             let frame =
-                div().p(px(theme::SPACE_4_PX)).rounded(px(theme::RADIUS_MD_PX)).bg(background);
+                div().size(px(theme::CONTROL_H_PX)).rounded(px(theme::RADIUS_MD_PX)).bg(background);
             (frame, color)
         }
     };

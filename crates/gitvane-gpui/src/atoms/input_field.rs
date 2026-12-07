@@ -5,7 +5,7 @@ use std::path::Path;
 use gpui::prelude::*;
 use gpui::{
     App, Context, Div, Entity, IntoElement, RenderOnce, SharedString, Subscription, Window, div,
-    rgb,
+    px, rgb,
 };
 use gpui_base::input::{InputBaseState, InputModeKind};
 use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState, TabSize};
@@ -15,20 +15,20 @@ use crate::atoms::{IconButtonKind, IconName, icon, icon_button, press};
 use crate::copy;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, SEARCH_FIELD_CLEAR_ID_PREFIX};
 use crate::theme;
+use gpui_base::h_flex;
 
 pub fn input_field(state: &Entity<InputState>) -> Div {
-    field_frame(search_input(state).suffix(ClearField { state: state.clone() }))
+    adorned_input_field(state, ClearField { state: state.clone() })
+}
+
+pub fn adorned_input_field(state: &Entity<InputState>, trailing: impl IntoElement) -> Div {
+    field_frame(search_input(state).suffix(trailing))
 }
 
 pub fn counted_input_field(state: &Entity<InputState>, count: SharedString) -> Div {
-    field_frame(
-        search_input(state).suffix(
-            div()
-                .flex()
-                .items_center()
-                .child(search_counter(count))
-                .child(ClearField { state: state.clone() }),
-        ),
+    adorned_input_field(
+        state,
+        h_flex().child(search_counter(count)).child(ClearField { state: state.clone() }),
     )
 }
 
@@ -78,7 +78,7 @@ pub fn search_key(key: &str, query_empty: bool) -> SearchKey {
 }
 
 fn search_input(state: &Entity<InputState>) -> Input {
-    Input::new(state)
+    Styled::h(Input::new(state), px(theme::CONTROL_H_PX))
         .prefix(icon(IconName::Search, theme::palette().text_muted))
         .bg(rgb(theme::palette().surface))
         .w_full()

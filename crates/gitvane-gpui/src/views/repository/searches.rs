@@ -1,5 +1,6 @@
 use gpui::prelude::*;
-use gpui::{Context, Div, SharedString, Window, div};
+use gpui::{Context, Div, Entity, SharedString, Window, div};
+use gpui_component::input::InputState;
 
 use super::{RepositoryView, switcher_spec};
 use crate::atoms::{SearchInput, counted_input_field, input_field};
@@ -247,20 +248,23 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn counted_search_field(&self, id: &'static str, count: SharedString) -> Div {
+    pub(super) fn search_field_with(
+        &self,
+        id: &'static str,
+        build: impl FnOnce(&Entity<InputState>) -> Div,
+    ) -> Div {
         match self.searches.get(id) {
-            Some(search) => {
-                counted_input_field(search.state(), count).debug_selector(move || id.to_owned())
-            }
+            Some(search) => build(search.state()).debug_selector(move || id.to_owned()),
             None => div(),
         }
     }
 
+    pub(super) fn counted_search_field(&self, id: &'static str, count: SharedString) -> Div {
+        self.search_field_with(id, |state| counted_input_field(state, count))
+    }
+
     pub(super) fn search_field(&self, id: &'static str) -> Div {
-        match self.searches.get(id) {
-            Some(search) => input_field(search.state()).debug_selector(move || id.to_owned()),
-            None => div(),
-        }
+        self.search_field_with(id, input_field)
     }
 
     pub(super) fn focus_search(&mut self, id: &'static str, cx: &mut Context<Self>) {

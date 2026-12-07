@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, Keystroke, SharedString, Stateful, div, px};
+use gpui::{Div, Keystroke, SharedString, Stateful, px};
 
 use crate::atoms::{ClickHandler, IconButtonKind, IconName, icon_button, search_counter};
 use crate::copy;
@@ -7,6 +7,7 @@ use crate::element_ids::{
     FIND_BAR_SELECTOR, FIND_CLOSE_ID, FIND_NEXT_ID, FIND_PREVIOUS_ID, KEY_ENTER, KEY_ESCAPE,
 };
 use crate::theme;
+use gpui_base::h_flex;
 
 pub struct FindBarHandlers {
     pub previous: ClickHandler,
@@ -28,25 +29,14 @@ pub fn find_key(keystroke: &Keystroke) -> Option<FindKey> {
 }
 
 pub fn find_bar(
-    input: Div,
+    field: impl FnOnce(Div) -> Div,
     scope: Stateful<Div>,
     counter: SharedString,
     stepping: bool,
     handlers: FindBarHandlers,
 ) -> Div {
-    let palette = theme::palette();
-    div()
-        .debug_selector(|| FIND_BAR_SELECTOR.to_owned())
-        .flex()
-        .flex_1()
-        .min_w_0()
-        .items_center()
-        .gap_1()
-        .px_1()
-        .rounded(px(theme::RADIUS_MD_PX))
-        .bg(palette.accent_bg.rgba())
-        .child(input)
-        .child(scope)
+    let trailing = h_flex()
+        .gap(px(theme::SPACE_2_PX))
         .child(search_counter(counter))
         .child(icon_button(
             FIND_PREVIOUS_ID,
@@ -68,5 +58,12 @@ pub fn find_bar(
             copy::FIND_CLOSE,
             IconButtonKind::Compact,
             Some(handlers.close),
-        ))
+        ));
+    h_flex()
+        .debug_selector(|| FIND_BAR_SELECTOR.to_owned())
+        .flex_1()
+        .min_w_0()
+        .gap(px(theme::SPACE_8_PX))
+        .child(field(trailing).flex_1().min_w_0())
+        .child(scope)
 }

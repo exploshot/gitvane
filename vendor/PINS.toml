@@ -82,6 +82,7 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "79cac5cbd3485c1e3db8eafd5dc69019188f5cb0a39846946af772efa386f624"
+local_patch = "X11 and Wayland windows implement supports_view_capture and render_to_image over WgpuRenderer, image dependency added (NGG-3756)"
 
 [[crate]]
 name = "gpui-pre-macos"
@@ -155,6 +156,7 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "211cf352de1a0b0c9bea3f105df5572ce1d2c899389b924a888e5af36b50f93d"
+local_patch = "read_texture_to_image shared readback and WgpuRenderer::render_to_image compiled outside test-support, image dependency no longer optional (NGG-3756)"
 
 [[crate]]
 name = "gpui-pre-ztracing"

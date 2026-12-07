@@ -322,11 +322,11 @@ fn repository_reservation_modes_scope_refusal_by_operation() {
     };
     assert!(matches!(
         gate.acquire_for_operation(Arc::clone(&admission), &purge),
-        Err(Error::WorktreeOccupiedByAgent { .. })
+        Err(Error::RepositoryLeaseBusy { .. })
     ));
     assert!(matches!(
         gate.acquire_for_operation(Arc::clone(&admission), &MutationOperation::PruneWorktrees {}),
-        Err(Error::WorktreeOccupiedByAgent { .. })
+        Err(Error::RepositoryLeaseBusy { .. })
     ));
     gate.acquire_for_operation(
         Arc::clone(&admission),
@@ -919,7 +919,7 @@ async fn history_purge_refuses_when_repository_lease_is_held_elsewhere() {
     .unwrap_err();
     assert!(matches!(
         error,
-        Error::WorktreeOccupiedByAgent { owner, task_id, .. }
+        Error::RepositoryLeaseBusy { owner, task_id, .. }
             if owner == INCUMBENT_OWNER && task_id == INCUMBENT_TASK
     ));
 }

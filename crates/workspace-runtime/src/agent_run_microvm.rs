@@ -1162,9 +1162,13 @@ fn secure_directory(path: PathBuf) -> Result<PathBuf> {
 }
 
 fn scratch_directory(app_data_dir: &Path) -> Result<PathBuf> {
-    #[cfg(target_os = "macos")]
-    let _ = app_data_dir;
-    let Some(raw) = std::env::var_os(SCRATCH_ROOT_ENVIRONMENT) else {
+    let configured = match std::env::var_os(SCRATCH_ROOT_ENVIRONMENT) {
+        Some(raw) => Some(raw),
+        None => store::read_global_settings_in(app_data_dir)?
+            .and_then(|settings| settings.sandboxing.microvm_scratch_root)
+            .map(std::ffi::OsString::from),
+    };
+    let Some(raw) = configured else {
         #[cfg(target_os = "macos")]
         return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
         #[cfg(not(target_os = "macos"))]

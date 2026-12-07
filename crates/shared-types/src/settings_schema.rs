@@ -315,8 +315,9 @@ const NETWORK_POLICY_KEY: &str = "sandboxing.networkPolicy";
 const CPU_COUNT_KEY: &str = "sandboxing.cpuCount";
 const MEMORY_BYTES_KEY: &str = "sandboxing.memoryBytes";
 const OUTPUT_BYTES_KEY: &str = "sandboxing.outputBytes";
-pub const MICRO_VM_ONLY_KEYS: [&str; 4] =
-    [NETWORK_POLICY_KEY, CPU_COUNT_KEY, MEMORY_BYTES_KEY, OUTPUT_BYTES_KEY];
+pub const MICROVM_SCRATCH_ROOT_KEY: &str = "sandboxing.microvmScratchRoot";
+pub const MICRO_VM_ONLY_KEYS: [&str; 5] =
+    [NETWORK_POLICY_KEY, CPU_COUNT_KEY, MEMORY_BYTES_KEY, OUTPUT_BYTES_KEY, MICROVM_SCRATCH_ROOT_KEY];
 pub const AGENT_CLI_KEYS: [&str; 3] = [REVIEWER_CLI_KEY, FEATURE_CLI_KEY, CONFLICT_CLI_KEY];
 const CLI_OPTIONS: &[SettingOption] = &[
     SettingOption { value: CODEX_CLI_OPTION, label: "Codex" },
@@ -355,6 +356,7 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global("agents.maxConcurrentAgents", Agents, "Limits", "Concurrent agents", "Agent runs executing at once.", number(MIN_CONCURRENT_AGENTS as u64, MAX_CONCURRENT_AGENTS as u64, 1, count("agents"))).keywords("parallel workers"),
     SettingDescriptor::global("sandboxing.isolationBackend", Sandboxing, "Isolation", "Isolation backend", "Sandbox that isolates agent runs.", choice(&[SettingOption { value: "microVm", label: "Micro VM" }])),
     SettingDescriptor::global(NETWORK_POLICY_KEY, Sandboxing, "Isolation", "Network policy", "Network access of agent runs.", choice(&[SettingOption { value: "off", label: "Off" }, SettingOption { value: "allowlist", label: "Allowlist" }])),
+    SettingDescriptor::global(MICROVM_SCRATCH_ROOT_KEY, Sandboxing, "Isolation", "Scratch root", "Directory on an external disk for micro VM scratch space.", Text).keywords("disk path folder directory external"),
     SettingDescriptor::global(CPU_COUNT_KEY, Sandboxing, "Resource limits", "vCPUs", "Virtual CPUs per agent run.", number(MIN_AGENT_VCPUS as u64, MAX_AGENT_VCPUS as u64, 1, count("vCPUs"))).keywords("cores processors"),
     SettingDescriptor::global(MEMORY_BYTES_KEY, Sandboxing, "Resource limits", "Memory", "Memory per agent run.", number(MIN_AGENT_MEMORY_BYTES, MAX_AGENT_MEMORY_BYTES, AGENT_MEMORY_STEP_BYTES, NumberUnit::Bytes)).keywords("ram"),
     SettingDescriptor::global("sandboxing.runtimeSeconds", Sandboxing, "Resource limits", "Runtime limit", "Wall-clock limit per agent run.", number(MIN_AGENT_RUNTIME_SECONDS, MAX_AGENT_RUNTIME_SECONDS, AGENT_RUNTIME_STEP_SECONDS, SECONDS)),

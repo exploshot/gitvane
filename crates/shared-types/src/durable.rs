@@ -452,6 +452,7 @@ pub struct SandboxingSettings {
     pub memory_bytes: u64,
     pub runtime_seconds: u64,
     pub output_bytes: u64,
+    pub microvm_scratch_root: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -474,6 +475,7 @@ impl Default for SandboxingSettings {
             memory_bytes: DEFAULT_AGENT_MEMORY_BYTES,
             runtime_seconds: DEFAULT_AGENT_RUNTIME_SECONDS,
             output_bytes: DEFAULT_AGENT_OUTPUT_BYTES,
+            microvm_scratch_root: None,
         }
     }
 }

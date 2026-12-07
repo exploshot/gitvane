@@ -732,6 +732,7 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.sandboxing.memoryBytes" => ("1073741824", json!(1073741824u64)),
         "app.sandboxing.runtimeSeconds" => ("3600", json!(3600)),
         "app.sandboxing.outputBytes" => ("1048576", json!(1048576)),
+        "app.sandboxing.microvmScratchRoot" => ("/Volumes/scratch", json!("/Volumes/scratch")),
         "app.worktrees.defaultParentTemplate" => {
             ("/tmp/{repo}/{branch}", json!("/tmp/{repo}/{branch}"))
         }

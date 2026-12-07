@@ -83,6 +83,10 @@ pub fn global_path(store: &SqlStore) -> Result<PathBuf> {
     Ok(directory.join(SETTINGS_FILE_NAME))
 }
 
+pub fn read_global_in(app_data_dir: &Path) -> Result<Option<shared_types::AppSettings>> {
+    read(&app_data_dir.join(SETTINGS_FILE_NAME), SettingScope::Global)
+}
+
 pub(crate) fn admitted_repository(identity: &str) -> Result<&Path> {
     let path = Path::new(identity);
     let canonical = path.is_absolute()

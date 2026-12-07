@@ -440,6 +440,7 @@ enum SettingsKey {
     SandboxingMemoryBytes,
     SandboxingRuntimeSeconds,
     SandboxingOutputBytes,
+    SandboxingMicrovmScratchRoot,
     WorktreeDefaultParentTemplate,
     WorktreeBranchPrefix,
     WorktreePruneStaleOnOpen,
@@ -487,6 +488,7 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.sandboxing.memoryBytes", SettingsKey::SandboxingMemoryBytes),
     ("app.sandboxing.runtimeSeconds", SettingsKey::SandboxingRuntimeSeconds),
     ("app.sandboxing.outputBytes", SettingsKey::SandboxingOutputBytes),
+    ("app.sandboxing.microvmScratchRoot", SettingsKey::SandboxingMicrovmScratchRoot),
     ("app.worktrees.defaultParentTemplate", SettingsKey::WorktreeDefaultParentTemplate),
     ("app.worktrees.branchPrefix", SettingsKey::WorktreeBranchPrefix),
     ("app.worktrees.pruneStaleOnOpen", SettingsKey::WorktreePruneStaleOnOpen),
@@ -615,6 +617,9 @@ impl SettingsKey {
                 setting_value(&settings.app.sandboxing.runtime_seconds)
             }
             Self::SandboxingOutputBytes => setting_value(&settings.app.sandboxing.output_bytes),
+            Self::SandboxingMicrovmScratchRoot => {
+                setting_value(&settings.app.sandboxing.microvm_scratch_root)
+            }
             Self::WorktreeDefaultParentTemplate => {
                 setting_value(&settings.app.worktrees.default_parent_template)
             }
@@ -851,6 +856,10 @@ impl SettingsKey {
             }
             Self::SandboxingOutputBytes => {
                 settings.app.sandboxing.output_bytes = value.parse().map_err(|_| invalid())?
+            }
+            Self::SandboxingMicrovmScratchRoot => {
+                settings.app.sandboxing.microvm_scratch_root =
+                    (value != SETTINGS_DEFAULT_VALUE).then(|| value.to_owned())
             }
             Self::WorktreeDefaultParentTemplate => {
                 settings.app.worktrees.default_parent_template = value.to_owned()

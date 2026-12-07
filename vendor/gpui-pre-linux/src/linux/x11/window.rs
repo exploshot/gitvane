@@ -1976,6 +1976,19 @@ impl PlatformWindow for X11Window {
         client.update_ime_position(bounds);
     }
 
+    fn supports_view_capture(&self) -> bool {
+        true
+    }
+
+    fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
+        let mut state = self.0.state.borrow_mut();
+        let renderer = state
+            .renderer
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("window renderer is unavailable for the capture"))?;
+        renderer.render_to_image(scene)
+    }
+
     fn gpu_specs(&self) -> Option<GpuSpecs> {
         self.0.state.borrow().renderer.as_ref()?.gpu_specs()
     }

@@ -5,9 +5,10 @@ use shared_errors::{DispatchPhase, Error, Result};
 use crate::contract::dto::{ReviewVerdict, WriteOutcome};
 use crate::github::{GithubAdapter, map_write};
 use crate::github_graphql::{
-    AddPullRequestReviewThreadReply, AddReaction, DeletePullRequestReviewComment, MinimizeComment,
-    RemoveReaction, ResolveReviewThread, UnresolveReviewThread, UpdatePullRequestReviewComment,
-    add_pull_request_review_thread_reply, add_reaction, delete_pull_request_review_comment,
+    AddPullRequestReviewThreadReply, AddReaction, DeletePullRequestReviewComment,
+    MarkPullRequestReadyForReview, MinimizeComment, RemoveReaction, ResolveReviewThread,
+    UnresolveReviewThread, UpdatePullRequestReviewComment, add_pull_request_review_thread_reply,
+    add_reaction, delete_pull_request_review_comment, mark_pull_request_ready_for_review,
     minimize_comment, remove_reaction, resolve_review_thread, unresolve_review_thread,
     update_pull_request_review_comment,
 };
@@ -23,6 +24,7 @@ const REVIEW_ID_FIELD: &str = "review id";
 const SUBJECT_ID_FIELD: &str = "subject id";
 const BODY_FIELD: &str = "body";
 const MUTATED_ID_FIELD: &str = "mutated node id";
+const PULL_REQUEST_ID_FIELD: &str = "pull request id";
 const REVIEW_VERDICT_FIELD: &str = "review verdict";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,6 +323,25 @@ impl GithubAdapter {
                 Some(false) => Err(wire::rejected("isMinimized")),
                 None => Err(wire::rejected("minimizedComment")),
             }
+        })
+        .await
+    }
+
+    pub(crate) async fn mark_pull_request_ready(
+        &self,
+        pull_request_id: &str,
+    ) -> Result<WriteOutcome<()>> {
+        let variables = mark_pull_request_ready_for_review::Variables {
+            pull_request_id: node_id(pull_request_id, PULL_REQUEST_ID_FIELD)?,
+        };
+        self.write_mutation::<MarkPullRequestReadyForReview, _>(variables, |data| {
+            let pull_request = data
+                .mark_pull_request_ready_for_review
+                .as_ref()
+                .and_then(|payload| payload.pull_request.as_ref())
+                .ok_or_else(|| wire::rejected("pullRequest"))?;
+            confirmed_node("pullRequest", Some(&pull_request.id), Some(pull_request_id))?;
+            if pull_request.is_draft { Err(wire::rejected("isDraft")) } else { Ok(()) }
         })
         .await
     }

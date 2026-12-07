@@ -50,8 +50,6 @@ const GITHUB_ISSUE_WEB_SEGMENT: &str = "issues";
 const GITHUB_COMMENTS_SEGMENT: &str = "comments";
 const GITHUB_TIMELINE_SEGMENT: &str = "timeline";
 const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
-const GITHUB_READY_UNSUPPORTED: &str =
-    "GitHub cannot mark a pull request ready for review through the REST API";
 const GITHUB_NO_FAILED_RUNS: &str = "no failed workflow run exists for the pull request head";
 const MAX_RERUN_WORKFLOW_RUNS: usize = 20;
 const MAX_REQUESTED_REVIEWERS: usize = 15;
@@ -1024,7 +1022,10 @@ impl GithubAdapter {
                 self.rerun_job(path, job_id, &expected_head).await
             }
             ProviderPullRequestAction::MarkReady => {
-                pre_send(Err(wire::rejected("pull request action")))
+                path.extend(["pulls".into(), number_path]);
+                let pull_request = pre_send(self.client.get(&borrow_path(&path)).await)?;
+                let node_id = pre_send(wire::text(&pull_request, "node_id"))?;
+                self.mark_pull_request_ready(&node_id).await
             }
         }
     }
@@ -1408,10 +1409,8 @@ fn action_payload(action: &ProviderPullRequestAction, expected_head: &str) -> Re
             Ok(json!({ "labels": labels }))
         }
         ProviderPullRequestAction::RerunFailedChecks
-        | ProviderPullRequestAction::RerunJob { .. } => Ok(Value::Null),
-        ProviderPullRequestAction::MarkReady => {
-            Err(Error::Validation { reason: GITHUB_READY_UNSUPPORTED.to_owned() })
-        }
+        | ProviderPullRequestAction::RerunJob { .. }
+        | ProviderPullRequestAction::MarkReady => Ok(Value::Null),
     }
 }
 

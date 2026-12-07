@@ -76,6 +76,13 @@ pub(crate) struct RemoveReaction;
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/mark_pull_request_ready_for_review.graphql"
+)]
+pub(crate) struct MarkPullRequestReadyForReview;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
     query_path = "graphql/github/minimize_comment.graphql",
     extern_enums("ReportedContentClassifiers")
 )]

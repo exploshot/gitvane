@@ -577,7 +577,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         let daemon_version = welcome.daemon_version.clone();
                                         let task = tokio::spawn(async move {
                                             let id = request.id;
-                                            let execution = std::panic::AssertUnwindSafe(handler.execute(request.clone(), cancellation)).catch_unwind();
+                                            let execution = std::panic::AssertUnwindSafe(Box::pin(handler.execute(request.clone(), cancellation))).catch_unwind();
                                             let output = if is_read {
                                                 execution.await.map_err(|_| transport("remote read handler failed"))
                                             } else {

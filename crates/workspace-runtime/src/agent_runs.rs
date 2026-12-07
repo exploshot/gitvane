@@ -6452,7 +6452,7 @@ impl RunServices {
     }
 
     pub async fn cancel(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
-        let run = self.control(run_id, revision, Control::Cancel).await?;
+        let run = Box::pin(self.control(run_id, revision, Control::Cancel)).await?;
         if matches!(run.state, RunState::Cancelled | RunState::Failed) {
             self.release_orphaned_terminal_output(run_id).await?;
         }
@@ -6486,7 +6486,7 @@ impl RunServices {
     }
 
     pub async fn pause(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
-        self.control(run_id, revision, Control::Pause).await
+        Box::pin(self.control(run_id, revision, Control::Pause)).await
     }
 
     pub async fn resume(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
@@ -6602,7 +6602,7 @@ impl RunServices {
     }
 
     pub async fn reconcile(&self) -> Result<agents::ReconcileReport> {
-        self.reconcile_inner(ReconcileScope::All).await
+        Box::pin(self.reconcile_inner(ReconcileScope::All)).await
     }
 
     async fn reconcile_inner(&self, scope: ReconcileScope) -> Result<agents::ReconcileReport> {

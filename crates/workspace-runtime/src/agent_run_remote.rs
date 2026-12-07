@@ -205,7 +205,7 @@ pub async fn execute(
         }
         AgentRunOperation::ReadOutput { run_id } => {
             admitted_run(services, admission, run_id).await?;
-            services.read_validated_output(run_id).await.map(AgentRunResult::Output)
+            Box::pin(services.read_validated_output(run_id)).await.map(AgentRunResult::Output)
         }
         AgentRunOperation::List { cursor, limit } => services
             .list(repository_path(admission)?, cursor, limit)

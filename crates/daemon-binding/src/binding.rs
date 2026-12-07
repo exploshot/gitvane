@@ -1764,7 +1764,7 @@ impl DaemonReadBinding {
                 method,
                 params: RepositoryOperation::Flow(operation),
             };
-            let result = self.execute_flow(repository_request, cancellation).await?;
+            let result = Box::pin(self.execute_flow(repository_request, cancellation)).await?;
             let RepositoryResult::Flow(result) = result else {
                 return Err(refusal(SESSION_REFUSED));
             };
@@ -3063,13 +3063,13 @@ impl ReadHandler for DaemonReadBinding {
             return self.execute_host_clone(request, cancellation).await;
         }
         if matches!(request.params, RepositoryOperation::LiveControl(_)) {
-            return self.execute_live_control(request, cancellation).await;
+            return Box::pin(self.execute_live_control(request, cancellation)).await;
         }
         if matches!(request.params, RepositoryOperation::LocalCheck(_)) {
-            return self.execute_local_check(request, cancellation).await;
+            return Box::pin(self.execute_local_check(request, cancellation)).await;
         }
         if matches!(request.params, RepositoryOperation::Flow(_)) {
-            return self.execute_flow(request, cancellation).await;
+            return Box::pin(self.execute_flow(request, cancellation)).await;
         }
         let (session, grant) = self.grant(&request)?;
         let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
@@ -3225,7 +3225,8 @@ impl ReadHandler for DaemonReadBinding {
                     }
                 };
                 let result: AgentRunResult =
-                    agent_run_remote::execute(&services, &grant.admission, operation).await?;
+                    Box::pin(agent_run_remote::execute(&services, &grant.admission, operation))
+                        .await?;
                 return Ok(RepositoryResult::AgentRun(result));
             }
             RepositoryOperation::ConflictDispatch {
@@ -3251,7 +3252,7 @@ impl ReadHandler for DaemonReadBinding {
                 let admission = self.scope.admit(grant.admission.local())?;
                 let repository = ConflictAgentAdmission::new(Arc::clone(&self.scope), admission)?;
                 let checkpoint = || conflict_dispatch_checkpoint(&session, &operation_guard, &stop);
-                let run = conflict_agent::dispatch(
+                let run = Box::pin(conflict_agent::dispatch(
                     store.as_ref(),
                     &services,
                     PausedNodeTarget {
@@ -3262,7 +3263,7 @@ impl ReadHandler for DaemonReadBinding {
                     account_id,
                     model_id,
                     checkpoint,
-                )
+                ))
                 .await?;
                 return Ok(RepositoryResult::ConflictDispatch(run));
             }

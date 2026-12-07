@@ -7,24 +7,31 @@ bundle=$3
 certificate=/run/secrets/apple-certificate-base64
 password=/run/secrets/apple-certificate-password
 api_key=/run/secrets/app-store-connect-api-key
-elf_resources='Contents/Resources/daemon-bundles/*-linux-musl/**'
+daemon="$app/Contents/Resources/daemon-bundles/aarch64-apple-darwin"
+manifest=/tools/Cargo.toml
 
 mode=adhoc
 if [ -f "$certificate" ]; then
   trap 'rm -f /tmp/apple-certificate.p12' EXIT
   base64 -d "$certificate" > /tmp/apple-certificate.p12
-  rcodesign sign --p12-file /tmp/apple-certificate.p12 --p12-password-file "$password" --for-notarization --exclude "$elf_resources" "$app"
+  rcodesign sign --p12-file /tmp/apple-certificate.p12 --p12-password-file "$password" --for-notarization "$app"
+  python3 /tools/daemon_bundle.py --refresh-signed-macos "$daemon" "$manifest"
+  python3 /tools/daemon_bundle.py --verify-macos "$daemon" "$manifest"
+  rcodesign sign --shallow --p12-file /tmp/apple-certificate.p12 --p12-password-file "$password" --for-notarization "$app"
   mode=signed
   if [ -f "$api_key" ]; then
     rcodesign notary-submit --api-key-file "$api_key" --wait --staple "$app"
     mode=notarized
   fi
 else
-  rcodesign sign --exclude "$elf_resources" "$app"
+  rcodesign sign "$app"
+  python3 /tools/daemon_bundle.py --refresh-signed-macos "$daemon" "$manifest"
+  python3 /tools/daemon_bundle.py --verify-macos "$daemon" "$manifest"
+  rcodesign sign --shallow "$app"
 fi
 echo "gpui-macos-bundle: signing mode $mode" >&2
 
-python3 /tools/gpui_macos_validate.py "$app"
+python3 /tools/gpui_macos_validate.py "$app" "$manifest"
 rcodesign print-signature-info "$app" > /dev/null
 mkdir -p "$output"
 (cd "$(dirname "$app")" && zip -qry "$output/${bundle%.app}.app.zip" "$bundle")

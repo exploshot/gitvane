@@ -51,11 +51,28 @@ class GpuiMacosBinaryTests(unittest.TestCase):
         body = method(self.module, 'gpuiMacosReleaseBinaryBody')
         self.assertIn('this.daemonMacosBuildBody(source, macosSdk)', body)
         self.assertIn('this.daemonBuildBody(source, daemonTarget)', body)
+        self.assertIn('Promise.all(MACOS_PACKAGE_DAEMON_TARGETS.map', body)
         validator = (ROOT / 'tools/ci/gpui_macos_validate.py').read_text()
-        for target in ('aarch64-apple-darwin', 'x86_64-unknown-linux-musl', 'aarch64-unknown-linux-musl'):
-            self.assertIn(f"'{target}'", validator)
+        self.assertIn('--verify-macos', (ROOT / 'tools/ci/gpui_macos_sign.sh').read_text())
+        self.assertIn('verify_exported_macos(', validator)
+        self.assertNotIn('DAEMON_TARGETS', validator)
         signer = (ROOT / 'tools/ci/gpui_macos_sign.sh').read_text()
-        self.assertEqual(signer.count('--exclude "$elf_resources"'), 2)
+        self.assertNotIn('--exclude', signer)
+
+    def test_deep_sign_precedes_manifest_refresh_and_final_seal(self):
+        source = (ROOT / 'tools/ci/gpui_macos_sign.sh').read_text()
+        steps = []
+        for line in source.splitlines():
+            line = line.strip()
+            if line.startswith('rcodesign sign --shallow'):
+                steps.append('shallow')
+            elif line.startswith('rcodesign sign '):
+                steps.append('deep')
+            elif '--refresh-signed-macos' in line:
+                steps.append('refresh')
+            elif '--verify-macos' in line:
+                steps.append('verify')
+        self.assertEqual(steps, ['deep', 'refresh', 'verify', 'shallow'] * 2)
 
     def test_make_target_calls_function_and_exports_to_dist(self):
         recipe = self.makefile.split('\ngpui-macos-binary:\n', 1)[1].split('\n\n', 1)[0]

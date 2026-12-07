@@ -22,6 +22,7 @@ TARGETS = {
     'aarch64-unknown-linux-musl': (183, 'aarch64'),
 }
 MACOS_TARGET = 'aarch64-apple-darwin'
+BUNDLE_FILES = ('gitvane-daemon', 'manifest.json')
 MACHO_MAGIC = b'\xcf\xfa\xed\xfe'
 MACHO_CPU_ARM64 = 0x0100000c
 MACHO_EXECUTE = 2
@@ -272,7 +273,7 @@ def verify_exported_macos(directory, expected_version, refresh_signed=False):
     directory = Path(directory)
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError('invalid macOS daemon bundle directory')
-    if {path.name for path in directory.iterdir()} != {'gitvane-daemon', 'manifest.json'}:
+    if {path.name for path in directory.iterdir()} != set(BUNDLE_FILES):
         raise ValueError('macOS daemon bundle has unexpected entries')
     binary = directory / 'gitvane-daemon'
     metadata = binary.lstat()

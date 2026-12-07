@@ -1798,10 +1798,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `sed -e "s/@APP_ID@/${APP_ID}/" -e "s/@MINIMUM_SYSTEM_VERSION@/${MACOS_DEPLOYMENT_TARGET}/" -e "s/@REVISION@/${sourceRevision}/" -e "s/@VERSION@/$version/" packaging/macos/Info.plist.template > ${contents}/Info.plist`,
     ]
     let packaged = this.gpuiReleaseOutput(builder, binaryPath, GPUI_MACOS_OUTPUT, metadata, sourceRevision, assemble, MACOS_APP_BUNDLE)
-    for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS) {
-      const bundle = daemonTarget === DAEMON_MACOS_TARGET ? await this.daemonMacosBuildBody(source, macosSdk) : await this.daemonBuildBody(source, daemonTarget)
-      packaged = packaged.withDirectory(`${MACOS_APP_CONTENTS}/Resources/${MACOS_DAEMON_RESOURCE_DIRECTORY}/${daemonTarget}`, bundle)
-    }
+    const bundles = await Promise.all(MACOS_PACKAGE_DAEMON_TARGETS.map(daemonTarget => daemonTarget === DAEMON_MACOS_TARGET ? this.daemonMacosBuildBody(source, macosSdk) : this.daemonBuildBody(source, daemonTarget)))
+    MACOS_PACKAGE_DAEMON_TARGETS.forEach((daemonTarget, index) => {
+      packaged = packaged.withDirectory(`${MACOS_APP_CONTENTS}/Resources/${MACOS_DAEMON_RESOURCE_DIRECTORY}/${daemonTarget}`, bundles[index])
+    })
     return packaged
   }
 
@@ -1890,6 +1890,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withDirectory(`/bundle/${MACOS_APP_BUNDLE}`, binary.directory(MACOS_APP_BUNDLE))
       .withFile('/tools/gpui_macos_sign.sh', source.file('tools/ci/gpui_macos_sign.sh'))
       .withFile('/tools/gpui_macos_validate.py', source.file('tools/ci/gpui_macos_validate.py'))
+      .withFile('/tools/daemon_bundle.py', source.file('tools/ci/daemon_bundle.py'))
+      .withFile('/tools/Cargo.toml', source.file('Cargo.toml'))
       .withExec(['apt-get', 'update'])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'ca-certificates', 'curl', 'zip'])
       .withExec(['sh', '-ec', `curl -fsSL '${url}' -o /tmp/rcodesign.tar.gz && echo '${MACOS_CODESIGN_SHA256}  /tmp/rcodesign.tar.gz' | sha256sum -c - && tar -xzf /tmp/rcodesign.tar.gz -C /tmp '${release}/rcodesign' && install -m 0755 '/tmp/${release}/rcodesign' /usr/local/bin/rcodesign`])

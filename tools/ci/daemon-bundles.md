@@ -17,9 +17,11 @@ For macOS, run `make build-daemon DAEMON_TARGET=aarch64-apple-darwin` with
 The Dagger lane cross-compiles the arm64 executable, checks its Mach-O header,
 derives the manifest version and protocol from a native build of the same source,
 and runs the native Rust bundle verifier. The exported directory is available to
-the app's development artifact catalog. The desktop release workflow verifies
-and copies it into each macOS app, signs the daemon, refreshes the byte manifest,
-then signs the app. The Linux engine cannot execute Mach-O;
+the app's development artifact catalog. The macOS app package copies it,
+with both Linux musl bundles, into `Contents/Resources/daemon-bundles/`. Signing
+deep-signs the app, refreshes the macOS daemon manifest with
+`daemon_bundle.py --refresh-signed-macos`, verifies it with `--verify-macos`, then
+applies a shallow final seal; the validator re-verifies the three bundles. The Linux engine cannot execute Mach-O;
 run the macOS bootstrap and staging tests on an actual arm64 macOS host before
 claiming live execution acceptance.
 

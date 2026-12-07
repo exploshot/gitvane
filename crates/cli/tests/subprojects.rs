@@ -47,7 +47,7 @@ const ALIAS_SUBMODULE_PATH: &str = "alias/lib";
 #[cfg(unix)]
 const ALIAS_SUBTREE_PREFIX: &str = "alias/tree";
 const TEST_GRANT: &str = "repository";
-const TOOL_COUNT: usize = 10;
+const TOOL_COUNT: usize = 12;
 #[cfg(unix)]
 const FAKE_DAEMON_TOKEN: [u8; 32] = [7; 32];
 #[cfg(unix)]
@@ -675,6 +675,8 @@ fn mcp_advertises_and_executes_all_subproject_commands() {
         "submodule.init",
         "submodule.sync-url",
         "submodule.update",
+        "submodule.log",
+        "submodule.checkout",
         "submodule.remove",
         "subtree.list",
         "subtree.add",

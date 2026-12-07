@@ -3,7 +3,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
-use providers_remote::{ClientCloneProgress, DaemonDeploymentConsent};
+use providers_remote::{ClientCloneProgress, ClientInvalidations, DaemonDeploymentConsent};
 use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneProgressFrame, CloneStartOutcome, RemoteCloneRequest,
@@ -381,6 +381,38 @@ pub struct HeadlessSession {
     forwarding: tokio::task::JoinHandle<()>,
     clone_subscribers: Arc<Mutex<CloneSubscribers>>,
     clone_forwarding: tokio::task::JoinHandle<()>,
+    invalidation_forwarding: tokio::task::JoinHandle<()>,
+}
+
+async fn forward_invalidations(
+    mut invalidations: ClientInvalidations,
+    catalog: Arc<Mutex<RemoteConnectionCatalog>>,
+    events: RepositoryEventHub,
+) {
+    loop {
+        let invalidation = match invalidations.next().await {
+            Ok(invalidation) => invalidation,
+            Err(error) => {
+                tracing::warn!(%error, "remote invalidation stream ended");
+                return;
+            }
+        };
+        let event = match catalog.lock() {
+            Ok(catalog) => catalog.invalidation(&invalidation),
+            Err(_) => {
+                tracing::error!(state = SESSION_STATE, "state lock poisoned");
+                return;
+            }
+        };
+        match event {
+            Ok(event) => {
+                if let Err(error) = events.publish(&event) {
+                    tracing::warn!(%error, "remote invalidation event delivery failed");
+                }
+            }
+            Err(error) => tracing::warn!(%error, "remote invalidation rejected"),
+        }
+    }
 }
 
 impl HeadlessSession {
@@ -391,10 +423,16 @@ impl HeadlessSession {
     ) -> std::result::Result<Self, RemoteConnectError> {
         let frames = connection.take_worker_output()?;
         let clone_progress = connection.take_clone_progress()?;
+        let invalidations = connection.take_invalidations()?;
         let clone_subscribers = Arc::new(Mutex::new(CloneSubscribers::default()));
         let clone_forwarding =
             tokio::spawn(forward_clone_progress(clone_progress, Arc::clone(&clone_subscribers)));
         let catalog = Arc::new(Mutex::new(connection.catalog().clone()));
+        let invalidation_forwarding = tokio::spawn(forward_invalidations(
+            invalidations,
+            Arc::clone(&catalog),
+            events.clone(),
+        ));
         let outputs = Arc::new(Mutex::new(OutputOwner::default()));
         let forwarding = tokio::spawn({
             let (catalog, outputs) = (Arc::clone(&catalog), Arc::clone(&outputs));
@@ -429,6 +467,7 @@ impl HeadlessSession {
             forwarding,
             clone_subscribers,
             clone_forwarding,
+            invalidation_forwarding,
         })
     }
 
@@ -473,6 +512,7 @@ impl Drop for HeadlessSession {
     fn drop(&mut self) {
         self.forwarding.abort();
         self.clone_forwarding.abort();
+        self.invalidation_forwarding.abort();
     }
 }
 

@@ -3,6 +3,7 @@ use std::path::Path;
 
 use shared_errors::{Error, Result};
 use shared_types::remote_connect::{RemoteRepositoryEvent, RemoteRepositoryEventKind};
+use shared_types::remote_events::InvalidationKind;
 use shared_types::{RepositoryEndpoint, parse_repository_endpoint};
 
 use super::settings::ShellPage;
@@ -40,6 +41,7 @@ pub enum RemoteHealth {
     Connected,
     Reconnecting,
     Disconnected,
+    NotWatching,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +103,11 @@ impl RemoteHealthBoard {
                 for repository in catalog.repositories() {
                     self.observed.remove(repository.endpoint());
                 }
+            }
+            RemoteRepositoryEventKind::Invalidated {
+                kind: InvalidationKind::WatchStopped, ..
+            } => {
+                self.observed.insert(endpoint.to_owned(), RemoteHealth::NotWatching);
             }
             RemoteRepositoryEventKind::Invalidated { .. }
             | RemoteRepositoryEventKind::StagingJobRegistered { .. } => {}

@@ -1329,23 +1329,31 @@ impl RepositoryView {
         } else if let Some(detail) = event.error {
             push_note(&self.messages, copy::REPOSITORY_WATCH_FAILED, Some(detail), cx);
         } else {
-            let since = self.watch_refresh.as_ref().map_or_else(Instant::now, |(since, _)| *since);
-            let wait = theme::WATCH_REFRESH_DEBOUNCE
-                .min(theme::WATCH_REFRESH_MAX_WAIT.saturating_sub(since.elapsed()));
-            let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                cx.background_executor().timer(wait).await;
-                if let Some(view) = this.upgrade() {
-                    view.update(cx, |view, cx| {
-                        if let Some((_, task)) = view.watch_refresh.take() {
-                            task.detach();
-                        }
-                        view.refresh(cx);
-                        cx.emit(RepositoryEvent::WorkingTreeChanged);
-                    });
-                }
-            });
-            self.watch_refresh = Some((since, task));
+            self.schedule_watch_refresh(cx);
         }
+    }
+
+    pub fn remote_invalidated(&mut self, cx: &mut Context<Self>) {
+        self.schedule_watch_refresh(cx);
+    }
+
+    fn schedule_watch_refresh(&mut self, cx: &mut Context<Self>) {
+        let since = self.watch_refresh.as_ref().map_or_else(Instant::now, |(since, _)| *since);
+        let wait = theme::WATCH_REFRESH_DEBOUNCE
+            .min(theme::WATCH_REFRESH_MAX_WAIT.saturating_sub(since.elapsed()));
+        let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(wait).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if let Some((_, task)) = view.watch_refresh.take() {
+                        task.detach();
+                    }
+                    view.refresh(cx);
+                    cx.emit(RepositoryEvent::WorkingTreeChanged);
+                });
+            }
+        });
+        self.watch_refresh = Some((since, task));
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {

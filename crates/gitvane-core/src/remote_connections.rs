@@ -8,13 +8,14 @@ use std::time::Instant;
 
 use crate::agent_run_setup::ResolvedResourceDirectory;
 use providers_remote::{
-    ClientCloneProgress, ClientWorkerOutput, ConnectedDeployment, DaemonArtifactCatalog,
-    DaemonDeploymentConsent, OwnedRemoteConnection, REMOTE_DIRECTORY_LISTING_LIMIT,
-    REMOTE_HOST_SPECS_PROBE_LIMIT, RejectedDaemonArtifact, ResourceStagedObserver,
-    SshConnectConfig, SshDirectoryConfig, SshHostSpecsConfig, SshStagingConfig, TransportLimits,
-    VerifiedDaemonArtifact, VerifiedResourceBundle, daemon_artifact_unavailability,
-    daemon_deployment_consent_request, discover_ssh_host_for_consent,
-    resolve_ssh_deployment_target, select_daemon_artifact, stage_remote_resources,
+    ClientCloneProgress, ClientInvalidations, ClientWorkerOutput, ConnectedDeployment,
+    DaemonArtifactCatalog, DaemonDeploymentConsent, OwnedRemoteConnection,
+    REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT, RejectedDaemonArtifact,
+    ResourceStagedObserver, SshConnectConfig, SshDirectoryConfig, SshHostSpecsConfig,
+    SshStagingConfig, TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle,
+    daemon_artifact_unavailability, daemon_deployment_consent_request,
+    discover_ssh_host_for_consent, resolve_ssh_deployment_target, select_daemon_artifact,
+    stage_remote_resources,
 };
 use shared_errors::{
     DaemonArtifactSearch, Error, ErrorClass, RemoteConnectError, ResourceDirectoryUnresolved,
@@ -325,6 +326,10 @@ impl HeadlessRemoteConnection {
 
     pub fn take_worker_output(&mut self) -> Result<ClientWorkerOutput, RemoteConnectError> {
         self.owned.client_mut()?.take_worker_output().ok_or(RemoteConnectError::InvalidCatalog)
+    }
+
+    pub fn take_invalidations(&mut self) -> Result<ClientInvalidations, RemoteConnectError> {
+        self.owned.client_mut()?.take_invalidations().ok_or(RemoteConnectError::InvalidCatalog)
     }
 
     pub fn take_clone_progress(&mut self) -> Result<ClientCloneProgress, RemoteConnectError> {

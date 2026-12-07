@@ -68,7 +68,11 @@ use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::remote_clone::RemoteCloneRequest;
-use shared_types::remote_connect::{RemoteDirectoryListing, RemoteDirectoryRequest, SshConfigHost};
+use shared_types::remote_connect::{
+    RemoteDirectoryListing, RemoteDirectoryRequest, RemoteRepositoryEvent,
+    RemoteRepositoryEventKind, SshConfigHost,
+};
+use shared_types::remote_events::InvalidationKind;
 use shared_types::settings_schema::SettingCategory;
 use shared_types::{
     CommitMoveDirection, RepositoryUnavailableReason, WorkspaceSession, WorkspaceTab,
@@ -417,11 +421,35 @@ impl AppShell {
                 let Some(shell) = this.upgrade() else { return };
                 shell.update(cx, |shell, cx| {
                     shell.remote_health.apply(&event);
+                    shell.apply_remote_invalidation(&event, cx);
                     cx.notify();
                 });
             }
         })
         .detach();
+    }
+
+    fn apply_remote_invalidation(&mut self, event: &RemoteRepositoryEvent, cx: &mut Context<Self>) {
+        let RemoteRepositoryEventKind::Invalidated { kind, .. } = event.event() else { return };
+        match kind {
+            InvalidationKind::Changed | InvalidationKind::ResyncRequired => {
+                let views = self
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .filter(|open| open.path().and_then(Path::to_str) == Some(event.endpoint()))
+                    .filter_map(OpenRepository::view);
+                for view in views {
+                    view.update(cx, |view, cx| view.remote_invalidated(cx));
+                }
+            }
+            InvalidationKind::WatchStopped => {
+                let endpoint = event.endpoint().to_owned();
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::REMOTE_WATCH_STOPPED, Some(endpoint), cx)
+                });
+            }
+        }
     }
 
     pub fn with_settings(

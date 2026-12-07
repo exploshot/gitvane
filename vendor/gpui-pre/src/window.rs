@@ -3085,6 +3085,7 @@ impl Window {
         self.platform_window.insets()
     }
 
+    /// Returns whether this window can render its current frame to an image.
     pub fn supports_view_capture(&self) -> bool {
         self.platform_window.supports_view_capture()
     }

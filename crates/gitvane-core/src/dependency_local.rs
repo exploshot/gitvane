@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use dependency_insights::policy::{
     RiskGroup, StatusInput, UpdateKind, UpdateStatus, evaluate, parse_version, risk_group,
     update_kind,
 };
-use dependency_insights::revision::{self, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS};
+use dependency_insights::revision;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
     AdvisoryFreshness, AdvisoryProvenance, ConstraintKind, DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
@@ -28,15 +28,11 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 use crate::dependency_policy::MILLIS_PER_DAY;
 use crate::dependency_requests::{begin_request, requests};
 
-const INVALID_REPOSITORY: &str = "repository identity is not UTF-8";
 const INCOMPLETE_TREE: &str = "manifest tree listing exceeded its bound";
 const DOCUMENT_LIMIT: &str = "revision documents exceeded their byte or count budget";
-const MISSING_DOCUMENT: &str = "listed revision document is unavailable";
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
 const DEPENDENCY_NOT_FOUND: &str = "no dependency with that name at the revision";
 const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest";
-const OID_HEX_LENGTH: usize = 40;
-const MIN_OID_PREFIX_LENGTH: usize = 4;
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
 const RELEASE_CACHE_MAX_AGE_SECONDS: u64 = 24 * 60 * 60;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
@@ -291,67 +287,6 @@ fn invalid(detail: &str) -> Error {
             detail: detail.to_owned(),
         },
     }
-}
-
-pub fn validate_revisions(scope: &DependencyAnalysisScope) -> Result<()> {
-    let validate = |revision: &str| {
-        if !(MIN_OID_PREFIX_LENGTH..=OID_HEX_LENGTH).contains(&revision.len())
-            || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            return Err(Error::RevisionInvalid { revision: revision.to_owned() });
-        }
-        Ok(())
-    };
-    validate(&scope.head_revision)?;
-    if let Some(revision) = &scope.base_revision {
-        validate(revision)?;
-    }
-    Ok(())
-}
-
-pub fn read_at(
-    repo_path: &Path,
-    scope: &DependencyAnalysisScope,
-) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
-    validate_revisions(scope)?;
-    let path = repo_path.to_str().ok_or_else(|| revision::invalid(INVALID_REPOSITORY))?;
-    let source = git_engine::RevisionBlobSource::open(path)?;
-    let parse = |revision: &str| -> Result<Vec<DependencyInsight>> {
-        let resolved = git_engine::resolve_commit_oid_prefix(path, revision)?;
-        let reader = source.revision(&resolved)?;
-        let names: BTreeSet<_> = revision::MANIFEST_NAMES
-            .iter()
-            .chain(&revision::RELATED_NAMES)
-            .map(|name| (*name).to_owned())
-            .collect();
-        let listing = reader.list_blob_paths_by_name(&names)?;
-        if listing.truncation != git_engine::RevisionTreeListingTruncation::Complete {
-            return Err(revision::invalid(INCOMPLETE_TREE));
-        }
-        if listing.paths.len() > MAX_REVISION_DOCUMENTS {
-            return Err(revision::invalid(DOCUMENT_LIMIT));
-        }
-        let mut documents = BTreeMap::new();
-        let mut total = 0usize;
-        for path in listing.paths {
-            let bytes = reader
-                .read_blob_bytes(&path)?
-                .ok_or_else(|| revision::invalid(MISSING_DOCUMENT))?;
-            total =
-                total.checked_add(bytes.len()).ok_or_else(|| revision::invalid(DOCUMENT_LIMIT))?;
-            if total > MAX_REVISION_BYTES {
-                return Err(revision::invalid(DOCUMENT_LIMIT));
-            }
-            documents.insert(path, bytes);
-        }
-        revision::reject_notices(revision::analyze(&documents, &scope.ecosystems)?)
-    };
-    let head = parse(&scope.head_revision)?;
-    let base = match &scope.base_revision {
-        Some(revision) => parse(revision)?,
-        None => Vec::new(),
-    };
-    Ok((base, head))
 }
 
 pub(crate) fn now_millis() -> Result<i64> {

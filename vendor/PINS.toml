@@ -40,6 +40,7 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "9303c771abf2acff2a96d706f69d9a82088c4770173a07cce88f0002431d887d"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918)"
 
 [[crate]]
 name = "gpui-pre-apple"
@@ -48,7 +49,7 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "8c0bea8ffa563d3a1ada533e148bb55be7fb873c178979e889a3d1204f8e1b91"
-local_patch = "build script selects Apple targets from CARGO_CFG_TARGET_OS, not the host cfg, so Linux cross-builds stitch the Metal shaders (NGG-3206)"
+local_patch = "build script selects Apple targets from CARGO_CFG_TARGET_OS, not the host cfg, so Linux cross-builds stitch the Metal shaders (NGG-3206); render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918)"
 
 [[crate]]
 name = "gpui-pre-collections"
@@ -89,6 +90,7 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "d7410cfdaa1fa55a414346cc492d18ce340e3a8b6d0ac3213b984ed690c82b92"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918)"
 
 [[crate]]
 name = "gpui-pre-macros"

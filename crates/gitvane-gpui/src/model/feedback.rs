@@ -192,6 +192,12 @@ impl FeedbackForm {
         &self.log_lines
     }
 
+    pub fn has_view(&self) -> bool {
+        self.attachments
+            .iter()
+            .any(|attachment| attachment.kind == FeedbackAttachmentKind::ViewScreenshot)
+    }
+
     pub fn has_logs(&self) -> bool {
         self.attachments.iter().any(|attachment| attachment.kind == FeedbackAttachmentKind::Logs)
     }

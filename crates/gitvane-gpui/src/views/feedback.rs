@@ -21,11 +21,21 @@ use crate::picker::{file_options, picked_paths};
 use crate::runtime::run_on;
 use crate::theme;
 
+const VIEW_CAPTURE_FAILED: &str = "window capture";
+
+struct ViewCapture {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    scale_factor: f32,
+}
+
 pub struct FeedbackView {
     form: FeedbackForm,
     open: bool,
     focus: FocusHandle,
     focus_pending: bool,
+    capture_pending: bool,
     focus_ring: FocusRing,
     log_scroll: ScrollHandle,
     messages: Entity<MessageCentre>,
@@ -45,6 +55,7 @@ impl FeedbackView {
             open: false,
             focus: cx.focus_handle(),
             focus_pending: false,
+            capture_pending: false,
             focus_ring: FocusRing::default(),
             log_scroll: ScrollHandle::new(),
             messages,
@@ -54,9 +65,12 @@ impl FeedbackView {
     }
 
     pub fn show(&mut self, cx: &mut Context<Self>) {
+        let capture =
+            !self.open && self.form.pending() == FeedbackPending::Idle && !self.form.has_view();
         self.open = true;
         self.focus_pending = true;
-        if self.form.kinds().is_empty() {
+        self.capture_pending = capture;
+        if !capture && self.form.kinds().is_empty() {
             self.load_kinds(cx);
         }
         cx.notify();
@@ -92,6 +106,58 @@ impl FeedbackView {
             }
         })
         .detach();
+    }
+
+    fn attach_view(&mut self, capture: Result<ViewCapture, Error>, cx: &mut Context<Self>) {
+        self.form.set_pending(FeedbackPending::Attaching);
+        let (messages, jobs, handle) =
+            (self.messages.clone(), self.jobs.clone(), self.handle.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let loaded = match capture {
+                Ok(capture) => {
+                    let work = run_on(&handle, async move {
+                        feedback::view_from_rgba(
+                            capture.width,
+                            capture.height,
+                            capture.pixels,
+                            capture.scale_factor,
+                        )
+                    });
+                    track(&jobs, &messages, copy::FEEDBACK_JOB_VIEW, work, cx).await
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = &loaded {
+                deliver_from_task(
+                    &messages,
+                    copy::FEEDBACK_VIEW_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
+            }
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.view_attached(loaded, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn view_attached(&mut self, loaded: Result<FeedbackAttachment, Error>, cx: &mut Context<Self>) {
+        self.form.set_pending(FeedbackPending::Idle);
+        if let Ok(attachment) = loaded
+            && let Err(error) = self.form.add_attachment(attachment)
+        {
+            self.push(
+                MessageSeverity::Error,
+                copy::FEEDBACK_VIEW_FAILED,
+                Some(error.to_string()),
+                cx,
+            );
+        }
+        if self.form.kinds().is_empty() {
+            self.load_kinds(cx);
+        }
+        cx.notify();
     }
 
     fn kinds_loaded(&mut self, outcome: Result<Vec<FeedbackKind>, Error>, cx: &mut Context<Self>) {
@@ -296,6 +362,22 @@ impl Render for FeedbackView {
         }
         if std::mem::take(&mut self.focus_pending) {
             window.focus(&self.focus, cx);
+        }
+        if std::mem::take(&mut self.capture_pending) {
+            if window.supports_view_capture() {
+                let capture = window
+                    .render_to_image()
+                    .map(|image| ViewCapture {
+                        width: image.width(),
+                        height: image.height(),
+                        pixels: image.into_raw(),
+                        scale_factor: window.scale_factor(),
+                    })
+                    .map_err(|_| Error::FeedbackSnapshotFailed { reason: VIEW_CAPTURE_FAILED });
+                self.attach_view(capture, cx);
+            } else {
+                self.load_kinds(cx);
+            }
         }
         let view = cx.entity();
         let on_action: ActionHandler<FeedbackAction> = Rc::new(move |action, cx: &mut App| {

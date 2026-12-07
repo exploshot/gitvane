@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 
 use regex::Regex;
 use reqwest::{Client, Response, Url, multipart, redirect::Policy};
@@ -50,6 +51,8 @@ const JPEG_TYPE: &str = "image/jpeg";
 const WEBP_TYPE: &str = "image/webp";
 const LOG_TYPE: &str = "text/plain";
 const LOG_FILE_NAME: &str = "gitvane.log";
+const VIEW_SCALE_INVALID: &str = "window scale factor";
+const VIEW_ENCODE_FAILED: &str = "png encoding";
 const VIEW_FILE_NAME: &str = "gitvane-view.png";
 const MAX_RESPONSE_BYTES: usize = 131_072;
 const MAX_KIND_COUNT: usize = 64;
@@ -278,6 +281,39 @@ pub fn image_attachment(
 
 pub fn view_attachment(bytes: &[u8]) -> Result<FeedbackAttachment> {
     image_attachment(FeedbackAttachmentKind::ViewScreenshot, VIEW_FILE_NAME.to_owned(), bytes)
+}
+
+pub fn view_attachment_from_rgba(
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    scale_factor: f32,
+) -> Result<FeedbackAttachment> {
+    let capture = image::RgbaImage::from_raw(width, height, pixels)
+        .ok_or(Error::FeedbackSnapshotFailed { reason: VIEW_ENCODE_FAILED })?;
+    let logical = scaled_to_logical(capture, scale_factor)?;
+    let mut png = Vec::new();
+    PngEncoder::new(&mut png)
+        .write_image(logical.as_raw(), logical.width(), logical.height(), ExtendedColorType::Rgba8)
+        .map_err(|_| Error::FeedbackSnapshotFailed { reason: VIEW_ENCODE_FAILED })?;
+    view_attachment(&png)
+}
+
+fn scaled_to_logical(capture: image::RgbaImage, scale_factor: f32) -> Result<image::RgbaImage> {
+    if !scale_factor.is_finite() || scale_factor < 1.0 {
+        return Err(Error::FeedbackSnapshotFailed { reason: VIEW_SCALE_INVALID });
+    }
+    let logical_width = (capture.width() as f32 / scale_factor).round() as u32;
+    let logical_height = (capture.height() as f32 / scale_factor).round() as u32;
+    if logical_width == 0 || logical_height == 0 {
+        return Err(Error::FeedbackSnapshotFailed { reason: VIEW_SCALE_INVALID });
+    }
+    Ok(image::imageops::resize(
+        &capture,
+        logical_width,
+        logical_height,
+        image::imageops::FilterType::Lanczos3,
+    ))
 }
 
 pub fn log_attachment(text: &str) -> Result<FeedbackAttachment> {

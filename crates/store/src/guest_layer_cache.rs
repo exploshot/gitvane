@@ -580,7 +580,7 @@ impl GuestLayerCache {
     }
 
     pub fn begin_import(&self, name: &str) -> Result<GuestLayerImport> {
-        let lock = self.try_import_lock(name)?.ok_or_else(|| Error::MicroVmRefused {
+        let lock = self.try_import_lock(name)?.ok_or(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::GuestLayerInUse,
         })?;

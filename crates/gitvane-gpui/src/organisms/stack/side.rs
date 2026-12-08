@@ -21,7 +21,7 @@ use crate::element_ids::{
 };
 use crate::model::{StackAction, StackInspector, StackRestoreRow, StackSections};
 use crate::molecules::{empty_state, inspector_field_row};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn inspector_header(inspector: &StackInspector, on_action: &StackHandler) -> Div {
@@ -29,7 +29,7 @@ fn inspector_header(inspector: &StackInspector, on_action: &StackHandler) -> Div
         .gap_1()
         .child(
             div()
-                .text_sm()
+                .type_primary()
                 .font_weight(FontWeight::SEMIBOLD)
                 .line_clamp(theme::STACK_TITLE_MAX_LINES)
                 .child(SharedString::from(inspector.title.clone())),
@@ -75,8 +75,8 @@ fn merge_order(inspector: &StackInspector, on_action: &StackHandler) -> Div {
                 .gap_2()
                 .px_2()
                 .py_1()
-                .rounded_md()
-                .text_sm()
+                .radius_md()
+                .type_primary()
                 .child(meta_text(row.number.clone()).flex_none())
                 .child(
                     div()
@@ -163,7 +163,7 @@ fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) ->
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .text_sm()
+                .type_primary()
                 .child(div().min_w_0().child(SharedString::from(row.label.clone())))
                 .child(badge(row.count.clone(), BadgeTone::Neutral)),
         )

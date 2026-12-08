@@ -22,7 +22,7 @@ use crate::molecules::{
     settings_group, shortcut_editor,
 };
 use crate::shortcuts::ShortcutRegistry;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub struct SettingRowHost<'a> {
     pub window: &'a mut Window,
@@ -105,7 +105,7 @@ fn choice_control(
             .into_any_element(),
             None => pressable(
                 tab_pill(
-                    div().text_sm().child(copy::agent_cli_option(option.label, gate.status)),
+                    div().type_primary().child(copy::agent_cli_option(option.label, gate.status)),
                     selected,
                 ),
                 id,

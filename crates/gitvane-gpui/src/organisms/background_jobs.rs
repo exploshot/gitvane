@@ -20,7 +20,7 @@ use crate::jobs::{
     ActiveJob, BackgroundJobs, FinishedJob, JobCanceller, JobOpener, JobOutcome, JobStage,
 };
 use crate::molecules::popover_host;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 fn stage_icon(stage: JobStage) -> IconName {
     match stage {
@@ -200,7 +200,7 @@ fn finished_row(job: &FinishedJob, on_open: &JobOpener) -> Div {
 }
 
 fn section(title: &'static str) -> Div {
-    div().text_xs().text_color(rgb(theme::palette().text_muted)).pt_2().child(title)
+    div().type_secondary().text_color(rgb(theme::palette().text_muted)).pt_2().child(title)
 }
 
 pub fn jobs_panel(jobs: &BackgroundJobs, on_cancel: &JobCanceller, on_open: &JobOpener) -> Div {
@@ -213,7 +213,10 @@ pub fn jobs_panel(jobs: &BackgroundJobs, on_cancel: &JobCanceller, on_open: &Job
         .flex_col()
         .p_3()
         .child(
-            div().text_xs().text_color(rgb(theme::palette().text_muted)).child(copy::JOBS_HEADING),
+            div()
+                .type_secondary()
+                .text_color(rgb(theme::palette().text_muted))
+                .child(copy::JOBS_HEADING),
         )
         .children(idle.then(|| div().child(copy::JOBS_IDLE)))
         .children((!running.is_empty()).then(|| section(copy::JOBS_RUNNING)))

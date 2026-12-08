@@ -17,7 +17,7 @@ use crate::model::{
     StackBranchRow, StackCandidateRow, StackOverviewGroup, StackPreviewGraph, StackSections,
 };
 use crate::molecules::{action_row_with_label, identified_branch_chip, stack_grid};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn candidate_chain(index: usize, branches: &[String]) -> AnyElement {
@@ -87,7 +87,7 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
                                 .flex()
                                 .items_center()
                                 .gap_3()
-                                .text_sm()
+                                .type_primary()
                                 .child(
                                     div()
                                         .flex_none()

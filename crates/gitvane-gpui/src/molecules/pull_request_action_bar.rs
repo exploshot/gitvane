@@ -19,7 +19,7 @@ use crate::model::{
     MERGE_METHODS, PullRequestBarAction, PullRequestBarView, PullRequestControl,
     PullRequestRowView, ReviewTarget, control_block, merge_button_label, merge_method_label,
 };
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn overflow_entries(
@@ -137,7 +137,7 @@ fn merge_split<A: Clone + 'static>(
             .h(px(theme::CONTROL_H_PX))
             .px(px(theme::SPACE_12_PX))
             .bg(palette.accent_bg.rgba())
-            .text_sm()
+            .type_primary()
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(rgb(palette.accent))
             .child(merge_button_label(view.merge_method)),

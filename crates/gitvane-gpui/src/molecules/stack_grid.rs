@@ -3,6 +3,7 @@ use gpui::{Div, div};
 
 use crate::atoms::muted_text;
 use crate::model::StackGrid;
+use crate::theme::ThemeStyle;
 
 pub fn grow_cell() -> Div {
     div().flex_1().min_w_0().truncate()
@@ -28,7 +29,7 @@ pub fn stack_grid(selector: &'static str, grid: &StackGrid) -> Option<Div> {
                     .gap_2()
                     .px_2()
                     .py_1()
-                    .text_sm()
+                    .type_primary()
                     .children(row.iter().map(|cell| grow_cell().child(cell.clone())))
             })),
     )

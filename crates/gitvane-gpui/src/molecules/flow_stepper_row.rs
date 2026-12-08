@@ -4,6 +4,7 @@ use gpui::{Div, SharedString, div};
 use crate::atoms::{ActionHandler, muted_text, press_if, stepper};
 use crate::copy;
 use crate::model::{FlowAction, FlowStepper, StepperState};
+use crate::theme::ThemeStyle;
 
 pub fn flow_stepper_row(
     label: &'static str,
@@ -22,8 +23,14 @@ pub fn flow_stepper_row(
         Some(value) => SharedString::from(value.to_string()),
         None => SharedString::from(copy::FLOW_STEPPER_UNSET),
     };
-    div().flex().items_center().justify_between().gap_2().text_sm().child(muted_text(label)).child(
-        stepper(
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .type_primary()
+        .child(muted_text(label))
+        .child(stepper(
             key,
             div().child(value),
             None,
@@ -31,6 +38,5 @@ pub fn flow_stepper_row(
                 press_if(state.can_decrease, adjust(false)),
                 press_if(state.can_increase, adjust(true)),
             ),
-        ),
-    )
+        ))
 }

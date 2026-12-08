@@ -7,7 +7,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::ConfirmationIds;
 use crate::model::{ConsequenceView, ManagementConfirmation};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub fn danger_panel() -> Div {
@@ -19,7 +19,7 @@ pub fn danger_tint_panel() -> Div {
 }
 
 fn danger_surface() -> Div {
-    v_flex().gap_2().p_3().rounded_md()
+    v_flex().gap_2().p_3().radius_md()
 }
 
 pub fn discard_confirmation(

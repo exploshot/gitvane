@@ -13,7 +13,7 @@ use crate::model::{
     ReviewThreadComment, ReviewThreadState, ThreadDisplay, ThreadSlot,
 };
 use crate::molecules::{ThreadAction, ThreadIntent, comment_body};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::h_flex;
 use shared_types::provider::ProviderReaction;
 
@@ -302,7 +302,7 @@ fn reaction_chip(label: String, highlighted: bool) -> Div {
         .text_color(rgb(if highlighted { palette.accent } else { palette.text_secondary }))
         .rounded(px(theme::RADIUS_MD_PX))
         .border_1()
-        .text_xs()
+        .type_secondary()
         .border_color(rgb(if highlighted { palette.accent } else { palette.border }))
         .when(highlighted, |chip| chip.bg(palette.accent_bg.rgba()))
         .child(label)

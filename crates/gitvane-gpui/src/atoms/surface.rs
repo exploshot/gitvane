@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, div, px, rgb, rgba};
 
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,7 +55,7 @@ pub fn surface(variant: SurfaceVariant) -> Div {
     match variant {
         SurfaceVariant::Standard => base,
         SurfaceVariant::Island => base.overflow_hidden().shadow(vec![theme::island_shadow()]),
-        SurfaceVariant::Menu => base.shadow(vec![theme::elevation_shadow()]),
+        SurfaceVariant::Menu => base.shadow(vec![theme::shadow_lg()]),
     }
 }
 
@@ -72,7 +72,7 @@ pub fn dialog_panel(border: u32) -> Div {
     v_flex()
         .gap_3()
         .p_4()
-        .rounded_md()
+        .radius_md()
         .border_1()
         .border_color(rgb(border))
         .bg(rgb(theme::palette().surface_raised))

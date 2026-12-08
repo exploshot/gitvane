@@ -22,7 +22,7 @@ use crate::organisms::{
     BrowserGroup, HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, PullRequestHeader,
     SavedHandler, ScopeRow, pull_request_browser, pull_request_header,
 };
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub struct PullRequestCentreHandlers<'a> {
@@ -244,7 +244,7 @@ pub fn pull_request_centre(
         .min_h_0()
         .gap_2()
         .p_4()
-        .rounded_md()
+        .radius_md()
         .border_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface));

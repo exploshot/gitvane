@@ -1,14 +1,14 @@
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub fn heading(text: impl Into<SharedString>) -> Div {
     div().text_xl().font_weight(FontWeight::SEMIBOLD).child(text.into())
 }
 
 pub fn section_title(text: impl Into<SharedString>) -> Div {
-    div().text_sm().font_weight(FontWeight::SEMIBOLD).child(text.into())
+    div().type_primary().font_weight(FontWeight::SEMIBOLD).child(text.into())
 }
 
 pub fn caps_title(text: &str) -> Div {
@@ -20,11 +20,11 @@ pub fn caps_title(text: &str) -> Div {
 }
 
 pub fn muted_text(text: impl Into<SharedString>) -> Div {
-    div().text_sm().text_color(rgb(theme::palette().text_muted)).child(text.into())
+    div().type_primary().text_color(rgb(theme::palette().text_muted)).child(text.into())
 }
 
 pub fn meta_text(text: impl Into<SharedString>) -> Div {
-    div().text_xs().text_color(rgb(theme::palette().text_muted)).child(text.into())
+    div().type_secondary().text_color(rgb(theme::palette().text_muted)).child(text.into())
 }
 
 pub fn mono_text(text: impl Into<SharedString>, color: u32) -> Div {

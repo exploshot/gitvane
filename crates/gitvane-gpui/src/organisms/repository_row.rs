@@ -13,7 +13,7 @@ use crate::element_ids::{
     repository_current_selector, repository_pin_id, unavailable_state_selector,
 };
 use crate::model::{ReadySummary, RowBody, RowView, middle_ellipsis};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 const REPOSITORY_ROW_GROUP: &str = "repository-row";
 
@@ -128,7 +128,9 @@ fn title_line(row: &RowView, blocked: bool) -> Div {
         .gap_2()
         .debug_selector(move || action)
         .when(blocked, |line| line.opacity(theme::DISABLED_OPACITY))
-        .child(div().min_w_0().truncate().text_sm().child(SharedString::from(row.title.clone())))
+        .child(
+            div().min_w_0().truncate().type_primary().child(SharedString::from(row.title.clone())),
+        )
         .children(branch_chip(row))
         .children(row.host.clone().map(|host| badge(host, BadgeTone::Neutral)))
         .children(operation_badge(row))

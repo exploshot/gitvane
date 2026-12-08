@@ -5,7 +5,7 @@ use crate::atoms::{caps_title, meta_text, mono_text, muted_text};
 use crate::copy;
 use crate::element_ids::{CI_CHECK_SELECTOR, CI_SLOW_SELECTOR};
 use crate::model::{CiCard, CiCheckRow, CiRunPoint, CiSlowRow};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn duration_cell(text: impl Into<SharedString>) -> Div {
@@ -18,7 +18,7 @@ fn duration_cell(text: impl Into<SharedString>) -> Div {
 }
 
 fn name_cell(text: impl Into<SharedString>) -> Div {
-    div().flex_1().min_w_0().truncate().text_sm().child(text.into())
+    div().flex_1().min_w_0().truncate().type_primary().child(text.into())
 }
 
 fn run_row(run: &CiRunPoint) -> Div {

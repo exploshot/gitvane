@@ -4,7 +4,7 @@ use gpui::{Div, div, px};
 use crate::atoms::{ClickHandler, muted_text, text_action};
 use crate::element_ids::inspection_sha_id;
 use crate::model::InspectionRow;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 fn shrinking(column: Div, width_px: f32) -> Div {
     column.truncate().flex_shrink_1().min_w_0().w(px(width_px))
@@ -17,7 +17,7 @@ pub fn inspection_row(index: usize, row: &InspectionRow, navigate: ClickHandler)
         .items_center()
         .gap_2()
         .px(px(theme::SPACE_16_PX))
-        .text_xs()
+        .type_secondary()
         .child(
             text_action(inspection_sha_id(index), row.short.clone(), Some(navigate))
                 .flex_none()

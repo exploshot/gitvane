@@ -6,7 +6,7 @@ use crate::atoms::{ActionHandler, BadgeTone, action_click, badge, press, pressab
 use crate::copy;
 use crate::element_ids::dependencies_policy_id;
 use crate::model::{DependencyAction, DependencyPolicyView, PolicyExpiry};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 fn kind_badge(kind: PolicyKind) -> Div {
     match kind {
@@ -34,10 +34,10 @@ pub(super) fn policy_header(kind: PolicyKind, label: &str, expiry: PolicyExpiry)
         .flex()
         .items_center()
         .gap_2()
-        .text_sm()
+        .type_primary()
         .child(kind_badge(kind))
         .child(div().min_w_0().truncate().child(SharedString::from(label.to_owned())))
-        .child(div().ml_auto().flex_none().text_xs().text_color(rgb(colour)).child(expiry))
+        .child(div().ml_auto().flex_none().type_secondary().text_color(rgb(colour)).child(expiry))
 }
 
 pub fn dependency_policy_row(

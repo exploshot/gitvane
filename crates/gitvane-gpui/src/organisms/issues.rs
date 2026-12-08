@@ -32,7 +32,7 @@ use crate::molecules::{
     keyed_hover, panel_frame,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::{h_flex, v_flex};
 
 pub type IssuesHandler = ActionHandler<IssuesAction>;
@@ -237,7 +237,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Stateful<Div>
                         .min_w_0()
                         .child(
                             div()
-                                .text_xs()
+                                .type_secondary()
                                 .text_color(rgb(palette.accent))
                                 .child(SharedString::from(view.id.clone())),
                         )
@@ -267,11 +267,9 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Stateful<Div>
                     press(action_click(on_action, IssuesAction::StartWork(index))),
                 )),
         )
-        .children(
-            view.description.as_ref().map(|text| {
-                div().text_sm().child(markdown_text(ISSUE_DESCRIPTION_ID, text.clone()))
-            }),
-        )
+        .children(view.description.as_ref().map(|text| {
+            div().type_primary().child(markdown_text(ISSUE_DESCRIPTION_ID, text.clone()))
+        }))
         .child(card_sections(&card))
         .children(
             view.jira.then(|| jira_section(index, transitions, chosen_transition, jira, on_action)),

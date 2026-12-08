@@ -39,7 +39,7 @@ use crate::organisms::{
     RepositoryPullRequestsHandler, ci_insights_content, danger_tint_panel, preview_comparison_panel,
 };
 use crate::shortcuts::{REVIEW_NEXT_THREAD_KEY, REVIEW_PREVIOUS_THREAD_KEY};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub struct PendingEdit<'a> {
@@ -402,7 +402,7 @@ fn group_file_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<Any
                 .gap_2()
                 .h(px(theme::ROW_H_PX))
                 .px(px(theme::SPACE_16_PX))
-                .text_sm()
+                .type_primary()
                 .child(div().flex_1().min_w_0().truncate().child(SharedString::from(*path)))
                 .child(meta_text(copy::REVIEW_GROUP_FILE_UNLOADED))
                 .into_any_element(),
@@ -428,7 +428,7 @@ fn group_card(
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_sm()
+                    .type_primary()
                     .child(
                         div()
                             .flex_1()
@@ -689,7 +689,7 @@ fn recovery_panel(controls: &PendingControls, on_action: &ReviewHandler) -> Opti
         }
     };
     Some(
-        v_flex().gap_2().child(div().text_sm().child(notice)).child(
+        v_flex().gap_2().child(div().type_primary().child(notice)).child(
             div().flex().flex_wrap().gap_2().children(
                 actions
                     .iter()

@@ -16,7 +16,7 @@ use crate::model::{
     plan_items, review_item,
 };
 use crate::molecules::{empty_state, panel_header};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 impl DashboardView {
@@ -95,7 +95,7 @@ impl DashboardView {
                 .debug_selector(move || queue_filter_selector(index))
                 .gap_2()
                 .cursor_pointer()
-                .text_sm()
+                .type_primary()
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.queue_group = group;
                     this.queue_selected = 0;
@@ -138,7 +138,7 @@ impl DashboardView {
                     .items_center()
                     .justify_center()
                     .size(px(theme::QUEUE_ROW_ICON_PX))
-                    .rounded_md()
+                    .radius_md()
                     .bg(rgb(palette.surface))
                     .child(icon(item.kind.icon(), item.kind.tone().color())),
             )
@@ -159,7 +159,7 @@ impl DashboardView {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_sm()
+                                    .type_primary()
                                     .child(SharedString::from(item.text.clone())),
                             ),
                     )

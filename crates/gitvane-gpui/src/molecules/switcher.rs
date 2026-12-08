@@ -11,7 +11,7 @@ use crate::atoms::{
 };
 use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
 use crate::molecules::{DropdownAlign, dropdown_host, muted_row, tab_track};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub struct Segment {
@@ -173,7 +173,7 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
             .gap_2()
             .px_3()
             .py_1()
-            .text_sm()
+            .type_primary()
             .text_color(rgb(palette.text))
             .when(highlighted, |row| row.bg(palette.accent_bg.rgba()))
             .children(leading)

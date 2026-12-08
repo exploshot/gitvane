@@ -1,14 +1,14 @@
 use gpui::prelude::*;
 use gpui::{Div, div, px, relative, rgb};
 
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub fn skeleton_line(width_fraction: f32) -> Div {
     div()
         .flex_none()
         .h(px(theme::SKELETON_LINE_HEIGHT_PX))
         .w(relative(width_fraction))
-        .rounded_sm()
+        .radius_sm()
         .bg(rgb(theme::palette().border))
 }
 

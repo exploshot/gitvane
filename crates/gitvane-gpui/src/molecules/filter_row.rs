@@ -2,6 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, Role, SharedString, Stateful, div};
 
 use crate::atoms::{ActionHandler, action_click, count_badge, named, press, pressable, tab_pill};
+use crate::theme::ThemeStyle;
 
 pub fn filter_tabs<'a, T: Copy + 'a, A: Clone + 'static, L: Into<SharedString> + 'a>(
     options: impl IntoIterator<Item = T> + 'a,
@@ -24,7 +25,7 @@ pub fn filter_tabs<'a, T: Copy + 'a, A: Clone + 'static, L: Into<SharedString> +
                     div()
                         .flex()
                         .gap_1()
-                        .text_xs()
+                        .type_secondary()
                         .child(label.clone())
                         .children(count.map(count_badge)),
                     is_selected(option),

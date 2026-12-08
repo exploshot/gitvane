@@ -8,10 +8,10 @@ use crate::atoms::{ActionHandler, action_click, mono_text, press, text_action};
 use crate::copy;
 use crate::element_ids::REPO_PR_QUERY_FIX_ID;
 use crate::model::{HintProblem, QueryHint};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 fn hint_text(text: impl Into<SharedString>) -> Div {
-    div().text_sm().text_color(rgb(theme::query_invalid_color())).child(text.into())
+    div().type_primary().text_color(rgb(theme::query_invalid_color())).child(text.into())
 }
 
 pub fn query_hint<A: Clone + 'static>(
@@ -50,7 +50,7 @@ pub fn query_hint<A: Clone + 'static>(
         .gap(px(theme::SPACE_6_PX))
         .px(px(theme::SPACE_10_PX))
         .py(px(theme::SPACE_4_PX))
-        .rounded_md()
+        .radius_md()
         .bg(theme::palette().danger_soft.rgba())
         .text_color(rgb(theme::query_invalid_color()))
         .child(problem)

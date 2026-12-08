@@ -18,7 +18,7 @@ use crate::element_ids::{
 };
 use crate::model::{BranchDrag, RefFolder, StashRowAction};
 use crate::molecules::DragPreview;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub fn ref_folder_row(
     folder: &RefFolder,
@@ -178,7 +178,7 @@ pub fn group_heading(label: &str, action: Option<Stateful<Div>>) -> Div {
         .items_center()
         .px(px(theme::SPACE_16_PX))
         .h(px(theme::ROW_H_PX))
-        .text_xs()
+        .type_secondary()
         .text_color(rgb(theme::palette().text_muted))
         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label.to_owned())))
         .children(action)

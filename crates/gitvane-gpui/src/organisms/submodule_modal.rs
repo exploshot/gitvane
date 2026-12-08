@@ -26,7 +26,7 @@ use crate::organisms::{
     ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_find_bar,
     modal_footer, modal_shell,
 };
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub type SubmoduleModalHandler = ActionHandler<SubmoduleModalAction>;
 
@@ -80,7 +80,7 @@ fn header(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div 
             modal_bar()
                 .child(
                     div()
-                        .text_sm()
+                        .type_primary()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(view.path.clone()),
                 )
@@ -105,7 +105,7 @@ fn header(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div 
             div()
                 .px_3()
                 .pb_2()
-                .text_xs()
+                .type_secondary()
                 .text_color(rgb(theme::palette().text_muted))
                 .child(reason.clone())
         }))

@@ -10,7 +10,7 @@ use crate::element_ids::{
     dependencies_part_id,
 };
 use crate::model::{DependencyAction, FacetRowView};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub fn dependency_facet_row(
     row: &FacetRowView,
@@ -26,7 +26,7 @@ pub fn dependency_facet_row(
         .flex()
         .items_center()
         .gap_2()
-        .text_sm()
+        .type_primary()
         .child(icon_sized(glyph, IconSize::Tiny, colour))
         .child(
             div()

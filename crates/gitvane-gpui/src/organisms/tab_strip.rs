@@ -24,7 +24,7 @@ use crate::molecules::{
     window_controls, workspace_tab,
 };
 use crate::shortcuts::OpenCommandPalette;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub struct RepositoryTab {
@@ -217,7 +217,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
             .px_3()
             .h(px(theme::CONTROL_H_LG_PX))
             .bg(rgb(palette.surface_raised))
-            .text_sm()
+            .type_primary()
             .child(icon(IconName::Folder, palette.text_secondary))
             .child(copy::SOURCE_OPEN),
         SOURCE_OPEN_ID,
@@ -265,7 +265,7 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
                 .h(px(theme::CONTROL_H_LG_PX))
                 .rounded(px(theme::RADIUS_MD_PX))
                 .bg(rgb(palette.surface_raised))
-                .text_sm()
+                .type_primary()
                 .text_color(rgb(palette.text_secondary))
                 .child(icon(IconName::Search, palette.text_secondary))
                 .child(div().flex_1().min_w_0().truncate().child(copy::SEARCH_TRIGGER))

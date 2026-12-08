@@ -4,7 +4,7 @@ use gpui::{Div, SharedString, div, px, rgb};
 use crate::atoms::{TooltipExt, meta_text, status_dot};
 use crate::element_ids::review_timeline_row_id;
 use crate::model::TimelineRow;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn timeline_row(index: usize, row: &TimelineRow, last: bool) -> Div {
@@ -32,7 +32,7 @@ fn timeline_row(index: usize, row: &TimelineRow, last: bool) -> Div {
                 .child(
                     v_flex()
                         .min_w_0()
-                        .child(div().text_sm().child(SharedString::from(row.label.clone())))
+                        .child(div().type_primary().child(SharedString::from(row.label.clone())))
                         .children(row.state.map(meta_text)),
                 )
                 .children(row.timing.clone().map(|timing| {

@@ -6,7 +6,7 @@ use crate::atoms::{muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{OWNERSHIP_LIST_ID, OWNERSHIP_NOTICE_SELECTOR, OWNERSHIP_PANEL_SELECTOR};
 use crate::model::{OwnershipLine, OwnershipRows};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn ownership_line(line: &OwnershipLine) -> Div {
@@ -15,7 +15,7 @@ fn ownership_line(line: &OwnershipLine) -> Div {
         .items_center()
         .justify_between()
         .gap_2()
-        .text_sm()
+        .type_primary()
         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(line.path.clone())))
         .child(muted_text(SharedString::from(line.detail.clone())))
 }

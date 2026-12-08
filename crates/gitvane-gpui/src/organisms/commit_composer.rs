@@ -13,7 +13,7 @@ use crate::element_ids::{
 };
 use crate::model::AmendState;
 use crate::molecules::option_row;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub struct CommitComposer {
@@ -116,7 +116,7 @@ pub fn commit_composer(
     let counter_color = if props.remaining < 0 { palette.danger } else { palette.text_muted };
     let counter = div()
         .flex_none()
-        .text_sm()
+        .type_primary()
         .text_color(rgb(counter_color))
         .child(SharedString::from(props.remaining.to_string()));
     let body = {

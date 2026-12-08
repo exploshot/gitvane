@@ -14,7 +14,7 @@ use crate::model::{
 use crate::molecules::{
     author_chip, change_bar, ci_bar, ci_pill, copy_button, label_badges, reviewer_stack,
 };
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 fn row() -> Div {
     div().flex().flex_wrap().items_center().gap(px(theme::SPACE_8_PX))
@@ -70,13 +70,13 @@ fn size(files: Option<u64>, change: Option<RowChange>) -> Option<Div> {
                 .gap_1()
                 .child(
                     div()
-                        .text_xs()
+                        .type_secondary()
                         .text_color(rgb(palette.success))
                         .child(copy::pr_additions(change.additions)),
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .type_secondary()
                         .text_color(rgb(palette.danger))
                         .child(copy::pr_deletions(change.deletions)),
                 )

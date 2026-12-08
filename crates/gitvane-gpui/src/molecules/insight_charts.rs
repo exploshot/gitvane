@@ -15,7 +15,7 @@ use crate::model::{
     Axis, BarCell, CalendarCell, CommitLine, InsightsAction, InsightsPick, PunchCell, day_label,
     group_thousands,
 };
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub type InsightsHandler = ActionHandler<InsightsAction>;
@@ -29,7 +29,7 @@ pub enum BarKind {
 fn swatch(color: u32, opacity: f32) -> Div {
     div()
         .size(px(theme::INSIGHTS_LEGEND_PX))
-        .rounded_sm()
+        .radius_sm()
         .border_1()
         .border_color(rgb(theme::palette().border))
         .child(div().size_full().bg(rgb(color)).opacity(opacity))
@@ -52,7 +52,7 @@ pub fn heat_legend() -> Div {
 pub fn churn_legend() -> Div {
     let key = |label: &'static str, color: u32| {
         div()
-            .text_xs()
+            .type_secondary()
             .text_color(rgb(color))
             .child(SharedString::from(format!("{}{label}", copy::INSIGHTS_LEGEND_BULLET)))
     };
@@ -82,7 +82,7 @@ fn slot_labels(
                         .absolute()
                         .left_0()
                         .whitespace_nowrap()
-                        .text_xs()
+                        .type_secondary()
                         .text_color(rgb(theme::palette().text_muted))
                         .child(text)
                 }))
@@ -100,7 +100,7 @@ fn weekday_gutter(row_labels: impl Fn(usize) -> Option<&'static str>) -> Div {
         .children(copy::INSIGHTS_WEEKDAYS.iter().enumerate().map(move |(row, _)| {
             div()
                 .h(px(theme::INSIGHTS_HEAT_ROW_PX))
-                .text_xs()
+                .type_secondary()
                 .text_color(rgb(theme::palette().text_muted))
                 .children(row_labels(row).map(SharedString::from))
         }))
@@ -110,7 +110,7 @@ fn heat_fill(selected: bool, opacity: f32, color: u32) -> Div {
     div()
         .w_full()
         .h(px(theme::INSIGHTS_HEAT_ROW_PX))
-        .rounded_sm()
+        .radius_sm()
         .border_1()
         .border_color(rgb(if selected { theme::palette().text } else { theme::palette().border }))
         .child(div().size_full().bg(rgb(color)).opacity(opacity))
@@ -250,7 +250,7 @@ fn y_axis(axis: &Axis) -> Div {
         axis.ticks.iter().rev().map(|tick| {
             div()
                 .h(px(theme::INSIGHTS_AXIS_LABEL_HALF_PX * 2.0))
-                .text_xs()
+                .type_secondary()
                 .text_right()
                 .text_color(rgb(theme::palette().text_muted))
                 .child(SharedString::from(tick.label.clone()))
@@ -392,7 +392,7 @@ fn commit_row(
             .flex()
             .items_center()
             .gap_2()
-            .text_sm()
+            .type_primary()
             .child(
                 div()
                     .font_family(theme::MONO_FONT_FAMILY)

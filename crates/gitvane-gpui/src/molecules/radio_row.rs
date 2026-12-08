@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{ClickHandler, hover_wash, meta_text, pressable, selected_wash};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn radio(selected: bool) -> Div {
@@ -47,7 +47,7 @@ fn row(
         .child(
             v_flex()
                 .min_w_0()
-                .child(div().text_sm().child(label.into()))
+                .child(div().type_primary().child(label.into()))
                 .children(detail.map(meta_text)),
         ),
         id,

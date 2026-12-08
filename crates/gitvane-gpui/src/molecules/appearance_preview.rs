@@ -4,7 +4,7 @@ use gpui::{Div, FontWeight, div, px, rgb};
 use crate::atoms::{SurfaceVariant, surface};
 use crate::copy;
 use crate::element_ids::APPEARANCE_PREVIEW_SELECTOR;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub fn appearance_preview() -> Div {
     let palette = theme::palette();
@@ -20,7 +20,7 @@ pub fn appearance_preview() -> Div {
                 div()
                     .px_3()
                     .py_1()
-                    .rounded_md()
+                    .radius_md()
                     .bg(rgb(palette.accent))
                     .text_color(rgb(palette.background))
                     .child(copy::APPEARANCE_PREVIEW_ACTION),

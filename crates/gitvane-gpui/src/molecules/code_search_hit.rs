@@ -5,7 +5,7 @@ use shared_types::HistorySearchHit;
 use crate::atoms::{press, pressable};
 use crate::element_ids::{code_search_hit_id, code_search_hit_selector};
 use crate::model::short_oid;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub fn code_search_hit(
     hit: &HistorySearchHit,
@@ -20,7 +20,7 @@ pub fn code_search_hit(
             .gap_2()
             .px_2()
             .py_0p5()
-            .text_sm()
+            .type_primary()
             .child(
                 div()
                     .flex_none()

@@ -12,7 +12,7 @@ use crate::element_ids::{
     CONSENT_APPROVE_ID, CONSENT_ARTIFACT_DIGEST_ID, CONSENT_DECLINE_ID, CONSENT_DIALOG_SELECTOR,
     CONSENT_RESOURCE_DIGEST_ID, consent_detail_selector,
 };
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn detail(label: &str, value: String) -> Div {
@@ -28,7 +28,7 @@ fn detail(label: &str, value: String) -> Div {
                 .w(px(theme::CONSENT_LABEL_WIDTH_PX))
                 .child(muted_text(SharedString::from(format!("{label}:")))),
         )
-        .child(div().flex_1().min_w_0().text_sm().child(SharedString::from(value)))
+        .child(div().flex_1().min_w_0().type_primary().child(SharedString::from(value)))
 }
 
 fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
@@ -94,7 +94,7 @@ fn digest_detail(id: (&'static str, usize), sha256: &str) -> Div {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_sm()
+                .type_primary()
                 .child(SharedString::from(sha256.to_owned())),
         )
         .child(

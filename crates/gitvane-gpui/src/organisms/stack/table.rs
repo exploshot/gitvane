@@ -14,7 +14,7 @@ use crate::element_ids::{
 };
 use crate::model::{StackFold, StackTableRow, StackTrunkRow};
 use crate::molecules::grow_cell;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 fn cell(width_px: f32) -> Div {
     div().flex_none().w(px(width_px)).truncate()
@@ -28,7 +28,7 @@ fn row_frame() -> Div {
         .px_2()
         .h(px(theme::COMMIT_ROW_HEIGHT_PX))
         .flex_none()
-        .text_sm()
+        .type_primary()
 }
 
 fn table_header() -> Div {

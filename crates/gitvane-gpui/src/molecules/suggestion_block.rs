@@ -5,7 +5,7 @@ use shared_types::DiffLineOrigin;
 use crate::atoms::diff_line;
 use crate::copy;
 use crate::model::{Emphasis, diff_text};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub fn suggestion_block(original: &[String], suggested: &[String]) -> Div {
@@ -27,7 +27,7 @@ pub fn suggestion_block(original: &[String], suggested: &[String]) -> Div {
             div()
                 .px_2()
                 .py_1()
-                .text_xs()
+                .type_secondary()
                 .text_color(rgb(palette.text_muted))
                 .child(copy::REVIEW_SUGGESTION_REMOVES_LINES),
         )
@@ -43,7 +43,7 @@ pub fn suggestion_block(original: &[String], suggested: &[String]) -> Div {
             div()
                 .px_2()
                 .py_1()
-                .text_xs()
+                .type_secondary()
                 .text_color(rgb(palette.text_muted))
                 .child(copy::REVIEW_SUGGESTION_LABEL),
         )

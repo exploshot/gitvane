@@ -23,7 +23,7 @@ use crate::organisms::{
     RepositoryPullRequestsHandler, ci_insights_panel, discard_confirmation, pr_preview_panel,
     preview_comparison_panel, scrim_modal,
 };
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub struct PullRequestDetail<'a> {
@@ -208,7 +208,7 @@ fn sections(
         detail.description.clone().map(|text| {
             section(
                 copy::REPO_PR_SECTION_DESCRIPTION,
-                div().text_sm().child(markdown_text(REPO_PR_DESCRIPTION_ID, text)),
+                div().type_primary().child(markdown_text(REPO_PR_DESCRIPTION_ID, text)),
             )
         }),
     ]

@@ -10,7 +10,7 @@ use crate::element_ids::{
     REPO_PR_DETAIL_LOADING_SELECTOR, REPOSITORY_LOADING_SELECTOR,
 };
 use crate::molecules::empty_state;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub fn skeleton_rows(rows: usize) -> Div {
@@ -55,7 +55,7 @@ pub fn pull_request_loading_card() -> Div {
         .min_h_0()
         .gap_3()
         .p_4()
-        .rounded_md()
+        .radius_md()
         .border_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface))

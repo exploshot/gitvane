@@ -5,7 +5,7 @@ use crate::atoms::{badge, press, pressable};
 use crate::copy;
 use crate::element_ids::flow_run_row_id;
 use crate::model::ExecutionRow;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 fn fixed(width: f32, content: impl IntoElement) -> Div {
     div().flex_none().w(px(width)).min_w_0().truncate().child(content)
@@ -26,7 +26,7 @@ fn frame() -> Div {
         .gap(px(theme::SPACE_8_PX))
         .h(px(theme::ROW_H_PX))
         .px(px(theme::SPACE_12_PX))
-        .text_sm()
+        .type_primary()
 }
 
 pub fn flow_run_header() -> Div {

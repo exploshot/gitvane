@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
 use crate::atoms::muted_text;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub fn labelled_row(label: &'static str, value: impl IntoElement) -> Div {
     div()
@@ -10,7 +10,7 @@ pub fn labelled_row(label: &'static str, value: impl IntoElement) -> Div {
         .items_center()
         .justify_between()
         .gap_2()
-        .text_sm()
+        .type_primary()
         .child(muted_text(label))
         .child(value)
 }

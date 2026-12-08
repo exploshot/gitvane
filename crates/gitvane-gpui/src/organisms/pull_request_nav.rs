@@ -16,7 +16,7 @@ use crate::model::{
 };
 use crate::molecules::{STASH_ROW_GROUP, group_heading, stash_row_actions};
 use crate::organisms::SavedHandler;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub struct PullRequestNavView<'a> {
@@ -59,8 +59,8 @@ fn node(spec: Node, on_click: Option<ClickHandler>) -> Stateful<Div> {
         .gap_2()
         .h(px(theme::ROW_H_PX))
         .px(px(theme::SPACE_8_PX))
-        .rounded_md()
-        .text_sm()
+        .radius_md()
+        .type_primary()
         .when(cursor, |frame| frame.bg(rgb(palette.wash_hover)));
     let frame = selected_row(frame, selected)
         .children(leading)

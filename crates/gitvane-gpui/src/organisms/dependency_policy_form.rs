@@ -19,7 +19,7 @@ use crate::model::{
     POLICY_SCOPES, PolicyField, PolicyFormView,
 };
 use crate::molecules::{Segment, focus_segment, segmented_control};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub struct PolicyHost<'a> {
@@ -83,7 +83,7 @@ fn waiver_fieldset(
     v_flex()
         .gap_1()
         .p_2()
-        .rounded_md()
+        .radius_md()
         .border_1()
         .border_color(rgb(theme::palette().border))
         .child(caps_title(copy::DEPENDENCY_POLICY_WAIVER_TITLE))

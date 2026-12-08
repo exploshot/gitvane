@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, ElementId, SharedString, Stateful, div, rgb};
 
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub struct LogLine {
     pub text: SharedString,
@@ -20,9 +20,9 @@ pub fn log_box(
         .flex_col()
         .overflow_y_scroll()
         .p_2()
-        .rounded_md()
+        .radius_md()
         .bg(rgb(theme::palette().surface))
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_xs()
+        .type_secondary()
         .children(lines.into_iter().map(|line| div().text_color(rgb(line.color)).child(line.text)))
 }

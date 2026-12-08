@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{FontWeight, Rgba, px, rgb};
 
 use crate::atoms::selected_wash;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub fn tab_pill<E: Styled>(element: E, selected: bool) -> E {
     let element = element
@@ -10,7 +10,7 @@ pub fn tab_pill<E: Styled>(element: E, selected: bool) -> E {
         .items_center()
         .min_h(px(theme::CONTROL_H_PX))
         .px_3()
-        .rounded_md()
+        .radius_md()
         .border_1()
         .border_color(rgb(if selected {
             theme::palette().text_muted

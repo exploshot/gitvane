@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
 
 use crate::atoms::{SurfaceVariant, meta_text, muted_text, surface};
 use crate::element_ids::INSIGHTS_SKELETON_SELECTOR;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub enum PanelState {
     Ready(AnyElement),
@@ -87,7 +87,7 @@ pub fn skeleton() -> AnyElement {
     div()
         .w_full()
         .h(px(theme::INSIGHTS_SKELETON_HEIGHT_PX))
-        .rounded_md()
+        .radius_md()
         .bg(rgb(theme::palette().surface_raised))
         .into_any_element()
 }

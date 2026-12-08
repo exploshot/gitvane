@@ -21,7 +21,7 @@ use crate::model::{APPROVAL_SCOPES, AgentChannelsModel, ChannelAction};
 use crate::molecules::{
     Segment, inspector_field_row, option_row, segmented_control, selectable_tab, titled_section,
 };
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 type Handler = ActionHandler<ChannelAction>;
 
@@ -107,7 +107,7 @@ fn call_row(call: &ToolCallRecord) -> Div {
     };
     let detail =
         format!("{result}{}{}{unit}", copy::AGENT_CHANNELS_DETAIL_SEPARATOR, call.elapsed_ms());
-    v_flex().child(div().text_sm().truncate().child(headline)).child(meta_text(detail))
+    v_flex().child(div().type_primary().truncate().child(headline)).child(meta_text(detail))
 }
 
 fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {

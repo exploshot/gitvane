@@ -14,7 +14,7 @@ use crate::model::{
     DependencyCardView, DependencyDetailRowView, DependencyFindingView, DependencyStatus,
 };
 use crate::molecules::{hovercard_frame, hovercard_header};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub fn dependency_status_icon(surface: &str, key: &str, status: DependencyStatus) -> Stateful<Div> {
@@ -30,7 +30,7 @@ fn finding(view: &DependencyFindingView) -> Div {
         .pl_2()
         .border_l_1()
         .border_color(rgb(theme::palette().border))
-        .child(div().text_sm().child(SharedString::from(view.title.clone())))
+        .child(div().type_primary().child(SharedString::from(view.title.clone())))
         .child(muted_text(SharedString::from(view.severity.clone())))
         .child(muted_text(SharedString::from(view.summary.clone())))
         .child(muted_text(SharedString::from(view.fixed.clone())))

@@ -3,6 +3,7 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div};
 
 use crate::atoms::{ActionHandler, action_click, muted_text, press, text_action};
 use crate::molecules::name_column;
+use crate::theme::ThemeStyle;
 
 pub fn action_cells<A: Clone + 'static>(
     actions: &[(A, &'static str)],
@@ -47,7 +48,7 @@ pub fn action_row_with_label<A: Clone + 'static>(
     stacked: bool,
 ) -> Div {
     let cells = action_cells(actions, action_id, on_action);
-    let row = div().debug_selector(move || selector).flex().text_sm();
+    let row = div().debug_selector(move || selector).flex().type_primary();
     if stacked {
         row.flex_col()
             .gap_1()

@@ -25,7 +25,7 @@ use crate::molecules::{
     inspector_mono_field_row, labelled_row, log_box, selectable_tab, timeline_rows,
 };
 use crate::organisms::{discard_confirmation, scrim_modal};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::{h_flex, v_flex};
 
 type Handler = ActionHandler<AgentRunAction>;
@@ -163,8 +163,8 @@ fn artifact_row(
             .gap_2()
             .px_2()
             .py_1()
-            .rounded_md()
-            .text_sm()
+            .radius_md()
+            .type_primary()
             .when(selected, |body| body.bg(palette.accent_bg.rgba()))
             .child(
                 div()

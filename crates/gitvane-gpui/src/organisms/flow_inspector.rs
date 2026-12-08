@@ -15,6 +15,7 @@ use crate::model::{
     FlowAction, FlowField, FlowLibraryModel, FlowStepper, edge_target, stepper_state,
 };
 use crate::molecules::{flow_stepper_row, inspector_field_row, labeled_input};
+use crate::theme::ThemeStyle;
 use gpui_base::{h_flex, v_flex};
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType};
 
@@ -73,7 +74,7 @@ fn edges(
             h_flex()
                 .justify_between()
                 .gap_2()
-                .text_sm()
+                .type_primary()
                 .child(
                     div()
                         .min_w_0()

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, div, px, rgb};
 
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub fn color_swatch(color: u32, selected: bool) -> Div {
     let palette = theme::palette();
@@ -18,7 +18,7 @@ pub fn status_dot(color: u32) -> Div {
 }
 
 pub fn status_square(color: u32) -> Div {
-    div().size(px(theme::STATUS_DOT_PX)).rounded_sm().bg(rgb(color))
+    div().size(px(theme::STATUS_DOT_PX)).radius_sm().bg(rgb(color))
 }
 
 pub fn ring_dot(color: u32, filled: bool) -> Div {

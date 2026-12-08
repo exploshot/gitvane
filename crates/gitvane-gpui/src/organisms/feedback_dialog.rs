@@ -16,7 +16,7 @@ use crate::element_ids::{
 };
 use crate::model::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 use crate::molecules::{field_row, focus_segment, labeled_input, segmented_control};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 const BASE64_GROUP_CHARS: usize = 4;
@@ -160,7 +160,7 @@ fn log_preview(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
         v_flex()
             .h(px(theme::FEEDBACK_LOG_VIEWPORT_PX))
             .px_2()
-            .rounded_md()
+            .radius_md()
             .border_1()
             .border_color(rgb(theme::palette().control_border))
             .bg(rgb(theme::palette().surface_sunken))

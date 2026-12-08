@@ -15,7 +15,7 @@ use crate::element_ids::{
 };
 use crate::model::times::{absolute_label, relative_short};
 use crate::model::{IssueOrigin, IssuesAction, assignee_label, colour_code, initials, source_name};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 const MILLIS_PER_SECOND: i64 = 1000;
 const ROW_GROUP: &str = "issue-row";
@@ -48,7 +48,7 @@ fn leading_columns() -> Div {
 pub fn issue_headings(show_source: bool) -> Div {
     columns()
         .debug_selector(|| ISSUES_HEADINGS_SELECTOR.to_owned())
-        .text_xs()
+        .type_secondary()
         .text_color(rgb(theme::palette().text_muted))
         .child(
             leading_columns()
@@ -172,7 +172,7 @@ pub fn issue_row(
         .group(ROW_GROUP)
         .debug_selector(move || issue_row_id(index))
         .hover(|hover| hover.bg(rgb(palette.wash_hover)))
-        .text_sm()
+        .type_primary()
         .child(select)
         .child(
             hover_reveal(

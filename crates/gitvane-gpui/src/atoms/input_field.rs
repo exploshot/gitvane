@@ -14,7 +14,7 @@ use super::text_field::{field_frame, sync_value};
 use crate::atoms::{IconButtonKind, IconName, icon, icon_button, press};
 use crate::copy;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, SEARCH_FIELD_CLEAR_ID_PREFIX};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::h_flex;
 
 pub fn input_field(state: &Entity<InputState>) -> Div {
@@ -82,7 +82,7 @@ fn search_input(state: &Entity<InputState>) -> Input {
         .prefix(icon(IconName::Search, theme::palette().text_muted))
         .bg(rgb(theme::palette().surface))
         .w_full()
-        .text_sm()
+        .type_primary()
 }
 
 type NoEnter<V> = fn(&mut V, bool, &mut Context<V>);

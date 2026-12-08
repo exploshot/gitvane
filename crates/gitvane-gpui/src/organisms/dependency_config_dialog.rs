@@ -17,7 +17,7 @@ use crate::model::{
     config_tool_version,
 };
 use crate::molecules::empty_state;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn tabs(dialog: &DependencyConfigDialog, on_action: &ActionHandler<DependencyAction>) -> Div {
@@ -51,7 +51,7 @@ fn file_block(dialog: &DependencyConfigDialog, file: &ConfigFile) -> Div {
         .child(
             div()
                 .p_2()
-                .rounded_md()
+                .radius_md()
                 .border_1()
                 .border_color(rgb(theme::palette().border))
                 .bg(rgb(theme::palette().surface_sunken))

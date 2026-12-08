@@ -11,7 +11,7 @@ use crate::element_ids::{
 };
 use crate::molecules::empty_state;
 use crate::shortcuts::ShortcutRegistry;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 fn shortcut_row(id: &str, label: &'static str, tokens: Vec<SharedString>) -> Div {
     let selector = shortcut_row_selector(id);
@@ -62,7 +62,7 @@ pub fn shortcuts_modal(
         .w(px(theme::SHORTCUTS_MODAL_WIDTH_PX))
         .max_h(max_height)
         .p_3()
-        .rounded_md()
+        .radius_md()
         .border_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface_raised))

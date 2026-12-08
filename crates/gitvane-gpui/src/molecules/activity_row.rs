@@ -3,7 +3,7 @@ use gpui::{App, ClickEvent, Div, SharedString, Window, div, px, rgb};
 
 use crate::atoms::secondary_button;
 use crate::element_ids::activity_action_selector;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub fn activity_row(
     slug: &str,
@@ -28,7 +28,7 @@ pub fn activity_row(
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().truncate().text_sm().child(SharedString::from(title)))
+                .child(div().truncate().type_primary().child(SharedString::from(title)))
                 .child(detail),
         )
         .child(secondary_button(

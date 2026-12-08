@@ -15,7 +15,7 @@ use crate::element_ids::{
 };
 use crate::model::{CommandPalette, PaletteEntry, PaletteTarget};
 use crate::molecules::{disabled_reason, empty_state};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub type PickHandler = Rc<dyn Fn(PaletteTarget, &mut Window, &mut App)>;
 
@@ -35,7 +35,7 @@ fn palette_row(entry: &PaletteEntry, active: bool, on_pick: &PickHandler) -> imp
                 .gap_3()
                 .px_2()
                 .py_1()
-                .rounded_md()
+                .radius_md()
                 .bg(background)
                 .child(
                     div()
@@ -114,7 +114,7 @@ pub fn command_palette(
         .gap_2()
         .w(px(theme::PALETTE_WIDTH_PX))
         .p_3()
-        .rounded_md()
+        .radius_md()
         .border_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface_raised))

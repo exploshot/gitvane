@@ -20,7 +20,7 @@ use crate::model::{
     WorkingTreeModel,
 };
 use crate::molecules::{RowReveal, changed_file_row, ownership_panel, panel_header};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub type WorkingRowAction = Rc<dyn Fn(usize, &mut App)>;
@@ -62,7 +62,7 @@ fn bulk_button(
             .rounded(px(theme::RADIUS_SM_PX))
             .border_1()
             .border_color(rgb(color))
-            .text_xs()
+            .type_secondary()
             .text_color(rgb(color))
             .child(group.bulk_label(filtered)),
         working_bulk_id(group.label()),

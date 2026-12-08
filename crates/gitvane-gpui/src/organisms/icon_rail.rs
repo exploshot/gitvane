@@ -15,7 +15,7 @@ use crate::element_ids::{
 };
 use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, ShellPage};
 use crate::molecules::{DropdownAlign, dropdown_host, icon_label, menu_row};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn account_menu(
@@ -46,7 +46,7 @@ fn account_menu(
                     .debug_selector(move || account_line_selector(index))
                     .px_3()
                     .py_1()
-                    .text_sm()
+                    .type_primary()
                     .text_color(rgb(theme::palette().text_secondary))
                     .child(icon_label(provider_icon(*kind), login.clone()))
             }))

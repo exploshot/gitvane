@@ -4,7 +4,7 @@ use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 use super::dashboard_panel::{PanelHeader, PanelState, dashboard_panel};
 use crate::atoms::{skeleton_line, spark_bars};
 use crate::model::{StatTile, StatTone};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 fn tone_color(tone: StatTone) -> u32 {
     match tone {
@@ -42,7 +42,7 @@ fn stat_tile(tile: &StatTile) -> Div {
 fn stat_tile_skeleton() -> Div {
     stat_row(
         skeleton_line(theme::INSIGHTS_STAT_SKELETON_WIDTH),
-        div().size_full().rounded_sm().bg(rgb(theme::palette().border)),
+        div().size_full().radius_sm().bg(rgb(theme::palette().border)),
     )
 }
 

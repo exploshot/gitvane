@@ -27,7 +27,7 @@ use crate::molecules::{
     CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, ThreadAction, ThreadIntent,
     constellation_card, empty_state,
 };
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
@@ -140,7 +140,7 @@ fn edge_label(label: &str, at: Point2) -> Div {
             div()
                 .flex_none()
                 .px(px(theme::SPACE_4_PX))
-                .rounded_sm()
+                .radius_sm()
                 .bg(rgb(palette.surface))
                 .text_size(px(theme::TEXT_10_PX))
                 .text_color(rgb(palette.text_muted))

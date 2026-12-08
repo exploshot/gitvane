@@ -31,7 +31,7 @@ use crate::organisms::{
     ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_footer,
     modal_shell,
 };
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 const ROW_GROUP: &str = "worktrees-row";
 
@@ -92,7 +92,7 @@ fn header(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
     modal_bar()
         .child(
             div()
-                .text_sm()
+                .type_primary()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(copy::WORKTREES_MODAL_TITLE),
         )
@@ -277,7 +277,7 @@ fn grid_row() -> Div {
         .gap(px(theme::SPACE_12_PX))
         .h(px(theme::WORKTREES_ROW_HEIGHT_PX))
         .px(px(theme::SPACE_12_PX))
-        .text_xs()
+        .type_secondary()
 }
 
 fn column_header() -> Div {

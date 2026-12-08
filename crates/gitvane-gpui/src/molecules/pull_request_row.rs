@@ -17,7 +17,7 @@ use crate::element_ids::{
 };
 use crate::model::{PrDensity, PullRequestRowView, RowCi, TooltipCard, initials};
 use crate::molecules::{label_badges, reviewer_stack};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 fn state_icon(row: &PullRequestRowView) -> Option<impl IntoElement> {
     let palette = theme::palette();
@@ -43,7 +43,7 @@ fn change_stats(additions: i64, deletions: i64) -> Div {
         .flex()
         .flex_none()
         .gap_1()
-        .text_xs()
+        .type_secondary()
         .child(div().text_color(rgb(palette.success)).child(copy::pr_additions(additions)))
         .child(div().text_color(rgb(palette.danger)).child(copy::pr_deletions(deletions)))
 }
@@ -141,7 +141,7 @@ pub fn pull_request_row(
         .child(
             div()
                 .flex_none()
-                .text_xs()
+                .type_secondary()
                 .text_color(rgb(palette.text_muted))
                 .child(copy::pr_number(row.number)),
         )

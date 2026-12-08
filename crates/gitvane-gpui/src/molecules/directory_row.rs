@@ -3,7 +3,7 @@ use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div,
 
 use crate::atoms::{muted_text, press, pressable};
 use crate::copy;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub fn directory_row(
     id: impl Into<ElementId>,
@@ -24,7 +24,7 @@ pub fn directory_row(
             .gap_2()
             .pl(px(theme::SPACE_16_PX + depth as f32 * theme::DETAIL_TREE_INDENT_PX))
             .pr(px(theme::SPACE_16_PX))
-            .text_sm()
+            .type_primary()
             .child(muted_text(marker))
             .child(
                 div()

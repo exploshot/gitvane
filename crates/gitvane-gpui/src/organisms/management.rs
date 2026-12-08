@@ -26,7 +26,7 @@ use crate::molecules::{
     option_row, panel_frame,
 };
 use crate::organisms::consequence_confirmation;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 pub type ManagementHandler = ActionHandler<ManagementAction>;
@@ -157,7 +157,7 @@ fn health_header() -> Div {
         ],
     )
     .debug_selector(|| MANAGEMENT_HEALTH_HEADER_SELECTOR.to_owned())
-    .text_xs()
+    .type_secondary()
     .text_color(rgb(theme::palette().text_muted))
 }
 
@@ -176,7 +176,7 @@ fn health_table_row(
         .flex()
         .flex_col()
         .gap_1()
-        .text_sm()
+        .type_primary()
         .child(health_line(
             row.label.clone().into(),
             row.status.clone().into(),

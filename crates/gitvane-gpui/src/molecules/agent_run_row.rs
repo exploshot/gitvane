@@ -9,7 +9,7 @@ use crate::atoms::{
 };
 use crate::element_ids::agent_run_row_id;
 use crate::model::{RunGroup, run_kind_label, run_state_label, run_state_tone, run_title};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 const ROW_GROUP: &str = "agent-run-row";
@@ -35,7 +35,7 @@ fn leading_icon(state: RunState) -> Div {
         .items_center()
         .justify_center()
         .size(px(theme::AGENT_RUN_ICON_BOX_PX))
-        .rounded_md()
+        .radius_md()
         .bg(rgba((color << 8) | theme::AGENT_TONE_WASH_ALPHA))
         .child(icon_sized(state_icon(state), IconSize::Status, color))
 }
@@ -67,7 +67,11 @@ pub fn agent_run_row(
                 .flex_1()
                 .min_w_0()
                 .child(
-                    div().text_sm().min_w_0().truncate().child(SharedString::from(run_title(run))),
+                    div()
+                        .type_primary()
+                        .min_w_0()
+                        .truncate()
+                        .child(SharedString::from(run_title(run))),
                 )
                 .child(
                     muted_text(run_kind_label(run.kind))

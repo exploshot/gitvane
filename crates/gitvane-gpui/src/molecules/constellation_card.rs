@@ -25,7 +25,7 @@ use crate::model::{
     LineRange, NEAR_DIFF_LINES, NodeProgress, RangeGesture, Rect, diff_text, syntax_language,
 };
 use crate::molecules::{ThreadAction, icon_label, inline_thread, review_mark_toggle};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 const RESIZE_EDGES: [CardEdge; 3] = [CardEdge::Right, CardEdge::Bottom, CardEdge::Corner];
 const CARD_RANGE_HUNK: usize = 0;
@@ -97,7 +97,7 @@ fn hunk_control(props: &ConstellationCard<'_>, text: String) -> Div {
         .h(px(theme::ROW_H_DENSE_PX))
         .flex()
         .items_center()
-        .text_xs()
+        .type_secondary()
         .text_color(rgb(theme::palette().accent))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             toggle(cx);
@@ -116,7 +116,7 @@ fn note_row(note: &CardNote) -> AnyElement {
         .gap(px(theme::SPACE_4_PX))
         .px(px(theme::SPACE_8_PX))
         .bg(palette.accent_bg.rgba())
-        .text_xs()
+        .type_secondary()
         .text_color(rgb(palette.text))
         .child(icon(IconName::MessageSquare, palette.text_muted))
         .child(div().flex_none().text_color(rgb(palette.text_muted)).child(note.author.clone()))

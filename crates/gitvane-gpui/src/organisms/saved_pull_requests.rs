@@ -26,7 +26,7 @@ use crate::molecules::{
     DropdownAlign, NamePromptIds, dropdown_host, labeled_input, menu_row, mode_pill, name_prompt,
 };
 use crate::organisms::discard_confirmation;
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 const CLAUSE_MENU_WIDTH_PX: f32 = 220.0;
@@ -264,7 +264,7 @@ fn view_editor(editor: &ViewEditor, on_action: &SavedHandler) -> Div {
         .flex_col()
         .gap_2()
         .p_3()
-        .rounded_md()
+        .radius_md()
         .border_1()
         .border_color(rgb(theme::palette().border))
         .child(field(

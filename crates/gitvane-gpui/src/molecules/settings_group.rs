@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{caps_title, muted_text, section_title};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn group_card(
@@ -23,7 +23,7 @@ fn group_card(
         .children(action);
     v_flex()
         .px(px(theme::SPACE_16_PX))
-        .rounded_md()
+        .radius_md()
         .border_1()
         .border_color(rgb(border))
         .bg(rgb(palette.panel_background))

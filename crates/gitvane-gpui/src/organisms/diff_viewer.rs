@@ -36,7 +36,7 @@ use crate::molecules::{
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::{h_flex, v_flex};
 
 pub type ChoiceAction<T> = Rc<dyn Fn(T, &mut App)>;
@@ -159,7 +159,7 @@ fn file_row(file: &FileHeader) -> Div {
         .gap_2()
         .px(px(theme::SPACE_16_PX))
         .bg(rgb(theme::palette().surface_raised))
-        .text_sm()
+        .type_primary()
         .child(div().truncate().child(file.title.clone()))
         .child(muted_text(file.status))
         .children(file.encoding.map(|label| div().ml_auto().child(muted_text(label))))
@@ -438,7 +438,7 @@ fn breadcrumb(paths: FilePaths) -> Div {
         .min_w_0()
         .items_center()
         .gap_2()
-        .text_sm()
+        .type_primary()
         .overflow_hidden()
         .whitespace_nowrap()
         .child(
@@ -539,7 +539,7 @@ fn view_switch(props: &DiffViewer, layout: DiffLayout, on_layout: &LayoutAction)
 }
 
 fn stat_cells(stats: FileStats) -> Div {
-    div().flex().flex_none().items_center().gap_1().text_sm().children(
+    div().flex().flex_none().items_center().gap_1().type_primary().children(
         file_stat_cells(stats)
             .into_iter()
             .map(|(text, color)| div().text_color(rgb(color)).child(text)),

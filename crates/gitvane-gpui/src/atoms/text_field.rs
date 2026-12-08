@@ -13,7 +13,7 @@ use gpui_component::input::{
 
 use super::pressable::ActionHandler;
 use crate::shortcuts::{FocusNext, FocusPrev, TEXT_FIELD_CONTEXT};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 type EditHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type TextEditHandler = Box<dyn Fn(String, &mut Window, &mut App)>;
@@ -310,7 +310,7 @@ impl RenderOnce for TextInput {
                 .appearance(!self.embedded)
                 .bg(surface_bg)
                 .w_full()
-                .text_sm()
+                .type_primary()
                 .into_any_element(),
             Surface::Area(state) => Textarea::new(state)
                 .readonly(self.readonly)
@@ -318,7 +318,7 @@ impl RenderOnce for TextInput {
                 .bg(surface_bg)
                 .when_some(self.height_px, |area, height_px| area.h(px(height_px)))
                 .w_full()
-                .text_sm()
+                .type_primary()
                 .into_any_element(),
         };
         field_frame(control)
@@ -334,7 +334,7 @@ impl RenderOnce for TextInput {
                     })
             })
             .when(self.invalid, |frame| {
-                frame.border_1().border_color(rgb(palette.danger)).rounded_md()
+                frame.border_1().border_color(rgb(palette.danger)).radius_md()
             })
     }
 }

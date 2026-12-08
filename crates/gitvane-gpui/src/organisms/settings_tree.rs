@@ -12,7 +12,7 @@ use crate::element_ids::{
 };
 use crate::model::{ManagedPage, category_group, page_group};
 use crate::molecules::{empty_state, group_heading};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn category_icon(category: SettingCategory) -> IconName {
@@ -49,8 +49,8 @@ pub fn settings_tree_row(label: &'static str, active: bool, icon: Option<IconNam
         .gap_2()
         .px(px(theme::SPACE_16_PX))
         .py_1()
-        .rounded_md()
-        .text_sm()
+        .radius_md()
+        .type_primary()
         .relative()
         .children(icon.map(|name| icon_sized(name, IconSize::Control, theme::palette().text_muted)))
         .child(div().min_w_0().truncate().child(label));

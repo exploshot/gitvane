@@ -20,6 +20,7 @@ use crate::model::{AgentChannelsModel, ChannelAction, MAILBOX_MODES};
 use crate::molecules::{
     Segment, centred_empty_state, option_row, segmented_control, titled_section,
 };
+use crate::theme::ThemeStyle;
 
 type Handler = ActionHandler<ChannelAction>;
 
@@ -42,7 +43,7 @@ fn message_row(entry: &BusConversationEntry) -> Div {
                 .child(meta_text(sender))
                 .children(state.map(meta_text)),
         )
-        .child(div().text_sm().child(escape_control(&message.body)))
+        .child(div().type_primary().child(escape_control(&message.body)))
 }
 
 fn mailbox_row(mailbox: &BusMailbox, on_action: &Handler) -> Div {

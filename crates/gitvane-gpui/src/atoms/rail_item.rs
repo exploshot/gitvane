@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, ElementId, Stateful, div, px, rgb};
 
 use crate::atoms::{IconName, IconSize, icon_sized, selected_row};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 pub fn rail_item(id: impl Into<ElementId>, name: IconName, active: bool) -> Stateful<Div> {
     let rail = div()
@@ -11,7 +11,7 @@ pub fn rail_item(id: impl Into<ElementId>, name: IconName, active: bool) -> Stat
         .items_center()
         .justify_center()
         .size(px(theme::RAIL_ITEM_SIZE_PX))
-        .rounded_md()
+        .radius_md()
         .bg(rgb(theme::palette().surface))
         .child(icon_sized(
             name,

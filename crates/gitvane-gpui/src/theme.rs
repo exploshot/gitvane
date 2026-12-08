@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use gpui::{App, BoxShadow, FontFeatures, Rgba, WindowAppearance, point, px, rgb, rgba};
+use gpui::{App, BoxShadow, FontFeatures, Rgba, Styled, WindowAppearance, point, px, rgb, rgba};
 use shared_types::durable::{
     AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX,
     GraphHoverLineage, SurfaceDensity,
@@ -442,9 +442,12 @@ pub fn preview(draft: AppearanceDraft, cx: &mut App) {
 pub const SPACE_4_PX: f32 = 4.0;
 pub const SPACE_8_PX: f32 = 8.0;
 pub const SPACE_12_PX: f32 = 12.0;
+pub const RADIUS_XS_PX: f32 = 3.0;
 pub const RADIUS_SM_PX: f32 = 4.0;
 pub const RADIUS_MD_PX: f32 = 6.0;
+pub const RADIUS_XL_PX: f32 = 8.0;
 pub const RADIUS_LG_PX: f32 = 10.0;
+pub const RADIUS_PILL_PX: f32 = 20.0;
 pub const RADIUS_FULL_PX: f32 = 999.0;
 pub const CONTROL_H_SM_PX: f32 = 24.0;
 pub const CONTROL_H_PX: f32 = 28.0;
@@ -454,6 +457,8 @@ pub const ICON_MD_PX: f32 = 14.0;
 pub const ICON_LG_PX: f32 = 16.0;
 pub const ICON_XL_PX: f32 = 20.0;
 pub const ICON_EMPTY_PX: f32 = 32.0;
+pub const TYPE_MICRO_PX: f32 = 9.0;
+pub const TYPE_TINY_PX: f32 = 10.0;
 pub const TYPE_TITLE_PX: f32 = 14.0;
 pub const TYPE_CAPTION_PX: f32 = 11.0;
 pub const TYPE_ROW_PRIMARY_PX: f32 = 13.0;
@@ -588,7 +593,7 @@ pub const CHIP_PADDING_X_PX: f32 = 7.0;
 pub const SOFT_BADGE_HEIGHT_PX: f32 = 16.0;
 pub const TEXT_META_PX: f32 = 10.5;
 pub const SOFT_BADGE_BACKGROUND_PERCENT: u32 = 14;
-pub const DISABLED_OPACITY: f32 = 0.4;
+pub const DISABLED_OPACITY: f32 = 0.55;
 pub const STATUS_DOT_PX: f32 = 8.0;
 pub const COLOR_SWATCH_PX: f32 = 22.0;
 pub const COLOR_SWATCH_RING_PX: f32 = 2.0;
@@ -615,15 +620,15 @@ pub fn island_shadow() -> BoxShadow {
         inset: false,
     }
 }
-const ELEVATION_SHADOW_COLOR: u32 = 0x0000_0040;
-const ELEVATION_OFFSET_Y_PX: f32 = 4.0;
-const ELEVATION_BLUR_PX: f32 = 12.0;
+const SHADOW_LG_COLOR: u32 = 0x0000_0066;
+const SHADOW_LG_OFFSET_Y_PX: f32 = 8.0;
+const SHADOW_LG_BLUR_PX: f32 = 24.0;
 
-pub fn elevation_shadow() -> BoxShadow {
+pub fn shadow_lg() -> BoxShadow {
     BoxShadow {
-        color: rgba(ELEVATION_SHADOW_COLOR).into(),
-        offset: point(px(0.0), px(ELEVATION_OFFSET_Y_PX)),
-        blur_radius: px(ELEVATION_BLUR_PX),
+        color: rgba(SHADOW_LG_COLOR).into(),
+        offset: point(px(0.0), px(SHADOW_LG_OFFSET_Y_PX)),
+        blur_radius: px(SHADOW_LG_BLUR_PX),
         spread_radius: px(0.0),
         inset: false,
     }
@@ -1042,3 +1047,31 @@ pub const AGENT_METRICS_KIND_COLUMN_PX: f32 = 120.0;
 pub const AGENT_METRICS_NUMBER_COLUMN_PX: f32 = 84.0;
 pub const AGENT_METRICS_DAY_COLUMN_PX: f32 = 96.0;
 pub const AGENT_METRICS_THROUGHPUT_DAYS: usize = 14;
+
+pub trait ThemeStyle: Styled + Sized {
+    fn type_primary(self) -> Self {
+        self.text_size(px(TYPE_ROW_PRIMARY_PX))
+    }
+
+    fn type_secondary(self) -> Self {
+        self.text_size(px(TYPE_ROW_SECONDARY_PX))
+    }
+
+    fn radius_xs(self) -> Self {
+        self.rounded(px(RADIUS_XS_PX))
+    }
+
+    fn radius_sm(self) -> Self {
+        self.rounded(px(RADIUS_SM_PX))
+    }
+
+    fn radius_md(self) -> Self {
+        self.rounded(px(RADIUS_MD_PX))
+    }
+
+    fn radius_xl(self) -> Self {
+        self.rounded(px(RADIUS_XL_PX))
+    }
+}
+
+impl<T: Styled + Sized> ThemeStyle for T {}

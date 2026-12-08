@@ -45,6 +45,29 @@ class InstallCliTests(unittest.TestCase):
 
         return replace, rejected
 
+    def test_bundle_schema_file_replaces_executing_the_binary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            build = Path(temporary) / 'build'
+            self.pair(build, 'foreign')
+            (build / 'gv').write_text('not executable on this host')
+            (build / 'gv').chmod(0o700)
+            (build / install_cli.SCHEMA_FILE).write_text(f'{GV_SCHEMA}\n')
+
+            install_cli.install(build, Path(temporary) / 'dist')
+
+            releases = Path(temporary) / 'dist' / install_cli.RELEASES
+            recorded = (releases / install_cli.CURRENT / install_cli.SCHEMA_FILE).read_text()
+            self.assertEqual(recorded, f'{GV_SCHEMA}\n')
+
+    def test_invalid_bundle_schema_file_is_refused(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            build = Path(temporary) / 'build'
+            self.pair(build, 'foreign')
+            (build / install_cli.SCHEMA_FILE).write_text('\n')
+
+            with self.assertRaises(ValueError):
+                install_cli.install(build, Path(temporary) / 'dist')
+
     def test_release_layout_source_installs_its_current_release(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

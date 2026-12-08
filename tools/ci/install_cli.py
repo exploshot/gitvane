@@ -56,6 +56,12 @@ def release_digest(directory: Path) -> str:
 
 def binary_schema(directory: Path) -> int:
     binary = directory / CLI_BINARY
+    recorded = directory / SCHEMA_FILE
+    if recorded.is_file():
+        try:
+            return int(recorded.read_text())
+        except ValueError as error:
+            raise ValueError(f'cannot determine database schema of {binary}: invalid {recorded}') from error
     try:
         result = subprocess.run([str(binary), '--version'], capture_output=True,
                                 text=True, check=False, timeout=SCHEMA_PROBE_SECONDS)

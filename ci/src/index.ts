@@ -78,6 +78,8 @@ const DAEMON_MACOS_OUTPUT = '/daemon-macos-output'
 const MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple-darwin': '(arm64|aarch64)' }
 const MACOS_TARGET_UNSUPPORTED = 'macOS builds support only aarch64-apple-darwin'
 const STRUCTURAL_HELPER = 'gitvane-structural-helper'
+const CLI_SCHEMA_FILE = 'schema'
+const CLI_SCHEMA_SED = 's/.* schema ([0-9]+)[[:space:]]*$/\\1/p'
 const SOURCE_REVISION_PATTERN = /^[0-9a-f]{40}$/
 const BUILD_COMMIT_VARIABLE = 'GITVANE_BUILD_COMMIT'
 const BUILD_COMMIT_LENGTH = 10
@@ -1718,9 +1720,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       const runtime = dag.container({ platform: this.muslPlatform(target) })
         .from(MUSL_RUNTIME_IMAGE)
         .withFile(`/bundle/${CLI_BINARY}`, builder.file(`/cli-output/${CLI_BINARY}`))
-        .withExec([`/bundle/${CLI_BINARY}`, '--version'])
+        .withExec(['sh', '-ec', `/bundle/${CLI_BINARY} --version | sed -En '${CLI_SCHEMA_SED}' > /bundle/${CLI_SCHEMA_FILE}`])
       await runtime.stdout()
-      return builder.directory('/cli-output')
+      return builder.directory('/cli-output').withFile(CLI_SCHEMA_FILE, runtime.file(`/bundle/${CLI_SCHEMA_FILE}`))
     }
     const builder = this.rustToolchainContainer(source, await this.probedCargoJobs(source), `${CARGO_CLI_BUILD_VOLUME_PREFIX}-${target}`)
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file'])
@@ -1733,6 +1735,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['sh', '-ec', `file target/${target}/debug/${STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])
       .withExec(['install', '-D', `target/${target}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
       .withExec(['install', '-D', `target/${target}/debug/${STRUCTURAL_HELPER}`, `/cli-output/${STRUCTURAL_HELPER}`])
+      .withExec(['sh', '-ec', `/cli-output/${CLI_BINARY} --version | sed -En '${CLI_SCHEMA_SED}' > /cli-output/${CLI_SCHEMA_FILE}`])
     return builder.directory('/cli-output')
   }
 

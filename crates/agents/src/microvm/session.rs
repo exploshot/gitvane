@@ -1539,7 +1539,9 @@ pub trait SessionGateway: Send + Sync {
         revision: u64,
         account_id: Option<&shared_types::account_registry::AccountId>,
     ) -> Result<Vec<u8>>;
-    fn bind_run(&self, session: &MicroVmSessionId, run_id: AgentRunId) -> Result<()>;
+    fn bind_run(&self, _session: &MicroVmSessionId, _run_id: AgentRunId) -> Result<()> {
+        Ok(())
+    }
     fn revoke(&self, session: &MicroVmSessionId) -> Result<()>;
     fn switch_policy(
         &self,

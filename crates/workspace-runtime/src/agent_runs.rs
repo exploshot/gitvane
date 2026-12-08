@@ -3105,7 +3105,8 @@ impl RunServices {
     ) -> Result<AgentRun> {
         self.refresh_micro_vm()?;
         let dispatch = Arc::clone(&self.dispatch_lock).lock_owned().await;
-        let run = Box::pin(self.admit_submission(request, automatic_author_isolation)).await?;
+        let run =
+            Box::pin(self.admit_submission(request, automatic_author_isolation, false)).await?;
         if run.state != RunState::Queued {
             return Ok(run);
         }
@@ -3144,15 +3145,11 @@ impl RunServices {
                 if !self.injected_credentials.insert_if_absent(run_id, credential)? {
                     return Err(Error::invalid_agent_run(InvalidRequestSite::RunRequestMismatch));
                 }
-                if let Err(error) = self.store.mark_agent_run_injected(run_id).await {
-                    self.injected_credentials.forget(run_id)?;
-                    return Err(error);
-                }
                 true
             }
             None => false,
         };
-        let admitted = Box::pin(self.admit_submission(request, false)).await;
+        let admitted = Box::pin(self.admit_submission(request, false, inserted)).await;
         let queued = matches!(&admitted, Ok(run) if run.state == RunState::Queued);
         if inserted && !queued {
             self.injected_credentials.forget(run_id)?;
@@ -3238,6 +3235,7 @@ impl RunServices {
         &self,
         request: AgentRunRequest,
         automatic_author_isolation: bool,
+        injected: bool,
     ) -> Result<AgentRun> {
         if request.kind == RunKind::Author {
             let _ = parse_author_task(&request.task_ref)?;
@@ -3303,7 +3301,7 @@ impl RunServices {
             return Err(run_error(AgentRunError::PoolNoAccounts));
         }
         self.start_queue_worker();
-        let run = self.admit_queued(request).await?;
+        let run = self.admit_queued(request, injected).await?;
         if let Some(ids) = &self.command_run_ids {
             ids.lock().map_err(|_| persistence())?.insert(run.run_id);
         }
@@ -3335,7 +3333,7 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub async fn admit_queued_for_test(&self, request: AgentRunRequest) -> Result<AgentRun> {
         let _dispatch = self.dispatch_lock.lock().await;
-        self.admit_queued(request).await
+        self.admit_queued(request, false).await
     }
 
     #[cfg(feature = "test-support")]
@@ -3363,7 +3361,7 @@ impl RunServices {
         self.live.lock().await.remove(&run_id);
     }
 
-    async fn admit_queued(&self, request: AgentRunRequest) -> Result<AgentRun> {
+    async fn admit_queued(&self, request: AgentRunRequest, injected: bool) -> Result<AgentRun> {
         if !self.reconciled.load(Ordering::Acquire) {
             return Err(persistence());
         }
@@ -3453,7 +3451,12 @@ impl RunServices {
                         ended_at_ms: None,
                     };
                     record.run.validate()?;
-                    match runtime.block_on(store.insert_agent_run(record.clone())) {
+                    let inserted = if injected {
+                        runtime.block_on(store.insert_injected_agent_run(record.clone()))
+                    } else {
+                        runtime.block_on(store.insert_agent_run(record.clone()))
+                    };
+                    match inserted {
                         Ok(()) => Ok(record.run),
                         Err(error) => {
                             match existing_run(&runtime, store.as_ref(), &request, &repository_id)?
@@ -7393,11 +7396,6 @@ impl RunServices {
     }
 
     async fn recover_orphan(&self, record: &AgentRunRecord) -> Result<Option<AgentRunRecord>> {
-        if self.store.agent_run_injected(record.run.run_id).await?
-            && !self.injected_credentials.holds(record.run.run_id)?
-        {
-            return Ok(None);
-        }
         let repository = self
             .scope
             .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;

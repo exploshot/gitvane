@@ -3180,14 +3180,6 @@ impl SessionGateway for CapturingGateway {
         Ok(capability)
     }
 
-    fn bind_run(
-        &self,
-        session: &MicroVmSessionId,
-        run_id: shared_types::agent_runtime::AgentRunId,
-    ) -> Result<()> {
-        self.inner.bind_run(session, run_id)
-    }
-
     fn revoke(&self, session: &MicroVmSessionId) -> Result<()> {
         self.inner.revoke(session)
     }
@@ -3218,14 +3210,6 @@ impl SessionGateway for RefreshFailureGateway {
         _account_id: Option<&AccountId>,
     ) -> Result<Vec<u8>> {
         Ok(b"refresh capability".to_vec())
-    }
-
-    fn bind_run(
-        &self,
-        _session: &MicroVmSessionId,
-        _run_id: shared_types::agent_runtime::AgentRunId,
-    ) -> Result<()> {
-        Ok(())
     }
 
     fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
@@ -3260,14 +3244,6 @@ impl SessionGateway for SaturatedRefreshGateway {
         self.filler.issue(session, nonce, revision, account_id)
     }
 
-    fn bind_run(
-        &self,
-        _session: &MicroVmSessionId,
-        _run_id: shared_types::agent_runtime::AgentRunId,
-    ) -> Result<()> {
-        Ok(())
-    }
-
     fn revoke(&self, session: &MicroVmSessionId) -> Result<()> {
         self.filler.revoke(session)
     }
@@ -3300,14 +3276,6 @@ impl SessionGateway for PendingGateway {
         Ok(b"pending capability".to_vec())
     }
 
-    fn bind_run(
-        &self,
-        _session: &MicroVmSessionId,
-        _run_id: shared_types::agent_runtime::AgentRunId,
-    ) -> Result<()> {
-        Ok(())
-    }
-
     fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
         Ok(())
     }
@@ -3338,14 +3306,6 @@ impl SessionGateway for FakeGateway {
         assert_eq!(account_id, self.expected_account.as_ref());
         self.log.lock().expect("log").push("issue");
         Ok(b"fake capability".to_vec())
-    }
-
-    fn bind_run(
-        &self,
-        _session: &MicroVmSessionId,
-        _run_id: shared_types::agent_runtime::AgentRunId,
-    ) -> Result<()> {
-        Ok(())
     }
 
     fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
@@ -3441,14 +3401,6 @@ impl SessionGateway for TimedOutGateway {
         self.inner.issue(session, nonce, revision, account_id)
     }
 
-    fn bind_run(
-        &self,
-        _session: &MicroVmSessionId,
-        _run_id: shared_types::agent_runtime::AgentRunId,
-    ) -> Result<()> {
-        Ok(())
-    }
-
     fn revoke(&self, session: &MicroVmSessionId) -> Result<()> {
         self.inner.revoke(session)
     }
@@ -3484,14 +3436,6 @@ impl SessionGateway for SlowCompleteGateway {
         self.inner.issue(session, nonce, revision, account_id)
     }
 
-    fn bind_run(
-        &self,
-        _session: &MicroVmSessionId,
-        _run_id: shared_types::agent_runtime::AgentRunId,
-    ) -> Result<()> {
-        Ok(())
-    }
-
     fn revoke(&self, session: &MicroVmSessionId) -> Result<()> {
         self.inner.revoke(session)
     }
@@ -3525,14 +3469,6 @@ impl SessionGateway for StreamingGateway {
         _account_id: Option<&shared_types::account_registry::AccountId>,
     ) -> Result<Vec<u8>> {
         Ok(b"stream capability".to_vec())
-    }
-
-    fn bind_run(
-        &self,
-        _session: &MicroVmSessionId,
-        _run_id: shared_types::agent_runtime::AgentRunId,
-    ) -> Result<()> {
-        Ok(())
     }
 
     fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
@@ -13097,14 +13033,6 @@ impl SessionGateway for WebSocketGateway {
         _account_id: Option<&AccountId>,
     ) -> Result<Vec<u8>> {
         Ok(b"websocket capability".to_vec())
-    }
-
-    fn bind_run(
-        &self,
-        _session: &MicroVmSessionId,
-        _run_id: shared_types::agent_runtime::AgentRunId,
-    ) -> Result<()> {
-        Ok(())
     }
 
     fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {

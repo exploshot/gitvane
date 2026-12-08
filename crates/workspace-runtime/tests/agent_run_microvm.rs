@@ -1152,14 +1152,6 @@ impl agents::microvm::session::SessionGateway for RefusingGateway {
         Err(Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentNetworkUnavailable })
     }
 
-    fn bind_run(
-        &self,
-        _session: &MicroVmSessionId,
-        _run_id: shared_types::agent_runtime::AgentRunId,
-    ) -> shared_errors::Result<()> {
-        Ok(())
-    }
-
     fn revoke(&self, _session: &MicroVmSessionId) -> shared_errors::Result<()> {
         Ok(())
     }

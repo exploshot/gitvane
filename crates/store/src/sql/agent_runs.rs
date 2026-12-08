@@ -1320,13 +1320,6 @@ impl SqlStore {
         .await
     }
 
-    pub async fn mark_agent_run_injected(&self, run_id: AgentRunId) -> Result<()> {
-        self.commit_runs(payload_bytes_of(&run_id)?, move |_, writes| {
-            writes.put(&AGENT_RUN_INJECTED_CREDENTIALS, &run_key(&run_id.to_hex()), &())
-        })
-        .await
-    }
-
     pub async fn agent_run_injected(&self, run_id: AgentRunId) -> Result<bool> {
         self.read_runs(move |snapshot| {
             Ok(snapshot.version(&AGENT_RUN_INJECTED_CREDENTIALS, &run_key(&run_id.to_hex()))?
@@ -1431,6 +1424,15 @@ impl SqlStore {
         let payload = payload_bytes_of(&record)?;
         self.commit_runs(payload, move |snapshot, writes| stage_insert(snapshot, writes, &record))
             .await
+    }
+
+    pub async fn insert_injected_agent_run(&self, record: AgentRunRecord) -> Result<()> {
+        let payload = payload_bytes_of(&record)?;
+        self.commit_runs(payload, move |snapshot, writes| {
+            stage_insert(snapshot, writes, &record)?;
+            writes.put(&AGENT_RUN_INJECTED_CREDENTIALS, &run_key(&record.run.run_id.to_hex()), &())
+        })
+        .await
     }
 
     fn sync_bus_session(&self, current: &AgentRunRecord, next: &AgentRunRecord) -> Result<()> {

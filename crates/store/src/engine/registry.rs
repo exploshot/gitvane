@@ -357,6 +357,13 @@ pub const AGENT_RUN_UNREAD_OUTPUT: Keyspace<StoredAgentRunUnreadOutput> =
 pub const AGENT_RUN_INBOX_WAKES: Keyspace<StoredAgentRunInboxWake> =
     Keyspace::new("durable.agent_run_inbox_wakes", &[0x55, 0x0B], 1, DurabilityClass::Synced);
 
+pub const AGENT_RUN_INJECTED_CREDENTIALS: Keyspace<()> = Keyspace::new(
+    "durable.agent_run_injected_credentials",
+    &[0x55, 0x10],
+    1,
+    DurabilityClass::Synced,
+);
+
 pub const AGENT_TOOL_CALLS: Keyspace<StoredAgentToolCall> =
     Keyspace::new("durable.agent_tool_calls", &[0x55, 0x0C], 1, DurabilityClass::Synced);
 
@@ -768,6 +775,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         AGENT_RUN_USER_LAYERS.descriptor(),
         AGENT_RUN_UNREAD_OUTPUT.descriptor(),
         AGENT_RUN_INBOX_WAKES.descriptor(),
+        AGENT_RUN_INJECTED_CREDENTIALS.descriptor(),
         AGENT_TOOL_CALLS.descriptor(),
         AGENT_ARTIFACTS.descriptor(),
         AGENT_ARTIFACTS_BY_RUN.descriptor(),
@@ -957,6 +965,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     AGENT_RUN_USER_LAYERS.prefix(),
     AGENT_RUN_UNREAD_OUTPUT.prefix(),
     AGENT_RUN_INBOX_WAKES.prefix(),
+    AGENT_RUN_INJECTED_CREDENTIALS.prefix(),
     AGENT_TOOL_CALLS.prefix(),
     AGENT_ARTIFACTS.prefix(),
     AGENT_ARTIFACTS_BY_RUN.prefix(),

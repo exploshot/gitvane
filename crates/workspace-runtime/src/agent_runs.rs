@@ -3144,6 +3144,10 @@ impl RunServices {
                 if !self.injected_credentials.insert_if_absent(run_id, credential)? {
                     return Err(Error::invalid_agent_run(InvalidRequestSite::RunRequestMismatch));
                 }
+                if let Err(error) = self.store.mark_agent_run_injected(run_id).await {
+                    self.injected_credentials.forget(run_id)?;
+                    return Err(error);
+                }
                 true
             }
             None => false,
@@ -7389,6 +7393,11 @@ impl RunServices {
     }
 
     async fn recover_orphan(&self, record: &AgentRunRecord) -> Result<Option<AgentRunRecord>> {
+        if self.store.agent_run_injected(record.run.run_id).await?
+            && !self.injected_credentials.holds(record.run.run_id)?
+        {
+            return Ok(None);
+        }
         let repository = self
             .scope
             .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;

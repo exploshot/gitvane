@@ -16,9 +16,9 @@ use crate::agent_records::{
     StoredAgentRunUnreadOutput,
 };
 use crate::engine::{
-    AGENT_RUN_EVENT_CLOCK, AGENT_RUN_PROCESS_IDENTITY, AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN,
-    AGENT_RUN_UNREAD_OUTPUT, AGENT_RUNS, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, Record,
-    RecordKey, RecordVersion, Snapshot, WriteSet,
+    AGENT_RUN_EVENT_CLOCK, AGENT_RUN_INJECTED_CREDENTIALS, AGENT_RUN_PROCESS_IDENTITY,
+    AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN, AGENT_RUN_UNREAD_OUTPUT, AGENT_RUNS, MICROVM_SESSIONS,
+    MICROVM_SESSIONS_BY_RUN, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::sql::bus::{pending_run_inbox_wake, record_run_inbox_wake, stage_run, sync_agent_run};
 use crate::sql::worker::{PayloadBytes, SqlStore, payload_bytes_of};
@@ -1317,6 +1317,21 @@ impl SqlStore {
                 clear_process_identity(snapshot, writes, run_id, attempt, fence)
             },
         )
+        .await
+    }
+
+    pub async fn mark_agent_run_injected(&self, run_id: AgentRunId) -> Result<()> {
+        self.commit_runs(payload_bytes_of(&run_id)?, move |_, writes| {
+            writes.put(&AGENT_RUN_INJECTED_CREDENTIALS, &run_key(&run_id.to_hex()), &())
+        })
+        .await
+    }
+
+    pub async fn agent_run_injected(&self, run_id: AgentRunId) -> Result<bool> {
+        self.read_runs(move |snapshot| {
+            Ok(snapshot.version(&AGENT_RUN_INJECTED_CREDENTIALS, &run_key(&run_id.to_hex()))?
+                != RecordVersion::ABSENT)
+        })
         .await
     }
 

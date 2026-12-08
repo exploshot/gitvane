@@ -628,6 +628,11 @@ pub fn initialize_run_services(
             if let Some(profile) = injected.get(run_id)? {
                 return Ok(profile);
             }
+            if store.agent_run_injected(run_id).await? {
+                return Err(Error::AgentRun {
+                    reason: AgentRunError::AccountCredentialUnavailable,
+                });
+            }
             selected_cli_profile_from_store(&store, &data_dir, &account_id, &transport).await
         })
     });

@@ -172,7 +172,7 @@ def completion_defines(source):
 def completion_harness_source():
     source = SERVICE.read_text()
     start = source.index('static int stop_task_cgroup(')
-    end = source.index('static int task_memory_ceiling(', start)
+    end = source.index('static int merge_agent_overlay(', start)
     cleanup = source[start:end]
     start = source.index('static int cleanup_task_cgroup(')
     end = source.index('static int serve_task(', start)

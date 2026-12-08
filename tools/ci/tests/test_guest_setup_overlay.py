@@ -69,6 +69,7 @@ def setup_harness_source():
                                             '#define SETUP_DEPENDENCY_ROOT ',
                                             '#define SETUP_OVERLAY_OPTIONS_BYTES ',
                                             '#define SETUP_STAGE_PATH_BYTES ',
+                                            '#define OVERLAY_FAILURE_',
                                             '#define TASK_CGROUP_PREFIX ',
                                             '#define TASK_CGROUP_PATH_BYTES ',
                                             '#define TASK_CGROUP_SETTLE_MS ',
@@ -662,15 +663,14 @@ int main(int argc, char **argv)
                 char cgroup[TASK_CGROUP_PATH_BYTES];
                 length = snprintf(cgroup, sizeof(cgroup), TASK_CGROUP_PREFIX "%ld",
                     (long)getpid());
-                int stopped = length > 0 && (size_t)length < sizeof(cgroup)
-                    && stop_task_cgroup(cgroup) == 0;
+                int merged = length > 0 && (size_t)length < sizeof(cgroup)
+                    && merge_agent_overlay(cgroup, getpid()) == 0;
                 if (background_writer > 0) {
                     kill(background_writer, SIGKILL);
                     waitpid(background_writer, NULL, 0);
                     return 69;
                 }
-                if (!stopped || sync_agent_overlay(getpid()) != 0) { return 69; }
-                return 0;
+                return merged ? 0 : 69;
             }
             if (strcmp(argv[3], "symlink-create-failure") == 0) {
                 if (agent_link("tracked.txt", "replacement") != 0) { return 64; }
@@ -1149,9 +1149,12 @@ class GuestSetupOverlayTests(unittest.TestCase):
         service = SERVICE.read_text()
         execute = service.split('static int execute(', 1)[1].split(
             'static int send_inbox_doorbell(', 1)[0]
-        self.assertEqual(execute.count('stop_task_cgroup(cgroup)'), 2)
-        self.assertLess(execute.index('stop_task_cgroup(cgroup)'),
-                        execute.index('sync_agent_overlay(child)'))
+        self.assertEqual(execute.count('merge_agent_overlay(cgroup, child)'), 2)
+        self.assertNotIn('stop_task_cgroup(', execute)
+        merge = service.split('static int merge_agent_overlay(', 1)[1].split(
+            'static int task_memory_ceiling(', 1)[0]
+        self.assertLess(merge.index('stop_task_cgroup(cgroup, &cgroup_step) == 0'),
+                        merge.index('sync_agent_overlay(child)'))
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
@@ -1491,7 +1494,7 @@ class GuestSetupOverlayTests(unittest.TestCase):
                              'second original')
             service = SERVICE.read_text().split('static int execute(', 1)[1].split(
                 'static int send_inbox_doorbell(', 1)[0].split('if (budget.dropped > 0)', 1)[1]
-            self.assertLess(service.index('sync_agent_overlay(child)'),
+            self.assertLess(service.index('merge_agent_overlay(cgroup, child)'),
                             service.index('uint8_t terminal['))
             self.assertIn('residue(cgroup) || merge_result != 0', service)
 
@@ -1697,7 +1700,8 @@ class GuestSetupOverlayTests(unittest.TestCase):
             self.assertEqual(len(agents), 1)
             service = SERVICE.read_text().split('static int execute(', 1)[1].split(
                 'static int send_inbox_doorbell(', 1)[0]
-            self.assertIn('if (merge_result < 0) { code = 126; }', service)
+            self.assertNotIn('if (merge_result < 0) { code = 126; }', service)
+            self.assertIn('merge_result = merge_agent_overlay(cgroup, child);', service)
             self.assertIn('residue(cgroup) || merge_result != 0', service)
 
     def test_restored_setup_without_recorded_output_refuses_agent(self):

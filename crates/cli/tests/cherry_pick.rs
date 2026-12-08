@@ -243,6 +243,7 @@ async fn remote_cherry_pick_executes_through_daemon_grant_with_the_same_json_env
         GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock)).unwrap()),
+        std::env::temp_dir(),
         vec![(ProtocolText::try_from(LABEL.to_owned()).unwrap(), admission)],
     )
     .unwrap();

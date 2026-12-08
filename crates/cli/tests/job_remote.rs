@@ -468,6 +468,7 @@ async fn another_gv_process_resolves_a_real_daemon_job_after_its_session_closes(
         GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock)).unwrap()),
+        std::env::temp_dir(),
         vec![(ProtocolText::try_from(LABEL.to_owned()).unwrap(), admission)],
     )
     .unwrap();
@@ -553,6 +554,7 @@ async fn remote_diff_prints_file_progress_to_stderr() {
         GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock)).unwrap()),
+        std::env::temp_dir(),
         vec![(ProtocolText::try_from(LABEL.to_owned()).unwrap(), admission)],
     )
     .unwrap();

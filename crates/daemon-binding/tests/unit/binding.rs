@@ -510,6 +510,7 @@ fn fixture() -> (tempfile::TempDir, Arc<RepositoryScope>, GitScheduler, DaemonRe
         scheduler.clone(),
         ReadServices::default(),
         leases(),
+        std::env::temp_dir(),
     );
     (root, scope, scheduler, binding)
 }
@@ -1629,6 +1630,7 @@ async fn configured_catalog_keeps_original_admissions_and_new_session_ids() {
         scheduler,
         ReadServices::default(),
         leases(),
+        std::env::temp_dir(),
         vec![(ProtocolText::try_from("Repository".to_owned()).unwrap(), admission)],
     )
     .unwrap();
@@ -1704,6 +1706,7 @@ async fn closing_sessions_during_watch_initialization_drains_every_native_owner(
         scheduler,
         ReadServices::default(),
         leases(),
+        std::env::temp_dir(),
         vec![(ProtocolText::try_from("Repository".to_owned()).unwrap(), admission)],
     )
     .unwrap();

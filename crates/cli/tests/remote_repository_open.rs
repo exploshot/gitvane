@@ -70,6 +70,7 @@ async fn remote_open_registers_a_grant_that_later_commands_target() {
         GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         leases,
+        std::env::temp_dir(),
         vec![(ProtocolText::try_from(FIXTURE_LABEL.to_owned()).unwrap(), admission)],
     )
     .unwrap();

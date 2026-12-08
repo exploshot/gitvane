@@ -364,13 +364,16 @@ async fn serve_claimed(
         runtime.config.path.clone(),
         owned,
     ));
-    let binding = match DaemonReadBinding::with_repositories_and_watches(
-        scope,
-        scheduler,
-        services,
-        leases,
-        repositories,
-    ) {
+    let binding = match daemon_data_directory(&store_config_directory, owned).and_then(|data_dir| {
+        DaemonReadBinding::with_repositories_and_watches(
+            scope,
+            scheduler,
+            services,
+            leases,
+            data_dir,
+            repositories,
+        )
+    }) {
         Ok(binding) => {
             let binding = binding
                 .with_worker_host(workers)

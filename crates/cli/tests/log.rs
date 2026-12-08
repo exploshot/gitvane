@@ -1267,6 +1267,7 @@ fn remote_log_server(
         scheduler,
         services,
         leases,
+        std::env::temp_dir(),
         vec![(ProtocolText::try_from(REMOTE_LOG_GRANT.to_owned()).unwrap(), admission)],
     )
     .unwrap();

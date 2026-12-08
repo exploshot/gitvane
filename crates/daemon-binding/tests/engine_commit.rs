@@ -55,6 +55,7 @@ async fn second_process_observes_engine_commit_without_polling() -> TestResult {
         GitScheduler::new(Default::default())?,
         ReadServices::default(),
         Arc::new(agents::LeaseService::new(LEASE_CAPACITY, Arc::new(agents::SystemLeaseClock))?),
+        std::env::temp_dir(),
         Vec::new(),
     )?
     .with_engine_commits(engine.subscribe());

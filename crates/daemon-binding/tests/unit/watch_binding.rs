@@ -27,6 +27,7 @@ async fn active_snapshot_failure_resyncs_and_keeps_session_open()
         scheduler.clone(),
         ReadServices::default(),
         leases(),
+        std::env::temp_dir(),
         vec![(template.daemon_version.clone(), Arc::new(scope.admit(root.path())?))],
     )?;
     let secret = AuthSecret::generate()?;

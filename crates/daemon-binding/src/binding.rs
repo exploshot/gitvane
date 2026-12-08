@@ -1095,9 +1095,10 @@ impl DaemonReadBinding {
         scheduler: GitScheduler,
         services: ReadServices,
         leases: Arc<LeaseService>,
+        data_dir: std::path::PathBuf,
     ) -> Self {
         Self {
-            live_jobs: Arc::new(LiveJobController::new(Arc::clone(&scope))),
+            live_jobs: Arc::new(LiveJobController::with_data_dir(Arc::clone(&scope), data_dir)),
             engine_commits: None,
             scope,
             scheduler,
@@ -1182,6 +1183,7 @@ impl DaemonReadBinding {
         scheduler: GitScheduler,
         services: ReadServices,
         leases: Arc<LeaseService>,
+        data_dir: std::path::PathBuf,
         repositories: Vec<(ProtocolText, Arc<RepositoryAdmission>)>,
     ) -> Result<Self> {
         if repositories.len() > MAX_GRANTED_REPOSITORIES {
@@ -1190,7 +1192,7 @@ impl DaemonReadBinding {
         for (_, admission) in &repositories {
             scope.validate_repository_admission(admission)?;
         }
-        let mut binding = Self::new(scope, scheduler, services, leases);
+        let mut binding = Self::new(scope, scheduler, services, leases, data_dir);
         binding.repositories = Arc::new(RepositoryRegistry::new(repositories)?);
         Ok(binding)
     }
@@ -1200,6 +1202,7 @@ impl DaemonReadBinding {
         scheduler: GitScheduler,
         services: ReadServices,
         leases: Arc<LeaseService>,
+        data_dir: std::path::PathBuf,
         repositories: Vec<(ProtocolText, Arc<RepositoryAdmission>)>,
     ) -> Result<Self> {
         if repositories.len() > MAX_SUBSCRIPTIONS {
@@ -1207,7 +1210,7 @@ impl DaemonReadBinding {
         }
         let hub = DaemonWatchHub::new(Arc::clone(&scope), scheduler.clone());
         let mut binding =
-            Self::with_repositories(scope, scheduler, services, leases, repositories)?;
+            Self::with_repositories(scope, scheduler, services, leases, data_dir, repositories)?;
         binding.watches = Some(hub);
         Ok(binding)
     }

@@ -326,6 +326,7 @@ async fn command_with_invalidations(
         GitScheduler::new(Default::default()).expect("scheduler"),
         ReadServices::default(),
         Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock)).expect("leases")),
+        std::env::temp_dir(),
         vec![(ProtocolText::try_from(LABEL.to_owned()).expect("label"), admission)],
     )
     .expect("binding");

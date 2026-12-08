@@ -102,10 +102,6 @@ pub struct LiveJobController {
 }
 
 impl LiveJobController {
-    pub fn new(scope: Arc<RepositoryScope>) -> Self {
-        Self::with_store_path(scope, workspace_runtime::data_dir::app_data_dir())
-    }
-
     pub fn with_data_dir(scope: Arc<RepositoryScope>, data_dir: std::path::PathBuf) -> Self {
         Self::with_store_path(scope, Ok(data_dir))
     }

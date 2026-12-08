@@ -1637,7 +1637,7 @@ impl LinuxDriver {
     }
 
     fn pid_lock_path(&self) -> PathBuf {
-        self.directory.join(format!("{VIRTIO_SOCKET}{VIRTIO_PID_LOCK_SUFFIX}"))
+        virtio_pid_lock_path(&self.directory)
     }
 
     fn cleanup(&self, grace: Duration, request_guest_stop: bool) -> Result<GuestExit> {
@@ -1747,6 +1747,10 @@ impl LinuxDriver {
         state.stopped = Some(result.clone());
         result
     }
+}
+
+fn virtio_pid_lock_path(directory: &Path) -> PathBuf {
+    directory.join(format!("{VIRTIO_SOCKET}{VIRTIO_PID_LOCK_SUFFIX}"))
 }
 
 fn remove_virtio_pid_lock(path: &Path) -> io::Result<()> {
@@ -2341,6 +2345,13 @@ pub fn recover_session(session: &MicroVmSessionId, identity: &str) -> Result<Vec
         || metadata.mode() & 0o777 != RUNTIME_MODE
     {
         return Ok(vec![socket_residue(path)]);
+    }
+    let pid_lock = virtio_pid_lock_path(path);
+    if remove_virtio_pid_lock(&pid_lock).is_err() {
+        residue.push(TeardownResidue {
+            kind: ResidueKind::VirtioFsProcess,
+            identifier: pid_lock.display().to_string(),
+        });
     }
     for socket in [&proof.api_socket, &proof.vsock_socket, &proof.virtiofs_socket] {
         match std::fs::symlink_metadata(socket) {

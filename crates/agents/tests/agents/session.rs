@@ -10280,6 +10280,7 @@ fn assert_recovery_reaps_proven_processes_and_removes_runtime_and_scratch(
     let runtime = runtime_root.join(directory_name);
     fs::create_dir(&runtime).expect("runtime session");
     fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
+    fs::write(runtime.join("virtiofs.sock.pid"), b"stale").expect("stale pid lock");
     let scratch = ScratchLayer::create(
         &id,
         &fixture.scratch_root,

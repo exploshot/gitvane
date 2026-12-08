@@ -47,6 +47,7 @@ pub mod grant_restoration;
 pub mod graph_cache;
 pub mod graph_layout;
 pub mod graph_rows;
+pub mod guest_layer_import;
 pub mod guest_layers;
 mod guest_pin_records;
 pub mod jobs;

@@ -1,12 +1,16 @@
 use crate::GlobalArgs;
 use crate::live_client;
-use crate::reply::{Failure, Output, expect_variant};
+use crate::reply::{Failure, Output, expect_variant, settle_live};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use clap::Subcommand;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::guest_artifact::GuestLayerFetch;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use store::guest_layer_cache::GuestLayerStaging;
+use workspace_runtime::guest_layer_import::{IMPORT_CHUNK_BYTES, MAX_IMPORT_BLOB_BYTES};
 use workspace_runtime::guest_layers;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 
@@ -16,7 +20,7 @@ const IMPORT_COMMAND: &str = "layer.import";
 const IMPORT_ABOUT: &str = "Import a guest layer from a local OCI layout directory";
 const DIR_HELP: &str = "Directory holding blobs/sha256/<digest> files";
 const IMPORT_ALL_HELP: &str = "Import the base and every optional guest layer";
-const IMPORT_DAEMON_REFUSED: &str = "layer import runs locally; omit --remote and --daemon";
+const IMPORT_ALL_NAMES: [&str; 4] = ["base", "codex", "claude-code", "rust-toolchain"];
 const PRUNE_COMMAND: &str = "layer.prune";
 const BUILD_COMMAND: &str = "layer.build";
 const USER_STATUS_COMMAND: &str = "layer.user-status";
@@ -34,6 +38,7 @@ const NAME_HELP: &str = "Guest layer name";
 const ALL_HELP: &str = "Fetch the base and every optional guest layer";
 const REMOVE_ALL_HELP: &str = "Remove the base and every optional guest layer";
 const MISSING_NAME: &str = "layer name is required";
+const IMPORT_READ_FAILED: &str = "guest layer import blob could not be read";
 const BUILD_ABOUT: &str = "Build an unsupported, unverified user guest layer";
 const PACKAGES_HELP: &str = "Nixpkgs attributes to include";
 const FLAKE_HELP: &str = "Pinned nixpkgs flake attribute, such as nixpkgs#ripgrep";
@@ -172,9 +177,105 @@ async fn install_layers(
         let name = name.ok_or_else(|| Error::Validation { reason: MISSING_NAME.to_owned() })?;
         vec![guest_layers::fetch(root, &name, fetcher).await?]
     };
-    let text =
-        statuses.iter().map(|status| format!("{}\tinstalled\n", status.name)).collect::<String>();
+    let text = installed_text(&statuses);
     Output::new(command, &statuses, text)
+}
+
+fn installed_text(statuses: &[guest_layers::GuestLayerStatus]) -> String {
+    statuses.iter().map(|status| format!("{}\tinstalled\n", status.name)).collect()
+}
+
+async fn import_daemon(
+    global: &GlobalArgs,
+    dir: PathBuf,
+    name: Option<String>,
+    all: bool,
+) -> Result<Output, Failure> {
+    let names = if all {
+        IMPORT_ALL_NAMES.map(str::to_owned).to_vec()
+    } else {
+        vec![name.ok_or_else(|| Error::Validation { reason: MISSING_NAME.to_owned() })?]
+    };
+    let source = providers::guest_layers::LocalGuestLayerSource::new(dir);
+    let session = live_client::ControllerSession::open(global).await?;
+    let imported = import_names(&session, &source, &names).await;
+    let closed = session.close().await;
+    let (statuses, warning) = settle_live(imported, closed)?;
+    let text = installed_text(&statuses);
+    Ok(Output::new(IMPORT_COMMAND, &statuses, text)?.with_warning(warning))
+}
+
+async fn import_names(
+    session: &live_client::ControllerSession,
+    source: &providers::guest_layers::LocalGuestLayerSource,
+    names: &[String],
+) -> Result<Vec<guest_layers::GuestLayerStatus>, Failure> {
+    let mut statuses = Vec::new();
+    for name in names {
+        let result = session.call(LiveOperation::LayerImportBegin { name: name.clone() }).await?;
+        expect_variant!(result, LiveResult::LayerImportStarted { manifest_digest }, IMPORT_COMMAND);
+        if let Err(failure) = stream_blobs(session, source, name, &manifest_digest).await {
+            let aborted = session
+                .call(LiveOperation::LayerImportAbort { name: name.clone() })
+                .await
+                .map(|_| ());
+            return settle_live(Err(failure), aborted).map(|(statuses, _)| statuses);
+        }
+        let result = session.call(LiveOperation::LayerImportCommit { name: name.clone() }).await?;
+        expect_variant!(result, LiveResult::LayerFetched(installed), IMPORT_COMMAND);
+        statuses.extend(installed);
+    }
+    Ok(statuses)
+}
+
+async fn stream_blobs(
+    session: &live_client::ControllerSession,
+    source: &providers::guest_layers::LocalGuestLayerSource,
+    name: &str,
+    manifest_digest: &str,
+) -> Result<(), Failure> {
+    let mut digests = vec![manifest_digest.to_owned()];
+    for digest in source.blob_digests(manifest_digest)? {
+        if !digests.contains(&digest) {
+            digests.push(digest);
+        }
+    }
+    for digest in digests {
+        let mut file = source.open_blob(&digest, MAX_IMPORT_BLOB_BYTES)?;
+        let mut buffer = vec![0_u8; IMPORT_CHUNK_BYTES];
+        let mut offset = 0_u64;
+        loop {
+            let read = read_chunk(&mut file, &mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            let result = session
+                .call(LiveOperation::LayerImportChunk {
+                    name: name.to_owned(),
+                    digest: digest.clone(),
+                    offset,
+                    data: STANDARD.encode(&buffer[..read]),
+                })
+                .await?;
+            expect_variant!(result, LiveResult::LayerImportAccepted, IMPORT_COMMAND);
+            offset += read as u64;
+        }
+    }
+    Ok(())
+}
+
+fn read_chunk(file: &mut std::fs::File, buffer: &mut [u8]) -> Result<usize, Failure> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        let read = file
+            .read(&mut buffer[filled..])
+            .map_err(|_| Error::Validation { reason: IMPORT_READ_FAILED.to_owned() })?;
+        if read == 0 {
+            break;
+        }
+        filled += read;
+    }
+    Ok(filled)
 }
 
 async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output, Failure> {
@@ -196,15 +297,10 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
                 live_client::request_host_controller(global, LiveOperation::LayerFetch { name })
                     .await?;
             expect_variant!(result, LiveResult::LayerFetched(statuses), FETCH_COMMAND);
-            let text = statuses
-                .iter()
-                .map(|status| format!("{}\tinstalled\n", status.name))
-                .collect::<String>();
+            let text = installed_text(&statuses);
             Ok(Output::new(FETCH_COMMAND, &statuses, text)?.with_warning(warning))
         }
-        LayerCommand::Import { .. } => {
-            Err(Error::Validation { reason: IMPORT_DAEMON_REFUSED.to_owned() }.into())
-        }
+        LayerCommand::Import { dir, name, all } => import_daemon(global, dir, name, all).await,
         LayerCommand::Prune => {
             let (result, warning) =
                 live_client::request_host_controller(global, LiveOperation::LayerPrune).await?;

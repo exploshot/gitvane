@@ -96,6 +96,10 @@ pub enum LiveOperation {
     AcknowledgeWorkerOutput { subscription: u64, delivered: u64 },
     LayerStatus,
     LayerFetch { name: Option<String> },
+    LayerImportBegin { name: String },
+    LayerImportChunk { name: String, digest: String, offset: u64, data: String },
+    LayerImportCommit { name: String },
+    LayerImportAbort { name: String },
     LayerRemove { name: Option<String> },
     LayerPrune,
     UserLayerStatus,
@@ -130,6 +134,10 @@ impl RpcOperation for LiveOperation {
             | Self::LaunchWorker { .. }
             | Self::AcknowledgeWorkerOutput { .. }
             | Self::LayerFetch { .. }
+            | Self::LayerImportBegin { .. }
+            | Self::LayerImportChunk { .. }
+            | Self::LayerImportCommit { .. }
+            | Self::LayerImportAbort { .. }
             | Self::LayerRemove { .. }
             | Self::LayerPrune
             | Self::UserLayerBuild { .. }
@@ -187,6 +195,8 @@ pub enum LiveResult {
     WorkerOutputAcknowledged { subscription: u64, delivered: u64 },
     LayerStatus(Vec<GuestLayerStatus>),
     LayerFetched(Vec<GuestLayerStatus>),
+    LayerImportStarted { manifest_digest: String },
+    LayerImportAccepted,
     LayerRemoved(usize),
     LayerPruned(usize),
     UserLayerStatus(Vec<UserLayerStatus>),
@@ -222,7 +232,15 @@ impl LiveResult {
                     LiveOperation::AcknowledgeWorkerOutput { .. }
                 )
                 | (Self::LayerStatus(_), LiveOperation::LayerStatus)
-                | (Self::LayerFetched(_), LiveOperation::LayerFetch { .. })
+                | (
+                    Self::LayerFetched(_),
+                    LiveOperation::LayerFetch { .. } | LiveOperation::LayerImportCommit { .. }
+                )
+                | (Self::LayerImportStarted { .. }, LiveOperation::LayerImportBegin { .. })
+                | (
+                    Self::LayerImportAccepted,
+                    LiveOperation::LayerImportChunk { .. } | LiveOperation::LayerImportAbort { .. }
+                )
                 | (Self::LayerRemoved(_), LiveOperation::LayerRemove { .. })
                 | (Self::LayerPruned(_), LiveOperation::LayerPrune)
                 | (Self::UserLayerStatus(_), LiveOperation::UserLayerStatus)

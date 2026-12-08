@@ -46,28 +46,58 @@ pub(crate) async fn request_host_controller(
     exchange(client, operation, LiveTarget::HostController).await
 }
 
+pub(crate) struct ControllerSession {
+    client: Client,
+}
+
+impl ControllerSession {
+    pub(crate) async fn open(global: &GlobalArgs) -> Result<Self, Failure> {
+        let runtime = runtime_directory(global)?;
+        let client = open_host_client(&runtime).await.map_err(|failure| match failure {
+            Failure::Local(error) => transport_failure(error, LiveTarget::HostController),
+            other => other,
+        })?;
+        Ok(Self { client })
+    }
+
+    pub(crate) async fn call(&self, operation: LiveOperation) -> Result<LiveResult, Failure> {
+        call(&self.client, operation, LiveTarget::HostController).await
+    }
+
+    pub(crate) async fn close(self) -> Result<(), Failure> {
+        self.client
+            .shutdown()
+            .await
+            .map_err(|error| transport_failure(error, LiveTarget::HostController))
+    }
+}
+
 async fn exchange(
     client: Client,
     operation: LiveOperation,
     target: LiveTarget,
 ) -> Result<(LiveResult, Option<String>), Failure> {
+    let response = call(&client, operation, target).await;
+    let closed = client.shutdown().await;
+    settle_live(response, closed.map_err(|error| transport_failure(error, target)))
+}
+
+async fn call(
+    client: &Client,
+    operation: LiveOperation,
+    target: LiveTarget,
+) -> Result<LiveResult, Failure> {
     let response = client
         .request(client.host_grant().clone(), RepositoryOperation::LiveControl(operation.clone()))
-        .await;
-    let closed = client.shutdown().await;
-    let response =
-        response.map_err(|error| transport_failure(error, target)).and_then(|response| {
-            match response {
-                RpcResponse::Success(success) => match success.result {
-                    RepositoryResult::LiveControl(result) if result.matches(&operation) => {
-                        Ok(result)
-                    }
-                    _ => Err(result_mismatch(LIVE_OPERATION)),
-                },
-                RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),
-            }
-        });
-    settle_live(response, closed.map_err(|error| transport_failure(error, target)))
+        .await
+        .map_err(|error| transport_failure(error, target))?;
+    match response {
+        RpcResponse::Success(success) => match success.result {
+            RepositoryResult::LiveControl(result) if result.matches(&operation) => Ok(result),
+            _ => Err(result_mismatch(LIVE_OPERATION)),
+        },
+        RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),
+    }
 }
 
 fn transport_failure(error: Error, target: LiveTarget) -> Failure {

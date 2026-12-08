@@ -335,6 +335,40 @@ impl LocalGuestLayerSource {
     pub fn new(root: PathBuf) -> Self {
         Self { root }
     }
+
+    pub fn blob_digests(&self, manifest_digest: &str) -> Result<Vec<String>> {
+        if !valid_digest(manifest_digest) {
+            return Err(invalid());
+        }
+        let mut bytes = Vec::new();
+        self.open_blob(manifest_digest, MAX_MANIFEST_BYTES)?
+            .take(MAX_MANIFEST_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| unavailable())?;
+        if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(invalid());
+        }
+        let manifest: OciManifest = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        manifest
+            .layers
+            .iter()
+            .map(|layer| {
+                layer
+                    .digest
+                    .strip_prefix("sha256:")
+                    .filter(|digest| valid_digest(digest))
+                    .map(str::to_owned)
+                    .ok_or_else(invalid)
+            })
+            .collect()
+    }
+
+    pub fn open_blob(&self, digest: &str, limit: u64) -> Result<std::fs::File> {
+        if !valid_digest(digest) {
+            return Err(invalid());
+        }
+        open_local_blob(&local_blob_path(&self.root, digest), limit)
+    }
 }
 
 impl GuestLayerFetch<GuestLayerStaging> for LocalGuestLayerSource {

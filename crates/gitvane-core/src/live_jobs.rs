@@ -194,6 +194,35 @@ impl LiveJobController {
                         .map(LiveResult::LayerFetched),
                 }
             }
+            LiveOperation::LayerImportBegin { name } => {
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                workspace_runtime::guest_layer_import::begin(data, &name)
+                    .await
+                    .map(|manifest_digest| LiveResult::LayerImportStarted { manifest_digest })
+            }
+            LiveOperation::LayerImportChunk { name, digest, offset, data: encoded } => {
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                workspace_runtime::guest_layer_import::append(data, &name, digest, offset, encoded)
+                    .await
+                    .map(|()| LiveResult::LayerImportAccepted)
+            }
+            LiveOperation::LayerImportCommit { name } => {
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                let source = providers::guest_layers::LocalGuestLayerSource::new(
+                    workspace_runtime::guest_layer_import::staging_root(data, &name)?,
+                );
+                let installed = workspace_runtime::guest_layers::fetch(data, &name, &source).await;
+                let discarded = workspace_runtime::guest_layer_import::discard(data, &name).await;
+                let status = installed?;
+                discarded?;
+                Ok(LiveResult::LayerFetched(vec![status]))
+            }
+            LiveOperation::LayerImportAbort { name } => {
+                let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                workspace_runtime::guest_layer_import::discard(data, &name)
+                    .await
+                    .map(|()| LiveResult::LayerImportAccepted)
+            }
             LiveOperation::LayerPrune => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
                 workspace_runtime::guest_layers::prune_with_lock_probe(

@@ -8,6 +8,7 @@ use crate::views;
 use clap::Subcommand;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use gitvane_core::model_providers::{self, ModelProviderSnapshot};
+use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
@@ -33,6 +34,7 @@ use workspace_runtime::agent_environment::{
     EnvironmentTarget, environment_host_approval, environment_status, environment_target,
     prune_environment, rebuild_environment,
 };
+use workspace_runtime::agent_run_credential::InjectedCredential;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_ownership::{
     MAX_AGENT_RUN_RESULT_BYTES, ownership_field, ownership_page,
@@ -55,6 +57,8 @@ const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const ARTIFACT_NOT_UTF8: &str = "artifact content is not valid UTF-8 at byte offset";
 const ARTIFACT_CONTINUATION_INVALID: &str = "artifact continuation is invalid";
 const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
+const INJECT_ACCOUNT_REQUIRED: &str = "credential injection requires an account pin in the request";
+const INJECT_REMOTE_ONLY: &str = "credential injection requires --remote";
 const REQUEST_INVALID: &str = "agent run request is invalid";
 const FAILURE_LABEL: &str = "\tfailure=";
 const OS_SANDBOX_WEAKER_LABEL: &str = "\tOS sandbox (weaker isolation)";
@@ -347,6 +351,11 @@ pub enum RunCommand {
         request: String,
         #[arg(long, value_parser = crate::parse_text, help = "Model ID for this run; overrides the configured CLI default")]
         model: Option<String>,
+        #[arg(
+            long,
+            help = "Send this machine's subscription credential to the remote daemon for this run only"
+        )]
+        inject_credential: bool,
     },
     #[command(about = SHOW_ABOUT)]
     Show {
@@ -533,6 +542,9 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
     let Target::Local(local) = target else {
         return run_remote(command, target, json).await;
     };
+    if matches!(&command, RunCommand::Start { inject_credential: true, .. }) {
+        return Err(Error::Validation { reason: INJECT_REMOTE_ONLY.to_owned() }.into());
+    }
     Box::pin(run_local(command, local, json)).await
 }
 
@@ -665,10 +677,37 @@ fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunReq
     Ok(request)
 }
 
+async fn local_injected_credential(
+    request: &AgentRunRequest,
+) -> Result<InjectedCredential, Failure> {
+    let account_id = request
+        .input
+        .account_pin()
+        .ok_or_else(|| Error::Validation { reason: INJECT_ACCOUNT_REQUIRED.to_owned() })?;
+    let data_dir = crate::data_dir::app_data_dir()?;
+    let store = store::open_peer_sql_store(&data_dir)?;
+    let transport: Arc<dyn HttpTransport> =
+        Arc::new(ReqwestTransport::new(TransportConfig::default())?);
+    let profile = gitvane_core::agent_run_setup::selected_cli_profile_from_store(
+        &store, &data_dir, account_id, &transport,
+    )
+    .await?;
+    Ok(InjectedCredential::from_profile(&profile))
+}
+
 async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<Output, Failure> {
     let (name, operation) = match command {
-        RunCommand::Start { request, model } => {
-            (START_COMMAND, AgentRunOperation::Start(Box::new(parse_run_request(&request, model)?)))
+        RunCommand::Start { request, model, inject_credential } => {
+            let request = Box::new(parse_run_request(&request, model)?);
+            let operation = if inject_credential {
+                AgentRunOperation::StartInjected {
+                    credential: local_injected_credential(&request).await?,
+                    request,
+                }
+            } else {
+                AgentRunOperation::Start(request)
+            };
+            (START_COMMAND, operation)
         }
         RunCommand::Show { run_id } => (
             SHOW_COMMAND,
@@ -936,7 +975,7 @@ async fn run_with_services_mode(
 ) -> Result<Output, Failure> {
     let repository = repository_path(local)?;
     match command {
-        RunCommand::Start { request, model } => {
+        RunCommand::Start { request, model, .. } => {
             let request = parse_run_request(&request, model)?;
             if request.repository_path != repository {
                 return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() }.into());

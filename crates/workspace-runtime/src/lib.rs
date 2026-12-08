@@ -4,6 +4,7 @@ pub mod agent_environment;
 pub mod agent_history;
 pub mod agent_leases;
 pub mod agent_run_accounts;
+pub mod agent_run_credential;
 pub mod agent_run_launch;
 pub mod agent_run_microvm;
 pub mod agent_run_ownership;

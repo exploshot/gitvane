@@ -1340,6 +1340,7 @@ async fn headless_show_list_and_replay_refuse_recorded_runs() {
         RunCommand::Start {
             request: serde_json::to_string(&request_for(&fixture, run_id)).unwrap(),
             model: None,
+            inject_credential: false,
         },
     )
     .await;
@@ -1452,7 +1453,7 @@ async fn agent_stats_text_keeps_omitted_token_fields_unreported() {
     let request = request_for(&fixture, AgentRunId::from_bytes([RECORDED_RUN_SEED; 16]));
     let started = run_command(
         &fixture,
-        RunCommand::Start { request: serde_json::to_string(&request).unwrap(), model: None },
+        RunCommand::Start { request: serde_json::to_string(&request).unwrap(), model: None, inject_credential: false },
     )
     .await;
     let run: AgentRun = serde_json::from_value(started.result).unwrap();
@@ -1502,6 +1503,7 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
         RunCommand::Start {
             request: serde_json::to_string(&request).unwrap(),
             model: Some(RUN_MODEL.to_owned()),
+            inject_credential: false,
         },
     )
     .await;
@@ -1584,6 +1586,7 @@ async fn run_show_exposes_persisted_validation_reason() {
         RunCommand::Start {
             request: serde_json::to_string(&request).expect("request"),
             model: None,
+            inject_credential: false,
         },
     )
     .await;
@@ -1811,7 +1814,7 @@ async fn run_detail_text_includes_egress_decisions_and_overflow() {
     let request = request_for(&fixture, AgentRunId::from_bytes([3; 16]));
     let started = run_command(
         &fixture,
-        RunCommand::Start { request: serde_json::to_string(&request).unwrap(), model: None },
+        RunCommand::Start { request: serde_json::to_string(&request).unwrap(), model: None, inject_credential: false },
     )
     .await;
     let run: AgentRun = serde_json::from_value(started.result).unwrap();
@@ -2411,6 +2414,7 @@ async fn headless_controls_refuse_live_owner_and_resume_without_mutating() {
         RunCommand::Start {
             request: serde_json::to_string(&request_for(&fixture, run_id)).unwrap(),
             model: None,
+            inject_credential: false,
         },
     )
     .await;
@@ -2496,6 +2500,7 @@ async fn headless_controls_return_idempotent_states_and_transition_errors() {
         RunCommand::Start {
             request: serde_json::to_string(&request_for(&fixture, run_id)).unwrap(),
             model: None,
+            inject_credential: false,
         },
     )
     .await;

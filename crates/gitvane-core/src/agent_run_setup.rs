@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 use store::SqlStore;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_accounts::initialize_model_pool;
+use workspace_runtime::agent_run_credential::InjectedCredentials;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
@@ -281,6 +282,18 @@ pub async fn selected_cli_profile_for_account(
     .await?;
     SelectedCliProfile::new(cli.to_owned(), bytes)
         .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+}
+
+pub async fn selected_cli_profile_from_store(
+    store: &SqlStore,
+    app_data_dir: &Path,
+    account_id: &AccountId,
+    transport: &Arc<dyn HttpTransport>,
+) -> Result<SelectedCliProfile> {
+    let (registry, _) = store
+        .load_configured_account_registry_revision()
+        .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
+    selected_cli_profile_for_account(&registry, app_data_dir, account_id, transport).await
 }
 
 fn runner_for_bundle(
@@ -597,23 +610,28 @@ pub fn initialize_run_services(
         services = services.with_durable_account_lanes(profile_root.clone());
     }
 
+    let injected_credentials = InjectedCredentials::default();
+    services = services.with_injected_credentials(injected_credentials.clone());
     let gateway = Arc::new(
-        ProviderSessionGateway::configured(Arc::clone(&store)).with_profile_root(profile_root),
+        ProviderSessionGateway::configured(Arc::clone(&store))
+            .with_profile_root(profile_root)
+            .with_injected_credentials(injected_credentials.clone()),
     );
     let refresh_transport: Arc<dyn HttpTransport> =
         Arc::new(ReqwestTransport::new(TransportConfig::default())?);
     let selected_profile_store = Arc::clone(&store);
     let selected_profile_data_dir = app_data_dir.to_path_buf();
-    let profile_loader: Arc<SelectedCliProfileLoader> = Arc::new(move |account_id| {
+    let loader_credentials = injected_credentials;
+    let profile_loader: Arc<SelectedCliProfileLoader> = Arc::new(move |run_id, account_id| {
         let store = Arc::clone(&selected_profile_store);
         let data_dir = selected_profile_data_dir.clone();
         let transport = Arc::clone(&refresh_transport);
+        let injected = loader_credentials.clone();
         Box::pin(async move {
-            let (registry, _) =
-                store.load_configured_account_registry_revision().map_err(|_| {
-                    Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable }
-                })?;
-            selected_cli_profile_for_account(&registry, &data_dir, &account_id, &transport).await
+            if let Some(profile) = injected.get(run_id)? {
+                return Ok(profile);
+            }
+            selected_cli_profile_from_store(&store, &data_dir, &account_id, &transport).await
         })
     });
     let detector = match resource_dir {

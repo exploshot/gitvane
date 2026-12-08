@@ -9,6 +9,7 @@ use crate::agent_environment::AgentEnvironmentPlan;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
 use crate::agent_history::AgentHistoryService;
 use crate::agent_run_accounts::{model_family, tool_for_cli};
+use crate::agent_run_credential::InjectedCredentials;
 use crate::agent_run_launch::RunLaunchConfig;
 use crate::dispatch_backoff::DispatchBackoff;
 use crate::isolation_backend::{IsolationBackend, MicroVmDetection, MicroVmRedetector};
@@ -19,7 +20,7 @@ use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_
 use crate::stack_mutation::execute_guarded_stack_mutation;
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::overlay::ScratchLayer;
-use agents::microvm::session::McpHostChannel;
+use agents::microvm::session::{McpHostChannel, SelectedCliProfile};
 use agents::{
     ANTHROPIC_BASE_URL_KEY, AccountLeaseGuard, AgentCliDriver, AgentEnvironmentCommand,
     AgentEnvironmentRun, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, ClaudeCodeDriver,
@@ -1068,6 +1069,7 @@ pub struct RunServices {
     micro_vm_redetector: Option<Arc<MicroVmRedetector>>,
     redetect_lock: Arc<Mutex<()>>,
     mcp_host: Option<Arc<dyn RunMcpHost>>,
+    injected_credentials: InjectedCredentials,
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     abandoned_authors: Arc<AsyncMutex<HashSet<AgentRunId>>>,
@@ -1319,6 +1321,7 @@ impl RunServices {
             micro_vm_redetector: None,
             redetect_lock: Arc::new(Mutex::new(())),
             mcp_host: None,
+            injected_credentials: InjectedCredentials::default(),
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             abandoned_authors: Arc::new(AsyncMutex::new(HashSet::new())),
@@ -1559,6 +1562,24 @@ impl RunServices {
             .map_err(|error| map_lease_error(&admission, error))
     }
 
+    async fn transition_forgetting(
+        &self,
+        record: &AgentRunRecord,
+        transition: RunTransition,
+    ) -> Result<AgentRun> {
+        let run = transition_record_async(self.store.as_ref(), record, transition).await?;
+        if matches!(
+            run.state,
+            RunState::Completed
+                | RunState::Failed
+                | RunState::Cancelled
+                | RunState::RecoveryBlocked
+        ) {
+            self.injected_credentials.forget(run.run_id)?;
+        }
+        Ok(run)
+    }
+
     async fn terminal_transition(
         &self,
         current: &AgentRunRecord,
@@ -1595,9 +1616,10 @@ impl RunServices {
                         inputs,
                     )
                     .await?;
+                self.injected_credentials.forget(next.run.run_id)?;
                 next.run
             }
-            None => transition_record_async(self.store.as_ref(), current, transition).await?,
+            None => self.transition_forgetting(current, transition).await?,
         };
         self.settlement_notify.notify_waiters();
         #[cfg(feature = "test-support")]
@@ -1731,6 +1753,7 @@ impl RunServices {
             return Err(persistence());
         }
         let stop = self.stop_terminal_guest(current, entry).await?;
+        self.injected_credentials.forget(current.run.run_id)?;
         let invalid_cause = {
             let output = entry.output_slot.value.lock().await;
             match output.as_ref() {
@@ -2362,6 +2385,11 @@ impl RunServices {
 
     pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {
         self.mcp_host = Some(host);
+        self
+    }
+
+    pub fn with_injected_credentials(mut self, credentials: InjectedCredentials) -> Self {
+        self.injected_credentials = credentials;
         self
     }
 
@@ -3108,13 +3136,31 @@ impl RunServices {
     }
 
     pub async fn submit_external_admitted(&self, request: AgentRunRequest) -> Result<AgentRun> {
+        self.submit_external_admitted_with_credential(request, None).await
+    }
+
+    pub async fn submit_external_admitted_with_credential(
+        &self,
+        request: AgentRunRequest,
+        credential: Option<SelectedCliProfile>,
+    ) -> Result<AgentRun> {
         if request.kind == RunKind::Conflict {
             return Err(Error::ConflictAgentRefused {
                 reason: ConflictAgentRefusal::InvalidBundle,
             });
         }
-        let run = Box::pin(self.admit_submission(request, false)).await?;
-        if run.state != RunState::Queued {
+        let run_id = request.run_id;
+        let inserted = match credential {
+            Some(credential) => self.injected_credentials.insert_if_absent(run_id, credential)?,
+            None => false,
+        };
+        let admitted = Box::pin(self.admit_submission(request, false)).await;
+        let queued = matches!(&admitted, Ok(run) if run.state == RunState::Queued);
+        if inserted && !queued {
+            self.injected_credentials.forget(run_id)?;
+        }
+        let run = admitted?;
+        if !queued {
             return Ok(run);
         }
         self.spawn_submitted_dispatch(run.run_id, None);
@@ -3143,6 +3189,7 @@ impl RunServices {
     async fn settle_dispatch_error(&self, run_id: AgentRunId, error: &Error) -> Result<()> {
         let current = self.store.get_agent_run(run_id).await?;
         if !matches!(current.run.state, RunState::Queued | RunState::Preparing) {
+            self.injected_credentials.forget(run_id)?;
             return Ok(());
         }
         if current.run.state == RunState::Queued
@@ -3160,25 +3207,19 @@ impl RunServices {
         {
             return Ok(());
         }
-        let failed = match transition_record_async(
-            self.store.as_ref(),
-            &current,
-            launch_error_transition(error),
-        )
-        .await
-        {
-            Ok(failed) => failed,
-            Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
-                return Ok(());
-            }
-            Err(error) => return Err(error),
-        };
+        let failed =
+            match self.transition_forgetting(&current, launch_error_transition(error)).await {
+                Ok(failed) => failed,
+                Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
         if failed.state == RunState::Failed {
             self.store.release_agent_run_pending_output(run_id).await?;
             if failed.worktree_id.is_some() && failed.disposition == WorktreeDisposition::Active {
                 let current = self.store.get_agent_run(run_id).await?;
-                transition_record_async(
-                    self.store.as_ref(),
+                self.transition_forgetting(
                     &current,
                     RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
                 )
@@ -3493,7 +3534,7 @@ impl RunServices {
             return Ok(record.run);
         }
         if record.owner_instance_id.is_some() {
-            transition_record_async(self.store.as_ref(), &record, RunTransition::Requeued).await?;
+            self.transition_forgetting(&record, RunTransition::Requeued).await?;
             record = self.store.get_agent_run(run.run_id).await?;
         }
         if self.admit_source(&record).is_err() {
@@ -5042,7 +5083,7 @@ impl RunServices {
                 let current = self.store.get_agent_run(run_id).await?;
                 let transition = launch_error_transition(&error);
                 if current.run.state == RunState::Preparing {
-                    transition_record_async(self.store.as_ref(), &current, transition).await?;
+                    self.transition_forgetting(&current, transition).await?;
                     #[cfg(feature = "test-support")]
                     self.state_notify.notify_waiters();
                 }
@@ -6914,12 +6955,12 @@ impl RunServices {
                     && settled.disposition == WorktreeDisposition::Active
                 {
                     let current = self.store.get_agent_run(settled.run_id).await?;
-                    settled = transition_record_async(
-                        self.store.as_ref(),
-                        &current,
-                        RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-                    )
-                    .await?;
+                    settled = self
+                        .transition_forgetting(
+                            &current,
+                            RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                        )
+                        .await?;
                     report.settled = report.settled.checked_add(1).ok_or_else(persistence)?;
                 }
                 if settled.state == RunState::RecoveryBlocked {
@@ -7101,12 +7142,8 @@ impl RunServices {
                         });
                         match admission {
                             Ok(true) => {
-                                transition_record_async(
-                                    self.store.as_ref(),
-                                    &record,
-                                    RunTransition::CooldownElapsed,
-                                )
-                                .await?;
+                                self.transition_forgetting(&record, RunTransition::CooldownElapsed)
+                                    .await?;
                             }
                             Ok(false) => {}
                             Err(_) => self.fail_waiting(&record, RunFailure::Admission).await?,
@@ -7304,23 +7341,17 @@ impl RunServices {
     async fn fail_queued(&self, run_id: AgentRunId, failure: RunFailure) -> Result<()> {
         let current = self.store.get_agent_run(run_id).await?;
         if current.run.state == RunState::Queued {
-            let failed = match transition_record_async(
-                self.store.as_ref(),
-                &current,
-                RunTransition::Failed(failure),
-            )
-            .await
-            {
-                Ok(failed) => failed,
-                Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
-                    return Ok(());
-                }
-                Err(error) => return Err(error),
-            };
+            let failed =
+                match self.transition_forgetting(&current, RunTransition::Failed(failure)).await {
+                    Ok(failed) => failed,
+                    Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                };
             if failed.worktree_id.is_some() && failed.disposition == WorktreeDisposition::Active {
                 let current = self.store.get_agent_run(run_id).await?;
-                transition_record_async(
-                    self.store.as_ref(),
+                self.transition_forgetting(
                     &current,
                     RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
                 )
@@ -7333,13 +7364,10 @@ impl RunServices {
     }
 
     async fn fail_waiting(&self, record: &AgentRunRecord, failure: RunFailure) -> Result<()> {
-        let failed =
-            transition_record_async(self.store.as_ref(), record, RunTransition::Failed(failure))
-                .await?;
+        let failed = self.transition_forgetting(record, RunTransition::Failed(failure)).await?;
         if failed.worktree_id.is_some() && failed.disposition == WorktreeDisposition::Active {
             let current = self.store.get_agent_run(failed.run_id).await?;
-            transition_record_async(
-                self.store.as_ref(),
+            self.transition_forgetting(
                 &current,
                 RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
             )
@@ -7644,41 +7672,36 @@ impl RunServices {
                 gate.reached.notify_one();
                 gate.release.notified().await;
             }
-            let cancelled = match transition_record_async(
-                self.store.as_ref(),
-                &record,
-                RunTransition::Cancelled,
-            )
-            .await
-            {
-                Ok(cancelled) => cancelled,
-                Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
-                    let winner = self.store.get_agent_run(run_id).await?;
-                    return match winner.run.state {
-                        RunState::Cancelled | RunState::Failed | RunState::Completed => {
-                            Ok(winner.run)
-                        }
-                        RunState::Queued => Err(run_error(AgentRunError::RevisionConflict {
-                            run_id: run_id.to_hex(),
-                        })),
-                        _ => Err(run_error(AgentRunError::AlreadyAdmitted {
-                            run_id: run_id.to_hex(),
-                        })),
-                    };
-                }
-                Err(error) => return Err(error),
-            };
+            let cancelled =
+                match self.transition_forgetting(&record, RunTransition::Cancelled).await {
+                    Ok(cancelled) => cancelled,
+                    Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+                        let winner = self.store.get_agent_run(run_id).await?;
+                        return match winner.run.state {
+                            RunState::Cancelled | RunState::Failed | RunState::Completed => {
+                                Ok(winner.run)
+                            }
+                            RunState::Queued => Err(run_error(AgentRunError::RevisionConflict {
+                                run_id: run_id.to_hex(),
+                            })),
+                            _ => Err(run_error(AgentRunError::AlreadyAdmitted {
+                                run_id: run_id.to_hex(),
+                            })),
+                        };
+                    }
+                    Err(error) => return Err(error),
+                };
             self.queue_notify.notify_one();
             if cancelled.worktree_id.is_some()
                 && cancelled.disposition == WorktreeDisposition::Active
             {
                 let current = self.store.get_agent_run(run_id).await?;
-                return transition_record_async(
-                    self.store.as_ref(),
-                    &current,
-                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-                )
-                .await;
+                return self
+                    .transition_forgetting(
+                        &current,
+                        RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                    )
+                    .await;
             }
             return Ok(cancelled);
         }
@@ -7687,12 +7710,9 @@ impl RunServices {
             && record.owner_instance_id.is_none()
             && (self.admit_record(&record).is_err() || self.worktree_changed(&record))
         {
-            transition_record_async(self.store.as_ref(), &record, RunTransition::CancelRequested)
-                .await?;
+            self.transition_forgetting(&record, RunTransition::CancelRequested).await?;
             let intent = self.store.get_agent_run(run_id).await?;
-            let cancelled =
-                transition_record_async(self.store.as_ref(), &intent, RunTransition::Cancelled)
-                    .await?;
+            let cancelled = self.transition_forgetting(&intent, RunTransition::Cancelled).await?;
             let cleanup = self.current_account_pool().and_then(|pool| match pool {
                 Some(pool) => pool.cancel(run_id),
                 None => Ok(()),
@@ -7705,12 +7725,12 @@ impl RunServices {
                 && cancelled.disposition == WorktreeDisposition::Active
             {
                 let current = self.store.get_agent_run(run_id).await?;
-                return transition_record_async(
-                    self.store.as_ref(),
-                    &current,
-                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-                )
-                .await;
+                return self
+                    .transition_forgetting(
+                        &current,
+                        RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                    )
+                    .await;
             }
             return Ok(cancelled);
         }
@@ -7754,6 +7774,7 @@ impl RunServices {
                         return Err(error);
                     }
                     live.remove(&run_id);
+                    self.injected_credentials.forget(run_id)?;
                     self.queue_notify.notify_one();
                 }
                 return Ok(result.run);
@@ -7814,6 +7835,7 @@ impl RunServices {
                 }
                 let cleaned = cleanup_live(entry.lifecycle.as_ref(), entry, &result).await?;
                 live.remove(&run_id);
+                self.injected_credentials.forget(run_id)?;
                 self.queue_notify.notify_one();
                 return Ok(cleaned.run);
             }
@@ -7916,12 +7938,12 @@ impl RunServices {
         );
         let proof = self.paused_proofs.lock().await.get(&run_id).cloned();
         let Some(proof) = proof else {
-            let retained = transition_record_async(
-                self.store.as_ref(),
-                &current,
-                RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-            )
-            .await?;
+            let retained = self
+                .transition_forgetting(
+                    &current,
+                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                )
+                .await?;
             return Ok(retained);
         };
         let lifecycle = self

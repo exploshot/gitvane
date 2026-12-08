@@ -12,11 +12,13 @@ use providers::egress::{
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::AgentNetworkPolicy;
 use shared_types::account_registry::{AccountCredentialReference, AccountId, AccountToolKind};
+use shared_types::agent_runtime::AgentRunId;
 use shared_types::microvm::{EgressDenyReason, EgressHost};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use workspace_runtime::agent_run_credential::InjectedCredentials;
 
 const SESSION_NONCE_BYTES: usize = 32;
 const INVALID_EVENT_HOST: &str = "<invalid>";
@@ -32,6 +34,7 @@ struct SessionCapability {
     credentials: Arc<dyn CredentialAttachment>,
     model_hosts: Vec<&'static str>,
     refresh_profile: Option<(AccountId, PathBuf)>,
+    run_id: Option<AgentRunId>,
 }
 
 struct SessionEgress {
@@ -46,6 +49,7 @@ pub struct ProviderSessionGateway {
     default_egress: Arc<SessionEgress>,
     profile_store: Option<Arc<store::SqlStore>>,
     profile_root: Option<PathBuf>,
+    injected_credentials: InjectedCredentials,
     resolver: Arc<dyn Resolver + Send + Sync>,
     transport: Arc<dyn HttpTransport>,
 }
@@ -99,6 +103,7 @@ impl ProviderSessionGateway {
             }),
             profile_store: None,
             profile_root: None,
+            injected_credentials: InjectedCredentials::default(),
             resolver,
             transport,
         }
@@ -106,6 +111,11 @@ impl ProviderSessionGateway {
 
     pub fn with_profile_root(mut self, profile_root: PathBuf) -> Self {
         self.profile_root = Some(profile_root);
+        self
+    }
+
+    pub fn with_injected_credentials(mut self, credentials: InjectedCredentials) -> Self {
+        self.injected_credentials = credentials;
         self
     }
 
@@ -218,9 +228,16 @@ impl SessionGateway for ProviderSessionGateway {
                 credentials,
                 model_hosts,
                 refresh_profile,
+                run_id: None,
             },
         );
         Ok(bytes)
+    }
+
+    fn bind_run(&self, session: &MicroVmSessionId, run_id: AgentRunId) -> Result<()> {
+        let mut sessions = self.sessions.lock().map_err(|_| denied())?;
+        sessions.get_mut(session).ok_or_else(denied)?.run_id = Some(run_id);
+        Ok(())
     }
 
     fn revoke(&self, session: &MicroVmSessionId) -> Result<()> {
@@ -395,10 +412,10 @@ impl ProviderSessionGateway {
             GatewayEgressMethod::Get => EgressMethod::Get,
             GatewayEgressMethod::Post => EgressMethod::Post,
         };
-        let (egress, refresh_profile) = {
+        let (egress, refresh_profile, run_id) = {
             let sessions = self.sessions.lock().map_err(|_| denied())?;
             let record = sessions.get(&session).ok_or_else(denied)?;
-            (Arc::clone(&record.egress), record.refresh_profile.clone())
+            (Arc::clone(&record.egress), record.refresh_profile.clone(), record.run_id)
         };
         let host = event_host(&request.url)?;
         if egress
@@ -415,6 +432,11 @@ impl ProviderSessionGateway {
             });
         }
         let pending_refresh = if request.url == CODEX_REFRESH_URL {
+            if let Some(run_id) = run_id
+                && self.injected_credentials.holds(run_id)?
+            {
+                return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
+            }
             if !egress.refresh_enabled {
                 return Err(denied());
             }

@@ -1242,6 +1242,14 @@ impl SelectedCliProfile {
         Ok(Self { cli, payload })
     }
 
+    pub fn cli(&self) -> &str {
+        &self.cli
+    }
+
+    pub fn payload(&self) -> &[u8] {
+        &self.payload
+    }
+
     fn install_payload(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(
             CONTROL_PROFILE_INSTALL.len() + 1 + self.cli.len() + self.payload.len(),
@@ -1257,6 +1265,8 @@ impl SelectedCliProfile {
 impl Drop for SelectedCliProfile {
     fn drop(&mut self) {
         self.payload.fill(0);
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+        std::hint::black_box(&self.payload);
     }
 }
 
@@ -1528,6 +1538,9 @@ pub trait SessionGateway: Send + Sync {
         revision: u64,
         account_id: Option<&shared_types::account_registry::AccountId>,
     ) -> Result<Vec<u8>>;
+    fn bind_run(&self, _session: &MicroVmSessionId, _run_id: AgentRunId) -> Result<()> {
+        Ok(())
+    }
     fn revoke(&self, session: &MicroVmSessionId) -> Result<()>;
     fn switch_policy(
         &self,
@@ -2419,6 +2432,11 @@ impl MicroVmSession {
             Err(error) => return guard.abort(error).await,
         };
         guard.gateway_issued = true;
+        if let Err(error) =
+            services.gateway.bind_run(&spec.description.session_id, spec.description.run_id)
+        {
+            return guard.abort(error).await;
+        }
         if let Some((setup_hosts, agent_hosts)) = spec.network_policy.as_ref()
             && let Err(error) = services.gateway.switch_policy(
                 &spec.description.session_id,
@@ -5626,7 +5644,7 @@ pub struct MicroVmRunner {
 pub type BaseViewLeaseLoader =
     dyn Fn() -> Result<Arc<dyn std::any::Any + Send + Sync>> + Send + Sync;
 
-pub type SelectedCliProfileLoader = dyn Fn(AccountId) -> Pin<Box<dyn Future<Output = Result<SelectedCliProfile>> + Send>>
+pub type SelectedCliProfileLoader = dyn Fn(AgentRunId, AccountId) -> Pin<Box<dyn Future<Output = Result<SelectedCliProfile>> + Send>>
     + Send
     + Sync;
 pub type GuestLayerLoader =
@@ -5973,7 +5991,7 @@ impl AgentRunner for MicroVmRunner {
                 let loader = selected_cli_profile.as_ref().ok_or(Error::AgentTooling {
                     reason: AgentToolingRejection::ModelUnavailable,
                 })?;
-                let profile = loader(lease.account_id.clone()).await?;
+                let profile = loader(context.run_id, lease.account_id.clone()).await?;
                 let expected_program = match profile.cli.as_str() {
                     CODEX_CLI => CODEX_PROGRAM,
                     CLAUDE_CLI => CLAUDE_PROGRAM,

@@ -128,8 +128,8 @@ pub struct AgentTaskDraft {
 }
 
 impl AgentTaskDraft {
-    pub fn based_on(base: TaskBase) -> Self {
-        Self { base: Some(base), ..Self::default() }
+    pub fn set_base(&mut self, base: TaskBase) {
+        self.base = Some(base);
     }
 
     pub fn base(&self) -> Option<&TaskBase> {

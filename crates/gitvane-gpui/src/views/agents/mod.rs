@@ -553,7 +553,7 @@ impl AgentsView {
 
     pub fn prepare_task(&mut self, base: TaskBase, cx: &mut Context<Self>) {
         if !self.task_pending() {
-            self.task = Some(AgentTaskDraft::based_on(base));
+            self.task.get_or_insert_with(AgentTaskDraft::default).set_base(base);
         }
         cx.notify();
     }

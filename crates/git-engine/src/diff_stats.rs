@@ -285,15 +285,32 @@ pub fn get_diff_file_stats_with_checkpoint(
         let mut bytes = 0u64;
         for (index, delta) in diff.deltas().enumerate() {
             checkpoint()?;
-            let old_bytes =
-                file_bytes(&repo, &odb, delta.old_file(), false, options.core_symlinks)?;
-            let new_bytes = file_bytes(
-                &repo,
-                &odb,
-                delta.new_file(),
-                options.workdir_new && delta.status() != Delta::Deleted,
-                options.core_symlinks,
-            )?;
+            let path = delta
+                .new_file()
+                .path_bytes()
+                .or_else(|| delta.old_file().path_bytes())
+                .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?
+                .to_owned();
+            let path = crate::path_identity::encode(&path);
+            let sizes = file_bytes(&repo, &odb, delta.old_file(), false, options.core_symlinks)
+                .and_then(|old_bytes| {
+                    let new_bytes = file_bytes(
+                        &repo,
+                        &odb,
+                        delta.new_file(),
+                        options.workdir_new && delta.status() != Delta::Deleted,
+                        options.core_symlinks,
+                    )?;
+                    Ok((old_bytes, new_bytes))
+                });
+            let (old_bytes, new_bytes) = match sizes {
+                Ok(sizes) => sizes,
+                Err(error @ Error::WorkdirFileReplaced { .. }) => {
+                    stats.push(DiffFileStats::Unavailable { path, reason: error.to_string() });
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             let next_bytes =
                 bytes.checked_add(old_bytes).and_then(|size| size.checked_add(new_bytes));
             let Some(next_bytes) =
@@ -303,14 +320,13 @@ pub fn get_diff_file_stats_with_checkpoint(
                 break;
             };
             bytes = next_bytes;
-            let path = delta
-                .new_file()
-                .path_bytes()
-                .or_else(|| delta.old_file().path_bytes())
-                .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?
-                .to_owned();
-            let path = crate::path_identity::encode(&path);
-            stats.push(stat_for_delta(&repo, &odb, &diff, index, path, &options)?);
+            match stat_for_delta(&repo, &odb, &diff, index, path.clone(), &options) {
+                Ok(entry) => stats.push(entry),
+                Err(error @ Error::WorkdirFileReplaced { .. }) => {
+                    stats.push(DiffFileStats::Unavailable { path, reason: error.to_string() });
+                }
+                Err(error) => return Err(error),
+            }
             checkpoint()?;
         }
         return Ok(stats);
@@ -391,7 +407,7 @@ fn file_bytes(
     workdir_side: bool,
     core_symlinks: bool,
 ) -> Result<u64, Error> {
-    if file.mode() == FileMode::Commit {
+    if matches!(file.mode(), FileMode::Commit | FileMode::Tree) {
         return Ok(0);
     }
     if workdir_side {
@@ -445,7 +461,7 @@ fn stat_for_delta(
     let old_bytes = file_bytes(repo, odb, delta.old_file(), false, options.core_symlinks)?;
     let workdir_side = options.workdir_new
         && delta.status() != Delta::Deleted
-        && delta.new_file().mode() != FileMode::Commit;
+        && !matches!(delta.new_file().mode(), FileMode::Commit | FileMode::Tree);
     let mut new_bytes =
         file_bytes(repo, odb, delta.new_file(), workdir_side, options.core_symlinks)?;
     (options.checkpoint)()?;

@@ -176,10 +176,10 @@ class ResourceSizingWiringTests(unittest.TestCase):
                       macos_build)
         self.assertIn('const output = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_OUTPUT',
                       macos_build)
-        self.assertIn(".withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, DAEMON_DEV_GUEST_PINS_PATH)", macos_build)
+        self.assertIn('.with(withDevGuestPins(devGuestPins))', macos_build)
         self.assertIn("const DAEMON_DEV_PROFILE = 'dev'", source)
         self.assertIn("['CARGO_PROFILE_DEV_OPT_LEVEL', '2'], ['CARGO_PROFILE_DEV_DEBUG', '0'], ['CARGO_PROFILE_DEV_STRIP', 'symbols']", source)
-        self.assertIn('DAEMON_DEV_PROFILE_OVERRIDES.reduce(', macos_build)
+        self.assertIn('DEV_PROFILE_OVERRIDES.reduce(', source)
         self.assertIn("const DAEMON_DEV_OUTPUT = 'debug'", source)
         self.assertIn("const DEV_GUEST_IMAGE_PINS_VARIABLE = 'GITVANE_DEV_GUEST_IMAGE_PINS'", source)
         self.assertNotIn("'--release'", macos_build)

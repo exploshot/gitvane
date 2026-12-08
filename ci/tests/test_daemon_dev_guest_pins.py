@@ -11,10 +11,7 @@ EXPECTED_DAEMON_DISPATCHES = {'daemon-build', 'daemon-macos-build'}
 EXPECTED_MUSL_TARGETS = {'x86_64-unknown-linux-musl', 'aarch64-unknown-linux-musl'}
 DEV_PINS_ARGUMENT = '$(if $(DAEMON_DEV_GUEST_PINS),--dev-guest-pins="$(DAEMON_DEV_GUEST_PINS)")'
 DEV_PINS_BRANCH = re.compile(
-    r'const builder = \(devGuestPins === undefined \? base : base\s*'
-    r'\.withMountedFile\(DAEMON_DEV_GUEST_PINS_PATH, devGuestPins\)\s*'
-    r'\.withEnvVariable\(DEV_GUEST_IMAGE_PINS_VARIABLE, DAEMON_DEV_GUEST_PINS_PATH\)\s*'
-    r'\.with\(container => DAEMON_DEV_PROFILE_OVERRIDES\.reduce\('
+    r'const builder = base\s*\.with\(withDevGuestPins\(devGuestPins\)\)'
 )
 
 
@@ -32,8 +29,6 @@ class DaemonDevGuestPinsTests(unittest.TestCase):
                 self.assertIn('devGuestPins?: File', signature.group())
                 self.assertIn('devGuestPins)', method_body(source, name, follow=False))
                 body = method_body(source, name)
-                self.assertEqual(body.count('.withMountedFile(DAEMON_DEV_GUEST_PINS_PATH, devGuestPins)'), 1)
-                self.assertEqual(body.count('.withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, DAEMON_DEV_GUEST_PINS_PATH)'), 1)
                 self.assertRegex(body, DEV_PINS_BRANCH)
                 self.assertIn('const profile = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_PROFILE', body)
                 self.assertIn('const output = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_OUTPUT', body)

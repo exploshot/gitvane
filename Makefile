@@ -152,12 +152,13 @@ build-cli:
 	case "$$revision" in *[!0-9a-f]*|'') echo 'build-cli: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
 	test "$${#revision}" -eq 40 || { echo 'build-cli: HEAD must be a full commit ID' >&2; exit 1; }; \
 	case "$$target" in \
-		aarch64-apple-darwin) sdk="$${MACOS_SDK:-}"; \
+		aarch64-apple-darwin) test -z "$(CLI_DEV_GUEST_PINS)" || { echo 'build-cli: CLI_DEV_GUEST_PINS supports Linux targets only' >&2; exit 1; }; \
+			sdk="$${MACOS_SDK:-}"; \
 			if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
 			test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'build-cli: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
 			set -- cli-build --source=. --macos-sdk="$$sdk" --build-commit="$$revision" ;; \
 		x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|x86_64-unknown-linux-musl|aarch64-unknown-linux-musl) \
-			set -- cli-build-linux --source=. --target="$$target" --build-commit="$$revision" ;; \
+			set -- cli-build-linux --source=. --target="$$target" --build-commit="$$revision" $(if $(CLI_DEV_GUEST_PINS),--dev-guest-pins="$(CLI_DEV_GUEST_PINS)") ;; \
 		*) echo "build-cli: unsupported CLI_TARGET $$target" >&2; exit 1 ;; \
 	esac; \
 	$(GATE_PRECOMMAND) mkdir -p "dist/cli/$$target"; \

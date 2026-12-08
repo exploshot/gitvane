@@ -189,11 +189,11 @@ const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
 const DAEMON_DEV_PROFILE = 'dev'
 const DAEMON_DEV_OUTPUT = 'debug'
-const DAEMON_DEV_GUEST_PINS_PATH = '/opt/gitvane-dev-guest-pins.txt'
+const DEV_GUEST_PINS_PATH = '/opt/gitvane-dev-guest-pins.txt'
 const DAEMON_EXPECTED_GUEST_PINS_PATH = '/expected-guest-pins.txt'
 const DAEMON_RELEASE_GUEST_PINS_SOURCE = 'crates/workspace-runtime/src/guest_image_pins.txt'
 const DEV_GUEST_IMAGE_PINS_VARIABLE = 'GITVANE_DEV_GUEST_IMAGE_PINS'
-const DAEMON_DEV_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_OPT_LEVEL', '2'], ['CARGO_PROFILE_DEV_DEBUG', '0'], ['CARGO_PROFILE_DEV_STRIP', 'symbols']]
+const DEV_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_OPT_LEVEL', '2'], ['CARGO_PROFILE_DEV_DEBUG', '0'], ['CARGO_PROFILE_DEV_STRIP', 'symbols']]
 const GUEST_PINS_RELEASE_LTO_VARIABLE = 'CARGO_PROFILE_RELEASE_LTO'
 const GUEST_PINS_RELEASE_LTO = 'off'
 const DAEMON_RELEASE_CACHE = `rust-1.98-${DAEMON_RELEASE_PROFILE}`
@@ -250,6 +250,12 @@ function withMacosReleaseProfile(container: Container): Container {
 
 function withBuildCommit(commit: string): (container: Container) => Container {
   return container => commit === '' ? container : container.withEnvVariable(BUILD_COMMIT_VARIABLE, commit.slice(0, BUILD_COMMIT_LENGTH))
+}
+
+function withDevGuestPins(devGuestPins?: File): (container: Container) => Container {
+  return container => devGuestPins === undefined ? container : DEV_PROFILE_OVERRIDES.reduce(
+    (current, [name, value]) => current.withEnvVariable(name, value),
+    container.withMountedFile(DEV_GUEST_PINS_PATH, devGuestPins).withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, DEV_GUEST_PINS_PATH))
 }
 
 function laneTiming(name: string, started: number): string {
@@ -511,10 +517,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bin', 'verify_daemon_bundle', '--target', nativeTarget])
       .withExec(['install', '-D', `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`, DAEMON_VERIFY_TOOL])
     const base = cross ? this.muslCrossContainer(nativeBuilder, nativeTarget, target) : nativeBuilder
-    const builder = (devGuestPins === undefined ? base : base
-      .withMountedFile(DAEMON_DEV_GUEST_PINS_PATH, devGuestPins)
-      .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, DAEMON_DEV_GUEST_PINS_PATH)
-      .with(container => DAEMON_DEV_PROFILE_OVERRIDES.reduce((current, [name, value]) => current.withEnvVariable(name, value), container)))
+    const builder = base
+      .with(withDevGuestPins(devGuestPins))
       .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bins', '--target', target, ...(cross ? ['--features', DAEMON_MUSL_CROSS_FEATURE] : [])])
       .withExec(['mkdir', '/bundle'])
       .withExec(['cp', `${buildOutput}/${DAEMON_BINARY}`, `/bundle/${DAEMON_BINARY}`])
@@ -1678,10 +1682,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-    const builder = (devGuestPins === undefined ? base : base
-      .withMountedFile(DAEMON_DEV_GUEST_PINS_PATH, devGuestPins)
-      .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, DAEMON_DEV_GUEST_PINS_PATH)
-      .with(container => DAEMON_DEV_PROFILE_OVERRIDES.reduce((current, [name, value]) => current.withEnvVariable(name, value), container)))
+    const builder = base
+      .with(withDevGuestPins(devGuestPins))
       .withExec(['cargo', 'zigbuild', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/${output}/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
       .withExec(['cargo', 'build', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])
@@ -1692,12 +1694,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
 
   @func()
-  async cliBuildLinux(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, buildCommit: string = ''): Promise<Directory> {
+  async cliBuildLinux(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, buildCommit: string = '', devGuestPins?: File): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.cliBuildLinuxBody(source, target, buildCommit)
+    return this.cliBuildLinuxBody(source, target, buildCommit, devGuestPins)
   }
 
-  private async cliBuildLinuxBody(source: Directory, target: string, buildCommit: string): Promise<Directory> {
+  private async cliBuildLinuxBody(source: Directory, target: string, buildCommit: string, devGuestPins?: File): Promise<Directory> {
     const architecture = CLI_LINUX_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(CLI_LINUX_TARGET_UNSUPPORTED)
     if (target === MUSL_TARGET_X86_64 || target === MUSL_TARGET_AARCH64) {
@@ -1707,6 +1709,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec(['apk', 'add', '--no-cache', 'file'])
       const builder = (cross ? this.muslCrossContainer(container, nativeTarget, target) : container)
         .with(withBuildCommit(buildCommit))
+        .with(withDevGuestPins(devGuestPins))
         .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '-p', CLI_PACKAGE, '-p', 'git-engine', '--bins', '--target', target, ...(cross ? ['--features', CLI_MUSL_CROSS_FEATURE] : [])])
         .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
         .withExec(['sh', '-ec', `file target/${target}/debug/${STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
@@ -1723,6 +1726,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file'])
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested gv target must match the engine native Rust host' >&2; exit 1; }`])
       .with(withBuildCommit(buildCommit))
+      .with(withDevGuestPins(devGuestPins))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--target', target])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--target', target])
       .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])

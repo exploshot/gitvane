@@ -1224,7 +1224,7 @@ pub struct SelectedCliProfile {
 }
 
 impl SelectedCliProfile {
-    pub fn new(cli: String, payload: Vec<u8>) -> Result<Self> {
+    pub fn new(cli: String, mut payload: Vec<u8>) -> Result<Self> {
         if cli.is_empty()
             || cli.len() > MAX_CLI_ID_BYTES
             || !cli
@@ -1237,6 +1237,7 @@ impl SelectedCliProfile {
                     - MAX_CLI_ID_BYTES
                     - 1
         {
+            payload.fill(0);
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol));
         }
         Ok(Self { cli, payload })

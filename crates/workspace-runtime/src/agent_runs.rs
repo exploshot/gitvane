@@ -1567,17 +1567,8 @@ impl RunServices {
         record: &AgentRunRecord,
         transition: RunTransition,
     ) -> Result<AgentRun> {
-        let run = transition_record_async(self.store.as_ref(), record, transition).await?;
-        if matches!(
-            run.state,
-            RunState::Completed
-                | RunState::Failed
-                | RunState::Cancelled
-                | RunState::RecoveryBlocked
-        ) {
-            self.injected_credentials.forget(run.run_id)?;
-        }
-        Ok(run)
+        transition_record_async(self.store.as_ref(), &self.injected_credentials, record, transition)
+            .await
     }
 
     async fn terminal_transition(
@@ -3151,7 +3142,21 @@ impl RunServices {
         }
         let run_id = request.run_id;
         let inserted = match credential {
-            Some(credential) => self.injected_credentials.insert_if_absent(run_id, credential)?,
+            Some(credential) => {
+                match self.store.get_agent_run(run_id).await {
+                    Ok(_) => {
+                        return Err(Error::invalid_agent_run(
+                            InvalidRequestSite::RunRequestMismatch,
+                        ));
+                    }
+                    Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => {}
+                    Err(error) => return Err(error),
+                }
+                if !self.injected_credentials.insert_if_absent(run_id, credential)? {
+                    return Err(Error::invalid_agent_run(InvalidRequestSite::RunRequestMismatch));
+                }
+                true
+            }
             None => false,
         };
         let admitted = Box::pin(self.admit_submission(request, false)).await;
@@ -7848,6 +7853,7 @@ impl RunServices {
         let common = PathBuf::from(&record.run.repository_id);
         let scope = Arc::clone(&self.scope);
         let store = Arc::clone(&self.store);
+        let credentials = self.injected_credentials.clone();
         let leases = Arc::clone(&self.leases);
         let task_ref = record.task_ref.clone();
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
@@ -7882,8 +7888,14 @@ impl RunServices {
                         .checkpoint()
                         .map_err(|error| map_lease_conflict(map_lease_error(&admission, error)))?;
                     job.checkpoint()?;
-                    let controlled =
-                        apply_control(&runtime, store.as_ref(), run_id, revision, action)?;
+                    let controlled = apply_control(
+                        &runtime,
+                        store.as_ref(),
+                        &credentials,
+                        run_id,
+                        revision,
+                        action,
+                    )?;
                     job.checkpoint()?;
                     publication
                         .checkpoint()
@@ -9098,6 +9110,7 @@ async fn retire_limit_error(
 fn apply_control(
     runtime: &tokio::runtime::Handle,
     store: &SqlStore,
+    credentials: &InjectedCredentials,
     run_id: AgentRunId,
     revision: u64,
     action: Control,
@@ -9113,6 +9126,7 @@ fn apply_control(
         return transition_record(
             runtime,
             store,
+            credentials,
             &current,
             RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
         );
@@ -9120,6 +9134,7 @@ fn apply_control(
     let intent = transition_record(
         runtime,
         store,
+        credentials,
         &current,
         match action {
             Control::Cancel => RunTransition::CancelRequested,
@@ -9143,28 +9158,50 @@ fn apply_control(
             RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)
         }
     };
-    transition_record(runtime, store, &intent_record, final_transition)
+    transition_record(runtime, store, credentials, &intent_record, final_transition)
 }
 
 fn transition_record(
     runtime: &tokio::runtime::Handle,
     store: &SqlStore,
+    credentials: &InjectedCredentials,
     record: &AgentRunRecord,
     transition: RunTransition,
 ) -> Result<AgentRun> {
     let now = now_ms()?.max(record.run.updated_at_ms);
     let (next, step) = apply_run_transition(record, &transition, now)?;
-    runtime.block_on(store.transition_agent_run(record.run.run_id, record.run.revision, next, step))
+    let run = runtime.block_on(store.transition_agent_run(
+        record.run.run_id,
+        record.run.revision,
+        next,
+        step,
+    ))?;
+    forget_if_terminal(credentials, &run)?;
+    Ok(run)
+}
+
+fn forget_if_terminal(credentials: &InjectedCredentials, run: &AgentRun) -> Result<()> {
+    if matches!(
+        run.state,
+        RunState::Completed | RunState::Failed | RunState::Cancelled | RunState::RecoveryBlocked
+    ) {
+        credentials.forget(run.run_id)?;
+    }
+    Ok(())
 }
 
 async fn transition_record_async(
     store: &SqlStore,
+    credentials: &InjectedCredentials,
     record: &AgentRunRecord,
     transition: RunTransition,
 ) -> Result<AgentRun> {
     let now = now_ms()?.max(record.run.updated_at_ms);
     let (next, step) = apply_run_transition(record, &transition, now)?;
-    store.transition_agent_run(record.run.run_id, record.run.revision, next, step).await
+    let run =
+        store.transition_agent_run(record.run.run_id, record.run.revision, next, step).await?;
+    forget_if_terminal(credentials, &run)?;
+    Ok(run)
 }
 
 async fn active_run_counts(

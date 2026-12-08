@@ -862,9 +862,9 @@ impl ProviderReviewModel {
         if !self.gate.admits(generation) {
             return Ok(false);
         }
-        let loaded: HashSet<&str> = self.files.iter().map(|file| file.path.as_str()).collect();
+        let mut seen: HashSet<String> = self.files.iter().map(|file| file.path.clone()).collect();
         let files: Vec<ProviderChangedFile> =
-            files.into_iter().filter(|file| !loaded.contains(file.path.as_str())).collect();
+            files.into_iter().filter(|file| seen.insert(file.path.clone())).collect();
         self.entries.extend(build_entries(&files)?);
         self.files.extend(files);
         self.files_cursor = None;

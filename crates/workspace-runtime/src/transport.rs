@@ -9,7 +9,7 @@ use shared_types::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, JobId,
     PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[path = "transport_wire.rs"]
 mod wire;
@@ -100,7 +100,7 @@ pub async fn execute_guarded_transport(
     let admission =
         admit_and_validate_scheduled_repository(Arc::clone(&scope), scheduler, &path).await?;
     execute_admitted_guarded_transport(
-        TransportAuthority::new(scope, admission, credentials),
+        TransportAuthority::new(scope, admission, credentials, crate::app_data::app_data_dir()?),
         scheduler,
         operation,
         job,
@@ -115,14 +115,16 @@ pub struct TransportAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
     credentials: Arc<dyn git_engine::CredentialSource>,
+    data_dir: PathBuf,
 }
 impl TransportAuthority {
     pub fn new(
         scope: Arc<RepositoryScope>,
         admission: Arc<RepositoryAdmission>,
         credentials: Arc<dyn git_engine::CredentialSource>,
+        data_dir: PathBuf,
     ) -> Self {
-        Self { scope, admission, credentials }
+        Self { scope, admission, credentials, data_dir }
     }
 }
 
@@ -147,7 +149,7 @@ where
             &operation,
         )?)?,
     });
-    let TransportAuthority { scope, admission, credentials } = authority;
+    let TransportAuthority { scope, admission, credentials, data_dir } = authority;
     let common = admission.common().to_path_buf();
     scheduler
         .run(GitOperationKind::BackgroundTransportMutation, Some(common), job, move |context| {
@@ -176,6 +178,7 @@ where
                         credentials.as_ref(),
                         &context,
                         environment,
+                        &data_dir,
                         &checkpoint,
                     )
                 },
@@ -238,6 +241,7 @@ fn dispatch_transport(
     credentials: &dyn git_engine::CredentialSource,
     context: &JobContext,
     environment: git_engine::GitEnvironmentPolicy,
+    data_dir: &Path,
     authority: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<TransportResult, Error> {
     authority(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
@@ -320,7 +324,7 @@ fn dispatch_transport(
                     &cancelled,
                     authority,
                     environment,
-                    crate::repository_settings::policy_at(path)?,
+                    crate::repository_settings::policy_at(data_dir, path)?,
                 )
             } else {
                 git_engine::pull_branch_with_checkpoint(
@@ -330,7 +334,7 @@ fn dispatch_transport(
                     &cancelled,
                     authority,
                     environment,
-                    crate::repository_settings::policy_at(path)?,
+                    crate::repository_settings::policy_at(data_dir, path)?,
                 )
             };
             if let Some(error) = failure.into_inner() {

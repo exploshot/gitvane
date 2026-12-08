@@ -696,7 +696,10 @@ pub fn preview_stack_subtree_restack_impl(
         &validated,
         git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
         root_branch.as_deref(),
-        workspace_runtime::repository_settings::policy_at(&target)?,
+        workspace_runtime::repository_settings::policy_at(
+            &workspace_runtime::app_data::app_data_dir()?,
+            &target,
+        )?,
     )
 }
 

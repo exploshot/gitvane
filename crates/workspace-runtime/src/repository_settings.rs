@@ -98,8 +98,8 @@ pub fn policy(store: &store::SqlStore, common_directory: &Path) -> Result<Struct
     Ok(StructuralPolicy::from_enabled(settings.structural_merge()))
 }
 
-pub fn policy_at(repository_path: &str) -> Result<StructuralPolicy> {
+pub fn policy_at(data_dir: &Path, repository_path: &str) -> Result<StructuralPolicy> {
     let metadata = git_engine::repository_metadata(repository_path)?;
-    let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
+    let store = store::open_peer_sql_store(data_dir)?;
     policy(&store, metadata.common())
 }

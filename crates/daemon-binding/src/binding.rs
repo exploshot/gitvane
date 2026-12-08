@@ -938,6 +938,7 @@ pub struct DaemonReadBinding {
     conflict_host: Option<(Arc<RunServices>, Arc<SqlStore>)>,
     agent_run_host: Option<Arc<AgentRunHost>>,
     preview_mapping_store: Option<Arc<OnDemandSqlStore>>,
+    data_dir: std::path::PathBuf,
 }
 
 struct JobOwner {
@@ -1098,7 +1099,10 @@ impl DaemonReadBinding {
         data_dir: std::path::PathBuf,
     ) -> Self {
         Self {
-            live_jobs: Arc::new(LiveJobController::with_data_dir(Arc::clone(&scope), data_dir)),
+            live_jobs: Arc::new(LiveJobController::with_data_dir(
+                Arc::clone(&scope),
+                data_dir.clone(),
+            )),
             engine_commits: None,
             scope,
             scheduler,
@@ -1116,6 +1120,7 @@ impl DaemonReadBinding {
             conflict_host: None,
             agent_run_host: None,
             preview_mapping_store: None,
+            data_dir,
         }
     }
 
@@ -3384,6 +3389,7 @@ impl ReadHandler for DaemonReadBinding {
                         job: Some(job.clone()),
                         environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
                         submodule_source,
+                        data_dir: self.data_dir.clone(),
                     },
                     checkpoint,
                 )
@@ -3412,7 +3418,12 @@ impl ReadHandler for DaemonReadBinding {
                         .as_ref()
                         .ok_or_else(|| refusal(SESSION_REFUSED))?;
                     execute_admitted_guarded_transport(
-                        TransportAuthority::new(scope, admission, Arc::clone(credentials)),
+                        TransportAuthority::new(
+                            scope,
+                            admission,
+                            Arc::clone(credentials),
+                            self.data_dir.clone(),
+                        ),
                         &self.scheduler,
                         operation,
                         Some(job.clone()),

@@ -550,6 +550,7 @@ async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate()
             fixture.scope.clone(),
             admission.clone(),
             fixture.credentials.clone(),
+            workspace_runtime::app_data::app_data_dir().unwrap(),
         )
     };
     let worktree = fixture.gate.admit_worktree(admission.clone()).unwrap();
@@ -654,7 +655,12 @@ async fn held_fetch_pre_tip_checkpoint_refuses_before_tracking_ref_publication()
     let task_wait = wait.clone();
     let task = tokio::spawn(async move {
         execute_admitted_guarded_transport(
-            TransportAuthority::new(task_scope, task_admission, task_credentials),
+            TransportAuthority::new(
+                task_scope,
+                task_admission,
+                task_credentials,
+                workspace_runtime::app_data::app_data_dir().unwrap(),
+            ),
             &task_scheduler,
             Fixture::fetch(),
             None,
@@ -721,7 +727,12 @@ async fn held_push_pre_upload_checkpoint_refuses_before_remote_ref_publication()
     let task_wait = wait.clone();
     let task = tokio::spawn(async move {
         execute_admitted_guarded_transport(
-            TransportAuthority::new(task_scope, task_admission, task_credentials),
+            TransportAuthority::new(
+                task_scope,
+                task_admission,
+                task_credentials,
+                workspace_runtime::app_data::app_data_dir().unwrap(),
+            ),
             &task_scheduler,
             Fixture::push(),
             None,
@@ -780,7 +791,12 @@ async fn blocked_credential_phase_does_not_hold_the_lease_against_an_independent
     let task_scheduler = fixture.scheduler.clone();
     let task = tokio::spawn(async move {
         execute_admitted_guarded_transport(
-            TransportAuthority::new(task_scope, task_admission, task_credentials),
+            TransportAuthority::new(
+                task_scope,
+                task_admission,
+                task_credentials,
+                workspace_runtime::app_data::app_data_dir().unwrap(),
+            ),
             &task_scheduler,
             Fixture::fetch(),
             None,

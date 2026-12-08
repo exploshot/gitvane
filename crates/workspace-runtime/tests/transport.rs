@@ -71,7 +71,12 @@ async fn interactive_mutation_does_not_wait_for_running_fetches() {
         let release = Arc::clone(&release);
         fetches.push(tokio::spawn(async move {
             execute_admitted_guarded_transport(
-                TransportAuthority::new(scope, admission, credentials),
+                TransportAuthority::new(
+                    scope,
+                    admission,
+                    credentials,
+                    workspace_runtime::app_data::app_data_dir().unwrap(),
+                ),
                 &scheduler,
                 TransportOperation::Fetch {
                     request: FetchRequest {
@@ -143,7 +148,12 @@ async fn submit_repeated_fetch(
     credentials: Arc<dyn CredentialSource>,
 ) -> Result<TransportResult, Error> {
     execute_admitted_guarded_transport(
-        TransportAuthority::new(scope, admission, credentials),
+        TransportAuthority::new(
+            scope,
+            admission,
+            credentials,
+            workspace_runtime::app_data::app_data_dir().unwrap(),
+        ),
         &scheduler,
         TransportOperation::Fetch {
             request: FetchRequest {

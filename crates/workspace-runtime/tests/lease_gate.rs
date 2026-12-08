@@ -1163,6 +1163,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
                 job: None,
                 environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
                 submodule_source: None,
+                data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
             },
             || Ok(()),
         )
@@ -1199,6 +1200,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
             job: None,
             environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
             submodule_source: None,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },
         || Ok(()),
     )

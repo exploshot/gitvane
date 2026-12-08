@@ -77,6 +77,7 @@ async fn submit_repeated_stage(
             job: None,
             environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
             submodule_source: None,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },
         || Ok(()),
     )
@@ -236,6 +237,7 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
                 job: None,
                 environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
                 submodule_source: None,
+                data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
             },
             move || {
                 let call = checkpoint_calls.fetch_add(1, Ordering::SeqCst) + 1;

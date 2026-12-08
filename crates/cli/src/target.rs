@@ -855,6 +855,7 @@ impl Target {
                 job: None,
                 environment: git_engine::GitEnvironmentPolicy::HonourCaller,
                 submodule_source: Some(bound_source),
+                data_dir: data_dir::app_data_dir()?,
             },
             move || source_scope.validate_repository_admission(&source_admission),
         )

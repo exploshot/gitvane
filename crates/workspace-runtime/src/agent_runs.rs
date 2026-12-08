@@ -5296,7 +5296,10 @@ impl RunServices {
         )> = None;
         let data_dir = match override_plan {
             Some((_, path)) => path.clone(),
-            None => crate::app_data::app_data_dir()?,
+            None => self
+                .history_root
+                .clone()
+                .ok_or(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })?,
         };
         let plan = match (head.as_deref(), override_plan) {
             (Some(_), Some((plan, _))) => Some(plan.clone()),

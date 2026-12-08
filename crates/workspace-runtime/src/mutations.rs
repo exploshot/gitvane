@@ -897,7 +897,13 @@ pub async fn execute_guarded_mutation(
         scheduler,
         admission,
         gate,
-        AdmittedMutationRequest { operation, job, environment, submodule_source: None },
+        AdmittedMutationRequest {
+            operation,
+            job,
+            environment,
+            submodule_source: None,
+            data_dir: crate::app_data::app_data_dir()?,
+        },
         || Ok(()),
     )
     .await
@@ -908,6 +914,7 @@ pub struct AdmittedMutationRequest {
     pub job: Option<JobId>,
     pub environment: GitEnvironmentPolicy,
     pub submodule_source: Option<String>,
+    pub data_dir: PathBuf,
 }
 
 pub async fn execute_admitted_guarded_mutation<F>(
@@ -921,7 +928,8 @@ pub async fn execute_admitted_guarded_mutation<F>(
 where
     F: Fn() -> Result<(), Error> + Send + Sync + 'static,
 {
-    let AdmittedMutationRequest { operation, job, environment, submodule_source } = request;
+    let AdmittedMutationRequest { operation, job, environment, submodule_source, data_dir } =
+        request;
     let job = Some(match job {
         Some(job) => job,
         None => crate::jobs::mutation_submission_job(named_job_for_request(
@@ -976,8 +984,11 @@ where
                     dispatch_mutation(
                         path,
                         operation.clone(),
-                        environment,
-                        submodule_source.as_deref(),
+                        MutationSettings {
+                            environment,
+                            submodule_source: submodule_source.as_deref(),
+                            data_dir: &data_dir,
+                        },
                         &checkpoint,
                         &progress,
                         &begin_publication,
@@ -994,15 +1005,21 @@ where
         .await
 }
 
+struct MutationSettings<'a> {
+    environment: GitEnvironmentPolicy,
+    submodule_source: Option<&'a str>,
+    data_dir: &'a Path,
+}
+
 fn dispatch_mutation(
     path: &str,
     operation: MutationOperation,
-    environment: GitEnvironmentPolicy,
-    submodule_source: Option<&str>,
+    settings: MutationSettings<'_>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
     progress: &dyn Fn(usize, usize) -> Result<(), Error>,
     begin_publication: &dyn Fn() -> Result<(), Error>,
 ) -> Result<MutationResult, Error> {
+    let MutationSettings { environment, submodule_source, data_dir } = settings;
     checkpoint()?;
     match operation {
         MutationOperation::SaveWorkingFile { request } => {
@@ -1042,7 +1059,7 @@ fn dispatch_mutation(
             path,
             plan,
             environment,
-            crate::repository_settings::policy_at(path)?,
+            crate::repository_settings::policy_at(data_dir, path)?,
         )
         .map(MutationResult::ExecuteRebase),
         MutationOperation::RunNativeRebase { upstream_oid, newbase_oid, expected_head_oid } => {
@@ -1053,14 +1070,14 @@ fn dispatch_mutation(
                     &newbase_oid,
                     &expected_head_oid,
                     environment,
-                    crate::repository_settings::policy_at(path)?,
+                    crate::repository_settings::policy_at(data_dir, path)?,
                 ),
                 None => git_engine::run_native_rebase(
                     path,
                     &upstream_oid,
                     &expected_head_oid,
                     environment,
-                    crate::repository_settings::policy_at(path)?,
+                    crate::repository_settings::policy_at(data_dir, path)?,
                 ),
             };
             result.map(MutationResult::RunNativeRebase)
@@ -1068,13 +1085,13 @@ fn dispatch_mutation(
         MutationOperation::ContinueNativeRebase {} => git_engine::continue_native_rebase(
             path,
             environment,
-            crate::repository_settings::policy_at(path)?,
+            crate::repository_settings::policy_at(data_dir, path)?,
         )
         .map(MutationResult::ContinueNativeRebase),
         MutationOperation::SkipNativeRebase {} => git_engine::skip_native_rebase(
             path,
             environment,
-            crate::repository_settings::policy_at(path)?,
+            crate::repository_settings::policy_at(data_dir, path)?,
         )
         .map(MutationResult::SkipNativeRebase),
         MutationOperation::AbortNativeRebase {} => {
@@ -1085,7 +1102,7 @@ fn dispatch_mutation(
             path,
             pause,
             environment,
-            crate::repository_settings::policy_at(path)?,
+            crate::repository_settings::policy_at(data_dir, path)?,
         )
         .map(MutationResult::ContinueRebase),
         MutationOperation::ResolveConflicts { resolutions } => {
@@ -1116,7 +1133,7 @@ fn dispatch_mutation(
                 Some(candidate) => format!("refs/heads/{}", candidate.branch_name),
                 None => revision,
             };
-            let policy = crate::repository_settings::policy_at(path)?;
+            let policy = crate::repository_settings::policy_at(data_dir, path)?;
             let mut outcome = if ff_only {
                 git_engine::start_fast_forward_merge(
                     path,
@@ -1164,7 +1181,7 @@ fn dispatch_mutation(
                 &resolution_paths,
                 message.as_deref(),
                 environment,
-                crate::repository_settings::policy_at(path)?,
+                crate::repository_settings::policy_at(data_dir, path)?,
             )?;
             if let Some(candidate) = candidate {
                 if matches!(outcome.status, shared_types::MergeStatus::Merged) {
@@ -1190,7 +1207,7 @@ fn dispatch_mutation(
             Ok(MutationResult::AbortMerge(outcome))
         }
         MutationOperation::IntegrateBranches { request } => {
-            crate::branch_integration::integrate_branches_impl(path, &request)
+            crate::branch_integration::integrate_branches_impl(data_dir, path, &request)
                 .map(MutationResult::IntegrateBranches)
         }
         MutationOperation::ResolveBranchIntegrationConflicts {
@@ -1210,6 +1227,7 @@ fn dispatch_mutation(
         .map(MutationResult::ResolveBranchIntegrationConflicts),
         MutationOperation::ContinueBranchIntegrationMerge { worktree_path, request } => {
             crate::branch_integration::continue_branch_integration_merge_impl(
+                data_dir,
                 path,
                 &worktree_path,
                 &request,
@@ -1229,6 +1247,7 @@ fn dispatch_mutation(
             request,
             pause,
         } => crate::branch_integration::continue_branch_integration_rebase_impl(
+            data_dir,
             path,
             &source_worktree_path,
             &request,
@@ -1385,7 +1404,7 @@ fn dispatch_mutation(
             path,
             &edit,
             environment,
-            crate::repository_settings::policy_at(path)?,
+            crate::repository_settings::policy_at(data_dir, path)?,
         )
         .map(MutationResult::HistoryEdit),
         MutationOperation::PurgeHistory { request } => {

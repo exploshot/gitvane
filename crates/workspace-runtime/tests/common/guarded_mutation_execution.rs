@@ -39,6 +39,7 @@ pub async fn execute_mutation(
             job,
             environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
             submodule_source: None,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },
         || Ok(()),
     )

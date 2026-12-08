@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use dependency_insights::inventory::{diff_inventories, inventory_with_direct};
 use dependency_insights::revision;
 use shared_types::{
-    DependencyInventory, DependencyNode, DependencyRelation, Ecosystem, PackageSource,
+    DependencyInventory, DependencyNode, DependencyNotice, DependencyRelation, Ecosystem,
+    PackageSource,
 };
 
 const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
@@ -113,13 +114,19 @@ fn versionless_and_name_version_edges_resolve_to_the_only_match() {
 }
 
 #[test]
-fn unresolvable_edge_is_a_typed_failure() {
+fn unresolvable_edge_is_a_typed_notice() {
     let lock = format!(
         "version = 3\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['a']\n\n{}",
         registry_package("a", "1.0.0", &["missing"]),
     );
     let documents = cargo_documents("a='1'", &lock);
-    assert!(inventory(documents, &[Ecosystem::CratesIo], OID).is_err());
+    let locked = inventory_with_direct(documents, &[Ecosystem::CratesIo], OID).expect("loads");
+    assert!(!locked.direct.is_empty());
+    assert!(locked.direct.iter().all(|row| row.resolved.is_none()));
+    assert!(matches!(
+        locked.notices.as_slice(),
+        [DependencyNotice::UnreadableLockfile { lockfile, .. }] if lockfile == "Cargo.lock"
+    ));
 }
 
 #[test]

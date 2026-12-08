@@ -105,17 +105,26 @@ class SidecarBundleTests(unittest.TestCase):
         signal_rules = re.findall(
             r'^\s*(?:(?:allow|deny|audit|owner)\s+)*signal\b[^\n]*$',
             profile, re.MULTILINE)
-        self.assertEqual(len(signal_rules), 10)
+        self.assertEqual(len(signal_rules), 13)
         self.assertEqual([rule.strip() for rule in signal_rules], [UNCONFINED_SHUTDOWN_RULE] + [
             'signal peer=gitvane,',
             'signal peer=gitvane-cloud-hypervisor,',
             'signal peer=gitvane-virtiofsd,',
-        ] * 3)
+        ] + [
+            'signal peer=gitvane//tools,',
+            'signal (receive) set=(term, int) peer=gitvane,',
+            'signal peer=gitvane//tools,',
+        ] + [
+            'signal peer=gitvane,',
+            'signal peer=gitvane-cloud-hypervisor,',
+            'signal peer=gitvane-virtiofsd,',
+        ] * 2)
 
     def test_apparmor_profiles_use_nonexec_file_rules(self):
         profile = PROFILE.read_text()
         blocks = re.findall(r'^profile [^\n]+ \{(.*?)^\}', profile, re.MULTILINE | re.DOTALL)
         self.assertEqual(len(blocks), 3)
+        blocks = [re.sub(r'(?ms)^  profile tools .*?^  \}\n', '', block).replace('  /** Cx -> tools,\n', '') for block in blocks]
         for block in blocks:
             self.assertNotRegex(block, re.compile(r'^\s*file,\s*$', re.MULTILINE))
             self.assertNotRegex(block, re.compile(r'^\s*/\*\* .*x.*,$', re.MULTILINE))

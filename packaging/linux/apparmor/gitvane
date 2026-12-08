@@ -18,6 +18,17 @@ profile gitvane /usr/bin/{ngg,gv} flags=(attach_disconnected) {
   change_profile -> gitvane-virtiofsd,
   /usr/lib/GitVane/sidecars/cloud-hypervisor Px -> gitvane-cloud-hypervisor,
   /usr/lib/GitVane/sidecars/virtiofsd Px -> gitvane-virtiofsd,
+  /usr/bin/bwrap ix,
+  /** Cx -> tools,
+  signal peer=gitvane//tools,
+
+  profile tools flags=(attach_disconnected) {
+    / r,
+    /** rwlkmix,
+    network,
+    signal (receive) set=(term, int) peer=gitvane,
+    signal peer=gitvane//tools,
+  }
 }
 
 profile gitvane-cloud-hypervisor /usr/lib/GitVane/sidecars/cloud-hypervisor flags=(attach_disconnected) {

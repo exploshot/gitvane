@@ -106,6 +106,21 @@ fn unavailable_stats(paths: &[String], reason: String) -> Vec<DiffFileStats> {
         .collect()
 }
 
+fn entry_replaced(relative: &Path) -> Error {
+    Error::WorkdirFileReplaced { path: relative.to_string_lossy().into_owned() }
+}
+
+fn entry_errno(relative: &Path, path: &Path, error: Errno) -> Error {
+    match error {
+        Errno::LOOP | Errno::NOTDIR | Errno::NOENT => entry_replaced(relative),
+        _ => Error::Repo {
+            operation: OP_DIFF_WORKDIR_SIZE,
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        },
+    }
+}
+
 fn workdir_entry_parent(
     repo: &Repository,
     relative: &Path,
@@ -131,7 +146,11 @@ fn workdir_entry_parent(
             path: Some(path.clone()),
             detail: error.to_string(),
         })?;
-    for component in root.components().chain(parent.components()) {
+    let walk = root
+        .components()
+        .map(|component| (component, true))
+        .chain(parent.components().map(|component| (component, false)));
+    for (component, in_root) in walk {
         if component == Component::RootDir {
             continue;
         }
@@ -142,8 +161,11 @@ fn workdir_entry_parent(
         directory =
             openat(&directory, name, directory_flags, Mode::empty()).map_err(
                 |error| match error {
-                    Errno::LOOP | Errno::NOTDIR => {
+                    Errno::LOOP | Errno::NOTDIR if in_root => {
                         Error::Validation { reason: INVALID_STATS_ANCESTOR.to_string() }
+                    }
+                    Errno::LOOP | Errno::NOTDIR | Errno::NOENT if !in_root => {
+                        entry_replaced(relative)
                     }
                     _ => Error::Repo {
                         operation: OP_DIFF_WORKDIR_SIZE,
@@ -162,11 +184,8 @@ fn workdir_entry_metadata(repo: &Repository, relative: &Path) -> Result<Stat, Er
     let file_name = relative
         .file_name()
         .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
-    statat(&directory, file_name, AtFlags::SYMLINK_NOFOLLOW).map_err(|error| Error::Repo {
-        operation: OP_DIFF_WORKDIR_SIZE,
-        path: Some(path),
-        detail: error.to_string(),
-    })
+    statat(&directory, file_name, AtFlags::SYMLINK_NOFOLLOW)
+        .map_err(|error| entry_errno(relative, &path, error))
 }
 
 fn workdir_entry_content(
@@ -180,10 +199,10 @@ fn workdir_entry_content(
     let file_name = relative
         .file_name()
         .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
-    let replaced = || Error::WorkdirFileReplaced { path: relative.to_string_lossy().into_owned() };
+    let replaced = || entry_replaced(relative);
     if expected_symlink && core_symlinks {
-        let metadata =
-            statat(&directory, file_name, AtFlags::SYMLINK_NOFOLLOW).map_err(|_| replaced())?;
+        let metadata = statat(&directory, file_name, AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(|error| entry_errno(relative, &path, error))?;
         if !FileType::from_raw_mode(metadata.st_mode).is_symlink() {
             return Err(replaced());
         }
@@ -193,8 +212,8 @@ fn workdir_entry_content(
             return Err(Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() });
         }
         let mut buffer = vec![0; size.saturating_add(1)];
-        let length =
-            readlinkat_raw(&directory, file_name, buffer.as_mut_slice()).map_err(|_| replaced())?;
+        let length = readlinkat_raw(&directory, file_name, buffer.as_mut_slice())
+            .map_err(|error| entry_errno(relative, &path, error))?;
         if length > size {
             return Err(replaced());
         }
@@ -207,7 +226,7 @@ fn workdir_entry_content(
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     )
-    .map_err(|_| replaced())?;
+    .map_err(|error| entry_errno(relative, &path, error))?;
     let metadata = fstat(&descriptor).map_err(|error| Error::Repo {
         operation: OP_DIFF_WORKDIR_SIZE,
         path: Some(path.clone()),

@@ -215,14 +215,16 @@ async fn import_names(
 ) -> Result<(Vec<guest_layers::GuestLayerStatus>, bool), Failure> {
     let mut statuses = Vec::new();
     let mut retained = false;
+    let mut signal = Box::pin(tokio::signal::ctrl_c());
     for name in names {
-        let result = session.call(LiveOperation::LayerImportBegin { name: name.clone() }).await?;
+        let result = tokio::select! {
+            result = session.call(LiveOperation::LayerImportBegin { name: name.clone() }) => result?,
+            interrupt = &mut signal => return interrupted(interrupt),
+        };
         expect_variant!(result, LiveResult::LayerImportStarted { token, needed }, IMPORT_COMMAND);
         let streamed = tokio::select! {
             streamed = stream_blobs(session, source, &token, &needed) => streamed,
-            _ = tokio::signal::ctrl_c() => {
-                Err(Error::Validation { reason: IMPORT_INTERRUPTED.to_owned() }.into())
-            }
+            interrupt = &mut signal => interrupted(interrupt),
         };
         if let Err(failure) = streamed {
             let aborted = session
@@ -231,7 +233,10 @@ async fn import_names(
                 .map(|_| ());
             return settle_live(Err(failure), aborted).map(|(imported, _)| imported);
         }
-        let result = session.call(LiveOperation::LayerImportCommit { token }).await?;
+        let result = tokio::select! {
+            result = session.call(LiveOperation::LayerImportCommit { token }) => result?,
+            interrupt = &mut signal => return interrupted(interrupt),
+        };
         expect_variant!(
             result,
             LiveResult::LayerImported { status, staging_retained },
@@ -241,6 +246,11 @@ async fn import_names(
         retained |= staging_retained;
     }
     Ok((statuses, retained))
+}
+
+fn interrupted<T>(signal: std::io::Result<()>) -> Result<T, Failure> {
+    signal.map_err(|error| Error::Ipc { detail: error.to_string() })?;
+    Err(Error::Validation { reason: IMPORT_INTERRUPTED.to_owned() }.into())
 }
 
 async fn stream_blobs(

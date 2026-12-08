@@ -31,7 +31,7 @@ use crate::remotes::{
     filesystem_remote_path,
 };
 use crate::repository::{git_err, open_repository, repository_directory_error};
-use crate::scan_checkpoint::{SCAN_TIME_BUDGET, deadline_only, with_deadline};
+use crate::scan_checkpoint::{SCAN_TIME_BUDGET, deadline_only, is_budget_exhausted, with_deadline};
 use crate::submodules::dirty::scan_child_dirty;
 use crate::submodules::gitmodules::{read_gitmodules, sanitized_url};
 use crate::submodules::limits::{
@@ -131,7 +131,21 @@ pub fn list_submodules<F>(repo_path: &str, checkpoint: F) -> Result<SubmoduleLis
 where
     F: Fn() -> Result<(), Error>,
 {
-    let bounded = with_deadline(&checkpoint, SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
+    match scan_submodules(repo_path, &checkpoint) {
+        Err(error) if is_budget_exhausted(&error, SCAN_TIMEOUT_REASON) => Ok(SubmoduleListing {
+            entries: Vec::new(),
+            truncation: Some(SubmoduleTruncation::MetadataBudgetExhausted),
+            issues: Vec::new(),
+        }),
+        outcome => outcome,
+    }
+}
+
+fn scan_submodules(
+    repo_path: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<SubmoduleListing, Error> {
+    let bounded = with_deadline(checkpoint, SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
     let repository = open_repository(repo_path)?;

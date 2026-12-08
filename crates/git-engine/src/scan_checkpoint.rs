@@ -47,3 +47,7 @@ pub(crate) fn deadline_only(
     let bounded = ScanCheckpoint::new(None, budget, timeout_reason);
     move || bounded.check()
 }
+
+pub(crate) fn is_budget_exhausted(error: &Error, timeout_reason: &str) -> bool {
+    matches!(error, Error::Validation { reason } if reason == timeout_reason)
+}

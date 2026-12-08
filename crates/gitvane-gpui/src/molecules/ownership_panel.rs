@@ -27,6 +27,10 @@ pub fn ownership_section(rows: &OwnershipRows) -> Option<Div> {
         OwnershipRows::Covered => muted_text(copy::OWNERSHIP_NO_GAPS)
             .debug_selector(|| OWNERSHIP_NOTICE_SELECTOR.to_owned())
             .into_any_element(),
+        OwnershipRows::Limited(reason) => {
+            muted_text(SharedString::from(format!("{} {reason}", copy::OWNERSHIP_UNAVAILABLE)))
+                .into_any_element()
+        }
         OwnershipRows::Gaps(lines) => div()
             .id(OWNERSHIP_LIST_ID)
             .max_h(px(theme::OWNERSHIP_LIST_MAX_HEIGHT_PX))
@@ -40,6 +44,6 @@ pub fn ownership_section(rows: &OwnershipRows) -> Option<Div> {
 }
 
 pub fn ownership_panel(rows: &OwnershipRows) -> Option<Div> {
-    matches!(rows, OwnershipRows::Gaps(_)).then_some(())?;
+    matches!(rows, OwnershipRows::Gaps(_) | OwnershipRows::Limited(_)).then_some(())?;
     ownership_section(rows).map(|section| panel_frame(OWNERSHIP_PANEL_SELECTOR).child(section))
 }

@@ -51,6 +51,7 @@ pub enum OwnershipRows {
     Hidden,
     Absent,
     Covered,
+    Limited(String),
     Gaps(Vec<OwnershipLine>),
 }
 
@@ -138,7 +139,10 @@ impl OwnershipGapsModel {
             Ok(OwnershipGaps::Unavailable { reason }) if reason == OWNERSHIP_SYNTAX_UNKNOWN => {
                 OwnershipEffect::Settled
             }
-            Ok(OwnershipGaps::Unavailable { reason }) => OwnershipEffect::Unavailable(reason),
+            Ok(OwnershipGaps::Unavailable { reason }) => {
+                self.rows = OwnershipRows::Limited(reason);
+                OwnershipEffect::Settled
+            }
             Ok(OwnershipGaps::RepositoryUnavailable { .. }) => OwnershipEffect::Settled,
             Ok(OwnershipGaps::Available { codeowners_path: None, .. }) => {
                 self.rows = OwnershipRows::Absent;

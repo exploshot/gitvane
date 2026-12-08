@@ -13,7 +13,7 @@ use shared_types::{SubtreeEntry, SubtreeListing};
 use std::collections::BTreeMap;
 
 use crate::repository::{git_err, open_repository};
-use crate::scan_checkpoint::{SCAN_TIME_BUDGET, with_deadline};
+use crate::scan_checkpoint::{SCAN_TIME_BUDGET, is_budget_exhausted, with_deadline};
 use crate::subtrees::trailers::parse_subtree_trailers;
 
 const SUBTREE_DISCOVERY_OPERATION: &str = "list_subtrees";
@@ -25,7 +25,19 @@ pub fn list_subtrees<F>(repo_path: &str, checkpoint: F) -> Result<SubtreeListing
 where
     F: Fn() -> Result<(), Error>,
 {
-    let bounded = with_deadline(&checkpoint, SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
+    match scan_subtrees(repo_path, &checkpoint) {
+        Err(error) if is_budget_exhausted(&error, SCAN_TIMEOUT_REASON) => {
+            Ok(SubtreeListing { entries: Vec::new(), complete: false, malformed_count: 0 })
+        }
+        outcome => outcome,
+    }
+}
+
+fn scan_subtrees(
+    repo_path: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<SubtreeListing, Error> {
+    let bounded = with_deadline(checkpoint, SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
 
@@ -40,7 +52,7 @@ where
     };
 
     let mut walk = repository.revwalk().map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
-    walk.set_sorting(Sort::TOPOLOGICAL).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
+    walk.set_sorting(Sort::TIME).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
     walk.push(head_oid).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
 
     let mut entries: BTreeMap<String, SubtreeEntry> = BTreeMap::new();

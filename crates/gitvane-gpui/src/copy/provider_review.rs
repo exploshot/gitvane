@@ -27,10 +27,6 @@ pub fn review_tree_progress(loaded: usize, total: Option<u64>) -> String {
     }
 }
 
-pub fn review_status_with_progress(counts: &str, reviewed: usize, total: usize) -> String {
-    format!("{counts} \u{b7} {reviewed} of {total} files reviewed")
-}
-
 pub const JOB_LOADING_REVIEW_FILES: &str = "Loading remaining changed files";
 pub const JOB_LOADING_REVIEW_DIFF: &str = "Loading file diff";
 pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
@@ -66,8 +62,6 @@ pub const REVIEW_COPY_LINK: &str = "Copy link";
 pub const REVIEW_DRAFTS_HINT: &str = "Unsent comments are posted with your review";
 pub const REVIEW_MORE: &str = "More actions";
 pub const REVIEW_LOADING: &str = "Loading review";
-pub const REVIEW_STATUS_REFRESHING: &str = "Refreshing";
-pub const REVIEW_STATUS_UNAVAILABLE: &str = "Unavailable";
 pub const REVIEW_SIDE_OVERVIEW: &str = "Overview";
 pub const REVIEW_SIDE_DESCRIPTION: &str = "Description";
 pub const REVIEW_SIDE_DETAILS: &str = "Details";
@@ -113,16 +107,6 @@ pub fn review_kind_unknown(kind: &str) -> String {
 
 pub fn review_base_commit(short: &str) -> String {
     format!("@ {short}")
-}
-
-pub fn review_status_counts(
-    files: usize,
-    total: Option<u64>,
-    additions: u32,
-    deletions: u32,
-) -> String {
-    let changed = review_tree_progress(files, total);
-    format!("{changed} changed \u{b7} +{additions} \u{2212}{deletions}")
 }
 
 pub fn review_files_capped(missing: Option<u64>, limit: usize) -> String {

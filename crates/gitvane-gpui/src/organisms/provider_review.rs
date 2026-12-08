@@ -23,9 +23,9 @@ use crate::element_ids::{
     REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID,
     REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY,
     REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REANALYZE_ID, REVIEW_REFRESH_ID,
-    REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID,
-    REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_PREFIX, review_directory_id,
-    review_file_id, verdict_id,
+    REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR,
+    REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id,
+    verdict_id,
 };
 use crate::model::{
     BranchSide, DraftPhase, DraftRecoveryAction, FileStats, LineCounts, PillView,
@@ -142,10 +142,8 @@ pub struct ReviewWorkspace<'a> {
     pub mode: ReviewMode,
     pub step_selected: Option<usize>,
     pub step_count: usize,
-    pub mode_status: Option<SharedString>,
     pub tree_scroll: &'a ScrollHandle,
     pub marks_available: bool,
-    pub reviewed_count: usize,
     pub notice: Option<&'static str>,
     pub preview_block: Option<&'static str>,
     pub preview_hover: Option<&'a CardHover>,
@@ -720,48 +718,6 @@ fn centre(props: &ReviewWorkspace<'_>, diff: Div) -> Div {
     }
 }
 
-fn status_counts(props: &ReviewWorkspace<'_>) -> String {
-    let counts = copy::review_status_counts(
-        props.file_count,
-        props.file_total,
-        props.totals.additions,
-        props.totals.deletions,
-    );
-    if props.marks_available {
-        copy::review_status_with_progress(&counts, props.reviewed_count, props.file_count)
-    } else {
-        counts
-    }
-}
-
-fn status_text(props: &ReviewWorkspace<'_>) -> SharedString {
-    if let Some(status) = &props.mode_status {
-        return status.clone();
-    }
-    match (props.availability, props.loading) {
-        (ReviewAvailability::Loading, _) => SharedString::from(copy::REVIEW_LOADING),
-        (ReviewAvailability::Unavailable, _) => SharedString::from(copy::REVIEW_STATUS_UNAVAILABLE),
-        (ReviewAvailability::Ready, true) => SharedString::from(copy::REVIEW_STATUS_REFRESHING),
-        (ReviewAvailability::Ready, false) => SharedString::from(status_counts(props)),
-    }
-}
-
-pub(super) fn status_bar(text: SharedString) -> Div {
-    div()
-        .debug_selector(|| REVIEW_STATUS_SELECTOR.to_owned())
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(px(theme::STATUS_BAR_HEIGHT_PX))
-        .px(px(theme::SPACE_16_PX))
-        .border_t_1()
-        .border_color(rgb(theme::palette().border))
-        .text_size(px(theme::TEXT_DETAIL_PX))
-        .text_color(rgb(theme::palette().text_muted))
-        .gap(px(theme::SPACE_8_PX))
-        .child(text)
-}
-
 fn panes(
     props: &ReviewWorkspace<'_>,
     diff: Div,
@@ -813,7 +769,7 @@ pub(super) fn unavailable_body() -> Div {
     ))
 }
 
-pub(super) fn review_frame(header: Div, active: bool, body: Div, status: Div) -> Div {
+pub(super) fn review_frame(header: Div, active: bool, body: Div) -> Div {
     div()
         .debug_selector(|| REVIEW_ROOT_SELECTOR.to_owned())
         .flex()
@@ -823,7 +779,6 @@ pub(super) fn review_frame(header: Div, active: bool, body: Div, status: Div) ->
         .child(header)
         .child(progress_line(active))
         .child(body)
-        .child(status)
 }
 
 pub fn review_workspace(
@@ -844,6 +799,5 @@ pub fn review_workspace(
         header(props, on_action),
         props.loading || props.availability == ReviewAvailability::Loading,
         body,
-        status_bar(status_text(props)),
     )
 }

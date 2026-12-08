@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div, px};
 
 use super::provider_review::{
     ReviewGutters, action_button as header_action, action_group, grouped_actions, loading_panes,
-    pane, review_frame, review_header, skeleton_column, status_bar, unavailable_body,
+    pane, review_frame, review_header, skeleton_column, unavailable_body,
 };
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, action_click,
@@ -508,14 +508,6 @@ fn centre(diff: Option<Div>) -> Div {
     }
 }
 
-fn status(props: &LocalReviewWorkspace<'_>) -> SharedString {
-    match (props.availability, props.view) {
-        (ReviewAvailability::Unavailable, _) => SharedString::from(copy::REVIEW_STATUS_UNAVAILABLE),
-        (ReviewAvailability::Ready, Some(view)) => SharedString::from(view.check_line.clone()),
-        _ => SharedString::from(copy::REVIEW_LOADING),
-    }
-}
-
 pub struct LocalReviewWorkspace<'a> {
     pub view: Option<&'a LocalReviewView<'a>>,
     pub availability: ReviewAvailability,
@@ -530,7 +522,6 @@ pub fn local_review_workspace(
     on_action: &LocalReviewHandler,
     on_file_context: &RowContext,
 ) -> Div {
-    let status = status(&props);
     let active = props.availability == ReviewAvailability::Loading
         || props.view.is_some_and(|view| view.busy);
     let header = header(props.view, on_action);
@@ -548,5 +539,5 @@ pub fn local_review_workspace(
             .child(side(view, props.side_width, on_action)),
         (_, None) => loading_panes(props.tree_width, props.side_width, gutters),
     };
-    review_frame(header, active, body, status_bar(status))
+    review_frame(header, active, body)
 }

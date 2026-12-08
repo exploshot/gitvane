@@ -76,10 +76,6 @@ pub fn relation_fanout(kind: ReviewRelationKind, count: usize) -> String {
     }
 }
 
-pub fn constellation_status(reviewed: usize, total: usize, stacks: usize) -> String {
-    format!("{reviewed} of {total} reviewed \u{b7} {stacks} stacks")
-}
-
 pub fn numbered_step_title(step: usize, title: &str) -> String {
     format!("{step}. {title}")
 }

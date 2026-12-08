@@ -1387,28 +1387,6 @@ impl ReviewView {
         cx.notify();
     }
 
-    fn mode_status(&self) -> Option<SharedString> {
-        if self.mode != ReviewMode::Constellation {
-            return None;
-        }
-        let text = match self.constellation.state() {
-            AnalysisState::Idle | AnalysisState::Loading => copy::CONSTELLATION_LOADING.to_owned(),
-            AnalysisState::Absent => copy::CONSTELLATION_ABSENT.to_owned(),
-            AnalysisState::Failed => copy::CONSTELLATION_FAILED.to_owned(),
-            AnalysisState::Unlinked => copy::CONSTELLATION_UNLINKED.to_owned(),
-            AnalysisState::Ready(constellation) => copy::constellation_status(
-                constellation
-                    .nodes()
-                    .iter()
-                    .filter(|unit| self.model.marks().progress(&unit.nodes).complete())
-                    .count(),
-                constellation.order().len(),
-                constellation.stacks().len(),
-            ),
-        };
-        Some(SharedString::from(text))
-    }
-
     fn submit(&mut self, cx: &mut Context<Self>) {
         let Some(verdict) = self.model.form().verdict() else {
             return;
@@ -2905,7 +2883,6 @@ impl Render for ReviewView {
             )
         });
         let (step_selected, step_count) = self.constellation.step_position();
-        let mode_status = self.mode_status();
         let dragging = self.drag.is_some();
         let tree_handle = split_pane_handle(
             REVIEW_TREE_HANDLE_ID,
@@ -2946,10 +2923,8 @@ impl Render for ReviewView {
                 mode: self.mode,
                 step_selected,
                 step_count,
-                mode_status,
                 tree_scroll: &self.tree_scroll,
                 marks_available: self.model.marks_available(),
-                reviewed_count: self.model.reviewed_count(),
                 notice: self.model.file_notice(self.linked.is_some()),
                 preview_block: self
                     .linked

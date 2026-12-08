@@ -815,10 +815,6 @@ impl ProviderReviewModel {
         self.marks.available()
     }
 
-    pub fn reviewed_count(&self) -> usize {
-        self.files.iter().filter(|file| self.marks.is_reviewed(&file.path)).count()
-    }
-
     pub fn selected_reviewed(&self) -> Option<bool> {
         let file = self.selected_file()?;
         self.marks.file_id(&file.path)?;

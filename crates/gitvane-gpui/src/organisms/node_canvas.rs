@@ -534,10 +534,7 @@ fn state_line(state: &AnalysisState) -> Option<StateLine> {
             Some(copy::CONSTELLATION_UNLINKED_DETAIL),
             Some((copy::CONSTELLATION_OPEN_REPOSITORY, CanvasAction::OpenRepository)),
         )),
-        AnalysisState::Idle | AnalysisState::Loading => {
-            Some((copy::CONSTELLATION_LOADING, None, None))
-        }
-        AnalysisState::Ready(_) => None,
+        AnalysisState::Idle | AnalysisState::Loading | AnalysisState::Ready(_) => None,
     }
 }
 

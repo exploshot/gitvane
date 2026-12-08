@@ -28,7 +28,6 @@ pub const CONSTELLATION_FIT_WIDTH: &str = "Fit";
 pub const CONSTELLATION_FIT_WIDTH_HINT: &str = "Fit the open stack to the canvas width";
 pub const CONSTELLATION_PREVIOUS: &str = "Previous node";
 pub const CONSTELLATION_NEXT: &str = "Next node";
-pub const CONSTELLATION_LOADING: &str = "Loading the review analysis";
 pub const CONSTELLATION_ABSENT: &str = "No review analysis is available for this pull request";
 pub const CONSTELLATION_FAILED: &str = "The review analysis could not be prepared";
 pub const CONSTELLATION_ANALYSE: &str = "Analyse";

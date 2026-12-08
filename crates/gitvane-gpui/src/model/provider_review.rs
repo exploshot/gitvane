@@ -862,6 +862,9 @@ impl ProviderReviewModel {
         if !self.gate.admits(generation) {
             return Ok(false);
         }
+        let loaded: HashSet<&str> = self.files.iter().map(|file| file.path.as_str()).collect();
+        let files: Vec<ProviderChangedFile> =
+            files.into_iter().filter(|file| !loaded.contains(file.path.as_str())).collect();
         self.entries.extend(build_entries(&files)?);
         self.files.extend(files);
         self.files_cursor = None;
@@ -894,7 +897,11 @@ impl ProviderReviewModel {
         let known: HashSet<&str> = self
             .files
             .iter()
-            .flat_map(|file| [Some(file.path.as_str()), file.previous_path.as_deref()])
+            .flat_map(|file| {
+                let renamed_source =
+                    (file.kind == KIND_RENAMED).then_some(file.previous_path.as_deref()).flatten();
+                [Some(file.path.as_str()), renamed_source]
+            })
             .flatten()
             .collect();
         let files = local
@@ -977,7 +984,7 @@ impl ProviderReviewModel {
                 .all(|entry| matches!(entry.stats, FileStats::Ready(_) | FileStats::Binary))
     }
 
-    pub fn unloaded_file_total(&self) -> Option<u64> {
+    fn unloaded_file_total(&self) -> Option<u64> {
         let loaded = self.files.len() as u64;
         self.changed_file_total().filter(|total| *total > loaded)
     }

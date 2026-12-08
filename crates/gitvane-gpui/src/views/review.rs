@@ -2915,7 +2915,6 @@ impl Render for ReviewView {
                 totals: self.model.line_totals(),
                 rows: self.model.rows(),
                 file_count: self.model.file_count(),
-                file_total: self.model.unloaded_file_total(),
                 changed_total: self.model.changed_file_total(),
                 files_empty: self.model.files_empty(),
                 selected: self.model.selected(),

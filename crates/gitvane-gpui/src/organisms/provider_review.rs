@@ -135,7 +135,6 @@ pub struct ReviewWorkspace<'a> {
     pub side_width: f32,
     pub rows: &'a [ReviewRow],
     pub file_count: usize,
-    pub file_total: Option<u64>,
     pub changed_total: Option<u64>,
     pub files_empty: bool,
     pub selected: Option<usize>,

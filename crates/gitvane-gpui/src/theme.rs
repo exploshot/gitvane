@@ -442,12 +442,10 @@ pub fn preview(draft: AppearanceDraft, cx: &mut App) {
 pub const SPACE_4_PX: f32 = 4.0;
 pub const SPACE_8_PX: f32 = 8.0;
 pub const SPACE_12_PX: f32 = 12.0;
-pub const RADIUS_XS_PX: f32 = 3.0;
 pub const RADIUS_SM_PX: f32 = 4.0;
 pub const RADIUS_MD_PX: f32 = 6.0;
 pub const RADIUS_XL_PX: f32 = 8.0;
 pub const RADIUS_LG_PX: f32 = 10.0;
-pub const RADIUS_PILL_PX: f32 = 20.0;
 pub const RADIUS_FULL_PX: f32 = 999.0;
 pub const CONTROL_H_SM_PX: f32 = 24.0;
 pub const CONTROL_H_PX: f32 = 28.0;
@@ -457,8 +455,8 @@ pub const ICON_MD_PX: f32 = 14.0;
 pub const ICON_LG_PX: f32 = 16.0;
 pub const ICON_XL_PX: f32 = 20.0;
 pub const ICON_EMPTY_PX: f32 = 32.0;
-pub const TYPE_MICRO_PX: f32 = 9.0;
-pub const TYPE_TINY_PX: f32 = 10.0;
+pub const BUTTON_H_PX: f32 = 30.0;
+pub const BUTTON_TEXT_PX: f32 = 12.5;
 pub const TYPE_TITLE_PX: f32 = 14.0;
 pub const TYPE_CAPTION_PX: f32 = 11.0;
 pub const TYPE_ROW_PRIMARY_PX: f32 = 13.0;
@@ -620,18 +618,29 @@ pub fn island_shadow() -> BoxShadow {
         inset: false,
     }
 }
-const SHADOW_LG_COLOR: u32 = 0x0000_0066;
-const SHADOW_LG_OFFSET_Y_PX: f32 = 8.0;
-const SHADOW_LG_BLUR_PX: f32 = 24.0;
+const SHADOW_LG_COLOR: u32 = 0x0000_001a;
+const SHADOW_LG_NEAR_OFFSET_Y_PX: f32 = 4.0;
+const SHADOW_LG_NEAR_BLUR_PX: f32 = 6.0;
+const SHADOW_LG_NEAR_SPREAD_PX: f32 = -4.0;
+const SHADOW_LG_FAR_OFFSET_Y_PX: f32 = 10.0;
+const SHADOW_LG_FAR_BLUR_PX: f32 = 15.0;
+const SHADOW_LG_FAR_SPREAD_PX: f32 = -3.0;
 
-pub fn shadow_lg() -> BoxShadow {
+fn shadow_layer(offset_y: f32, blur: f32, spread: f32) -> BoxShadow {
     BoxShadow {
         color: rgba(SHADOW_LG_COLOR).into(),
-        offset: point(px(0.0), px(SHADOW_LG_OFFSET_Y_PX)),
-        blur_radius: px(SHADOW_LG_BLUR_PX),
-        spread_radius: px(0.0),
+        offset: point(px(0.0), px(offset_y)),
+        blur_radius: px(blur),
+        spread_radius: px(spread),
         inset: false,
     }
+}
+
+pub fn shadow_lg() -> Vec<BoxShadow> {
+    vec![
+        shadow_layer(SHADOW_LG_FAR_OFFSET_Y_PX, SHADOW_LG_FAR_BLUR_PX, SHADOW_LG_FAR_SPREAD_PX),
+        shadow_layer(SHADOW_LG_NEAR_OFFSET_Y_PX, SHADOW_LG_NEAR_BLUR_PX, SHADOW_LG_NEAR_SPREAD_PX),
+    ]
 }
 
 pub fn focus_ring_shadow() -> BoxShadow {
@@ -1057,20 +1066,12 @@ pub trait ThemeStyle: Styled + Sized {
         self.text_size(px(TYPE_ROW_SECONDARY_PX))
     }
 
-    fn radius_xs(self) -> Self {
-        self.rounded(px(RADIUS_XS_PX))
-    }
-
     fn radius_sm(self) -> Self {
         self.rounded(px(RADIUS_SM_PX))
     }
 
     fn radius_md(self) -> Self {
         self.rounded(px(RADIUS_MD_PX))
-    }
-
-    fn radius_xl(self) -> Self {
-        self.rounded(px(RADIUS_XL_PX))
     }
 }
 

@@ -23,69 +23,8 @@ pub enum ButtonKind {
     Pressed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ButtonSize {
-    Default,
-    Sm,
-    Row,
-    Compact,
-}
-
-struct ButtonMetrics {
-    height_px: f32,
-    pad_x_px: f32,
-    radius_px: f32,
-    text_px: f32,
-    weight: gpui::FontWeight,
-}
-
-impl ButtonSize {
-    const fn metrics(self) -> ButtonMetrics {
-        match self {
-            Self::Default => ButtonMetrics {
-                height_px: 34.0,
-                pad_x_px: 15.0,
-                radius_px: theme::RADIUS_XL_PX,
-                text_px: theme::TYPE_ROW_PRIMARY_PX,
-                weight: gpui::FontWeight::SEMIBOLD,
-            },
-            Self::Sm => ButtonMetrics {
-                height_px: theme::CONTROL_H_PX,
-                pad_x_px: theme::SPACE_8_PX,
-                radius_px: theme::RADIUS_MD_PX,
-                text_px: theme::TYPE_CAPTION_PX,
-                weight: gpui::FontWeight::SEMIBOLD,
-            },
-            Self::Row => ButtonMetrics {
-                height_px: theme::STATUS_PILL_HEIGHT_PX,
-                pad_x_px: theme::CHIP_PADDING_X_PX,
-                radius_px: theme::RADIUS_SM_PX,
-                text_px: theme::TEXT_META_PX,
-                weight: gpui::FontWeight::SEMIBOLD,
-            },
-            Self::Compact => ButtonMetrics {
-                height_px: 30.0,
-                pad_x_px: theme::SPACE_12_PX,
-                radius_px: theme::RADIUS_XL_PX,
-                text_px: 12.5,
-                weight: gpui::FontWeight::MEDIUM,
-            },
-        }
-    }
-}
-
 pub fn button(
     kind: ButtonKind,
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    on_click: Option<ClickHandler>,
-) -> Stateful<Div> {
-    sized_button(kind, ButtonSize::Compact, id, label, on_click)
-}
-
-pub fn sized_button(
-    kind: ButtonKind,
-    size: ButtonSize,
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     on_click: Option<ClickHandler>,
@@ -100,19 +39,23 @@ pub fn sized_button(
         ButtonKind::Danger => (rgb(palette.danger), rgb(palette.surface_raised), palette.danger),
         ButtonKind::Pressed => (gpui::Rgba::default(), palette.accent_bg.rgba(), palette.accent),
     };
+    let weight = if kind == ButtonKind::Primary {
+        gpui::FontWeight::SEMIBOLD
+    } else {
+        gpui::FontWeight::MEDIUM
+    };
     let label = label.into();
-    let metrics = size.metrics();
     named(
         pressable(
             div()
                 .flex()
                 .items_center()
-                .min_h(px(metrics.height_px))
-                .px(px(metrics.pad_x_px))
-                .rounded(px(metrics.radius_px))
+                .min_h(px(theme::BUTTON_H_PX))
+                .px(px(theme::SPACE_12_PX))
+                .rounded(px(theme::RADIUS_XL_PX))
                 .border_1()
-                .text_size(px(metrics.text_px))
-                .font_weight(metrics.weight)
+                .text_size(px(theme::BUTTON_TEXT_PX))
+                .font_weight(weight)
                 .border_color(border)
                 .bg(background)
                 .text_color(rgb(text))

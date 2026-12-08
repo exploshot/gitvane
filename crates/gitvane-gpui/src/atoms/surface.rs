@@ -55,7 +55,7 @@ pub fn surface(variant: SurfaceVariant) -> Div {
     match variant {
         SurfaceVariant::Standard => base,
         SurfaceVariant::Island => base.overflow_hidden().shadow(vec![theme::island_shadow()]),
-        SurfaceVariant::Menu => base.shadow(vec![theme::shadow_lg()]),
+        SurfaceVariant::Menu => base.shadow(theme::shadow_lg()),
     }
 }
 

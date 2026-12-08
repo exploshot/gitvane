@@ -84,8 +84,8 @@ use crate::model::{
     WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
     WorktreeReadout, WorktreeRowView, commit_prefix, message_notices, next_hit, reorder_block,
     row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, sidebar_stops, stash_label,
-    tracker_index, unavailable_line, watch_start_effect, with_saved_views, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    tracker_index, unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts,
+    worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Unavailable};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
@@ -1795,7 +1795,7 @@ impl RepositoryView {
 
     pub(super) fn sidebar_sections(&self, data: &RepositoryData) -> Vec<RefSection> {
         self.sidebar_layout.arrange(with_saved_views(
-            sidebar_sections(data, &self.filter, &self.graph_worktrees()),
+            with_worktree_readouts(sidebar_sections(data, &self.filter), &self.worktree_counts),
             &self.saved_views,
             &self.repository_pull_requests.view_chips(),
             self.repository_pull_requests.open_count(),
@@ -3593,7 +3593,7 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return Vec::new();
         };
-        sidebar_sections(data, "", &[])
+        sidebar_sections(data, "")
             .into_iter()
             .filter(|section| {
                 matches!(

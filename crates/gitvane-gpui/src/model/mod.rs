@@ -430,7 +430,7 @@ pub use repository::{
     StashRowAction, StickySection, WatchStartEffect, local_branch_row_id,
     mutation_unavailable_reason, names_remote, remote_branch_row_id, remote_name_row_id,
     saved_view_id, sidebar_sections, stash_index, sticky_section, unavailable_line,
-    unavailable_reason, watch_start_effect, with_saved_views,
+    unavailable_reason, watch_start_effect, with_saved_views, with_worktree_readouts,
 };
 pub use repository::{TrackerIndex, tracker_index};
 pub use repository_commands::{

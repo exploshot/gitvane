@@ -9,7 +9,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{ref_row_id, ref_row_selector};
-use crate::model::RefRowView;
+use crate::model::{RefRowView, WorktreeReadout};
 use crate::theme;
 
 fn counter(text: String, color: u32) -> Div {
@@ -34,8 +34,11 @@ fn counters(row: &RefRowView) -> Div {
                 .child(counter(copy::ahead_arrow(row.ahead), palette.success))
                 .child(counter(copy::behind_arrow(row.behind), palette.blue))
         })
-        .when(row.dirty > 0, |element| {
-            element.child(count_pill(row.dirty.to_string(), CountStyle::Pill))
+        .children(match row.readout {
+            Some(WorktreeReadout::Counts(counts)) if counts.total() > 0 => {
+                Some(count_pill(counts.total().to_string(), CountStyle::Pill))
+            }
+            _ => None,
         })
 }
 

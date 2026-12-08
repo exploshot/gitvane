@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,7 +18,7 @@ use crate::model::times::relative_short;
 use crate::model::{
     BranchContext, BranchWorktree, CommandsModel, ContextTarget, HistoryPurgeModel,
     ManagementAction, ManagementModel, OperationsModel, RefView, SavedRow, TooltipCard,
-    ViewChipView, WorktreeReadout, WorktreeRowView, describe_worktree, worktree_tooltip,
+    ViewChipView, WorktreeReadout, describe_worktree, worktree_tooltip,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -81,7 +81,7 @@ pub struct RefRowView {
     pub current: bool,
     pub ahead: u32,
     pub behind: u32,
-    pub dirty: usize,
+    pub readout: Option<WorktreeReadout>,
     pub tooltip: Option<TooltipCard>,
     pub meta: Option<String>,
 }
@@ -861,7 +861,7 @@ fn branch_row(
         current: branch.is_head,
         ahead,
         behind,
-        dirty: 0,
+        readout: None,
         tooltip: Some(tooltip),
         meta: None,
     }
@@ -1038,7 +1038,7 @@ fn plain_row(id: String, kind: RefRowKind, label: String) -> RefRowView {
         current: false,
         ahead: 0,
         behind: 0,
-        dirty: 0,
+        readout: None,
         tooltip: None,
         meta: None,
     }
@@ -1049,14 +1049,7 @@ fn worktree_label(worktree: &Worktree) -> String {
     copy::worktree_name_branch(&description.name, &description.branch)
 }
 
-fn dirty_count(rows: &[WorktreeRowView], path: &str) -> usize {
-    rows.iter().find(|row| row.path == path).map_or(0, |row| match row.readout {
-        WorktreeReadout::Counts(counts) => counts.total(),
-        WorktreeReadout::Unavailable(_) => 0,
-    })
-}
-
-fn worktree_group(data: &RepositoryData, query: &str, rows: &[WorktreeRowView]) -> RefGroup {
+fn worktree_group(data: &RepositoryData, query: &str) -> RefGroup {
     listing_group(&data.worktrees, |worktrees| {
         worktrees
             .iter()
@@ -1068,7 +1061,6 @@ fn worktree_group(data: &RepositoryData, query: &str, rows: &[WorktreeRowView]) 
                         .is_some_and(|branch| matches_query(branch, query))
             })
             .map(|worktree| RefRowView {
-                dirty: dirty_count(rows, &worktree.path),
                 meta: worktree
                     .unavailable_reason
                     .map(|_| copy::WORKTREE_ROW_UNAVAILABLE.to_owned()),
@@ -1137,11 +1129,7 @@ fn listed<T>(kind: RefSectionKind, groups: Vec<RefGroup>, listing: &Listing<T>) 
     }
 }
 
-pub fn sidebar_sections(
-    data: &RepositoryData,
-    query: &str,
-    worktrees: &[WorktreeRowView],
-) -> Vec<RefSection> {
+pub fn sidebar_sections(data: &RepositoryData, query: &str) -> Vec<RefSection> {
     let query = query.trim();
     let section =
         |kind, groups| RefSection { kind, groups, unavailable: false, loading: false, count: None };
@@ -1150,11 +1138,7 @@ pub fn sidebar_sections(
         section(RefSectionKind::Remotes, remote_groups(data, query)),
         listed(RefSectionKind::Tags, vec![tag_group(data, query)], &data.tags),
         section(RefSectionKind::Stashes, vec![stash_group(data, query)]),
-        listed(
-            RefSectionKind::Worktrees,
-            vec![worktree_group(data, query, worktrees)],
-            &data.worktrees,
-        ),
+        listed(RefSectionKind::Worktrees, vec![worktree_group(data, query)], &data.worktrees),
         listed(RefSectionKind::Submodules, vec![submodule_group(data, query)], &data.submodules),
         listed(RefSectionKind::Subtrees, vec![subtree_group(data, query)], &data.subtrees),
     ];
@@ -1162,6 +1146,19 @@ pub fn sidebar_sections(
         .into_iter()
         .filter(|section| query.is_empty() || section.row_count() > 0 || section.unavailable)
         .collect()
+}
+
+pub fn with_worktree_readouts(
+    mut sections: Vec<RefSection>,
+    readouts: &BTreeMap<String, WorktreeReadout>,
+) -> Vec<RefSection> {
+    let rows = sections.iter_mut().flat_map(|section| section.groups.iter_mut());
+    for row in rows.flat_map(|group| group.rows.iter_mut()) {
+        if let Some(path) = row.id.strip_prefix(WORKTREE_ID_PREFIX) {
+            row.readout = readouts.get(path).copied();
+        }
+    }
+    sections
 }
 
 pub fn with_saved_views(

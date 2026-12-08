@@ -24,7 +24,7 @@ fn rows() -> Vec<RefRowView> {
                 current,
                 ahead: AHEAD,
                 behind: BEHIND,
-                dirty: 0,
+                readout: None,
                 tooltip: None,
                 meta: None,
             })

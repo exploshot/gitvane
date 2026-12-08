@@ -60,7 +60,7 @@ fn note(id: &str, label: String) -> RefRowView {
         current: false,
         ahead: 0,
         behind: 0,
-        dirty: 0,
+        readout: None,
         tooltip: None,
         meta: None,
     }

@@ -4,7 +4,9 @@ use gpui::{
     Window, div, px, rgb,
 };
 
-use crate::atoms::{IconSize, TooltipExt, icon_sized, press, pressable, ref_glyph};
+use crate::atoms::{
+    CountStyle, IconSize, TooltipExt, count_pill, icon_sized, press, pressable, ref_glyph,
+};
 use crate::copy;
 use crate::element_ids::{ref_row_id, ref_row_selector};
 use crate::model::RefRowView;
@@ -31,6 +33,9 @@ fn counters(row: &RefRowView) -> Div {
             element
                 .child(counter(copy::ahead_arrow(row.ahead), palette.success))
                 .child(counter(copy::behind_arrow(row.behind), palette.blue))
+        })
+        .when(row.dirty > 0, |element| {
+            element.child(count_pill(row.dirty.to_string(), CountStyle::Pill))
         })
 }
 

@@ -166,7 +166,7 @@ fn listed_tag_count(data: &RepositoryData) -> usize {
 }
 
 fn labels(data: &RepositoryData, query: &str, kind: RefSectionKind) -> Vec<String> {
-    sidebar_sections(data, query)
+    sidebar_sections(data, query, &[])
         .into_iter()
         .filter(|section| section.kind == kind)
         .flat_map(|section| section.groups)
@@ -177,7 +177,7 @@ fn labels(data: &RepositoryData, query: &str, kind: RefSectionKind) -> Vec<Strin
 
 #[test]
 fn sections_follow_the_fixed_order() {
-    let sections = sidebar_sections(&data(), "");
+    let sections = sidebar_sections(&data(), "", &[]);
     let kinds: Vec<RefSectionKind> = sections.iter().map(|section| section.kind).collect();
     assert_eq!(
         kinds,
@@ -195,7 +195,7 @@ fn sections_follow_the_fixed_order() {
 
 #[test]
 fn local_branches_list_the_current_branch_first() {
-    let sections = sidebar_sections(&data(), "");
+    let sections = sidebar_sections(&data(), "", &[]);
     let rows = &sections[0].groups[0].rows;
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0].label, "main");
@@ -212,8 +212,8 @@ fn local_divergence_counts_show_only_with_an_upstream() {
     let head = tracked.branches.iter_mut().find(|branch| branch.is_head).unwrap();
     head.upstream = Some("origin/main".to_owned());
     head.behind = 1;
-    let untracked = sidebar_sections(&data(), "");
-    let tracked = sidebar_sections(&tracked, "");
+    let untracked = sidebar_sections(&data(), "", &[]);
+    let tracked = sidebar_sections(&tracked, "", &[]);
     let untracked_rows = &untracked[0].groups[0].rows;
     let tracked_rows = &tracked[0].groups[0].rows;
     assert_eq!(untracked_rows.len(), LOCAL_BRANCH_COUNT);
@@ -224,7 +224,7 @@ fn local_divergence_counts_show_only_with_an_upstream() {
 
 #[test]
 fn remote_branches_group_per_remote_without_the_remote_prefix() {
-    let sections = sidebar_sections(&data(), "");
+    let sections = sidebar_sections(&data(), "", &[]);
     let groups = &sections[1].groups;
     let headings: Vec<Option<&str>> = groups.iter().map(|group| group.heading.as_deref()).collect();
     assert_eq!(headings, vec![Some("backup"), Some("origin")]);
@@ -250,12 +250,12 @@ fn filter_is_case_insensitive_across_every_kind() {
 
 #[test]
 fn filter_hides_sections_and_remote_groups_without_matches() {
-    let sections = sidebar_sections(&data(), "feature");
+    let sections = sidebar_sections(&data(), "feature", &[]);
     assert_eq!(sections.len(), 1);
     assert_eq!(sections[0].kind, RefSectionKind::Remotes);
     assert_eq!(sections[0].groups.len(), 1);
     assert_eq!(sections[0].groups[0].heading.as_deref(), Some("origin"));
-    assert!(sidebar_sections(&data(), "no-such-ref").is_empty());
+    assert!(sidebar_sections(&data(), "no-such-ref", &[]).is_empty());
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn filter_narrows_worktrees_submodules_and_subtrees_by_path() {
 
 #[test]
 fn row_ids_are_unique_across_kinds() {
-    let sections = sidebar_sections(&data(), "");
+    let sections = sidebar_sections(&data(), "", &[]);
     let ids: Vec<String> = sections
         .iter()
         .flat_map(|section| &section.groups)
@@ -477,7 +477,7 @@ fn a_failed_tag_read_leaves_the_load_ready_with_tags_marked_unavailable() {
     let LoadEffect::Ready(loaded) = gate.resolve(generation, Ok(fixture)) else {
         panic!("a failed tag read must not fail the load");
     };
-    let sections = sidebar_sections(&loaded, "");
+    let sections = sidebar_sections(&loaded, "", &[]);
     let tags: Vec<_> =
         sections.iter().filter(|section| section.kind == RefSectionKind::Tags).collect();
     assert_eq!(tags.len(), 1);
@@ -519,7 +519,7 @@ fn a_failed_listing_read_marks_only_its_section_unavailable() {
         let LoadEffect::Ready(loaded) = gate.resolve(generation, Ok(fixture)) else {
             panic!("a failed listing read must not fail the load");
         };
-        let sections = sidebar_sections(&loaded, "");
+        let sections = sidebar_sections(&loaded, "", &[]);
         for (kind, count) in populated {
             let section: Vec<_> = sections.iter().filter(|section| section.kind == kind).collect();
             assert_eq!(section.len(), 1);
@@ -577,7 +577,7 @@ fn ref_selection_resolves_the_commit_the_graph_must_focus() {
     let mut fixture = data();
     fixture.branches[1].target_sha = "a".repeat(40);
     fixture.branches[3].target_sha = "b".repeat(40);
-    let rows: Vec<_> = sidebar_sections(&fixture, "")
+    let rows: Vec<_> = sidebar_sections(&fixture, "", &[])
         .into_iter()
         .flat_map(|section| section.groups)
         .flat_map(|group| group.rows)
@@ -881,7 +881,7 @@ fn a_detached_head_has_no_head_chip() {
 
 #[test]
 fn the_local_section_is_titled_local_and_counts_its_rows() {
-    let sections = sidebar_sections(&data(), "");
+    let sections = sidebar_sections(&data(), "", &[]);
     let local = sections.iter().find(|section| section.kind == RefSectionKind::Branches).unwrap();
     assert_eq!(local.kind.title(), "Local");
     assert_eq!(local.row_count(), labels(&data(), "", RefSectionKind::Branches).len());
@@ -955,7 +955,7 @@ impl Render for SidebarHost {
 
 fn sidebar_host(states: SectionStates, with_chip: bool) -> SidebarHost {
     SidebarHost {
-        sections: sidebar_sections(&data(), ""),
+        sections: sidebar_sections(&data(), "", &[]),
         chip: with_chip.then(|| HeadChip::of(&data(), Some(0))).flatten(),
         layout: SplitLayout::new(SplitSide::Sidebar),
         scroll: ScrollHandle::new(),
@@ -1097,7 +1097,7 @@ fn the_next_section_pushes_the_sticky_header_up() {
 
 #[test]
 fn sidebar_focus_walks_stops_across_collapsed_sections_and_folds_with_left_right() {
-    let sections = sidebar_sections(&data(), "");
+    let sections = sidebar_sections(&data(), "", &[]);
     let kinds: Vec<RefSectionKind> = sections.iter().map(|section| section.kind).collect();
     let collapsed: SectionStates = kinds.iter().skip(1).map(|kind| (*kind, false)).collect();
     let stops = sidebar_stops(&sections, &collapsed, &HashSet::new());
@@ -1128,7 +1128,7 @@ fn sidebar_focus_walks_stops_across_collapsed_sections_and_folds_with_left_right
 
 #[test]
 fn sidebar_click_places_the_cursor_so_down_continues_from_it() {
-    let sections = sidebar_sections(&data(), "");
+    let sections = sidebar_sections(&data(), "", &[]);
     let stops = sidebar_stops(&sections, &SectionStates::new(), &HashSet::new());
     assert!(stops.len() >= 3);
     let down = SidebarKey::Move(CardMove::Next);

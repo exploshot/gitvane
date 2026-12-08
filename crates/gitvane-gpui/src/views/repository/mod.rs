@@ -1795,7 +1795,7 @@ impl RepositoryView {
 
     pub(super) fn sidebar_sections(&self, data: &RepositoryData) -> Vec<RefSection> {
         self.sidebar_layout.arrange(with_saved_views(
-            sidebar_sections(data, &self.filter),
+            sidebar_sections(data, &self.filter, &self.graph_worktrees()),
             &self.saved_views,
             &self.repository_pull_requests.view_chips(),
             self.repository_pull_requests.open_count(),
@@ -3593,7 +3593,7 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return Vec::new();
         };
-        sidebar_sections(data, "")
+        sidebar_sections(data, "", &[])
             .into_iter()
             .filter(|section| {
                 matches!(

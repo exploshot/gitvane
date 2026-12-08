@@ -1337,6 +1337,9 @@ fn the_repository_switcher_lists_recents_and_opens_the_chosen_one() {
                     format!("saved-pull-request-view:{id}")
                 }
                 RepositoryEvent::PreviewOpened => "preview-opened".to_owned(),
+                RepositoryEvent::RunAgentOnWorktree(base) => {
+                    format!("run-agent:{}", base.path().display())
+                }
                 RepositoryEvent::WorkingTreeChanged => return,
             };
             seen.borrow_mut().push(entry);

@@ -33,15 +33,14 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, escape_control,
 };
 use crate::model::{
-    AnalysisState, BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard,
-    ComposerSurface, ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect,
-    DiffLayout, DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange,
-    OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel,
-    PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
-    ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
-    SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre,
-    is_browsable, node_file, ownership_window_start, patch_download_name, sync_outcome,
-    thread_slot,
+    BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard, ComposerSurface,
+    ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout,
+    DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange, OwnershipEffect,
+    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestCommand, RangeGesture,
+    RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab,
+    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute,
+    ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre, is_browsable, node_file,
+    ownership_window_start, patch_download_name, sync_outcome, thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{

@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use crate::copy;
 use shared_types::review_target::ReviewTarget;
 use workspace_runtime::agent_author::MAX_AUTHOR_TITLE_BYTES;
@@ -91,6 +93,30 @@ pub struct TaskSubmission {
     pub review: Option<ReviewTarget>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskBase {
+    path: PathBuf,
+    branch: Option<String>,
+}
+
+impl TaskBase {
+    pub fn new(path: &str, branch: Option<String>) -> Self {
+        Self { path: PathBuf::from(path), branch }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn label(&self) -> String {
+        let branch = match &self.branch {
+            Some(branch) => branch,
+            None => copy::AGENT_TASK_BASE_BRANCH_DETACHED,
+        };
+        format!("{} ({branch})", self.path.display())
+    }
+}
+
 pub const TASK_FIELD_COUNT: usize = TaskField::ReviewHead as usize + 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -98,9 +124,22 @@ pub struct AgentTaskDraft {
     fields: [String; TASK_FIELD_COUNT],
     kind: TaskKind,
     pending: bool,
+    base: Option<TaskBase>,
 }
 
 impl AgentTaskDraft {
+    pub fn based_on(base: TaskBase) -> Self {
+        Self { base: Some(base), ..Self::default() }
+    }
+
+    pub fn base(&self) -> Option<&TaskBase> {
+        self.base.as_ref()
+    }
+
+    pub fn clear_base(&mut self) {
+        self.base = None;
+    }
+
     pub fn kind(&self) -> TaskKind {
         self.kind
     }

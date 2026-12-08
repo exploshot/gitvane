@@ -6,6 +6,7 @@ use shared_types::{
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
+use super::agent_task_draft::TaskBase;
 use super::management::{
     ManagementAction, ManagementConfirmation, ManagementPlan, ManagementTab, apply_stash_plan,
     drop_stash_plan, pop_stash_plan,
@@ -163,7 +164,7 @@ impl ContextTarget {
         (available || worktree.locked).then(|| Self::Worktree {
             index,
             path: worktree.path.clone(),
-            has_branch: worktree.branch_name.is_some(),
+            branch: worktree.branch_name.clone(),
             locked: worktree.locked,
             current: worktree.is_current,
             available,
@@ -233,7 +234,7 @@ pub enum ContextTarget {
     Worktree {
         index: usize,
         path: String,
-        has_branch: bool,
+        branch: Option<String>,
         locked: bool,
         current: bool,
         available: bool,
@@ -320,6 +321,7 @@ pub enum ContextCommand {
     LockWorktree,
     UnlockWorktree,
     CompareWorktree,
+    RunAgentHere,
     StageFile,
     UnstageFile,
     RestoreFile,
@@ -410,6 +412,7 @@ impl ContextCommand {
             Self::LockWorktree => copy::WORKTREE_LOCK,
             Self::UnlockWorktree => copy::WORKTREE_UNLOCK,
             Self::CompareWorktree => copy::MENU_COMPARE_WORKTREE,
+            Self::RunAgentHere => copy::MENU_RUN_AGENT_HERE,
             Self::StageFile => copy::MENU_STAGE_FILE,
             Self::UnstageFile => copy::MENU_UNSTAGE_FILE,
             Self::RestoreFile => copy::MENU_RESTORE_FILE,
@@ -493,6 +496,7 @@ impl ContextCommand {
             Self::LockWorktree => ids::CONTEXT_SLUG_LOCK_WORKTREE,
             Self::UnlockWorktree => ids::CONTEXT_SLUG_UNLOCK_WORKTREE,
             Self::CompareWorktree => ids::CONTEXT_SLUG_COMPARE_WORKTREE,
+            Self::RunAgentHere => ids::CONTEXT_SLUG_RUN_AGENT_HERE,
             Self::StageFile => ids::CONTEXT_SLUG_STAGE_FILE,
             Self::UnstageFile => ids::CONTEXT_SLUG_UNSTAGE_FILE,
             Self::RestoreFile => ids::CONTEXT_SLUG_RESTORE_FILE,
@@ -674,6 +678,7 @@ pub enum ContextEffect {
     OpenWorktreeTab(usize),
     RemoveWorktree { index: usize, with_branch: bool },
     CompareWorktree { path: String, target: String },
+    RunAgentOnWorktree(TaskBase),
     ToggleWorkingFile { path: String, group: WorkingGroup },
     IgnoreWorkingFile { path: String, group: WorkingGroup },
     Issue(IssueTarget, fn(usize) -> IssuesAction),
@@ -815,7 +820,7 @@ const WORKING_FILE_GROUPS: &[Group] = &[
 const FILE_GROUPS: &[&[Group]] =
     &[&[&[C::OpenDiff, C::CopyPath], &[C::OpenDefault, C::RevealFile], &[C::PurgeHistory]]];
 const WORKTREE_GROUPS: &[Group] = &[
-    &[C::InspectWorktree, C::OpenWorktreeTab, C::CompareWorktree],
+    &[C::InspectWorktree, C::OpenWorktreeTab, C::CompareWorktree, C::RunAgentHere],
     &[C::LockWorktree, C::UnlockWorktree],
     &[C::RemoveWorktree, C::RemoveWorktreeWithBranch],
 ];
@@ -869,7 +874,9 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
 
 fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
     match (target, command) {
-        (ContextTarget::Worktree { available: false, .. }, command) => command != C::UnlockWorktree,
+        (ContextTarget::Worktree { available: false, .. }, command) => {
+            !matches!(command, C::UnlockWorktree | C::RunAgentHere)
+        }
         (ContextTarget::WorkingFile { group, .. }, C::StageFile) => *group == WorkingGroup::Staged,
         (ContextTarget::WorkingFile { group, .. }, C::UnstageFile) => {
             *group != WorkingGroup::Staged
@@ -1001,14 +1008,17 @@ fn blocked(
         (ContextTarget::Header { submodules_loading, .. }, C::RefreshSubmodules) => {
             needs(!*submodules_loading, copy::MENU_REASON_SUBMODULES_LOADING)
         }
+        (ContextTarget::Worktree { available: false, .. }, C::RunAgentHere) => {
+            Some(copy::MENU_REASON_WORKTREE_UNAVAILABLE)
+        }
         (ContextTarget::Header { managing_worktrees, .. }, C::ManageWorktrees) => {
             needs(!*managing_worktrees, copy::MENU_REASON_WORKTREES_OPEN)
         }
         (
-            ContextTarget::Worktree { current, locked, has_branch, .. },
+            ContextTarget::Worktree { current, locked, branch, .. },
             C::RemoveWorktree | C::RemoveWorktreeWithBranch,
         ) => needs(!*current && !*locked, copy::MENU_REASON_WORKTREE_REMOVAL).or(needs(
-            *has_branch || command == C::RemoveWorktree,
+            branch.is_some() || command == C::RemoveWorktree,
             copy::MENU_REASON_WORKTREE_NO_BRANCH,
         )),
         _ => None,
@@ -1276,6 +1286,9 @@ fn effect_on_mainline(
         }
         (ContextTarget::Worktree { path, .. }, C::InspectWorktree) => {
             Ok(ContextEffect::InspectWorktree(path.clone()))
+        }
+        (ContextTarget::Worktree { path, branch, .. }, C::RunAgentHere) => {
+            Ok(ContextEffect::RunAgentOnWorktree(TaskBase::new(path, branch.clone())))
         }
         (ContextTarget::Worktree { index, .. }, C::OpenWorktreeTab) => {
             Ok(ContextEffect::OpenWorktreeTab(*index))

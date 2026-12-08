@@ -433,6 +433,7 @@ pub enum AgentRunAction {
     SetTaskKind(TaskKind),
     SubmitTask,
     CloseTask,
+    ClearTaskBase,
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {

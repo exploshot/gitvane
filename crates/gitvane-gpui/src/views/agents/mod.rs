@@ -30,7 +30,7 @@ use crate::model::{
     AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionRequest, DragOutcome,
     FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect,
     ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
-    SplitSide, canvas_centre, metrics_view, step_target,
+    SplitSide, TaskBase, canvas_centre, metrics_view, step_target,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
@@ -540,12 +540,20 @@ impl AgentsView {
                 self.update_task(|draft| draft.set(field, text))
             }
             AgentRunAction::SetTaskKind(kind) => self.update_task(|draft| draft.set_kind(kind)),
+            AgentRunAction::ClearTaskBase => self.update_task(AgentTaskDraft::clear_base),
             AgentRunAction::SubmitTask => self.submit_task(cx),
             AgentRunAction::CloseTask => {
                 if !self.task_pending() {
                     self.task = None;
                 }
             }
+        }
+        cx.notify();
+    }
+
+    pub fn prepare_task(&mut self, base: TaskBase, cx: &mut Context<Self>) {
+        if !self.task_pending() {
+            self.task = Some(AgentTaskDraft::based_on(base));
         }
         cx.notify();
     }

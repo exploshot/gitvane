@@ -732,6 +732,9 @@ impl RepositoryView {
                 self.management_action(ManagementAction::Open(ManagementTab::Remotes), cx);
                 self.management_action(ManagementAction::RemoveRemote(index), cx);
             }
+            ContextEffect::RunAgentOnWorktree(base) => {
+                cx.emit(RepositoryEvent::RunAgentOnWorktree(base))
+            }
             ContextEffect::InspectWorktree(path) => {
                 self.select_worktree(&path, cx);
             }

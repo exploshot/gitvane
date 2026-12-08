@@ -11,7 +11,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_TASK_BASE_ID, AGENT_TASK_BRANCH_ID, AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_SELECTOR,
+    AGENT_TASK_BASE_CLEAR_ID, AGENT_TASK_BASE_ID, AGENT_TASK_BRANCH_ID, AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_SELECTOR,
     AGENT_TASK_HEAD_ID, AGENT_TASK_INSTRUCTIONS_ID, AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID,
     agent_task_kind_id,
 };
@@ -117,6 +117,17 @@ fn task_panel(
             repository.display().to_string(),
             None,
         ))
+        .children(draft.base().map(|base| {
+            inspector_field_row(
+                copy::AGENT_TASK_BASE_WORKTREE_LABEL,
+                base.label(),
+                Some(secondary_button(
+                    AGENT_TASK_BASE_CLEAR_ID,
+                    copy::AGENT_TASK_BASE_CLEAR,
+                    action_click(on_action, AgentRunAction::ClearTaskBase),
+                )),
+            )
+        }))
         .children(TASK_KINDS.iter().map(|option| kind_row(option, draft, on_action)))
         .children(match draft.kind() {
             TaskKind::Reviewer(target) => Some(review_target_picker(draft, target, on_action)),

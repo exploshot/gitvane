@@ -33,7 +33,7 @@ use crate::model::{
     RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewTarget,
     RunDraft, SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation,
     ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey,
-    TabModel, TabRect, TabStatus, palette_entries, repository_display, shell_entries,
+    TabModel, TabRect, TabStatus, TaskBase, palette_entries, repository_display, shell_entries,
     unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
@@ -804,6 +804,13 @@ impl AppShell {
             view.update(cx, |view, cx| view.open_preview(number, cx));
             review.update(cx, |review, cx| review.attach_repository(view, cx));
         }
+    }
+
+    fn prepare_worktree_run(&mut self, base: TaskBase, cx: &mut Context<Self>) {
+        if let Some(agents) = &self.agents {
+            agents.update(cx, |view, cx| view.prepare_task(base, cx));
+        }
+        self.select_page(ShellPage::Agents, cx);
     }
 
     fn prepare_agent_flow(&mut self, draft: RunDraft, cx: &mut Context<Self>) {
@@ -1825,6 +1832,9 @@ impl AppShell {
                 this.reload_settings_accounts(cx);
             }
             RepositoryEvent::OpenReview(target) => this.open_review(target.clone(), cx),
+            RepositoryEvent::RunAgentOnWorktree(base) => {
+                this.prepare_worktree_run(base.clone(), cx)
+            }
             RepositoryEvent::PreviewOpened => this.reveal_preview(view.entity_id(), cx),
             RepositoryEvent::OpenSavedPullRequestView(id) => this
                 .update_pull_requests(cx, |panel, cx| {

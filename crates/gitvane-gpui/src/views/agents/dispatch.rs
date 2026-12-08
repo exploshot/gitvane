@@ -37,8 +37,12 @@ impl AgentsView {
     }
 
     pub(super) fn submit_task(&mut self, cx: &mut Context<Self>) {
-        let (Some(path), Some(draft)) = (self.repository.clone(), self.task.as_mut()) else {
+        let (Some(repository), Some(draft)) = (self.repository.as_ref(), self.task.as_mut()) else {
             return;
+        };
+        let path = match draft.base() {
+            Some(base) => base.path().to_path_buf(),
+            None => repository.clone(),
         };
         let Some(submission) = draft.submission() else {
             return;

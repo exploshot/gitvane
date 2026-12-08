@@ -62,7 +62,7 @@ use crate::jobs::{
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette,
+    TaskBase, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette,
     CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
     CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal, ContextAction,
     ContextIntent, ContextLoad, ContextMenu, DependencyConfigDialog, DependencyInsightsModel,
@@ -203,6 +203,7 @@ pub enum RepositoryEvent {
     OpenAccountSettings,
     PrepareAgentFlow(RunDraft),
     OpenReview(ReviewTarget),
+    RunAgentOnWorktree(TaskBase),
     PreviewOpened,
     OpenSavedPullRequestView(String),
     WorkingTreeChanged,

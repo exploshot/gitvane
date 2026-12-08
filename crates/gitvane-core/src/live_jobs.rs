@@ -198,7 +198,10 @@ impl LiveJobController {
             }
             LiveOperation::LayerImportBegin { name } => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
-                let started = self.imports.begin(data, &name).await?;
+                let started = self
+                    .imports
+                    .begin(data, &name, providers::guest_layers::import_blob_count)
+                    .await?;
                 Ok(LiveResult::LayerImportStarted { token: started.token, needed: started.needed })
             }
             LiveOperation::LayerImportChunk { token, digest, offset, data: encoded } => {
@@ -236,6 +239,7 @@ impl LiveJobController {
             }
             LiveOperation::LayerPrune => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                self.imports.expire()?;
                 workspace_runtime::guest_layers::prune_with_lock_probe(
                     data,
                     None,

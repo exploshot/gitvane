@@ -24,7 +24,6 @@ const FETCH_LOCK_DIRECTORY: &str = ".fetching";
 const IMPORT_DIRECTORY: &str = ".import";
 const IMPORT_LOCK_DIRECTORY: &str = ".import-locks";
 const IMPORT_BLOB_DIRECTORY: &str = "blobs/sha256";
-const MAX_IMPORT_BLOBS: usize = 8;
 const IMPORT_BLOBS_EXCEEDED: &str = "guest layer import has too many blobs";
 const IMPORT_CHUNK_OUT_OF_ORDER: &str =
     "guest layer import chunk offset does not match the staged bytes";
@@ -211,6 +210,14 @@ impl CacheRoot {
     fn open(&self, relative: &Path, flags: OFlags, create_parent: bool) -> Result<File> {
         let (directory, _, name) = self.parent(relative, create_parent)?;
         open_regular(&directory, name, flags)
+    }
+
+    fn path_exists(&self, relative: &Path) -> Result<bool> {
+        match statat(&self.directory, relative, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(_) => Ok(true),
+            Err(rustix::io::Errno::NOENT) => Ok(false),
+            Err(_) => Err(unavailable()),
+        }
     }
 
     fn file_exists(&self, relative: &Path) -> Result<bool> {
@@ -405,10 +412,15 @@ pub struct GuestLayerFetchMarker {
 pub struct GuestLayerImport {
     name: String,
     root: PathBuf,
+    max_blobs: usize,
     _lock: File,
 }
 
 impl GuestLayerImport {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -579,7 +591,7 @@ impl GuestLayerCache {
         Ok(GuestLayerStaging { path, directory, _lock: lock })
     }
 
-    pub fn begin_import(&self, name: &str) -> Result<GuestLayerImport> {
+    pub fn begin_import(&self, name: &str, max_blobs: usize) -> Result<GuestLayerImport> {
         let lock = self.try_import_lock(name)?.ok_or(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::GuestLayerInUse,
@@ -587,7 +599,7 @@ impl GuestLayerCache {
         self.remove_import(name)?;
         let (_, root) = self.root.directory(&Path::new(IMPORT_DIRECTORY).join(name), true)?;
         self.root.directory(&import_blobs(name), true)?;
-        Ok(GuestLayerImport { name: name.to_owned(), root, _lock: lock })
+        Ok(GuestLayerImport { name: name.to_owned(), root, max_blobs, _lock: lock })
     }
 
     pub fn append_import(
@@ -603,6 +615,11 @@ impl GuestLayerCache {
         let blobs = import_blobs(&import.name);
         let relative = blobs.join(digest);
         let mut file = if offset == 0 {
+            if self.root.file_exists(&relative)? {
+                return Err(Error::Validation { reason: IMPORT_CHUNK_OUT_OF_ORDER.to_owned() });
+            }
+            let file =
+                self.root.open(&relative, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL, false)?;
             let mut stored = 0;
             for entry in self.root.entries(&blobs)? {
                 let entry = entry.map_err(|_| unavailable())?;
@@ -610,10 +627,11 @@ impl GuestLayerCache {
                     stored += 1;
                 }
             }
-            if stored >= MAX_IMPORT_BLOBS {
+            if stored > import.max_blobs {
+                self.root.remove_file(&relative)?;
                 return Err(Error::Validation { reason: IMPORT_BLOBS_EXCEEDED.to_owned() });
             }
-            self.root.open(&relative, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL, false)?
+            file
         } else {
             self.root.open(&relative, OFlags::WRONLY | OFlags::APPEND, false)?
         };
@@ -646,13 +664,10 @@ impl GuestLayerCache {
 
     fn remove_import(&self, name: &str) -> Result<()> {
         let relative = Path::new(IMPORT_DIRECTORY).join(name);
-        match self.root.directory(&relative, false) {
-            Ok(_) => self.root.remove_tree(&relative),
-            Err(Error::MicroVmRefused {
-                reason: MicroVmRefusal::GuestLayerUnavailable, ..
-            }) => Ok(()),
-            Err(error) => Err(error),
+        if self.root.path_exists(&relative)? {
+            self.root.remove_tree(&relative)?;
         }
+        Ok(())
     }
 
     fn reclaim_abandoned_imports(&self) -> Result<()> {

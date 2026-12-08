@@ -277,6 +277,10 @@ fn expected_files(name: &str) -> Result<&'static [&'static str]> {
     }
 }
 
+pub fn import_blob_count(name: &str) -> Result<usize> {
+    expected_files(name).map(|files| files.len() + 1)
+}
+
 fn plan_blobs(
     bytes: &[u8],
     pin: &GuestArtifactPin,

@@ -36,7 +36,7 @@ sha2 = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
-tokio = { workspace = true, features = ["net", "io-std", "io-util", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "net", "io-std", "io-util", "signal", "sync", "time"] }
 workspace-runtime = { workspace = true }
 
 [dev-dependencies]

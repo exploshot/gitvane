@@ -38,12 +38,10 @@ pub(crate) async fn request_host_controller(
     global: &GlobalArgs,
     operation: LiveOperation,
 ) -> Result<(LiveResult, Option<String>), Failure> {
-    let runtime = runtime_directory(global)?;
-    let client = open_host_client(&runtime).await.map_err(|failure| match failure {
-        Failure::Local(error) => transport_failure(error, LiveTarget::HostController),
-        other => other,
-    })?;
-    exchange(client, operation, LiveTarget::HostController).await
+    let session = ControllerSession::open(global).await?;
+    let response = session.call(operation).await;
+    let closed = session.close().await;
+    settle_live(response, closed)
 }
 
 pub(crate) struct ControllerSession {

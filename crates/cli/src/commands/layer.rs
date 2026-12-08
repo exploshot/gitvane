@@ -8,9 +8,9 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::guest_artifact::GuestLayerFetch;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
 use std::collections::HashSet;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use store::guest_layer_cache::GuestLayerStaging;
+use tokio::io::AsyncReadExt;
 use workspace_runtime::guest_layer_import::IMPORT_CHUNK_BYTES;
 use workspace_runtime::guest_layers;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
@@ -38,6 +38,7 @@ const NAME_HELP: &str = "Guest layer name";
 const ALL_HELP: &str = "Fetch the base and every optional guest layer";
 const REMOVE_ALL_HELP: &str = "Remove the base and every optional guest layer";
 const MISSING_NAME: &str = "layer name is required";
+const IMPORT_INTERRUPTED: &str = "guest layer import was interrupted";
 const IMPORT_READ_OPERATION: &str = "guest_layer_import_read";
 const STAGING_RETAINED: &str = "guest layer import staging was kept on the daemon and is reclaimed by the next import or prune";
 const BUILD_ABOUT: &str = "Build an unsupported, unverified user guest layer";
@@ -217,7 +218,13 @@ async fn import_names(
     for name in names {
         let result = session.call(LiveOperation::LayerImportBegin { name: name.clone() }).await?;
         expect_variant!(result, LiveResult::LayerImportStarted { token, needed }, IMPORT_COMMAND);
-        if let Err(failure) = stream_blobs(session, source, &token, &needed).await {
+        let streamed = tokio::select! {
+            streamed = stream_blobs(session, source, &token, &needed) => streamed,
+            _ = tokio::signal::ctrl_c() => {
+                Err(Error::Validation { reason: IMPORT_INTERRUPTED.to_owned() }.into())
+            }
+        };
+        if let Err(failure) = streamed {
             let aborted = session
                 .call(LiveOperation::LayerImportAbort { token: token.clone() })
                 .await
@@ -249,11 +256,17 @@ async fn stream_blobs(
     }
     let mut sent = HashSet::new();
     for digest in digests.into_iter().filter(|digest| sent.insert(digest.clone())) {
-        let mut file = source.open_blob(&digest, providers::guest_layers::MAX_LAYER_BYTES)?;
+        let mut file = tokio::fs::File::from_std(
+            source.open_blob(&digest, providers::guest_layers::MAX_LAYER_BYTES)?,
+        );
         let mut buffer = vec![0_u8; IMPORT_CHUNK_BYTES];
         let mut offset = 0_u64;
         loop {
-            let read = read_chunk(&mut file, &mut buffer)?;
+            let read = file.read(&mut buffer).await.map_err(|error| Error::Repo {
+                operation: IMPORT_READ_OPERATION,
+                path: None,
+                detail: error.to_string(),
+            })?;
             if read == 0 {
                 break;
             }
@@ -270,22 +283,6 @@ async fn stream_blobs(
         }
     }
     Ok(())
-}
-
-fn read_chunk(file: &mut std::fs::File, buffer: &mut [u8]) -> Result<usize, Failure> {
-    let mut filled = 0;
-    while filled < buffer.len() {
-        let read = file.read(&mut buffer[filled..]).map_err(|error| Error::Repo {
-            operation: IMPORT_READ_OPERATION,
-            path: None,
-            detail: error.to_string(),
-        })?;
-        if read == 0 {
-            break;
-        }
-        filled += read;
-    }
-    Ok(filled)
 }
 
 async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output, Failure> {

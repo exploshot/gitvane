@@ -13,10 +13,12 @@ use store::guest_layer_cache::{GuestLayerCache, GuestLayerImport};
 pub const IMPORT_CHUNK_BYTES: usize = 192 * 1024;
 const IMPORT_CHUNK_BASE64_BYTES: usize = IMPORT_CHUNK_BYTES.div_ceil(3) * 4;
 const SESSION_IDLE_LIMIT: Duration = Duration::from_secs(900);
+const SESSION_REPLACEABLE_AFTER: Duration = Duration::from_secs(60);
 const TOKEN_BYTES: usize = 16;
 const CHUNK_TOO_LARGE: &str = "guest layer import chunk exceeds the size cap";
 const INVALID_ENCODING: &str = "guest layer import chunk is not valid base64";
 const BLOB_TOO_LARGE: &str = "guest layer import blob exceeds the size cap";
+const TOKEN_UNAVAILABLE: &str = "guest layer import token generation failed";
 const UNKNOWN_SESSION: &str = "guest layer import session is unknown or expired";
 
 pub struct StartedImport {
@@ -25,14 +27,13 @@ pub struct StartedImport {
 }
 
 pub struct ImportSession {
-    name: String,
     import: Arc<GuestLayerImport>,
     last_used: Instant,
 }
 
 impl ImportSession {
     pub fn name(&self) -> &str {
-        &self.name
+        self.import.name()
     }
 
     pub fn root(&self) -> &Path {
@@ -55,35 +56,52 @@ pub struct LayerImports {
 }
 
 impl LayerImports {
-    pub async fn begin(&self, data_dir: &Path, name: &str) -> Result<StartedImport> {
+    pub fn expire(&self) -> Result<()> {
+        self.live().map(|_| ())
+    }
+
+    pub async fn begin(
+        &self,
+        data_dir: &Path,
+        name: &str,
+        layer_blob_count: fn(&str) -> Result<usize>,
+    ) -> Result<StartedImport> {
         pinned_artifact(host_architecture()?, name)?;
-        let needed = status(data_dir)
-            .await?
-            .into_iter()
-            .filter(|layer| {
-                !layer.installed && (layer.name == BASE_LAYER_NAME || layer.name == name)
-            })
-            .map(|layer| layer.pinned_digest)
-            .collect();
-        if self.live()?.values().any(|session| session.name == name) {
-            return Err(refused(MicroVmRefusal::GuestLayerInUse));
+        let mut needed = Vec::new();
+        let mut max_blobs = 0;
+        for layer in status(data_dir).await? {
+            if !layer.installed && (layer.name == BASE_LAYER_NAME || layer.name == name) {
+                max_blobs += layer_blob_count(&layer.name)?;
+                needed.push(layer.pinned_digest);
+            }
+        }
+        {
+            let mut sessions = self.live()?;
+            let existing = sessions
+                .iter()
+                .find(|(_, session)| session.name() == name)
+                .map(|(token, session)| (token.clone(), session.last_used.elapsed()));
+            if let Some((token, idle)) = existing {
+                if idle < SESSION_REPLACEABLE_AFTER {
+                    return Err(refused(MicroVmRefusal::GuestLayerInUse));
+                }
+                sessions.remove(&token);
+            }
         }
         let root = data_dir.to_path_buf();
         let owned = name.to_owned();
-        let import =
-            tokio::task::spawn_blocking(move || GuestLayerCache::new(&root)?.begin_import(&owned))
-                .await
-                .map_err(|_| worker_failed())??;
+        let import = tokio::task::spawn_blocking(move || {
+            GuestLayerCache::new(&root)?.begin_import(&owned, max_blobs)
+        })
+        .await
+        .map_err(|_| worker_failed())??;
         let mut random = [0_u8; TOKEN_BYTES];
-        getrandom::fill(&mut random).map_err(|_| worker_failed())?;
+        getrandom::fill(&mut random)
+            .map_err(|_| Error::Validation { reason: TOKEN_UNAVAILABLE.to_owned() })?;
         let token = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         self.live()?.insert(
             token.clone(),
-            ImportSession {
-                name: name.to_owned(),
-                import: Arc::new(import),
-                last_used: Instant::now(),
-            },
+            ImportSession { import: Arc::new(import), last_used: Instant::now() },
         );
         Ok(StartedImport { token, needed })
     }

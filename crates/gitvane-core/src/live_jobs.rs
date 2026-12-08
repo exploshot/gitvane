@@ -97,6 +97,7 @@ pub struct LiveJobController {
     operation_lock_probe: Option<store::guest_layer_cache::OperationLockProbe>,
     clones: Mutex<BTreeMap<RemoteCloneJobId, CloneEntry>>,
     workers: Mutex<BTreeMap<u64, WorkerEntry>>,
+    imports: workspace_runtime::guest_layer_import::LayerImports,
     clone_capacity: LiveCapacity,
     worker_capacity: LiveCapacity,
 }
@@ -137,6 +138,7 @@ impl LiveJobController {
             operation_lock_probe: None,
             clones: Mutex::new(BTreeMap::new()),
             workers: Mutex::new(BTreeMap::new()),
+            imports: workspace_runtime::guest_layer_import::LayerImports::default(),
             clone_capacity: LiveCapacity::default(),
             worker_capacity: LiveCapacity::default(),
         }
@@ -196,32 +198,41 @@ impl LiveJobController {
             }
             LiveOperation::LayerImportBegin { name } => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
-                workspace_runtime::guest_layer_import::begin(data, &name)
-                    .await
-                    .map(|manifest_digest| LiveResult::LayerImportStarted { manifest_digest })
+                let started = self.imports.begin(data, &name).await?;
+                Ok(LiveResult::LayerImportStarted { token: started.token, needed: started.needed })
             }
-            LiveOperation::LayerImportChunk { name, digest, offset, data: encoded } => {
+            LiveOperation::LayerImportChunk { token, digest, offset, data: encoded } => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
-                workspace_runtime::guest_layer_import::append(data, &name, digest, offset, encoded)
+                self.imports
+                    .append(
+                        data,
+                        &token,
+                        digest,
+                        offset,
+                        encoded,
+                        providers::guest_layers::MAX_LAYER_BYTES,
+                    )
                     .await
                     .map(|()| LiveResult::LayerImportAccepted)
             }
-            LiveOperation::LayerImportCommit { name } => {
+            LiveOperation::LayerImportCommit { token } => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
+                let session = self.imports.take(&token)?;
                 let source = providers::guest_layers::LocalGuestLayerSource::new(
-                    workspace_runtime::guest_layer_import::staging_root(data, &name)?,
+                    session.root().to_path_buf(),
                 );
-                let installed = workspace_runtime::guest_layers::fetch(data, &name, &source).await;
-                let discarded = workspace_runtime::guest_layer_import::discard(data, &name).await;
-                let status = installed?;
-                discarded?;
-                Ok(LiveResult::LayerFetched(vec![status]))
+                let installed =
+                    workspace_runtime::guest_layers::fetch(data, session.name(), &source).await;
+                let discarded = session.discard(data).await;
+                Ok(LiveResult::LayerImported {
+                    status: installed?,
+                    staging_retained: discarded.is_err(),
+                })
             }
-            LiveOperation::LayerImportAbort { name } => {
+            LiveOperation::LayerImportAbort { token } => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;
-                workspace_runtime::guest_layer_import::discard(data, &name)
-                    .await
-                    .map(|()| LiveResult::LayerImportAccepted)
+                self.imports.take(&token)?.discard(data).await?;
+                Ok(LiveResult::LayerImportAccepted)
             }
             LiveOperation::LayerPrune => {
                 let data = self.store_path.as_ref().map_err(|_| unavailable(STORE_UNAVAILABLE))?;

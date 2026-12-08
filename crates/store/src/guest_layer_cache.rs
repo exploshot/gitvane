@@ -21,6 +21,13 @@ const OBJECT_DIRECTORY: &str = "sha256";
 const STAGING_DIRECTORY: &str = ".partial";
 const STAGING_LOCK_DIRECTORY: &str = ".locks";
 const FETCH_LOCK_DIRECTORY: &str = ".fetching";
+const IMPORT_DIRECTORY: &str = ".import";
+const IMPORT_LOCK_DIRECTORY: &str = ".import-locks";
+const IMPORT_BLOB_DIRECTORY: &str = "blobs/sha256";
+const MAX_IMPORT_BLOBS: usize = 8;
+const IMPORT_BLOBS_EXCEEDED: &str = "guest layer import has too many blobs";
+const IMPORT_CHUNK_OUT_OF_ORDER: &str =
+    "guest layer import chunk offset does not match the staged bytes";
 const INDEX_FILE: &str = "installed-v2.json";
 const LEGACY_INDEX_FILE: &str = "installed-v1.json";
 const LOCK_FILE: &str = ".guest-layers.lock";
@@ -337,6 +344,10 @@ impl CacheRoot {
     }
 }
 
+fn import_blobs(name: &str) -> PathBuf {
+    Path::new(IMPORT_DIRECTORY).join(name).join(IMPORT_BLOB_DIRECTORY)
+}
+
 fn normalize_cache_path(path: &Path) -> Result<PathBuf> {
     #[cfg(target_os = "macos")]
     {
@@ -389,6 +400,18 @@ pub struct GuestLayerOperation {
 
 pub struct GuestLayerFetchMarker {
     _lock: File,
+}
+
+pub struct GuestLayerImport {
+    name: String,
+    root: PathBuf,
+    _lock: File,
+}
+
+impl GuestLayerImport {
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
 }
 
 impl GuestLayerStaging {
@@ -554,6 +577,91 @@ impl GuestLayerCache {
         let (directory, path) =
             self.root.directory(&Path::new(STAGING_DIRECTORY).join(artifact_digest), true)?;
         Ok(GuestLayerStaging { path, directory, _lock: lock })
+    }
+
+    pub fn begin_import(&self, name: &str) -> Result<GuestLayerImport> {
+        let lock = self.try_import_lock(name)?.ok_or_else(|| Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::GuestLayerInUse,
+        })?;
+        self.remove_import(name)?;
+        let (_, root) = self.root.directory(&Path::new(IMPORT_DIRECTORY).join(name), true)?;
+        self.root.directory(&import_blobs(name), true)?;
+        Ok(GuestLayerImport { name: name.to_owned(), root, _lock: lock })
+    }
+
+    pub fn append_import(
+        &self,
+        import: &GuestLayerImport,
+        digest: &str,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<()> {
+        if !valid_digest(digest) {
+            return Err(invalid());
+        }
+        let blobs = import_blobs(&import.name);
+        let relative = blobs.join(digest);
+        let mut file = if offset == 0 {
+            let mut stored = 0;
+            for entry in self.root.entries(&blobs)? {
+                let entry = entry.map_err(|_| unavailable())?;
+                if !matches!(entry.file_name().to_bytes(), b"." | b"..") {
+                    stored += 1;
+                }
+            }
+            if stored >= MAX_IMPORT_BLOBS {
+                return Err(Error::Validation { reason: IMPORT_BLOBS_EXCEEDED.to_owned() });
+            }
+            self.root.open(&relative, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL, false)?
+        } else {
+            self.root.open(&relative, OFlags::WRONLY | OFlags::APPEND, false)?
+        };
+        flock(&file, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+        if file.metadata().map_err(|_| unavailable())?.len() != offset {
+            return Err(Error::Validation { reason: IMPORT_CHUNK_OUT_OF_ORDER.to_owned() });
+        }
+        file.write_all(bytes).map_err(|_| unavailable())
+    }
+
+    pub fn discard_import(&self, import: &GuestLayerImport) -> Result<()> {
+        self.remove_import(&import.name)
+    }
+
+    fn try_import_lock(&self, name: &str) -> Result<Option<File>> {
+        if !LAYER_NAMES.contains(&name) {
+            return Err(invalid());
+        }
+        let lock = self.root.open(
+            &Path::new(IMPORT_LOCK_DIRECTORY).join(name),
+            OFlags::RDWR | OFlags::CREATE,
+            true,
+        )?;
+        match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(Some(lock)),
+            Err(rustix::io::Errno::AGAIN) => Ok(None),
+            Err(_) => Err(unavailable()),
+        }
+    }
+
+    fn remove_import(&self, name: &str) -> Result<()> {
+        let relative = Path::new(IMPORT_DIRECTORY).join(name);
+        match self.root.directory(&relative, false) {
+            Ok(_) => self.root.remove_tree(&relative),
+            Err(Error::MicroVmRefused {
+                reason: MicroVmRefusal::GuestLayerUnavailable, ..
+            }) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn reclaim_abandoned_imports(&self) -> Result<()> {
+        for name in LAYER_NAMES {
+            if let Some(_owner) = self.try_import_lock(name)? {
+                self.remove_import(name)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn fetch_operation(&self) -> Result<GuestLayerOperation> {
@@ -1166,6 +1274,7 @@ impl GuestLayerCache {
     ) -> Result<usize> {
         let _operation = self.operation_lock(FlockOperation::LockExclusive)?;
         let _lock = self.exclusive_lock()?;
+        self.reclaim_abandoned_imports()?;
         self.prune_unlocked(&mut progress, &[])
     }
 

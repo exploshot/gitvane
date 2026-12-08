@@ -29,7 +29,7 @@ const BASE_FILES: [&str; 4] = ["kernel", "rootfs.squashfs", "manifest.json", "si
 const LAYER_FILES: [&str; 3] = ["layer.squashfs", "manifest.json", "size-report.json"];
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_BASE_BYTES: u64 = 1024 * 1024 * 1024;
-const MAX_LAYER_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+pub const MAX_LAYER_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_TOKEN_BYTES: u64 = 16 * 1024;
 pub const MAX_BLOB_ATTEMPTS: usize = 2;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(1800);
@@ -337,18 +337,9 @@ impl LocalGuestLayerSource {
     }
 
     pub fn blob_digests(&self, manifest_digest: &str) -> Result<Vec<String>> {
-        if !valid_digest(manifest_digest) {
-            return Err(invalid());
-        }
-        let mut bytes = Vec::new();
-        self.open_blob(manifest_digest, MAX_MANIFEST_BYTES)?
-            .take(MAX_MANIFEST_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| unavailable())?;
-        if bytes.len() as u64 > MAX_MANIFEST_BYTES {
-            return Err(invalid());
-        }
-        let manifest: OciManifest = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        let manifest: OciManifest =
+            serde_json::from_slice(&read_local_manifest(&self.root, manifest_digest)?)
+                .map_err(|_| invalid())?;
         manifest
             .layers
             .iter()
@@ -400,16 +391,7 @@ fn import_local(
     expected_files: &[&str],
     staging: &GuestLayerStaging,
 ) -> Result<u64> {
-    let mut manifest = Vec::new();
-    open_local_blob(&local_blob_path(root, pin.oci_digest()), MAX_MANIFEST_BYTES)?
-        .take(MAX_MANIFEST_BYTES + 1)
-        .read_to_end(&mut manifest)
-        .map_err(|_| unavailable())?;
-    if manifest.len() as u64 > MAX_MANIFEST_BYTES
-        || format!("{:x}", Sha256::digest(&manifest)) != pin.oci_digest()
-    {
-        return Err(invalid());
-    }
+    let manifest = read_local_manifest(root, pin.oci_digest())?;
     let (blobs, pinned_manifest_bytes) = plan_blobs(&manifest, pin, expected_files)?;
     for blob in blobs {
         if staging.completed(&blob.title, &blob.digest, blob.size)? {
@@ -426,6 +408,23 @@ fn import_local(
         }
     }
     Ok(pinned_manifest_bytes)
+}
+
+fn read_local_manifest(root: &Path, digest: &str) -> Result<Vec<u8>> {
+    if !valid_digest(digest) {
+        return Err(invalid());
+    }
+    let mut manifest = Vec::new();
+    open_local_blob(&local_blob_path(root, digest), MAX_MANIFEST_BYTES)?
+        .take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut manifest)
+        .map_err(|_| unavailable())?;
+    if manifest.len() as u64 > MAX_MANIFEST_BYTES
+        || format!("{:x}", Sha256::digest(&manifest)) != digest
+    {
+        return Err(invalid());
+    }
+    Ok(manifest)
 }
 
 fn open_local_blob(path: &Path, limit: u64) -> Result<std::fs::File> {

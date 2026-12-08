@@ -568,12 +568,16 @@ pub async fn fetch_with_pin_and_probe(
     })
 }
 
+pub fn fetchable_names() -> impl Iterator<Item = &'static str> {
+    ARTIFACTS.into_iter().filter(|name| *name != NIX_BUILDER_LAYER_NAME)
+}
+
 pub async fn fetch_all(
     data_dir: &Path,
     fetcher: &dyn GuestLayerFetch<GuestLayerStaging>,
 ) -> Result<Vec<GuestLayerStatus>> {
     let mut result = Vec::new();
-    for name in ARTIFACTS.into_iter().filter(|name| *name != NIX_BUILDER_LAYER_NAME) {
+    for name in fetchable_names() {
         result.push(fetch(data_dir, name, fetcher).await?);
     }
     Ok(result)
@@ -757,7 +761,7 @@ fn invalid() -> Error {
 fn unavailable() -> Error {
     refused(MicroVmRefusal::GuestLayerUnavailable)
 }
-fn worker_failed() -> Error {
+pub(crate) fn worker_failed() -> Error {
     Error::Validation { reason: BLOCKING_WORKER_FAILED.to_owned() }
 }
 
@@ -873,7 +877,7 @@ async fn install_base_view_off_runtime(
     .await
     .map_err(|_| worker_failed())?
 }
-fn refused(reason: MicroVmRefusal) -> Error {
+pub(crate) fn refused(reason: MicroVmRefusal) -> Error {
     Error::MicroVmRefused { stage: MicroVmStage::Artifact, reason }
 }
 

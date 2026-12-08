@@ -7,10 +7,11 @@ use clap::Subcommand;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::guest_artifact::GuestLayerFetch;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use store::guest_layer_cache::GuestLayerStaging;
-use workspace_runtime::guest_layer_import::{IMPORT_CHUNK_BYTES, MAX_IMPORT_BLOB_BYTES};
+use workspace_runtime::guest_layer_import::IMPORT_CHUNK_BYTES;
 use workspace_runtime::guest_layers;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 
@@ -20,7 +21,6 @@ const IMPORT_COMMAND: &str = "layer.import";
 const IMPORT_ABOUT: &str = "Import a guest layer from a local OCI layout directory";
 const DIR_HELP: &str = "Directory holding blobs/sha256/<digest> files";
 const IMPORT_ALL_HELP: &str = "Import the base and every optional guest layer";
-const IMPORT_ALL_NAMES: [&str; 4] = ["base", "codex", "claude-code", "rust-toolchain"];
 const PRUNE_COMMAND: &str = "layer.prune";
 const BUILD_COMMAND: &str = "layer.build";
 const USER_STATUS_COMMAND: &str = "layer.user-status";
@@ -38,7 +38,8 @@ const NAME_HELP: &str = "Guest layer name";
 const ALL_HELP: &str = "Fetch the base and every optional guest layer";
 const REMOVE_ALL_HELP: &str = "Remove the base and every optional guest layer";
 const MISSING_NAME: &str = "layer name is required";
-const IMPORT_READ_FAILED: &str = "guest layer import blob could not be read";
+const IMPORT_READ_OPERATION: &str = "guest_layer_import_read";
+const STAGING_RETAINED: &str = "guest layer import staging was kept on the daemon and is reclaimed by the next import or prune";
 const BUILD_ABOUT: &str = "Build an unsupported, unverified user guest layer";
 const PACKAGES_HELP: &str = "Nixpkgs attributes to include";
 const FLAKE_HELP: &str = "Pinned nixpkgs flake attribute, such as nixpkgs#ripgrep";
@@ -192,7 +193,7 @@ async fn import_daemon(
     all: bool,
 ) -> Result<Output, Failure> {
     let names = if all {
-        IMPORT_ALL_NAMES.map(str::to_owned).to_vec()
+        guest_layers::fetchable_names().map(str::to_owned).collect()
     } else {
         vec![name.ok_or_else(|| Error::Validation { reason: MISSING_NAME.to_owned() })?]
     };
@@ -200,7 +201,8 @@ async fn import_daemon(
     let session = live_client::ControllerSession::open(global).await?;
     let imported = import_names(&session, &source, &names).await;
     let closed = session.close().await;
-    let (statuses, warning) = settle_live(imported, closed)?;
+    let ((statuses, retained), warning) = settle_live(imported, closed)?;
+    let warning = warning.or(retained.then(|| STAGING_RETAINED.to_owned()));
     let text = installed_text(&statuses);
     Ok(Output::new(IMPORT_COMMAND, &statuses, text)?.with_warning(warning))
 }
@@ -209,39 +211,45 @@ async fn import_names(
     session: &live_client::ControllerSession,
     source: &providers::guest_layers::LocalGuestLayerSource,
     names: &[String],
-) -> Result<Vec<guest_layers::GuestLayerStatus>, Failure> {
+) -> Result<(Vec<guest_layers::GuestLayerStatus>, bool), Failure> {
     let mut statuses = Vec::new();
+    let mut retained = false;
     for name in names {
         let result = session.call(LiveOperation::LayerImportBegin { name: name.clone() }).await?;
-        expect_variant!(result, LiveResult::LayerImportStarted { manifest_digest }, IMPORT_COMMAND);
-        if let Err(failure) = stream_blobs(session, source, name, &manifest_digest).await {
+        expect_variant!(result, LiveResult::LayerImportStarted { token, needed }, IMPORT_COMMAND);
+        if let Err(failure) = stream_blobs(session, source, &token, &needed).await {
             let aborted = session
-                .call(LiveOperation::LayerImportAbort { name: name.clone() })
+                .call(LiveOperation::LayerImportAbort { token: token.clone() })
                 .await
                 .map(|_| ());
-            return settle_live(Err(failure), aborted).map(|(statuses, _)| statuses);
+            return settle_live(Err(failure), aborted).map(|(imported, _)| imported);
         }
-        let result = session.call(LiveOperation::LayerImportCommit { name: name.clone() }).await?;
-        expect_variant!(result, LiveResult::LayerFetched(installed), IMPORT_COMMAND);
-        statuses.extend(installed);
+        let result = session.call(LiveOperation::LayerImportCommit { token }).await?;
+        expect_variant!(
+            result,
+            LiveResult::LayerImported { status, staging_retained },
+            IMPORT_COMMAND
+        );
+        statuses.push(status);
+        retained |= staging_retained;
     }
-    Ok(statuses)
+    Ok((statuses, retained))
 }
 
 async fn stream_blobs(
     session: &live_client::ControllerSession,
     source: &providers::guest_layers::LocalGuestLayerSource,
-    name: &str,
-    manifest_digest: &str,
+    token: &str,
+    needed_manifests: &[String],
 ) -> Result<(), Failure> {
-    let mut digests = vec![manifest_digest.to_owned()];
-    for digest in source.blob_digests(manifest_digest)? {
-        if !digests.contains(&digest) {
-            digests.push(digest);
-        }
+    let mut digests = Vec::new();
+    for manifest in needed_manifests {
+        digests.push(manifest.clone());
+        digests.extend(source.blob_digests(manifest)?);
     }
-    for digest in digests {
-        let mut file = source.open_blob(&digest, MAX_IMPORT_BLOB_BYTES)?;
+    let mut sent = HashSet::new();
+    for digest in digests.into_iter().filter(|digest| sent.insert(digest.clone())) {
+        let mut file = source.open_blob(&digest, providers::guest_layers::MAX_LAYER_BYTES)?;
         let mut buffer = vec![0_u8; IMPORT_CHUNK_BYTES];
         let mut offset = 0_u64;
         loop {
@@ -251,7 +259,7 @@ async fn stream_blobs(
             }
             let result = session
                 .call(LiveOperation::LayerImportChunk {
-                    name: name.to_owned(),
+                    token: token.to_owned(),
                     digest: digest.clone(),
                     offset,
                     data: STANDARD.encode(&buffer[..read]),
@@ -267,9 +275,11 @@ async fn stream_blobs(
 fn read_chunk(file: &mut std::fs::File, buffer: &mut [u8]) -> Result<usize, Failure> {
     let mut filled = 0;
     while filled < buffer.len() {
-        let read = file
-            .read(&mut buffer[filled..])
-            .map_err(|_| Error::Validation { reason: IMPORT_READ_FAILED.to_owned() })?;
+        let read = file.read(&mut buffer[filled..]).map_err(|error| Error::Repo {
+            operation: IMPORT_READ_OPERATION,
+            path: None,
+            detail: error.to_string(),
+        })?;
         if read == 0 {
             break;
         }

@@ -1,111 +1,136 @@
-use crate::guest_layers::{host_architecture, pinned_artifact};
+use crate::guest_layers::{
+    BASE_LAYER_NAME, host_architecture, pinned_artifact, refused, status, worker_failed,
+};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
-use shared_types::guest_artifact::valid_digest;
-use std::fs::{DirBuilder, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use shared_errors::{Error, MicroVmRefusal, Result};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use store::guest_layer_cache::{GuestLayerCache, GuestLayerImport};
 
 pub const IMPORT_CHUNK_BYTES: usize = 192 * 1024;
 const IMPORT_CHUNK_BASE64_BYTES: usize = IMPORT_CHUNK_BYTES.div_ceil(3) * 4;
-pub const MAX_IMPORT_BLOB_BYTES: u64 = 4 * 1024 * 1024 * 1024;
-const MAX_IMPORT_BLOBS: usize = 8;
-const IMPORT_DIRECTORY: &str = "guest-layer-import";
-const BLOB_DIRECTORY: &str = "blobs/sha256";
-const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
-const PRIVATE_FILE_MODE: u32 = 0o600;
-const BLOCKING_WORKER_FAILED: &str = "guest layer import worker failed";
-const CHUNK_OUT_OF_ORDER: &str = "guest layer import chunk offset does not match the staged bytes";
+const SESSION_IDLE_LIMIT: Duration = Duration::from_secs(900);
+const TOKEN_BYTES: usize = 16;
+const CHUNK_TOO_LARGE: &str = "guest layer import chunk exceeds the size cap";
+const INVALID_ENCODING: &str = "guest layer import chunk is not valid base64";
 const BLOB_TOO_LARGE: &str = "guest layer import blob exceeds the size cap";
-const TOO_MANY_BLOBS: &str = "guest layer import has too many blobs";
-const IMPORT_UNAVAILABLE: &str = "guest layer import staging is unavailable";
+const UNKNOWN_SESSION: &str = "guest layer import session is unknown or expired";
 
-pub fn staging_root(data_dir: &Path, name: &str) -> Result<PathBuf> {
-    pinned_artifact(host_architecture()?, name)?;
-    Ok(data_dir.join(IMPORT_DIRECTORY).join(name))
+pub struct StartedImport {
+    pub token: String,
+    pub needed: Vec<String>,
 }
 
-pub async fn begin(data_dir: &Path, name: &str) -> Result<String> {
-    let manifest_digest = pinned_artifact(host_architecture()?, name)?.oci_digest().to_owned();
-    let root = staging_root(data_dir, name)?;
-    blocking(move || {
-        remove_tree(&root)?;
-        DirBuilder::new()
-            .recursive(true)
-            .mode(PRIVATE_DIRECTORY_MODE)
-            .create(root.join(BLOB_DIRECTORY))
-            .map_err(|_| unavailable())
-    })
-    .await?;
-    Ok(manifest_digest)
+pub struct ImportSession {
+    name: String,
+    import: Arc<GuestLayerImport>,
+    last_used: Instant,
 }
 
-pub async fn append(
-    data_dir: &Path,
-    name: &str,
-    digest: String,
-    offset: u64,
-    encoded: String,
-) -> Result<()> {
-    if !valid_digest(&digest) || encoded.len() > IMPORT_CHUNK_BASE64_BYTES {
-        return Err(invalid());
+impl ImportSession {
+    pub fn name(&self) -> &str {
+        &self.name
     }
-    let bytes = STANDARD.decode(encoded).map_err(|_| invalid())?;
-    let blobs = staging_root(data_dir, name)?.join(BLOB_DIRECTORY);
-    blocking(move || {
-        let end = offset.checked_add(bytes.len() as u64).ok_or_else(invalid)?;
-        if end > MAX_IMPORT_BLOB_BYTES {
+
+    pub fn root(&self) -> &Path {
+        self.import.root()
+    }
+
+    pub async fn discard(self, data_dir: &Path) -> Result<()> {
+        let root = data_dir.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            GuestLayerCache::new(&root)?.discard_import(&self.import)
+        })
+        .await
+        .map_err(|_| worker_failed())?
+    }
+}
+
+#[derive(Default)]
+pub struct LayerImports {
+    sessions: Mutex<BTreeMap<String, ImportSession>>,
+}
+
+impl LayerImports {
+    pub async fn begin(&self, data_dir: &Path, name: &str) -> Result<StartedImport> {
+        pinned_artifact(host_architecture()?, name)?;
+        let needed = status(data_dir)
+            .await?
+            .into_iter()
+            .filter(|layer| {
+                !layer.installed && (layer.name == BASE_LAYER_NAME || layer.name == name)
+            })
+            .map(|layer| layer.pinned_digest)
+            .collect();
+        if self.live()?.values().any(|session| session.name == name) {
+            return Err(refused(MicroVmRefusal::GuestLayerInUse));
+        }
+        let root = data_dir.to_path_buf();
+        let owned = name.to_owned();
+        let import =
+            tokio::task::spawn_blocking(move || GuestLayerCache::new(&root)?.begin_import(&owned))
+                .await
+                .map_err(|_| worker_failed())??;
+        let mut random = [0_u8; TOKEN_BYTES];
+        getrandom::fill(&mut random).map_err(|_| worker_failed())?;
+        let token = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        self.live()?.insert(
+            token.clone(),
+            ImportSession {
+                name: name.to_owned(),
+                import: Arc::new(import),
+                last_used: Instant::now(),
+            },
+        );
+        Ok(StartedImport { token, needed })
+    }
+
+    pub async fn append(
+        &self,
+        data_dir: &Path,
+        token: &str,
+        digest: String,
+        offset: u64,
+        encoded: String,
+        max_blob_bytes: u64,
+    ) -> Result<()> {
+        if encoded.len() > IMPORT_CHUNK_BASE64_BYTES {
+            return Err(Error::Validation { reason: CHUNK_TOO_LARGE.to_owned() });
+        }
+        let bytes = STANDARD
+            .decode(encoded)
+            .map_err(|_| Error::Validation { reason: INVALID_ENCODING.to_owned() })?;
+        if offset.checked_add(bytes.len() as u64).is_none_or(|end| end > max_blob_bytes) {
             return Err(Error::Validation { reason: BLOB_TOO_LARGE.to_owned() });
         }
-        let path = blobs.join(&digest);
-        let mut options = OpenOptions::new();
-        if offset == 0 {
-            if std::fs::read_dir(&blobs).map_err(|_| unavailable())?.count() >= MAX_IMPORT_BLOBS {
-                return Err(Error::Validation { reason: TOO_MANY_BLOBS.to_owned() });
-            }
-            options.write(true).create_new(true);
-        } else {
-            options.append(true);
-        }
-        let mut file = options.mode(PRIVATE_FILE_MODE).open(&path).map_err(|_| unavailable())?;
-        if file.metadata().map_err(|_| unavailable())?.len() != offset {
-            return Err(Error::Validation { reason: CHUNK_OUT_OF_ORDER.to_owned() });
-        }
-        file.write_all(&bytes).map_err(|_| unavailable())
-    })
-    .await
-}
-
-pub async fn discard(data_dir: &Path, name: &str) -> Result<()> {
-    let root = staging_root(data_dir, name)?;
-    blocking(move || remove_tree(&root)).await
-}
-
-fn remove_tree(root: &Path) -> Result<()> {
-    match std::fs::remove_dir_all(root) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(_) => Err(unavailable()),
-    }
-}
-
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T> + Send + 'static,
-) -> Result<T> {
-    tokio::task::spawn_blocking(work)
+        let import = {
+            let mut sessions = self.live()?;
+            let session = sessions
+                .get_mut(token)
+                .ok_or_else(|| Error::Validation { reason: UNKNOWN_SESSION.to_owned() })?;
+            session.last_used = Instant::now();
+            Arc::clone(&session.import)
+        };
+        let root = data_dir.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            GuestLayerCache::new(&root)?.append_import(&import, &digest, offset, &bytes)
+        })
         .await
-        .map_err(|_| Error::Validation { reason: BLOCKING_WORKER_FAILED.to_owned() })?
-}
-
-fn invalid() -> Error {
-    Error::MicroVmRefused {
-        stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::InvalidGuestDigest,
+        .map_err(|_| worker_failed())?
     }
-}
 
-fn unavailable() -> Error {
-    Error::Validation { reason: IMPORT_UNAVAILABLE.to_owned() }
+    pub fn take(&self, token: &str) -> Result<ImportSession> {
+        self.live()?
+            .remove(token)
+            .ok_or_else(|| Error::Validation { reason: UNKNOWN_SESSION.to_owned() })
+    }
+
+    fn live(&self) -> Result<MutexGuard<'_, BTreeMap<String, ImportSession>>> {
+        let mut sessions = self.sessions.lock().map_err(|_| worker_failed())?;
+        sessions.retain(|_, session| session.last_used.elapsed() < SESSION_IDLE_LIMIT);
+        Ok(sessions)
+    }
 }

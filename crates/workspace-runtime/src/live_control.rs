@@ -97,9 +97,9 @@ pub enum LiveOperation {
     LayerStatus,
     LayerFetch { name: Option<String> },
     LayerImportBegin { name: String },
-    LayerImportChunk { name: String, digest: String, offset: u64, data: String },
-    LayerImportCommit { name: String },
-    LayerImportAbort { name: String },
+    LayerImportChunk { token: String, digest: String, offset: u64, data: String },
+    LayerImportCommit { token: String },
+    LayerImportAbort { token: String },
     LayerRemove { name: Option<String> },
     LayerPrune,
     UserLayerStatus,
@@ -195,7 +195,8 @@ pub enum LiveResult {
     WorkerOutputAcknowledged { subscription: u64, delivered: u64 },
     LayerStatus(Vec<GuestLayerStatus>),
     LayerFetched(Vec<GuestLayerStatus>),
-    LayerImportStarted { manifest_digest: String },
+    LayerImportStarted { token: String, needed: Vec<String> },
+    LayerImported { status: GuestLayerStatus, staging_retained: bool },
     LayerImportAccepted,
     LayerRemoved(usize),
     LayerPruned(usize),
@@ -232,10 +233,8 @@ impl LiveResult {
                     LiveOperation::AcknowledgeWorkerOutput { .. }
                 )
                 | (Self::LayerStatus(_), LiveOperation::LayerStatus)
-                | (
-                    Self::LayerFetched(_),
-                    LiveOperation::LayerFetch { .. } | LiveOperation::LayerImportCommit { .. }
-                )
+                | (Self::LayerFetched(_), LiveOperation::LayerFetch { .. })
+                | (Self::LayerImported { .. }, LiveOperation::LayerImportCommit { .. })
                 | (Self::LayerImportStarted { .. }, LiveOperation::LayerImportBegin { .. })
                 | (
                     Self::LayerImportAccepted,

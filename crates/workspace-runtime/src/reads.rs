@@ -1843,18 +1843,24 @@ fn dispatch_read(
             Ok(ReadResult::ImageBlob(git_engine::read_image_blob(path, &oid)?))
         }
         ReadOperation::ReviewFileDiff { base_oid, head_oid, path: file, previous_path } => {
+            let fork_point = git_engine::resolve_merge_base(path, &base_oid, &head_oid)?;
             Ok(ReadResult::ReviewFileDiff(git_engine::checked_review_file_diff(
                 path,
-                &base_oid,
+                &fork_point,
                 &head_oid,
                 &file,
                 previous_path.as_deref(),
                 checkpoint,
             )?))
         }
-        ReadOperation::ReviewFiles { base_oid, head_oid } => Ok(ReadResult::ReviewFiles(
-            crate::review_inventory::local_review_files(path, &base_oid, &head_oid)?,
-        )),
+        ReadOperation::ReviewFiles { base_oid, head_oid } => {
+            let fork_point = git_engine::resolve_merge_base(path, &base_oid, &head_oid)?;
+            Ok(ReadResult::ReviewFiles(crate::review_inventory::local_review_files(
+                path,
+                &fork_point,
+                &head_oid,
+            )?))
+        }
         ReadOperation::DiffPath { target, path: file, ignore_whitespace } => {
             Ok(ReadResult::DiffPath(git_engine::get_diff_path_whitespace_with_checkpoint(
                 path,

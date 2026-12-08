@@ -891,7 +891,12 @@ impl ProviderReviewModel {
         if !self.gate.admits(generation) {
             return Ok(false);
         }
-        let known: HashSet<&str> = self.files.iter().map(|file| file.path.as_str()).collect();
+        let known: HashSet<&str> = self
+            .files
+            .iter()
+            .flat_map(|file| [Some(file.path.as_str()), file.previous_path.as_deref()])
+            .flatten()
+            .collect();
         let files = local
             .into_iter()
             .filter(|file| !known.contains(file.path.as_str()))

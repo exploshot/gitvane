@@ -1793,9 +1793,26 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn sidebar_worktree_readouts(
+        &self,
+        data: &RepositoryData,
+    ) -> BTreeMap<String, WorktreeReadout> {
+        let mut readouts = self.worktree_counts.clone();
+        let current = data.worktrees.listed().and_then(|listing| {
+            listing.iter().find(|tree| Path::new(&tree.path) == self.path.as_path())
+        });
+        if let (Some(tree), Some(counts)) = (current, self.working.change_counts()) {
+            readouts.insert(tree.path.clone(), WorktreeReadout::Counts(counts));
+        }
+        readouts
+    }
+
     pub(super) fn sidebar_sections(&self, data: &RepositoryData) -> Vec<RefSection> {
         self.sidebar_layout.arrange(with_saved_views(
-            with_worktree_readouts(sidebar_sections(data, &self.filter), &self.worktree_counts),
+            with_worktree_readouts(
+                sidebar_sections(data, &self.filter),
+                &self.sidebar_worktree_readouts(data),
+            ),
             &self.saved_views,
             &self.repository_pull_requests.view_chips(),
             self.repository_pull_requests.open_count(),

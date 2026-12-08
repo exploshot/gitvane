@@ -2692,6 +2692,7 @@ impl RunServices {
         if self.current_account_pool()?.is_none() {
             if (self.require_account_pool || self.durable_account_pool)
                 && record.run.required_isolation == IsolationClass::MicroVm
+                && !self.injected_credentials.holds(record.run.run_id)?
             {
                 return Err(run_error(AgentRunError::PoolNoAccounts));
             }
@@ -3295,6 +3296,7 @@ impl RunServices {
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
         self.resolve_run_launch(request.required_isolation, cli)?;
         if self.require_account_pool
+            && !injected
             && request.required_isolation == IsolationClass::MicroVm
             && self.current_account_pool()?.is_none()
         {

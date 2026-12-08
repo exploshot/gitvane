@@ -2,7 +2,7 @@ use std::{cell::RefCell, mem::size_of};
 
 use git2::{
     Delta, Diff, DiffBinary, DiffDelta, DiffFile as GitDiffFile, DiffFindOptions, DiffHunk,
-    DiffLine, DiffLineType, DiffOptions, FileMode, Repository,
+    DiffLine, DiffLineType, DiffOptions, ErrorCode, FileMode, Repository,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -13,6 +13,7 @@ use shared_types::{
 use crate::{
     diff::{file_status, resolve_tree},
     repository::{git_err, open_repository},
+    validation::validated_oid,
 };
 
 pub const MAX_REVIEW_DIFF_PATCH_BYTES: usize = MAX_REVIEW_ANALYSIS_JSON_BYTES;
@@ -25,6 +26,7 @@ const PREVIOUS_PATH_MISMATCH_REASON: &str =
     "review diff previous path does not match the selected file";
 const INVALID_REVIEW_PATH_REASON: &str =
     "review diff path must be nonempty and contain no NUL bytes";
+const MERGE_BASE_ABSENT_REASON: &str = "review base and head share no merge base";
 const SELECTED_FILE_ABSENT_DETAIL: &str = "review diff traversal omitted the selected file";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -389,9 +391,26 @@ impl ReviewDiffFileEvidence {
         new_sha: &str,
     ) -> Result<Vec<ReviewDiffInventoryFile>, Error> {
         let repository = open_repository(repo_path)?;
-        let diff = review_tree_to_tree_diff(&repository, old_sha, new_sha)?;
+        let fork_point = review_merge_base(&repository, old_sha, new_sha)?;
+        let diff = review_tree_to_tree_diff(&repository, &fork_point, new_sha)?;
         collect_review_diff_files(&diff, ReviewDiffRetention::InventoryOnly, &|| Ok(()))
             .map(|result| result.1)
+    }
+}
+
+fn review_merge_base(
+    repository: &Repository,
+    base_sha: &str,
+    head_sha: &str,
+) -> Result<String, Error> {
+    let base = validated_oid(base_sha)?;
+    let head = validated_oid(head_sha)?;
+    match repository.merge_base(base, head) {
+        Ok(fork_point) => Ok(fork_point.to_string()),
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            Err(Error::Validation { reason: MERGE_BASE_ABSENT_REASON.to_string() })
+        }
+        Err(error) => Err(git_err("review_merge_base", error)),
     }
 }
 

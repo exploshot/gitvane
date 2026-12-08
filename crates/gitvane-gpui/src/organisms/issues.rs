@@ -284,7 +284,6 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
         .gap_2()
         .flex_wrap()
         .items_center()
-        .child(section_title(copy::ISSUES_HEADING))
         .children(count.map(|total| muted_text(copy::issues_shown(total))))
         .children(filter_tabs(
             states.iter().copied(),

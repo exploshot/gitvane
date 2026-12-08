@@ -31,8 +31,8 @@ use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
     SearchInput, SurfaceVariant, TextInput, TooltipExt, adorned_input_field, flow_width_px,
     icon_button, icon_sized, jump_to_row, keep_top, muted_text, press, press_if, reveal_row,
-    scrolled_rows, scrolled_top, secondary_button, section_title, split_gutter, split_pane_handle,
-    surface, text_action, text_input, toolbar_divider, viewport_rows,
+    scrolled_rows, scrolled_top, secondary_button, split_gutter, split_pane_handle, surface,
+    text_action, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -3943,13 +3943,8 @@ impl RepositoryView {
             )
             .into_any_element()
         });
-        let title = section_title(copy::VIEW_HISTORY).flex_none().into_any_element();
-        let actions = [find_panel.into_any_element()]
-            .into_iter()
-            .chain([menu.into_any_element()])
-            .chain(compare)
-            .collect();
-        centre_bar(vec![title], actions)
+        let actions = [menu.into_any_element()].into_iter().chain(compare).collect();
+        centre_bar(vec![find_panel.flex_1().min_w_0().into_any_element()], actions)
     }
 
     fn set_layout(&mut self, layout: DiffLayout, cx: &mut Context<Self>) {

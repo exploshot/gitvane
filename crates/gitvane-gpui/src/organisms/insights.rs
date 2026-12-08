@@ -3,8 +3,7 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use shared_types::repository_insights::ActivityGrouping;
 
 use crate::atoms::{
-    IconName, action_click, compact_tab, meta_text, press, pressable, refresh_button,
-    section_title, text_action,
+    IconName, action_click, compact_tab, meta_text, press, pressable, refresh_button, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -127,7 +126,6 @@ fn dashboard_bar(
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface))
-        .child(section_title(copy::INSIGHTS_HEADING))
         .child(
             div()
                 .debug_selector(|| INSIGHTS_CONTROLS_SELECTOR.to_owned())

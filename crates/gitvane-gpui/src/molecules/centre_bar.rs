@@ -69,14 +69,5 @@ pub fn centre_bar(lead: Vec<AnyElement>, actions: Vec<AnyElement>) -> Div {
         .border_b_1()
         .border_color(rgb(palette.border))
         .children(lead)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .flex_1()
-                .justify_end()
-                .gap(px(theme::SPACE_8_PX))
-                .min_w_0()
-                .children(actions),
-        )
+        .child(div().flex().items_center().flex_none().gap(px(theme::SPACE_8_PX)).children(actions))
 }

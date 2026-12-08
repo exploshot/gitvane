@@ -3,7 +3,6 @@ use super::DETAIL_SEPARATOR;
 pub const JOB_LOADING_INSIGHTS: &str = "Loading repository insights";
 pub const INSIGHTS_FAILED: &str = "Could not load repository insights";
 pub const INSIGHTS_OPEN: &str = "Insights";
-pub const INSIGHTS_HEADING: &str = "Insights";
 pub const INSIGHTS_LESS: &str = "Less";
 pub const INSIGHTS_MORE_ACTIVITY: &str = "More";
 pub const INSIGHTS_ADDITIONS: &str = "Additions";

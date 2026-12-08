@@ -6811,7 +6811,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     )
     .expect("runner")
     .with_selected_cli_profile(Arc::new(move |_run_id, account_id| {
-        assert_eq!(account_id, selected_account);
+        assert_eq!(account_id, Some(selected_account.clone()));
         let bytes = credential.to_vec();
         Box::pin(async move { SelectedCliProfile::new("codex".to_owned(), bytes) })
     }))

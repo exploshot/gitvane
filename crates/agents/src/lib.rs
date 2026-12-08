@@ -85,7 +85,8 @@ pub use account_pool::{
 pub use model_lanes::{
     ApiKeyLane, LaneDispatch, LaneDispatcher, LaneHealth, LaneLaunch, LaneObservation,
     LaneProvenance, LocalInferenceLane, LocalModelEndpoint, ModelLaneAdapter, ModelLaneRunner,
-    ModelRunFuture, ModelRunOutcome, ModelVendor, SubscriptionLane, validate_api_model_endpoint,
+    ModelRunFuture, ModelRunOutcome, ModelVendor, SubscriptionLane, injected_subscription_launch,
+    validate_api_model_endpoint,
 };
 pub use run_lifecycle::{
     AgentEnvironmentCommand, AgentEnvironmentRun, AgentRunFuture, AgentRunner, DirectProcessRunner,

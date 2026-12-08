@@ -141,9 +141,9 @@ const CODEX_REFRESH_TOKEN_URL_KEY: &str = "CODEX_REFRESH_TOKEN_URL_OVERRIDE";
 const CODEX_REFRESH_GUEST_ROUTE: &str = "http://127.0.0.1:43175/codex-auth";
 const CODEX_CA_CERTIFICATE_KEY: &str = "CODEX_CA_CERTIFICATE";
 const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
-const CODEX_GUEST_PROFILE: &str = "/run/gitvane/codex";
+pub(crate) const CODEX_GUEST_PROFILE: &str = "/run/gitvane/codex";
 const CODEX_GUEST_CA_CERTIFICATE: &str = "/run/gitvane/egress-ca.pem";
-const CLAUDE_GUEST_PROFILE: &str = "/run/gitvane/claude";
+pub(crate) const CLAUDE_GUEST_PROFILE: &str = "/run/gitvane/claude";
 const MAX_CLI_ID_BYTES: usize = 64;
 const PROFILE_SEQUENCE: u64 = OUTPUT_SEQUENCE_START + OUTPUT_SEQUENCE_STEP;
 const PROFILE_RESIDUE: &str = "oauth-profile";
@@ -5645,7 +5645,10 @@ pub struct MicroVmRunner {
 pub type BaseViewLeaseLoader =
     dyn Fn() -> Result<Arc<dyn std::any::Any + Send + Sync>> + Send + Sync;
 
-pub type SelectedCliProfileLoader = dyn Fn(AgentRunId, AccountId) -> Pin<Box<dyn Future<Output = Result<SelectedCliProfile>> + Send>>
+pub type SelectedCliProfileLoader = dyn Fn(
+        AgentRunId,
+        Option<AccountId>,
+    ) -> Pin<Box<dyn Future<Output = Result<SelectedCliProfile>> + Send>>
     + Send
     + Sync;
 pub type GuestLayerLoader =
@@ -5986,13 +5989,11 @@ impl AgentRunner for MicroVmRunner {
             let mut guest_command;
             let mut deferred_profile = None;
             if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
-                let lease = context.account_lease.as_ref().ok_or(Error::AgentTooling {
-                    reason: AgentToolingRejection::ModelUnavailable,
-                })?;
                 let loader = selected_cli_profile.as_ref().ok_or(Error::AgentTooling {
                     reason: AgentToolingRejection::ModelUnavailable,
                 })?;
-                let profile = loader(context.run_id, lease.account_id.clone()).await?;
+                let account = context.account_lease.as_ref().map(|lease| lease.account_id.clone());
+                let profile = loader(context.run_id, account).await?;
                 let expected_program = match profile.cli.as_str() {
                     CODEX_CLI => CODEX_PROGRAM,
                     CLAUDE_CLI => CLAUDE_PROGRAM,

@@ -37,6 +37,11 @@ struct SessionCapability {
     run_id: Option<AgentRunId>,
 }
 
+enum EgressAccount<'a> {
+    Registered(Option<&'a AccountId>),
+    Injected(AccountToolKind, &'a AccountId),
+}
+
 struct SessionEgress {
     service: EgressService,
     credentials: Arc<dyn CredentialAttachment>,
@@ -156,57 +161,7 @@ impl SessionGateway for ProviderSessionGateway {
             return Err(denied());
         }
         let (egress, model_hosts, refresh_profile) = match &self.profile_store {
-            Some(store) => {
-                let network =
-                    workspace_runtime::operational_settings::app_settings(store.as_ref())?
-                        .sandboxing
-                        .network_policy;
-                let profiles = store::list_provider_profiles(store)?;
-                if !profiles.unavailable.is_empty() {
-                    return Err(denied());
-                }
-                let registry = store.load_configured_account_registry()?;
-                let refresh_profile = account_id
-                    .and_then(|id| registry.accounts().iter().find(|account| &account.id == id))
-                    .filter(|account| {
-                        account.enabled
-                            && account.tool == AccountToolKind::Codex
-                            && matches!(
-                                &account.credential,
-                                AccountCredentialReference::SubscriptionProfile
-                            )
-                    })
-                    .and_then(|account| {
-                        self.profile_root
-                            .as_ref()
-                            .map(|root| (account.id.clone(), root.join(account.directory_name())))
-                    });
-                let (policy, credentials) = ProfileCredentials::from_configuration(
-                    &profiles.profiles,
-                    &registry,
-                    account_id,
-                )?;
-                let policy = match network {
-                    AgentNetworkPolicy::Off => EgressPolicy::new(Vec::new()),
-                    AgentNetworkPolicy::Allowlist => policy,
-                };
-                let model_hosts = if network == AgentNetworkPolicy::Allowlist {
-                    credentials.model_hosts()
-                } else {
-                    Vec::new()
-                };
-                (
-                    Arc::new(SessionEgress {
-                        service: EgressService::new(policy),
-                        credentials: Arc::new(credentials),
-                        unapproved_hosts: Vec::new(),
-                        refresh_enabled: refresh_profile.is_some()
-                            && network == AgentNetworkPolicy::Allowlist,
-                    }),
-                    model_hosts,
-                    refresh_profile,
-                )
-            }
+            Some(store) => self.configured_egress(store, EgressAccount::Registered(account_id))?,
             None => (Arc::clone(&self.default_egress), Vec::new(), None),
         };
         let mut sessions = self.sessions.lock().map_err(|_| denied())?;
@@ -235,8 +190,22 @@ impl SessionGateway for ProviderSessionGateway {
     }
 
     fn bind_run(&self, session: &MicroVmSessionId, run_id: AgentRunId) -> Result<()> {
+        let injected = match (&self.profile_store, self.injected_credentials.egress(run_id)?) {
+            (Some(store), Some((tool, account))) => {
+                Some(self.configured_egress(store, EgressAccount::Injected(tool, &account))?)
+            }
+            (None, Some(_)) => return Err(denied()),
+            (_, None) => None,
+        };
         let mut sessions = self.sessions.lock().map_err(|_| denied())?;
-        sessions.get_mut(session).ok_or_else(denied)?.run_id = Some(run_id);
+        let record = sessions.get_mut(session).ok_or_else(denied)?;
+        if let Some((egress, model_hosts, refresh_profile)) = injected {
+            record.credentials = Arc::clone(&egress.credentials);
+            record.egress = egress;
+            record.model_hosts = model_hosts;
+            record.refresh_profile = refresh_profile;
+        }
+        record.run_id = Some(run_id);
         Ok(())
     }
 
@@ -377,6 +346,73 @@ impl SessionGateway for ProviderSessionGateway {
 }
 
 impl ProviderSessionGateway {
+    fn configured_egress(
+        &self,
+        store: &store::SqlStore,
+        account: EgressAccount<'_>,
+    ) -> Result<(Arc<SessionEgress>, Vec<&'static str>, Option<(AccountId, PathBuf)>)> {
+        let network =
+            workspace_runtime::operational_settings::app_settings(store)?.sandboxing.network_policy;
+        let profiles = store::list_provider_profiles(store)?;
+        if !profiles.unavailable.is_empty() {
+            return Err(denied());
+        }
+        let (refresh_profile, (policy, credentials)) = match account {
+            EgressAccount::Registered(account_id) => {
+                let registry = store.load_configured_account_registry()?;
+                let refresh_profile = account_id
+                    .and_then(|id| registry.accounts().iter().find(|account| &account.id == id))
+                    .filter(|account| {
+                        account.enabled
+                            && account.tool == AccountToolKind::Codex
+                            && matches!(
+                                &account.credential,
+                                AccountCredentialReference::SubscriptionProfile
+                            )
+                    })
+                    .and_then(|account| {
+                        self.profile_root
+                            .as_ref()
+                            .map(|root| (account.id.clone(), root.join(account.directory_name())))
+                    });
+                let configured = ProfileCredentials::from_configuration(
+                    &profiles.profiles,
+                    &registry,
+                    account_id,
+                )?;
+                (refresh_profile, configured)
+            }
+            EgressAccount::Injected(tool, account_id) => (
+                None,
+                ProfileCredentials::from_injected_subscription(
+                    &profiles.profiles,
+                    tool,
+                    account_id,
+                )?,
+            ),
+        };
+        let policy = match network {
+            AgentNetworkPolicy::Off => EgressPolicy::new(Vec::new()),
+            AgentNetworkPolicy::Allowlist => policy,
+        };
+        let model_hosts = if network == AgentNetworkPolicy::Allowlist {
+            credentials.model_hosts()
+        } else {
+            Vec::new()
+        };
+        Ok((
+            Arc::new(SessionEgress {
+                service: EgressService::new(policy),
+                credentials: Arc::new(credentials),
+                unapproved_hosts: Vec::new(),
+                refresh_enabled: refresh_profile.is_some()
+                    && network == AgentNetworkPolicy::Allowlist,
+            }),
+            model_hosts,
+            refresh_profile,
+        ))
+    }
+
     async fn request_checked(
         &self,
         session: MicroVmSessionId,

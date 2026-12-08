@@ -737,6 +737,43 @@ impl ProfileCredentials {
         selected_account: Option<&ModelAccountId>,
         model_keychain: Arc<dyn ModelKeychain>,
     ) -> Result<(EgressPolicy, Self)> {
+        let (mut policy, mut credentials) = Self::with_package_hosts(profiles, model_keychain)?;
+        if let Some(selected_account) = selected_account {
+            let account = registry
+                .accounts()
+                .iter()
+                .find(|account| &account.id == selected_account && account.enabled)
+                .ok_or_else(refused)?;
+            credentials.allow_model_account(
+                &mut policy,
+                account.tool,
+                &account.credential,
+                &account.id,
+            )?;
+        }
+        Ok((policy, credentials))
+    }
+
+    pub fn from_injected_subscription(
+        profiles: &[ProviderProfile],
+        tool: AccountToolKind,
+        account: &ModelAccountId,
+    ) -> Result<(EgressPolicy, Self)> {
+        let (mut policy, mut credentials) =
+            Self::with_package_hosts(profiles, Arc::new(OsModelKeychain))?;
+        credentials.allow_model_account(
+            &mut policy,
+            tool,
+            &AccountCredentialReference::SubscriptionProfile,
+            account,
+        )?;
+        Ok((policy, credentials))
+    }
+
+    fn with_package_hosts(
+        profiles: &[ProviderProfile],
+        model_keychain: Arc<dyn ModelKeychain>,
+    ) -> Result<(EgressPolicy, Self)> {
         let (mut policy, mut credentials) = Self::from_profiles(profiles)?;
         credentials.model_keychain = model_keychain;
         for host in PACKAGE_HOSTS {
@@ -744,50 +781,51 @@ impl ProfileCredentials {
                 policy.hosts.push(AllowedHost::new(host, vec![EgressMethod::Get])?);
             }
         }
-        if let Some(selected_account) = selected_account {
-            let account = registry
-                .accounts()
-                .iter()
-                .find(|account| &account.id == selected_account && account.enabled)
-                .ok_or_else(refused)?;
-            let hosts: &[&'static str] = match account.tool {
-                AccountToolKind::ClaudeCode => &[MODEL_ANTHROPIC_HOST],
-                AccountToolKind::Codex => match &account.credential {
-                    AccountCredentialReference::SubscriptionProfile => {
-                        &MODEL_CHATGPT_WORKSPACE_HOSTS
-                    }
-                    _ => &[MODEL_OPENAI_HOST],
-                },
-            };
-            let handle = match &account.credential {
-                AccountCredentialReference::ApiKey { handle } => Some(handle.clone()),
-                AccountCredentialReference::SubscriptionProfile => None,
-                AccountCredentialReference::Endpoint { .. } => return Err(refused()),
-            };
-            for host in hosts.iter().copied() {
-                if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
-                    policy
-                        .hosts
-                        .push(AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])?);
-                }
-                credentials.model_entries.push(ModelCredential {
-                    host,
-                    account_id: account.id.as_str().to_owned(),
-                    handle: handle.clone(),
-                });
-            }
-            if account.tool == AccountToolKind::Codex
-                && matches!(&account.credential, AccountCredentialReference::SubscriptionProfile)
-            {
-                policy.hosts.push(AllowedHost::new(CODEX_AUTH_HOST, vec![EgressMethod::Post])?);
-                credentials.model_entries.push(ModelCredential {
-                    host: CODEX_AUTH_HOST,
-                    account_id: account.id.as_str().to_owned(),
-                    handle: None,
-                });
-            }
-        }
         Ok((policy, credentials))
+    }
+
+    fn allow_model_account(
+        &mut self,
+        policy: &mut EgressPolicy,
+        tool: AccountToolKind,
+        credential: &AccountCredentialReference,
+        account: &ModelAccountId,
+    ) -> Result<()> {
+        let hosts: &[&'static str] = match tool {
+            AccountToolKind::ClaudeCode => &[MODEL_ANTHROPIC_HOST],
+            AccountToolKind::Codex => match credential {
+                AccountCredentialReference::SubscriptionProfile => &MODEL_CHATGPT_WORKSPACE_HOSTS,
+                _ => &[MODEL_OPENAI_HOST],
+            },
+        };
+        let handle = match credential {
+            AccountCredentialReference::ApiKey { handle } => Some(handle.clone()),
+            AccountCredentialReference::SubscriptionProfile => None,
+            AccountCredentialReference::Endpoint { .. } => return Err(refused()),
+        };
+        for host in hosts.iter().copied() {
+            if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
+                policy
+                    .hosts
+                    .push(AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])?);
+            }
+            self.model_entries.push(ModelCredential {
+                host,
+                account_id: account.as_str().to_owned(),
+                handle: handle.clone(),
+            });
+        }
+        if tool == AccountToolKind::Codex
+            && matches!(credential, AccountCredentialReference::SubscriptionProfile)
+        {
+            policy.hosts.push(AllowedHost::new(CODEX_AUTH_HOST, vec![EgressMethod::Post])?);
+            self.model_entries.push(ModelCredential {
+                host: CODEX_AUTH_HOST,
+                account_id: account.as_str().to_owned(),
+                handle: None,
+            });
+        }
+        Ok(())
     }
 }
 

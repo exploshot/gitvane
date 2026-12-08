@@ -1,6 +1,7 @@
 use agents::microvm::session::SelectedCliProfile;
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, Result};
+use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::agent_runtime::{AgentRunId, RunState};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -40,9 +41,16 @@ impl Drop for InjectedCredential {
     }
 }
 
+#[derive(Clone)]
+struct InjectedRun {
+    profile: SelectedCliProfile,
+    tool: AccountToolKind,
+    account: AccountId,
+}
+
 #[derive(Clone, Default)]
 pub struct InjectedCredentials {
-    profiles: Arc<Mutex<HashMap<AgentRunId, SelectedCliProfile>>>,
+    profiles: Arc<Mutex<HashMap<AgentRunId, InjectedRun>>>,
 }
 
 impl InjectedCredentials {
@@ -63,10 +71,12 @@ impl InjectedCredentials {
         &self,
         run_id: AgentRunId,
         profile: SelectedCliProfile,
+        tool: AccountToolKind,
+        account: AccountId,
     ) -> Result<bool> {
         Ok(match self.lock()?.entry(run_id) {
             Entry::Vacant(slot) => {
-                slot.insert(profile);
+                slot.insert(InjectedRun { profile, tool, account });
                 true
             }
             Entry::Occupied(_) => false,
@@ -74,7 +84,11 @@ impl InjectedCredentials {
     }
 
     pub fn get(&self, run_id: AgentRunId) -> Result<Option<SelectedCliProfile>> {
-        Ok(self.lock()?.get(&run_id).cloned())
+        Ok(self.lock()?.get(&run_id).map(|run| run.profile.clone()))
+    }
+
+    pub fn egress(&self, run_id: AgentRunId) -> Result<Option<(AccountToolKind, AccountId)>> {
+        Ok(self.lock()?.get(&run_id).map(|run| (run.tool, run.account.clone())))
     }
 
     pub fn forget(&self, run_id: AgentRunId) -> Result<()> {
@@ -86,7 +100,7 @@ impl InjectedCredentials {
         Ok(self.lock()?.contains_key(&run_id))
     }
 
-    fn lock(&self) -> Result<MutexGuard<'_, HashMap<AgentRunId, SelectedCliProfile>>> {
+    fn lock(&self) -> Result<MutexGuard<'_, HashMap<AgentRunId, InjectedRun>>> {
         self.profiles.lock().map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })
     }
 }

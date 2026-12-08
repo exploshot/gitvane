@@ -12,6 +12,7 @@ use shared_types::agent_tooling::{AgentStreamEvent, LimitSignal, ModelField, Mod
 use url::Url;
 
 use crate::cli_driver::{CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY};
+use crate::microvm::session::{CLAUDE_GUEST_PROFILE, CODEX_GUEST_PROFILE};
 use crate::{
     AccountLeaseGuard, AccountPool, AgentCliDriver, AgentLaunchRequest, ClaudeCodeDriver,
     CodexDriver, CodexLocalProvider, GuestCommandSpec, PoolAdmission, PoolPackage,
@@ -200,22 +201,43 @@ impl ModelLaneAdapter for SubscriptionLane {
             return Err(rejected(AgentToolingRejection::ModelUnavailable));
         }
         let directory = checked_profile_directory(profile_root, profile)?;
-        let (key, driver): (&str, Box<dyn AgentCliDriver>) = match profile.tool {
-            AccountToolKind::ClaudeCode => {
-                (CLAUDE_CONFIG_DIR_KEY, Box::new(ClaudeCodeDriver::new(model.clone())))
-            }
-            AccountToolKind::Codex => {
-                (CODEX_HOME_KEY, Box::new(CodexDriver::new(model.clone(), None)))
-            }
-        };
         let directory =
             directory.to_str().ok_or_else(|| rejected(AgentToolingRejection::PathRejected))?;
-        let request = request.with_environment(vec![
-            (key.to_owned(), directory.to_owned()),
-            (GUEST_EGRESS_ACCOUNT_KEY.to_owned(), profile.id.as_str().to_owned()),
-        ])?;
-        Ok(LaneLaunch::Subscription(driver.guest_launch(&request)?))
+        subscription_launch(profile.tool, model, request, directory, &profile.id)
     }
+}
+
+pub fn injected_subscription_launch(
+    tool: AccountToolKind,
+    model: &ModelField,
+    request: &AgentLaunchRequest,
+    account: &AccountId,
+) -> Result<LaneLaunch> {
+    let directory = match tool {
+        AccountToolKind::ClaudeCode => CLAUDE_GUEST_PROFILE,
+        AccountToolKind::Codex => CODEX_GUEST_PROFILE,
+    };
+    subscription_launch(tool, model, request, directory, account)
+}
+
+fn subscription_launch(
+    tool: AccountToolKind,
+    model: &ModelField,
+    request: &AgentLaunchRequest,
+    directory: &str,
+    account: &AccountId,
+) -> Result<LaneLaunch> {
+    let (key, driver): (&str, Box<dyn AgentCliDriver>) = match tool {
+        AccountToolKind::ClaudeCode => {
+            (CLAUDE_CONFIG_DIR_KEY, Box::new(ClaudeCodeDriver::new(model.clone())))
+        }
+        AccountToolKind::Codex => (CODEX_HOME_KEY, Box::new(CodexDriver::new(model.clone(), None))),
+    };
+    let request = request.with_environment(vec![
+        (key.to_owned(), directory.to_owned()),
+        (GUEST_EGRESS_ACCOUNT_KEY.to_owned(), account.as_str().to_owned()),
+    ])?;
+    Ok(LaneLaunch::Subscription(driver.guest_launch(&request)?))
 }
 
 pub fn checked_profile_directory(root: &Path, profile: &AccountProfile) -> Result<PathBuf> {

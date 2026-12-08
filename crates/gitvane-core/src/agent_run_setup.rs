@@ -633,6 +633,8 @@ pub fn initialize_run_services(
                     reason: AgentRunError::AccountCredentialUnavailable,
                 });
             }
+            let account_id = account_id
+                .ok_or(Error::AgentRun { reason: AgentRunError::AccountCredentialUnavailable })?;
             selected_cli_profile_from_store(&store, &data_dir, &account_id, &transport).await
         })
     });

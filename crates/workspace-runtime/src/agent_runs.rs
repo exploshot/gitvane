@@ -2686,13 +2686,14 @@ impl RunServices {
     }
 
     fn account_package(&self, record: &AgentRunRecord) -> Result<Option<PoolPackage>> {
-        if record.run.required_isolation == IsolationClass::OsSandbox {
+        if record.run.required_isolation == IsolationClass::OsSandbox
+            || self.injected_credentials.holds(record.run.run_id)?
+        {
             return Ok(None);
         }
         if self.current_account_pool()?.is_none() {
             if (self.require_account_pool || self.durable_account_pool)
                 && record.run.required_isolation == IsolationClass::MicroVm
-                && !self.injected_credentials.holds(record.run.run_id)?
             {
                 return Err(run_error(AgentRunError::PoolNoAccounts));
             }
@@ -2739,7 +2740,7 @@ impl RunServices {
         record: &AgentRunRecord,
     ) -> Result<Option<(Option<AccountLeaseGuard>, Option<LaneLaunch>)>> {
         let Some(package) = self.account_package(record)? else {
-            return Ok(Some((None, None)));
+            return self.injected_lane_launch(record).map(|launch| Some((None, launch)));
         };
         let pool = self.current_account_pool()?.ok_or_else(persistence)?;
         match pool.acquire_for_dispatch(&package)? {
@@ -2761,16 +2762,30 @@ impl RunServices {
         let Some(dispatcher) = self.current_lane_dispatcher(pool)? else {
             return Ok((Some(lease), None));
         };
-        let input = record.input.clone().ok_or_else(|| {
-            run_error(AgentRunError::InputUnavailable { run_id: record.run.run_id.to_hex() })
-        })?;
-        let model = input
-            .provider_model()
-            .cloned()
-            .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
-        let request = AgentLaunchRequest::new(input, vec![model.clone()], Vec::new())?;
+        let (model, request) = launch_request(record)?;
         let dispatch = dispatcher.prepare_leased(package, &model, &request, lease)?;
         Ok((Some(dispatch.lease), Some(dispatch.launch)))
+    }
+
+    fn subscription_tool(
+        &self,
+        run_id: AgentRunId,
+        lease: Option<&AccountLeaseGuard>,
+    ) -> Result<AccountToolKind> {
+        match lease {
+            Some(lease) => Ok(lease.leased_account()?.tool),
+            None => Ok(self.injected_credentials.egress(run_id)?.ok_or_else(persistence)?.0),
+        }
+    }
+
+    fn injected_lane_launch(&self, record: &AgentRunRecord) -> Result<Option<LaneLaunch>> {
+        let (IsolationClass::MicroVm, Some((tool, account))) =
+            (record.run.required_isolation, self.injected_credentials.egress(record.run.run_id)?)
+        else {
+            return Ok(None);
+        };
+        let (model, request) = launch_request(record)?;
+        agents::injected_subscription_launch(tool, &model, &request, &account).map(Some)
     }
 
     fn dispatch_fallback(
@@ -3143,7 +3158,13 @@ impl RunServices {
                     Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => {}
                     Err(error) => return Err(error),
                 }
-                if !self.injected_credentials.insert_if_absent(run_id, credential)? {
+                let tool = tool_for_cli(self.cli_for_run(request.kind, Some(&request.input))?);
+                let account = request
+                    .input
+                    .account_pin()
+                    .cloned()
+                    .ok_or_else(|| run_error(AgentRunError::AccountCredentialUnavailable))?;
+                if !self.injected_credentials.insert_if_absent(run_id, credential, tool, account)? {
                     return Err(Error::invalid_agent_run(InvalidRequestSite::RunRequestMismatch));
                 }
                 true
@@ -3736,7 +3757,7 @@ impl RunServices {
                         .cloned()
                         .collect(),
                 )?;
-                let tool = account_lease.as_ref().ok_or_else(persistence)?.leased_account()?.tool;
+                let tool = self.subscription_tool(run.run_id, account_lease.as_ref())?;
                 let driver: Box<dyn AgentCliDriver> = match tool {
                     AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model)),
                     AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
@@ -4031,8 +4052,7 @@ impl RunServices {
                     notify: Notify::new(),
                 });
                 let cli_session_context = subscription_cli.then(|| {
-                    let lease = account_lease.as_ref().ok_or_else(persistence)?;
-                    let tool = lease.leased_account()?.tool;
+                    let tool = self.subscription_tool(run_id, account_lease.as_ref())?;
                     let model = prepared
                         .input
                         .as_ref()
@@ -9312,6 +9332,16 @@ pub(crate) fn path_available(path: &Path) -> Result<bool> {
 
 fn now_ms() -> Result<i64> {
     crate::unix_millis::now().map_err(|_| persistence())
+}
+
+fn launch_request(record: &AgentRunRecord) -> Result<(ModelField, AgentLaunchRequest)> {
+    let input = record.input.clone().ok_or_else(|| {
+        run_error(AgentRunError::InputUnavailable { run_id: record.run.run_id.to_hex() })
+    })?;
+    let model =
+        input.provider_model().cloned().ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
+    let request = AgentLaunchRequest::new(input, vec![model.clone()], Vec::new())?;
+    Ok((model, request))
 }
 
 fn without_model(input: &AgentRunInput, pin: Option<&AccountId>) -> Result<AgentRunInput> {

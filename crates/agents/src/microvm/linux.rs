@@ -1636,16 +1636,22 @@ impl LinuxDriver {
         }
     }
 
+    fn pid_lock_path(&self) -> PathBuf {
+        self.directory.join(format!("{VIRTIO_SOCKET}{VIRTIO_PID_LOCK_SUFFIX}"))
+    }
+
     fn cleanup(&self, grace: Duration, request_guest_stop: bool) -> Result<GuestExit> {
         let mut state = self.lock()?;
         let mut residue = match &state.stopped {
             Some(Err(Error::MicroVmTeardown { residue, .. }))
                 if state.vm.is_none() && state.virtiofsd.is_none() =>
             {
+                let pid_lock = self.pid_lock_path();
                 residue
                     .iter()
                     .filter(|item| {
                         matches!(item.kind, ResidueKind::VmProcess | ResidueKind::VirtioFsProcess)
+                            && item.identifier != pid_lock.display().to_string()
                     })
                     .cloned()
                     .collect()
@@ -1699,9 +1705,12 @@ impl LinuxDriver {
         let mut ignored_exit = None;
         reap(virtiofsd, ResidueKind::VirtioFsProcess, &mut ignored_exit, &mut residue);
         if state.vm.is_none() && state.virtiofsd.is_none() {
-            let pid_lock = self.directory.join(format!("{VIRTIO_SOCKET}{VIRTIO_PID_LOCK_SUFFIX}"));
+            let pid_lock = self.pid_lock_path();
             if remove_virtio_pid_lock(&pid_lock).is_err() {
-                residue.push(socket_residue(&pid_lock));
+                residue.push(TeardownResidue {
+                    kind: ResidueKind::VirtioFsProcess,
+                    identifier: pid_lock.display().to_string(),
+                });
             }
             for path in [&self.paths.api, &self.paths.vsock, &self.paths.virtiofs] {
                 match std::fs::symlink_metadata(path) {
@@ -1759,8 +1768,13 @@ fn remove_virtio_pid_lock(path: &Path) -> io::Result<()> {
     {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(io::Error::last_os_error());
+    let deadline = Instant::now() + FORCED_STOP_TIMEOUT;
+    while unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::EWOULDBLOCK) || Instant::now() >= deadline {
+            return Err(error);
+        }
+        std::thread::sleep(POLL_INTERVAL);
     }
     std::fs::remove_file(path)
 }

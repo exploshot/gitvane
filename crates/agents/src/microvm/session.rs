@@ -4601,7 +4601,7 @@ async fn stop_inner_with_failure(
         persist_backend_exit(inner.services.records.as_ref(), id, guest_stopped, &mut residue)
             .await;
     #[cfg(not(target_os = "macos"))]
-    let cleanup_permitted = guest_stopped;
+    let cleanup_permitted = backend_processes_exited(&backend_exit);
     if cleanup_permitted {
         lock(&inner.artifacts, id)?.take();
         release_base_view_lease(id);
@@ -4714,6 +4714,20 @@ fn report_result(report: TeardownReport) -> Result<TeardownReport> {
         Ok(report)
     } else {
         Err(Error::MicroVmTeardown { session_id: report.session_id, residue: report.residue })
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn backend_processes_exited(result: &Result<GuestExit>) -> bool {
+    match result {
+        Ok(_) => true,
+        Err(Error::MicroVmTeardown { residue, .. }) => {
+            !residue.is_empty()
+                && !residue.iter().any(|item| {
+                    matches!(item.kind, ResidueKind::VmProcess | ResidueKind::VirtioFsProcess)
+                })
+        }
+        Err(_) => false,
     }
 }
 
@@ -4837,6 +4851,8 @@ impl StartupGuard {
             residue.push(residue_item(ResidueKind::Record, id));
         }
         let mut backend_stopped = backend.is_none();
+        #[cfg(not(target_os = "macos"))]
+        let mut backend_exited = backend.is_none();
         #[cfg(target_os = "macos")]
         if backend.is_none() {
             let session_id = id.clone();
@@ -4855,6 +4871,10 @@ impl StartupGuard {
                     .await
                     .map_err(|_| failed(MicroVmStage::Stop, id))
                     .and_then(|result| result);
+            #[cfg(not(target_os = "macos"))]
+            {
+                backend_exited = backend_processes_exited(&stopped);
+            }
             match stopped {
                 Ok(_) => backend_stopped = true,
                 Err(Error::MicroVmTeardown { residue: items, .. }) => {
@@ -4878,7 +4898,7 @@ impl StartupGuard {
             persist_backend_exit(services.records.as_ref(), id, backend_stopped, &mut residue)
                 .await;
         #[cfg(not(target_os = "macos"))]
-        let cleanup_permitted = backend_stopped;
+        let cleanup_permitted = backend_exited;
         if !cleanup_permitted {
             retain_base_view_lease(id, self.base_view_lease.clone());
         }

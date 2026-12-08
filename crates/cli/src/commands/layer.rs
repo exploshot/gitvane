@@ -3,12 +3,20 @@ use crate::live_client;
 use crate::reply::{Failure, Output, expect_variant};
 use clap::Subcommand;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use shared_types::guest_artifact::GuestLayerFetch;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
+use std::path::{Path, PathBuf};
+use store::guest_layer_cache::GuestLayerStaging;
 use workspace_runtime::guest_layers;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 
 const STATUS_COMMAND: &str = "layer.status";
 const FETCH_COMMAND: &str = "layer.fetch";
+const IMPORT_COMMAND: &str = "layer.import";
+const IMPORT_ABOUT: &str = "Import a guest layer from a local OCI layout directory";
+const DIR_HELP: &str = "Directory holding blobs/sha256/<digest> files";
+const IMPORT_ALL_HELP: &str = "Import the base and every optional guest layer";
+const IMPORT_DAEMON_REFUSED: &str = "layer import runs locally; omit --remote and --daemon";
 const PRUNE_COMMAND: &str = "layer.prune";
 const BUILD_COMMAND: &str = "layer.build";
 const USER_STATUS_COMMAND: &str = "layer.user-status";
@@ -45,6 +53,15 @@ pub enum LayerCommand {
         #[arg(value_parser = crate::parse_text, required_unless_present = "all", help = NAME_HELP)]
         name: Option<String>,
         #[arg(long, conflicts_with = "name", help = ALL_HELP)]
+        all: bool,
+    },
+    #[command(about = IMPORT_ABOUT)]
+    Import {
+        #[arg(help = DIR_HELP)]
+        dir: PathBuf,
+        #[arg(value_parser = crate::parse_text, required_unless_present = "all", help = NAME_HELP)]
+        name: Option<String>,
+        #[arg(long, conflicts_with = "name", help = IMPORT_ALL_HELP)]
         all: bool,
     },
     #[command(about = REMOVE_ABOUT)]
@@ -92,18 +109,11 @@ pub async fn run(command: LayerCommand, global: &GlobalArgs) -> Result<Output, F
         }
         LayerCommand::Fetch { name, all } => {
             let fetcher = providers::guest_layers::GuestLayerFetcher::new()?;
-            let statuses = if all {
-                guest_layers::fetch_all(&root, &fetcher).await?
-            } else {
-                let name =
-                    name.ok_or_else(|| Error::Validation { reason: MISSING_NAME.to_owned() })?;
-                vec![guest_layers::fetch(&root, &name, &fetcher).await?]
-            };
-            let text = statuses
-                .iter()
-                .map(|status| format!("{}\tinstalled\n", status.name))
-                .collect::<String>();
-            Output::new(FETCH_COMMAND, &statuses, text)
+            install_layers(&root, name, all, &fetcher, FETCH_COMMAND).await
+        }
+        LayerCommand::Import { dir, name, all } => {
+            let source = providers::guest_layers::LocalGuestLayerSource::new(dir);
+            install_layers(&root, name, all, &source, IMPORT_COMMAND).await
         }
         LayerCommand::Prune => {
             let removed = guest_layers::prune(&root, None).await?;
@@ -149,6 +159,24 @@ pub async fn run(command: LayerCommand, global: &GlobalArgs) -> Result<Output, F
     }
 }
 
+async fn install_layers(
+    root: &Path,
+    name: Option<String>,
+    all: bool,
+    fetcher: &dyn GuestLayerFetch<GuestLayerStaging>,
+    command: &'static str,
+) -> Result<Output, Failure> {
+    let statuses = if all {
+        guest_layers::fetch_all(root, fetcher).await?
+    } else {
+        let name = name.ok_or_else(|| Error::Validation { reason: MISSING_NAME.to_owned() })?;
+        vec![guest_layers::fetch(root, &name, fetcher).await?]
+    };
+    let text =
+        statuses.iter().map(|status| format!("{}\tinstalled\n", status.name)).collect::<String>();
+    Output::new(command, &statuses, text)
+}
+
 async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     match command {
         LayerCommand::Status => {
@@ -173,6 +201,9 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
                 .map(|status| format!("{}\tinstalled\n", status.name))
                 .collect::<String>();
             Ok(Output::new(FETCH_COMMAND, &statuses, text)?.with_warning(warning))
+        }
+        LayerCommand::Import { .. } => {
+            Err(Error::Validation { reason: IMPORT_DAEMON_REFUSED.to_owned() }.into())
         }
         LayerCommand::Prune => {
             let (result, warning) =
@@ -232,7 +263,7 @@ async fn run_daemon(command: LayerCommand, global: &GlobalArgs) -> Result<Output
 }
 
 async fn remove_user_local(
-    root: &std::path::Path,
+    root: &Path,
     name: &str,
     command: &'static str,
 ) -> Result<Output, Failure> {

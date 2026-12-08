@@ -6,7 +6,9 @@ use shared_types::guest_artifact::{
     GuestArtifactPin, GuestLayerFetch, GuestLayerFetchFuture, valid_digest,
 };
 use std::collections::HashSet;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use store::guest_layer_cache::GuestLayerStaging;
 
@@ -32,6 +34,7 @@ const MAX_TOKEN_BYTES: u64 = 16 * 1024;
 pub const MAX_BLOB_ATTEMPTS: usize = 2;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(1800);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const LOCAL_BLOB_DIRECTORY: &str = "blobs/sha256";
 const USER_AGENT: &str = "GitVane/0.1";
 const BLOCKING_WORKER_FAILED: &str = "guest layer blocking worker failed";
 
@@ -102,13 +105,7 @@ impl GuestLayerFetcher {
         name: &str,
         staging: &GuestLayerStaging,
     ) -> Result<u64> {
-        let expected_files: &[&str] = if name == "base" {
-            &BASE_FILES
-        } else if matches!(name, "codex" | "claude-code" | "rust-toolchain" | "nix-builder") {
-            &LAYER_FILES
-        } else {
-            return Err(invalid());
-        };
+        let expected_files = expected_files(name)?;
         let token = if pin.is_dev() {
             String::new()
         } else {
@@ -158,49 +155,13 @@ impl GuestLayerFetcher {
         if !matches_digest {
             return Err(invalid());
         }
-        let manifest: OciManifest = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-        if manifest.artifact_type != ARTIFACT_TYPE || manifest.layers.len() != expected_files.len()
-        {
-            return Err(invalid());
+        let (blobs, pinned_manifest_bytes) = plan_blobs(&bytes, pin, expected_files)?;
+        for blob in blobs {
+            let blob_url = format!("{registry}/v2/{repository}/blobs/sha256:{}", blob.digest);
+            self.download_blob(&blob_url, &token, &blob.digest, blob.size, &blob.title, staging)
+                .await?;
         }
-        let mut seen = HashSet::new();
-        let mut pinned_manifest_bytes = None;
-        for layer in manifest.layers {
-            let title = layer.annotations.get(TITLE_ANNOTATION).ok_or_else(invalid)?;
-            let digest = layer.digest.strip_prefix("sha256:").ok_or_else(invalid)?;
-            let (limit, media_type) = match title.as_str() {
-                "rootfs.squashfs" => (MAX_BASE_BYTES, ROOTFS_TYPE),
-                "layer.squashfs" => (MAX_LAYER_BYTES, LAYER_TYPE),
-                "kernel" => (MAX_BASE_BYTES, KERNEL_TYPE),
-                "manifest.json" => (MAX_MANIFEST_BYTES, MANIFEST_TYPE),
-                "size-report.json" => (MAX_MANIFEST_BYTES, REPORT_TYPE),
-                _ => return Err(invalid()),
-            };
-            if !expected_files.contains(&title.as_str())
-                || !seen.insert(title.clone())
-                || layer.media_type != media_type
-                || !valid_digest(digest)
-                || layer.size == 0
-                || layer.size > limit
-            {
-                return Err(invalid());
-            }
-            if title == "manifest.json" && digest != pin.manifest_sha256() {
-                return Err(invalid());
-            }
-            if title == "manifest.json" {
-                if layer.size != pin.manifest_bytes() {
-                    return Err(invalid());
-                }
-                pinned_manifest_bytes = Some(layer.size);
-            }
-            let blob_url = format!("{registry}/v2/{repository}/blobs/sha256:{digest}");
-            self.download_blob(&blob_url, &token, digest, layer.size, title, staging).await?;
-        }
-        if seen.len() != expected_files.len() {
-            return Err(invalid());
-        }
-        pinned_manifest_bytes.ok_or_else(invalid)
+        Ok(pinned_manifest_bytes)
     }
 
     pub async fn download_blob(
@@ -298,6 +259,152 @@ impl GuestLayerFetch<GuestLayerStaging> for GuestLayerFetcher {
     ) -> GuestLayerFetchFuture<'a> {
         Box::pin(GuestLayerFetcher::fetch(self, pin, name, staging))
     }
+}
+
+struct PlannedBlob {
+    title: String,
+    digest: String,
+    size: u64,
+}
+
+fn expected_files(name: &str) -> Result<&'static [&'static str]> {
+    if name == "base" {
+        Ok(&BASE_FILES)
+    } else if matches!(name, "codex" | "claude-code" | "rust-toolchain" | "nix-builder") {
+        Ok(&LAYER_FILES)
+    } else {
+        Err(invalid())
+    }
+}
+
+fn plan_blobs(
+    bytes: &[u8],
+    pin: &GuestArtifactPin,
+    expected_files: &[&str],
+) -> Result<(Vec<PlannedBlob>, u64)> {
+    let manifest: OciManifest = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    if manifest.artifact_type != ARTIFACT_TYPE || manifest.layers.len() != expected_files.len() {
+        return Err(invalid());
+    }
+    let mut seen = HashSet::new();
+    let mut pinned_manifest_bytes = None;
+    let mut blobs = Vec::with_capacity(manifest.layers.len());
+    for layer in manifest.layers {
+        let title = layer.annotations.get(TITLE_ANNOTATION).ok_or_else(invalid)?;
+        let digest = layer.digest.strip_prefix("sha256:").ok_or_else(invalid)?;
+        let (limit, media_type) = match title.as_str() {
+            "rootfs.squashfs" => (MAX_BASE_BYTES, ROOTFS_TYPE),
+            "layer.squashfs" => (MAX_LAYER_BYTES, LAYER_TYPE),
+            "kernel" => (MAX_BASE_BYTES, KERNEL_TYPE),
+            "manifest.json" => (MAX_MANIFEST_BYTES, MANIFEST_TYPE),
+            "size-report.json" => (MAX_MANIFEST_BYTES, REPORT_TYPE),
+            _ => return Err(invalid()),
+        };
+        if !expected_files.contains(&title.as_str())
+            || !seen.insert(title.clone())
+            || layer.media_type != media_type
+            || !valid_digest(digest)
+            || layer.size == 0
+            || layer.size > limit
+        {
+            return Err(invalid());
+        }
+        if title == "manifest.json" {
+            if digest != pin.manifest_sha256() || layer.size != pin.manifest_bytes() {
+                return Err(invalid());
+            }
+            pinned_manifest_bytes = Some(layer.size);
+        }
+        blobs.push(PlannedBlob {
+            title: title.clone(),
+            digest: digest.to_owned(),
+            size: layer.size,
+        });
+    }
+    if seen.len() != expected_files.len() {
+        return Err(invalid());
+    }
+    Ok((blobs, pinned_manifest_bytes.ok_or_else(invalid)?))
+}
+
+pub struct LocalGuestLayerSource {
+    root: PathBuf,
+}
+
+impl LocalGuestLayerSource {
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+}
+
+impl GuestLayerFetch<GuestLayerStaging> for LocalGuestLayerSource {
+    fn fetch<'a>(
+        &'a self,
+        pin: &'a GuestArtifactPin,
+        name: &'a str,
+        staging: &'a GuestLayerStaging,
+    ) -> GuestLayerFetchFuture<'a> {
+        Box::pin(async move {
+            let expected_files = expected_files(name)?;
+            let staging = staging.worker_copy()?;
+            let root = self.root.clone();
+            let pin = pin.clone();
+            tokio::task::spawn_blocking(move || import_local(&root, &pin, expected_files, &staging))
+                .await
+                .map_err(|_| worker_failed())?
+        })
+    }
+}
+
+fn local_blob_path(root: &Path, digest: &str) -> PathBuf {
+    root.join(LOCAL_BLOB_DIRECTORY).join(digest)
+}
+
+fn import_local(
+    root: &Path,
+    pin: &GuestArtifactPin,
+    expected_files: &[&str],
+    staging: &GuestLayerStaging,
+) -> Result<u64> {
+    let mut manifest = Vec::new();
+    open_local_blob(&local_blob_path(root, pin.oci_digest()), MAX_MANIFEST_BYTES)?
+        .take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut manifest)
+        .map_err(|_| unavailable())?;
+    if manifest.len() as u64 > MAX_MANIFEST_BYTES
+        || format!("{:x}", Sha256::digest(&manifest)) != pin.oci_digest()
+    {
+        return Err(invalid());
+    }
+    let (blobs, pinned_manifest_bytes) = plan_blobs(&manifest, pin, expected_files)?;
+    for blob in blobs {
+        if staging.completed(&blob.title, &blob.digest, blob.size)? {
+            continue;
+        }
+        let mut source = open_local_blob(&local_blob_path(root, &blob.digest), blob.size)?;
+        let (mut partial, _) = staging.open_partial(&blob.title, blob.size)?;
+        staging.restart_partial(&blob.title, &mut partial)?;
+        std::io::copy(&mut Read::by_ref(&mut source).take(blob.size), &mut partial)
+            .map_err(|_| unavailable())?;
+        partial.sync_all().map_err(|_| unavailable())?;
+        if !staging.complete_partial(&blob.title, &blob.digest, blob.size)? {
+            return Err(invalid());
+        }
+    }
+    Ok(pinned_manifest_bytes)
+}
+
+fn open_local_blob(path: &Path, limit: u64) -> Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(path)
+        .map_err(|_| unavailable())?;
+    let metadata = file.metadata().map_err(|_| unavailable())?;
+    if !metadata.is_file() || metadata.len() > limit {
+        return Err(unavailable());
+    }
+    Ok(file)
 }
 
 async fn read_response_bounded(mut response: reqwest::Response, limit: u64) -> Result<Vec<u8>> {

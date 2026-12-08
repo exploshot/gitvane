@@ -37,6 +37,8 @@ struct SessionCapability {
     run_id: Option<AgentRunId>,
 }
 
+type ConfiguredEgress = (Arc<SessionEgress>, Vec<&'static str>, Option<(AccountId, PathBuf)>);
+
 enum EgressAccount<'a> {
     Registered(Option<&'a AccountId>),
     Injected(AccountToolKind, &'a AccountId),
@@ -350,7 +352,7 @@ impl ProviderSessionGateway {
         &self,
         store: &store::SqlStore,
         account: EgressAccount<'_>,
-    ) -> Result<(Arc<SessionEgress>, Vec<&'static str>, Option<(AccountId, PathBuf)>)> {
+    ) -> Result<ConfiguredEgress> {
         let network =
             workspace_runtime::operational_settings::app_settings(store)?.sandboxing.network_policy;
         let profiles = store::list_provider_profiles(store)?;

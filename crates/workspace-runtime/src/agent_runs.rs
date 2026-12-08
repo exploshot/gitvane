@@ -3410,6 +3410,11 @@ impl RunServices {
                     if let Some(existing) =
                         existing_run(&runtime, store.as_ref(), &request, &repository_id)?
                     {
+                        if injected {
+                            return Err(Error::invalid_agent_run(
+                                InvalidRequestSite::RunRequestMismatch,
+                            ));
+                        }
                         job.checkpoint()?;
                         scope.admit(&path)?;
                         return Ok(existing);
@@ -3461,6 +3466,9 @@ impl RunServices {
                         Err(error) => {
                             match existing_run(&runtime, store.as_ref(), &request, &repository_id)?
                             {
+                                Some(_) if injected => Err(Error::invalid_agent_run(
+                                    InvalidRequestSite::RunRequestMismatch,
+                                )),
                                 Some(existing) => Ok(existing),
                                 None => Err(error),
                             }

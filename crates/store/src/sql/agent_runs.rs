@@ -1444,6 +1444,7 @@ impl SqlStore {
             stage_transition(snapshot, writes, run_id, revision, &next, &step, output)
         }))
         .await?;
+        self.publish_run_state(run_id, staged_next.run.state)?;
         self.sync_bus_session(&current, &staged_next)?;
         if retires_bus_recipients(&current, &staged_next) {
             self.notify_bus_receipt_changes()?;

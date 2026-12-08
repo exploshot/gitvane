@@ -11,11 +11,11 @@ use std::sync::atomic::AtomicU64;
 #[cfg(all(unix, feature = "test-support"))]
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use shared_errors::{AgentBusRejection, Error, FlowRejection, Result};
-use shared_types::agent_runtime::AgentRunId;
+use shared_errors::{AgentBusRejection, AgentRunError, Error, FlowRejection, Result};
+use shared_types::agent_runtime::{AgentRunId, RunState};
 use shared_types::{
     ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
     LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrQuery,
@@ -202,6 +202,8 @@ thread_local! {
     static ON_STORE_WORKER: Cell<bool> = const { Cell::new(false) };
 }
 
+type RunStateObserver = Box<dyn Fn(AgentRunId, RunState) -> Result<()> + Send + Sync>;
+
 pub struct SqlStore {
     path: PathBuf,
     settings_migration: SettingsMigrationReport,
@@ -218,6 +220,7 @@ pub struct SqlStore {
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
     bus_receipt_changes: watch::Sender<u64>,
     profile_changes: ProfileChangeWatcher,
+    run_state_observers: Mutex<Vec<RunStateObserver>>,
     #[cfg(feature = "test-support")]
     dispatched_round_trips: AtomicU64,
     #[cfg(feature = "test-support")]
@@ -896,6 +899,7 @@ fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<Sq
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
         bus_receipt_changes,
         profile_changes,
+        run_state_observers: Mutex::new(Vec::new()),
         #[cfg(feature = "test-support")]
         dispatched_round_trips: AtomicU64::new(0),
         #[cfg(feature = "test-support")]
@@ -1456,6 +1460,24 @@ impl SqlStore {
     #[cfg(feature = "test-support")]
     pub fn profile_change_polls_for_test(&self) -> watch::Receiver<u64> {
         self.profile_changes.polls_for_test()
+    }
+
+    pub fn observe_run_states(
+        &self,
+        observer: impl Fn(AgentRunId, RunState) -> Result<()> + Send + Sync + 'static,
+    ) -> Result<()> {
+        self.run_state_observers()?.push(Box::new(observer));
+        Ok(())
+    }
+
+    pub(crate) fn publish_run_state(&self, run_id: AgentRunId, state: RunState) -> Result<()> {
+        self.run_state_observers()?.iter().try_for_each(|observer| observer(run_id, state))
+    }
+
+    fn run_state_observers(&self) -> Result<MutexGuard<'_, Vec<RunStateObserver>>> {
+        self.run_state_observers
+            .lock()
+            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })
     }
 
     pub(crate) fn notify_bus_receipt_changes(&self) -> Result<()> {

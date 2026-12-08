@@ -1453,7 +1453,11 @@ async fn agent_stats_text_keeps_omitted_token_fields_unreported() {
     let request = request_for(&fixture, AgentRunId::from_bytes([RECORDED_RUN_SEED; 16]));
     let started = run_command(
         &fixture,
-        RunCommand::Start { request: serde_json::to_string(&request).unwrap(), model: None, inject_credential: false },
+        RunCommand::Start {
+            request: serde_json::to_string(&request).unwrap(),
+            model: None,
+            inject_credential: false,
+        },
     )
     .await;
     let run: AgentRun = serde_json::from_value(started.result).unwrap();
@@ -1814,7 +1818,11 @@ async fn run_detail_text_includes_egress_decisions_and_overflow() {
     let request = request_for(&fixture, AgentRunId::from_bytes([3; 16]));
     let started = run_command(
         &fixture,
-        RunCommand::Start { request: serde_json::to_string(&request).unwrap(), model: None, inject_credential: false },
+        RunCommand::Start {
+            request: serde_json::to_string(&request).unwrap(),
+            model: None,
+            inject_credential: false,
+        },
     )
     .await;
     let run: AgentRun = serde_json::from_value(started.result).unwrap();

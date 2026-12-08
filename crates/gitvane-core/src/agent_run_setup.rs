@@ -19,7 +19,6 @@ use std::sync::{Arc, Mutex};
 use store::SqlStore;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_accounts::initialize_model_pool;
-use workspace_runtime::agent_run_credential::InjectedCredentials;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
@@ -610,8 +609,7 @@ pub fn initialize_run_services(
         services = services.with_durable_account_lanes(profile_root.clone());
     }
 
-    let injected_credentials = InjectedCredentials::default();
-    services = services.with_injected_credentials(injected_credentials.clone());
+    let injected_credentials = services.injected_credentials();
     let gateway = Arc::new(
         ProviderSessionGateway::configured(Arc::clone(&store))
             .with_profile_root(profile_root)
@@ -621,12 +619,11 @@ pub fn initialize_run_services(
         Arc::new(ReqwestTransport::new(TransportConfig::default())?);
     let selected_profile_store = Arc::clone(&store);
     let selected_profile_data_dir = app_data_dir.to_path_buf();
-    let loader_credentials = injected_credentials;
     let profile_loader: Arc<SelectedCliProfileLoader> = Arc::new(move |run_id, account_id| {
         let store = Arc::clone(&selected_profile_store);
         let data_dir = selected_profile_data_dir.clone();
         let transport = Arc::clone(&refresh_transport);
-        let injected = loader_credentials.clone();
+        let injected = injected_credentials.clone();
         Box::pin(async move {
             if let Some(profile) = injected.get(run_id)? {
                 return Ok(profile);

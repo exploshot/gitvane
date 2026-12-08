@@ -1,12 +1,13 @@
 use agents::microvm::session::SelectedCliProfile;
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, Result};
-use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_runtime::{AgentRunId, RunState};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fmt;
 use std::sync::atomic::{Ordering, compiler_fence};
 use std::sync::{Arc, Mutex, MutexGuard};
+use store::SqlStore;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -45,6 +46,19 @@ pub struct InjectedCredentials {
 }
 
 impl InjectedCredentials {
+    pub fn observing(store: &SqlStore) -> Result<Self> {
+        let credentials = Self::default();
+        let observed = credentials.clone();
+        store.observe_run_states(move |run_id, state| match state {
+            RunState::Completed
+            | RunState::Failed
+            | RunState::Cancelled
+            | RunState::RecoveryBlocked => observed.forget(run_id),
+            _ => Ok(()),
+        })?;
+        Ok(credentials)
+    }
+
     pub fn insert_if_absent(
         &self,
         run_id: AgentRunId,

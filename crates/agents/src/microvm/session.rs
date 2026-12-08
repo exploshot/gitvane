@@ -1720,6 +1720,7 @@ pub struct McpHostChannel {
     writer: Arc<Mutex<Box<dyn VmStream>>>,
     closer: Mutex<Box<dyn VmStream>>,
     stopping: Arc<AtomicBool>,
+    relay_traffic: watch::Sender<Option<tokio::time::Instant>>,
 }
 
 struct McpReader {
@@ -1756,6 +1757,7 @@ impl McpHostChannel {
             writer: Arc::new(Mutex::new(writer)),
             closer: Mutex::new(closer),
             stopping,
+            relay_traffic: watch::channel(None).0,
         })
     }
 
@@ -1769,6 +1771,14 @@ impl McpHostChannel {
 
     pub fn peer_nonce(&self) -> [u8; HOST_NONCE_BYTES] {
         self.peer_nonce
+    }
+
+    pub fn report_relay_traffic(
+        mut self,
+        traffic: watch::Sender<Option<tokio::time::Instant>>,
+    ) -> Self {
+        self.relay_traffic = traffic;
+        self
     }
 
     pub async fn write(&self, bytes: &[u8]) -> Result<()> {
@@ -1841,6 +1851,12 @@ impl McpHostChannel {
                     .lock()
                     .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))?;
                 let count = max_bytes.min(reader.pending.len());
+                if count > 0 {
+                    self.relay_traffic.send_if_modified(|attached_at| {
+                        attached_at.is_none()
+                            && attached_at.replace(tokio::time::Instant::now()).is_none()
+                    });
+                }
                 return Ok(reader.pending.drain(..count).collect());
             }
             tokio::task::yield_now().await;
@@ -3041,6 +3057,7 @@ impl MicroVmSession {
             writer: Arc::new(Mutex::new(writer)),
             closer: Mutex::new(closer),
             stopping: Arc::clone(&self.inner.stopping),
+            relay_traffic: watch::channel(None).0,
         })
     }
 

@@ -104,6 +104,7 @@ const EGRESS_EVENT_TRANSITION_RETRIES: usize = 3;
 const FIRST_REVISION: u64 = 0;
 const INBOX_START_SEQUENCE: i64 = 0;
 const FIRST_ATTEMPT: u64 = 0;
+const INBOX_DOORBELL_ATTEMPTS_START: u64 = 0;
 const RUN_OWNER_PREFIX: &str = "agent-run-";
 const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
 const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
@@ -128,6 +129,7 @@ const TERMINAL_TRANSITION_BACKOFF: std::time::Duration = std::time::Duration::fr
 const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const INBOX_DOORBELL_MAX_RETRY_INTERVAL: std::time::Duration =
     std::time::Duration::from_millis(400);
+const INBOX_RELAY_ATTACH_WINDOW: std::time::Duration = std::time::Duration::from_secs(120);
 const INBOX_RELAY_BIND_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 const INBOX_RELAY_NOT_BOUND_EXIT_CODE: i32 = 1;
 const INBOX_SUBSCRIPTION_CLEANUP_ATTEMPTS: usize = 3;
@@ -180,6 +182,7 @@ fn inbox_wake_input(model: ModelField) -> Result<AgentRunInput> {
         .with_provider_model(model))
 }
 
+#[derive(Debug)]
 enum DoorbellOutcome {
     Delivered,
     RunEnded,
@@ -189,6 +192,7 @@ enum DoorbellOutcome {
 struct McpHostExitSignal {
     ended: AtomicBool,
     relay_exited: AtomicBool,
+    relay_attached: watch::Sender<Option<tokio::time::Instant>>,
     relay_closed: Arc<RelayExitSignal>,
     setup_failed: AtomicBool,
     stderr_tail: Arc<AsyncMutex<Vec<u8>>>,
@@ -316,13 +320,100 @@ async fn expired_doorbell_outcome(
     }
 }
 
+struct DoorbellProgress {
+    attempts: u64,
+    first_attempt: Option<tokio::time::Instant>,
+    last_error: Option<Error>,
+}
+
+impl std::fmt::Display for DoorbellProgress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "attempts={}", self.attempts)?;
+        match self.first_attempt {
+            Some(first_attempt) => {
+                write!(f, " elapsed_ms={}", first_attempt.elapsed().as_millis())?
+            }
+            None => write!(f, " elapsed_ms=none")?,
+        }
+        match &self.last_error {
+            Some(error) => write!(f, " last_error={:?}", error.to_string()),
+            None => write!(f, " last_error=none"),
+        }
+    }
+}
+
+fn doorbell_deadline(
+    first_attempt: tokio::time::Instant,
+    attached_at: Option<tokio::time::Instant>,
+) -> tokio::time::Instant {
+    match attached_at {
+        Some(attached_at) => attached_at.max(first_attempt) + INBOX_RELAY_BIND_WINDOW,
+        None => first_attempt + INBOX_RELAY_ATTACH_WINDOW,
+    }
+}
+
+fn doorbell_deadline_passed(
+    first_attempt: Option<tokio::time::Instant>,
+    signal: &McpHostExitSignal,
+) -> bool {
+    first_attempt.is_some_and(|first_attempt| {
+        tokio::time::Instant::now()
+            >= doorbell_deadline(first_attempt, *signal.relay_attached.borrow())
+    })
+}
+
+async fn doorbell_deadline_elapsed(
+    first_attempt: Option<tokio::time::Instant>,
+    signal: &McpHostExitSignal,
+) {
+    let Some(first_attempt) = first_attempt else {
+        return std::future::pending().await;
+    };
+    let mut attached = signal.relay_attached.subscribe();
+    loop {
+        let deadline = doorbell_deadline(first_attempt, *attached.borrow_and_update());
+        tokio::select! {
+            biased;
+            Ok(()) = attached.changed() => {}
+            () = tokio::time::sleep_until(deadline) => return,
+        }
+    }
+}
+
 async fn send_inbox_doorbell_live(
     handle: &RunHandle,
     mcp_host_exit: &McpHostExitSignal,
     fence: RepositoryLeaseFence,
     revision: u64,
 ) -> Result<DoorbellOutcome> {
-    let mut first_delivery_attempt = None;
+    let mut progress = DoorbellProgress {
+        attempts: INBOX_DOORBELL_ATTEMPTS_START,
+        first_attempt: None,
+        last_error: None,
+    };
+    let outcome =
+        deliver_inbox_doorbell(handle, mcp_host_exit, fence, revision, &mut progress).await;
+    if matches!(outcome, Ok(DoorbellOutcome::Delivered)) {
+        return outcome;
+    }
+    let cause = match &outcome {
+        Ok(undelivered) => format!("{undelivered:?}"),
+        Err(error) => error.to_string(),
+    };
+    eprintln!(
+        "agent inbox doorbell undelivered: cause={cause:?} relay_attached={} {progress}",
+        mcp_host_exit.relay_attached.borrow().is_some(),
+    );
+    outcome
+}
+
+async fn deliver_inbox_doorbell(
+    handle: &RunHandle,
+    mcp_host_exit: &McpHostExitSignal,
+    fence: RepositoryLeaseFence,
+    revision: u64,
+    progress: &mut DoorbellProgress,
+) -> Result<DoorbellOutcome> {
     let mut next_attempt = tokio::time::Instant::now();
     let mut retry_interval = INBOX_DOORBELL_RETRY_INTERVAL;
     loop {
@@ -333,34 +424,30 @@ async fn send_inbox_doorbell_live(
             return expired_doorbell_outcome(handle, mcp_host_exit, relay_failure(mcp_host_exit))
                 .await;
         }
-        let deadline = first_delivery_attempt.map(|at| at + INBOX_RELAY_BIND_WINDOW);
-        if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+        if doorbell_deadline_passed(progress.first_attempt, mcp_host_exit) {
             return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
         }
         if let Some(outcome) = mcp_host_resolution(handle, mcp_host_exit).await? {
             if matches!(outcome, DoorbellOutcome::RunEnded)
-                && deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+                && doorbell_deadline_passed(progress.first_attempt, mcp_host_exit)
             {
                 return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
             }
             return Ok(outcome);
         }
         let attempt_at = next_attempt;
+        let first_attempt = progress.first_attempt;
         tokio::select! {
             biased;
             result = handle.terminal_waiter() => {
                 result?;
-                if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+                if doorbell_deadline_passed(progress.first_attempt, mcp_host_exit) {
                     return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
                 }
                 return settled_terminal_doorbell_outcome(handle, mcp_host_exit).await;
             }
             _ = &mut notified => {}
-            _ = async {
-                if let Some(deadline) = deadline {
-                    tokio::time::sleep_until(deadline).await;
-                }
-            }, if deadline.is_some() => {
+            () = doorbell_deadline_elapsed(first_attempt, mcp_host_exit) => {
                 return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
             }
             result = async {
@@ -373,9 +460,12 @@ async fn send_inbox_doorbell_live(
                 }
             } => {
                 let (attempt_started, result) = result;
+                progress.attempts += 1;
+                progress.first_attempt.get_or_insert(attempt_started);
                 match result {
                     Ok(()) => return Ok(DoorbellOutcome::Delivered),
                     Err(error) => {
+                        let error = progress.last_error.insert(error);
                         if relay_end_evidence(mcp_host_exit) {
                             return expired_doorbell_outcome(
                                 handle,
@@ -383,24 +473,20 @@ async fn send_inbox_doorbell_live(
                                 relay_failure(mcp_host_exit),
                             ).await;
                         }
-                        if !relay_not_bound(&error) {
-                            eprintln!("agent inbox doorbell stopped: {error}");
-                            return Ok(DoorbellOutcome::Failed(inbox_run_failure(&error)));
+                        if !relay_not_bound(error) {
+                            return Ok(DoorbellOutcome::Failed(inbox_run_failure(error)));
                         }
-                        let deadline = *first_delivery_attempt.get_or_insert(attempt_started)
-                            + INBOX_RELAY_BIND_WINDOW;
-                        if tokio::time::Instant::now() >= deadline {
+                        if doorbell_deadline_passed(progress.first_attempt, mcp_host_exit) {
                             return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
                         }
                         if let Some(outcome) = mcp_host_resolution(handle, mcp_host_exit).await? {
                             if matches!(outcome, DoorbellOutcome::RunEnded)
-                                && tokio::time::Instant::now() >= deadline
+                                && doorbell_deadline_passed(progress.first_attempt, mcp_host_exit)
                             {
                                 return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
                             }
                             return Ok(outcome);
                         }
-                        eprintln!("agent inbox doorbell retry: {error}");
                         next_attempt = tokio::time::Instant::now() + retry_interval;
                         retry_interval = retry_interval.saturating_mul(2).min(INBOX_DOORBELL_MAX_RETRY_INTERVAL);
                     }
@@ -561,6 +647,11 @@ async fn guest_exit_failure(
         stderr_tail: bounded_cli_stderr_tail(&signal.stderr_tail.lock().await)?,
         relay_reason: signal.relay_closed.reason(),
     }))
+}
+
+#[cfg(feature = "test-support")]
+pub fn inbox_relay_attach_window_for_test() -> std::time::Duration {
+    INBOX_RELAY_ATTACH_WINDOW
 }
 
 #[cfg(feature = "test-support")]
@@ -4042,6 +4133,7 @@ impl RunServices {
                 let mcp_host_exit = Arc::new(McpHostExitSignal {
                     ended: AtomicBool::new(false),
                     relay_exited: AtomicBool::new(false),
+                    relay_attached: watch::channel(None).0,
                     relay_closed: Arc::new(RelayExitSignal::default()),
                     setup_failed: AtomicBool::new(false),
                     stderr_tail: Arc::clone(&stderr_tail),
@@ -4222,7 +4314,8 @@ impl RunServices {
                             };
                             let result = host
                                 .serve(
-                                    channel,
+                                    channel
+                                        .report_relay_traffic(mcp_host_exit.relay_attached.clone()),
                                     mcp_grant,
                                     effective,
                                     Arc::clone(&mcp_host_exit.relay_closed),

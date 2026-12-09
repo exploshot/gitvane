@@ -835,6 +835,7 @@ impl From<&shared_errors::BranchUpstreamRejection> for IpcBranchUpstreamRefusal 
 pub enum IpcBusyRefusal {
     RepositoryLease,
     OwnedRemoteData,
+    RepositoryScope,
 }
 
 impl IpcBusyRefusal {
@@ -842,6 +843,7 @@ impl IpcBusyRefusal {
         match self {
             Self::RepositoryLease => "repository_lease_busy",
             Self::OwnedRemoteData => "owned_remote_data_busy",
+            Self::RepositoryScope => "repository_scope_busy",
         }
     }
 }
@@ -1603,6 +1605,9 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         }
         shared_errors::Error::OwnedRemoteDataBusy => {
             Some(IpcRefusal::Busy { reason: IpcBusyRefusal::OwnedRemoteData })
+        }
+        shared_errors::Error::RepositoryScopeBusy => {
+            Some(IpcRefusal::Busy { reason: IpcBusyRefusal::RepositoryScope })
         }
         shared_errors::Error::LeaseSettlement { .. } => None,
         _ => None,

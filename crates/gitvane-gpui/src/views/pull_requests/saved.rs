@@ -56,6 +56,11 @@ impl PullRequestPanel {
                 self.saved_action(SavedAction::CloseFilters, cx);
                 self.header_menu = Some(menu);
             }
+            SavedAction::SetSort(sort) => {
+                self.sort = sort;
+                self.rebuild();
+                cx.notify();
+            }
             SavedAction::CloseHeaderMenu => {}
             SavedAction::ToggleDrafts => self.saved.toggle_draft_drafts(),
             SavedAction::ClearFilter => {

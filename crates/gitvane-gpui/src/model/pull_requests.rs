@@ -24,7 +24,7 @@ use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::model::TooltipCard;
 use crate::model::person_picture::login_picture;
-use crate::model::pr_list_query::{RowFacts, has_reviewed};
+use crate::model::pr_list_query::{PrListSort, RowFacts, has_reviewed};
 use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{
     MILLIS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, absolute_label,
@@ -588,7 +588,7 @@ pub(super) fn row_view(
         repository_web_url: row.repository_web_url.clone(),
         repository_can_write: None,
         head: row_head(&inbox.pull_request),
-        facts: RowFacts::default(),
+        facts: RowFacts::of(&inbox.pull_request),
         detail: row_detail(&inbox.pull_request, &origin, now_seconds),
         avatar_origin: origin,
         viewer: ViewerSignals::default(),
@@ -783,6 +783,13 @@ impl PullRequestCardState {
                 HiddenByFilter::NotFiltered | HiddenByFilter::Unavailable(_) => None,
             },
         })
+    }
+
+    pub fn with_sort(mut self, sort: PrListSort) -> Self {
+        if let Self::Ready(view) = &mut self {
+            view.groups.iter_mut().for_each(|group| sort.sort_rows(&mut group.rows));
+        }
+        self
     }
 
     pub fn with_chips(mut self, chips: Vec<FilterChip>) -> Self {

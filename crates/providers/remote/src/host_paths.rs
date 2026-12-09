@@ -2,6 +2,7 @@ use crate::connection::transport;
 use shared_errors::Result;
 use shared_types::remote_catalog::RepositoryGrants;
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 use std::env::VarError;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -13,6 +14,7 @@ const HOME_VARIABLE: &str = "HOME";
 const PATH_SEPARATOR: char = '/';
 
 pub(crate) struct HostPaths {
+    registered: BTreeSet<String>,
     worktree_roots: Vec<String>,
     roots: Vec<String>,
     homes: Vec<String>,
@@ -121,15 +123,34 @@ fn host_homes() -> Result<Vec<String>> {
 
 impl HostPaths {
     pub(crate) fn from_catalog(catalog: &RepositoryGrants) -> Result<Self> {
-        let mut roots = Vec::new();
+        let mut paths = Self {
+            registered: BTreeSet::new(),
+            worktree_roots: Vec::new(),
+            roots: Vec::new(),
+            homes: with_quoted_forms(&host_homes()?),
+        };
+        paths.refresh(catalog)?;
+        Ok(paths)
+    }
+
+    pub(crate) fn refresh(&mut self, catalog: &RepositoryGrants) -> Result<()> {
+        let mut grew = false;
         for repository in &catalog.repositories {
-            roots.extend(root_form(&repository.repository_path));
-            roots.extend(canonical_root(&repository.repository_path)?);
+            let path = &repository.repository_path;
+            if self.registered.contains(path) {
+                continue;
+            }
+            let forms: Vec<String> =
+                root_form(path).into_iter().chain(canonical_root(path)?).collect();
+            self.registered.insert(path.clone());
+            self.worktree_roots.extend(forms);
+            grew = true;
         }
-        let homes = host_homes()?;
-        let needles = with_quoted_forms(&roots);
-        longest_first(&mut roots);
-        Ok(Self { worktree_roots: roots, roots: needles, homes: with_quoted_forms(&homes) })
+        if grew {
+            longest_first(&mut self.worktree_roots);
+            self.roots = with_quoted_forms(&self.worktree_roots);
+        }
+        Ok(())
     }
 
     pub(crate) fn longest_needle_bytes(&self) -> usize {

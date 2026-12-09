@@ -392,7 +392,7 @@ impl<H: ReadHandler> RemoteServer<H> {
         catalog: RepositoryGrants,
         streams: Streams,
     ) -> Result<()> {
-        let host_paths = Arc::new(HostPaths::from_catalog(&catalog)?);
+        let host_paths = Arc::new(tokio::sync::Mutex::new(HostPaths::from_catalog(&catalog)?));
         type Validated = (RepositoryInvalidation, Arc<dyn Fn() -> Result<()> + Send + Sync>);
         type Validation = (RemoteGrantId, Result<Validated>);
         let Streams { events, progress, workers } = streams;
@@ -570,7 +570,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                                     jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
                                                     session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
                                                     id: request.id, grant_id: request.grant_id.clone(),
-                                                    error: failure(request.method, Error::RemoteRequestCapacityBusy, self.limits.response_bytes, &host_paths)?,
+                                                    error: failure(request.method, Error::RemoteRequestCapacityBusy, self.limits.response_bytes, &*host_paths.lock().await)?,
                                                 });
                                                 send(&mut socket, connection::message(binding.encode_response(&response, &request)?)?).await?;
                                                 continue;
@@ -593,6 +593,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         let client_version = client_version.clone();
                                         let task_host_paths = Arc::clone(&host_paths);
                                         let daemon_version = welcome.daemon_version.clone();
+                                        let task_welcome = welcome.clone();
                                         let task = tokio::spawn(async move {
                                             let id = request.id;
                                             let execution = std::panic::AssertUnwindSafe(Box::pin(handler.execute(request.clone(), cancellation))).catch_unwind();
@@ -613,12 +614,18 @@ impl<H: ReadHandler> RemoteServer<H> {
                                                     let completion = Completion { id, response: Err(transport("read result operation mismatch")), _slot: slot, _bytes: bytes };
                                                     return completed.send(completion).await.map_err(|_| transport("session closed before read completion"));
                                                 }
-                                                Err(error) => RpcResponse::Failure(RpcErrorResponse {
-                                                    jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
-                                                    session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
-                                                    id, grant_id: request.grant_id.clone(),
-                                                    error: failure(request.method, workspace_runtime::database_compatibility::daemon_database_error(error, &client_version, &daemon_version), response_bytes, &task_host_paths)?,
-                                                }),
+                                                Err(error) => {
+                                                    let mut paths = task_host_paths.lock().await;
+                                                    if let Some(current) = handler.repository_grants(&task_welcome)? {
+                                                        paths.refresh(&current)?;
+                                                    }
+                                                    RpcResponse::Failure(RpcErrorResponse {
+                                                        jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
+                                                        session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
+                                                        id, grant_id: request.grant_id.clone(),
+                                                        error: failure(request.method, workspace_runtime::database_compatibility::daemon_database_error(error, &client_version, &daemon_version), response_bytes, &paths)?,
+                                                    })
+                                                }
                                             };
                                             let response = codec.encode_response(&response, &request);
                                             completed.send(Completion { id, response, _slot: slot, _bytes: bytes }).await.map_err(|_| transport("session closed before read completion"))

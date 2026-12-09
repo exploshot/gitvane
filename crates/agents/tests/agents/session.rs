@@ -12295,6 +12295,13 @@ async fn live_bundle_memory_probe(
         Ok::<_, Box<dyn std::error::Error>>((descriptor, result))
     }
     .await;
+    if measured.is_err()
+        && let Ok(Some(console)) = session.console_tail_for_test()
+    {
+        for line in String::from_utf8_lossy(&console).lines() {
+            eprintln!("GUEST_CONSOLE:{line}");
+        }
+    }
     let stopped = session.stop(STOP_GRACE).await?;
     assert!(stopped.guest_stopped);
     let (descriptor, result) = measured?;

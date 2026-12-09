@@ -519,19 +519,6 @@ impl PullRequestPanel {
         );
     }
 
-    pub(super) fn mark_multiplan_read(&mut self, cx: &mut Context<Self>) {
-        let request = self.multiplan.read_target();
-        self.request_multiplan_action(
-            copy::JOB_MARKING_MULTIPLAN_READ,
-            copy::MULTIPLAN_READ_FAILED,
-            request,
-            |runtime, (id, pr_id, revision, content_hash)| {
-                runtime.mark_multiplan_read(id, pr_id, revision, content_hash)
-            },
-            cx,
-        );
-    }
-
     pub(super) fn multiplan_ask_action(&mut self, action: AskAction, cx: &mut Context<Self>) {
         match action {
             AskAction::Toggle => {

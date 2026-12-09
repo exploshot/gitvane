@@ -193,7 +193,6 @@ pub const MULTIPLAN_ANSWER_ACTION: &str = "Answer";
 pub const MULTIPLAN_REOPEN_ACTION: &str = "Reopen";
 pub const MULTIPLAN_ACCEPT_ACTION: &str = "Accept";
 pub const MULTIPLAN_DISMISS_ACTION: &str = "Dismiss";
-pub const MULTIPLAN_MARK_READ_ACTION: &str = "Mark read";
 pub const MULTIPLAN_QUESTION_OPEN: &str = "Open";
 pub const MULTIPLAN_QUESTION_SUGGESTED: &str = "Suggested";
 pub const MULTIPLAN_QUESTION_ANSWERED: &str = "Answered";
@@ -208,11 +207,9 @@ pub const MULTIPLAN_ASK_FAILED: &str = "Could not ask the question";
 pub const JOB_ANSWERING_MULTIPLAN: &str = "Answering multiplan question";
 pub const JOB_REOPENING_MULTIPLAN: &str = "Reopening multiplan question";
 pub const JOB_RESOLVING_MULTIPLAN: &str = "Resolving multiplan suggestion";
-pub const JOB_MARKING_MULTIPLAN_READ: &str = "Marking multiplan PR read";
 pub const MULTIPLAN_ANSWER_FAILED: &str = "Could not answer the question";
 pub const MULTIPLAN_REOPEN_FAILED: &str = "Could not reopen the question";
 pub const MULTIPLAN_SUGGESTION_FAILED: &str = "Could not resolve the suggestion";
-pub const MULTIPLAN_READ_FAILED: &str = "Could not mark the PR read";
 
 pub fn multiplan_recommended_option(label: &str) -> String {
     format!("{label} (recommended)")

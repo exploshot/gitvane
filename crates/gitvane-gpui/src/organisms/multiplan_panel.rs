@@ -11,11 +11,11 @@ use crate::element_ids::{
     MULTIPLAN_ACCEPT_ID, MULTIPLAN_ANSWER_ID, MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID,
     MULTIPLAN_ASK_ID, MULTIPLAN_ASK_OPTIONS_ID, MULTIPLAN_ASK_PROMPT_ID, MULTIPLAN_ASK_SUBMIT_ID,
     MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID, MULTIPLAN_DEPENDS_LINK_PREFIX, MULTIPLAN_DISMISS_ID,
-    MULTIPLAN_HINT_SELECTOR, MULTIPLAN_MARK_READ_ID, MULTIPLAN_NEXT_ID, MULTIPLAN_NOTE_ID,
-    MULTIPLAN_PANEL_BRANCH_SELECTOR, MULTIPLAN_PANEL_SELECTOR, MULTIPLAN_PREVIOUS_ID,
-    MULTIPLAN_REOPEN_ID, MULTIPLAN_REPOSITORY_ACTION_ID, MULTIPLAN_START_ID,
-    MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_UNBLOCKS_LINK_PREFIX, detail_hash_copy_selector,
-    multiplan_question_button_id, prefixed_id,
+    MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEXT_ID, MULTIPLAN_NOTE_ID, MULTIPLAN_PANEL_BRANCH_SELECTOR,
+    MULTIPLAN_PANEL_SELECTOR, MULTIPLAN_PREVIOUS_ID, MULTIPLAN_REOPEN_ID,
+    MULTIPLAN_REPOSITORY_ACTION_ID, MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR,
+    MULTIPLAN_UNBLOCKS_LINK_PREFIX, detail_hash_copy_selector, multiplan_question_button_id,
+    prefixed_id,
 };
 use crate::model::{
     AskAction, AskDraft, AskField, MultiplanApprovalView, MultiplanDetailState, MultiplanPanelView,
@@ -41,7 +41,6 @@ pub struct PanelHandlers<'a> {
 pub struct MultiplanDetailHandlers<'a> {
     pub on_pick: &'a dyn Fn(&str) -> ClickHandler,
     pub on_close: ClickHandler,
-    pub on_mark_read: ClickHandler,
     pub on_repository: ClickHandler,
     pub panel: PanelHandlers<'a>,
 }
@@ -309,8 +308,7 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
     else {
         return pull_request_detail_empty();
     };
-    let MultiplanDetailHandlers { on_pick, on_close, on_mark_read, on_repository, panel: actions } =
-        handlers;
+    let MultiplanDetailHandlers { on_pick, on_close, on_repository, panel: actions } = handlers;
     let (on_action, on_note) = (actions.on_action, actions.on_note);
     let nav = |id, icon, label, (target, enabled): (String, bool)| {
         icon_button(id, icon, label, IconButtonKind::Compact, press_if(enabled, on_pick(&target)))
@@ -363,12 +361,6 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
             MULTIPLAN_UNBLOCKS_LINK_PREFIX,
             &panel.unblocks,
             on_pick,
-        ))
-        .child(inline_row().child(button(
-            ButtonKind::Ghost,
-            MULTIPLAN_MARK_READ_ID,
-            copy::MULTIPLAN_MARK_READ_ACTION,
-            panel.can_mark_read.then_some(on_mark_read),
-        )));
+        ));
     detail_frame(div().child(toolbar), body).into_any_element()
 }

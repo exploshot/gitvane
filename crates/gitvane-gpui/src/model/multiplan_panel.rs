@@ -132,7 +132,6 @@ pub struct MultiplanPanelView {
     pub suggested: Vec<MultiplanQuestionView>,
     pub ask: Option<AskDraft>,
     pub can_ask: bool,
-    pub can_mark_read: bool,
     pub hash_copied: bool,
     pub depends_on: Vec<(String, String)>,
     pub unblocks: Vec<(String, String)>,
@@ -326,7 +325,6 @@ impl MultiplanTab {
             suggested: group(MultiplanQuestionState::Suggested),
             ask: self.panel.ask.open.then(|| self.panel.ask.clone()),
             can_ask: !locked,
-            can_mark_read: !self.busy,
             hash_copied: self.panel.copied,
             depends_on: links(snapshot, pr, true),
             unblocks: links(snapshot, pr, false),
@@ -444,16 +442,5 @@ impl MultiplanTab {
             expected_question_hash: question.content_hash.clone(),
         };
         Ok((transition, command))
-    }
-
-    pub fn read_target(&self) -> Result<(String, String, i64, String)> {
-        let snapshot = self.loaded_snapshot()?;
-        let pr = self.selected_pr(snapshot)?;
-        Ok((
-            snapshot.multiplan.id.clone(),
-            pr.id.clone(),
-            snapshot.multiplan.revision,
-            pr.content_hash.clone(),
-        ))
     }
 }

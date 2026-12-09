@@ -218,16 +218,6 @@ pub async fn apply_question_command(
     current_analysis(store, &multiplan_id, None).await
 }
 
-pub async fn mark_read_now(
-    store: &SqlStore,
-    multiplan_id: &str,
-    pr_id: &str,
-    expected_revision: i64,
-    expected_content_hash: &str,
-) -> Result<MultiplanAnalysis> {
-    mark_read(store, multiplan_id, pr_id, expected_revision, expected_content_hash, now_ms()?).await
-}
-
 fn normalized_goal(raw: &str) -> Option<String> {
     Some(raw.trim()).filter(|goal| !goal.is_empty()).map(str::to_owned)
 }

@@ -868,7 +868,6 @@ impl Render for PullRequestPanel {
                 MultiplanDetailHandlers {
                     on_pick: &on_pick,
                     on_close: on_panel(Self::close_multiplan_pr),
-                    on_mark_read: on_panel(Self::mark_multiplan_read),
                     on_repository: on_panel(Self::open_multiplan_repository),
                     panel: PanelHandlers {
                         on_action: &on_question,

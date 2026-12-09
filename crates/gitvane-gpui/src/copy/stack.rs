@@ -183,6 +183,21 @@ pub const STACK_PAUSE_CANCELLED: &str = "cancelled";
 
 pub const STACK_RESTORE_BRANCHES_SLUG: &str = "branches";
 pub const STACK_RESTORE_EMPTY: &str = "No restore points yet.";
+pub const STACK_RESTORE_NOT_LOADED: &str = "Restore points have not loaded.";
+pub const STACK_TIMELINE_NOTE: &str = "Restore points are saved before restack operations.";
+pub const STACK_RAIL_FOOTER: &str = "Stacks keep related branches in order from trunk to tip. Select a stack to inspect its branches.";
+pub const STACK_CONFIRM_REFRESH_CANCEL: &str = "Leave the worktree alone";
+
+pub fn stack_native_count(count: usize) -> String {
+    format!("{count} native stacks in this repository")
+}
+
+pub fn stack_checkouts_refreshed(count: usize) -> String {
+    match count {
+        1 => "1 worktree put back on its branch.".to_owned(),
+        _ => format!("{count} worktrees put back on their branches."),
+    }
+}
 pub const STACK_RESTORE_BRANCH_ARROW: &str = " → ";
 pub const STACK_RESTORE_REMOVED_STACK: &str = "a stack that no longer exists";
 pub const STACK_REFUSED_INVALID_REF: &str =

@@ -140,6 +140,7 @@ pub use diff_viewer::{
 };
 pub use discard_confirmation::{
     consequence_confirmation, danger_panel, danger_tint_panel, discard_confirmation,
+    labelled_confirmation,
 };
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_decision_confirmation::flow_decision_confirmation;

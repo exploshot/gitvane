@@ -205,11 +205,12 @@ fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) ->
 
 fn restore_section(sections: &StackSections, on_action: &StackHandler) -> Div {
     if sections.restore_points.is_empty() {
-        return div().child(empty_state(
-            copy::STACK_RESTORE_EMPTY,
-            None,
-            STACK_RESTORE_EMPTY_SELECTOR,
-        ));
+        let line = if sections.restores_loaded {
+            copy::STACK_RESTORE_EMPTY
+        } else {
+            copy::STACK_RESTORE_NOT_LOADED
+        };
+        return div().child(empty_state(line, None, STACK_RESTORE_EMPTY_SELECTOR));
     }
     v_flex()
         .gap_2()
@@ -270,4 +271,5 @@ pub fn side_body(sections: &StackSections, on_action: &StackHandler) -> Stateful
         ))
         .child(caps_title(copy::STACK_RESTORE_POINTS_TITLE))
         .child(restore_section(sections, on_action))
+        .child(muted_text(copy::STACK_TIMELINE_NOTE))
 }

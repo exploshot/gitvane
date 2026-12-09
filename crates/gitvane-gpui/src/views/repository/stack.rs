@@ -488,6 +488,11 @@ impl RepositoryView {
                     view.stack.clear_preview();
                     view.reload(cx);
                 }
+                Ok(StackOutcome::CheckoutsRefreshed(count)) => {
+                    view.announce(copy::stack_checkouts_refreshed(count), cx);
+                    view.stack.clear_preview();
+                    view.reload(cx);
+                }
                 Ok(StackOutcome::Imported(imported)) => {
                     match import_issues(&imported) {
                         Some(detail) => view.warn(copy::STACK_IMPORT_UNVERIFIED, Some(detail), cx),
@@ -571,6 +576,7 @@ impl RepositoryView {
             self.plan_surface(cx),
             self.stack_plan.has_draft(),
             self.stack.confirmation(),
+            self.stack.cancel_label(),
             self.stack_side(cx),
             &self.stack_handler(cx),
         )

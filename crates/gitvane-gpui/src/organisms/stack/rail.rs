@@ -5,7 +5,7 @@ use super::StackHandler;
 use super::common::{entry_rows, stack_button};
 use crate::atoms::{
     BadgeTone, IconButtonKind, IconName, IconSize, action_click, caps_title, count_badge,
-    icon_button, icon_sized, press,
+    icon_button, icon_sized, muted_text, press,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -127,4 +127,12 @@ pub fn stack_rail(sections: &StackSections, draft: bool, on_action: &StackHandle
         ))
         .child(rail_list(sections, draft, on_action))
         .children((!sections.stacks.is_empty()).then(|| rail_buttons(sections, on_action)))
+        .child(div().mt_auto().child(muted_text(rail_footer(sections))))
+}
+
+fn rail_footer(sections: &StackSections) -> SharedString {
+    match sections.stacks.len() {
+        0 => copy::stack_native_count(0).into(),
+        _ => copy::STACK_RAIL_FOOTER.into(),
+    }
 }

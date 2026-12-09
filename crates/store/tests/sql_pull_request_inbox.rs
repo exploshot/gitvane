@@ -1065,7 +1065,7 @@ async fn requests_with_matching_repository_ids_paths_and_numbers_remain_distinct
         list(&store, &accounts, PullRequestInboxBucket::ReviewRequested, &no_filter(), LIST_LIMIT)
             .await;
     assert_eq!(listed.rows.len(), accounts.len());
-    assert_eq!(listed.review_requested_count, accounts.len() as u32 - 1);
+    assert_eq!(listed.review_requested_count, accounts.len() - 1);
 }
 
 #[tokio::test]

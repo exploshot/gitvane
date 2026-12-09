@@ -33,9 +33,7 @@ impl DashboardView {
 
     fn queue_items(&self, cx: &gpui::App) -> Vec<QueueItem> {
         let review = match self.pull_request_state(cx) {
-            Some(PullRequestSummaryState::Ready(counts)) => {
-                review_item(counts.review_requested as usize)
-            }
+            Some(PullRequestSummaryState::Ready(counts)) => review_item(counts.review_requested),
             Some(PullRequestSummaryState::Loading) | None => None,
         };
         let checks =
@@ -176,10 +174,9 @@ impl DashboardView {
 
     fn render_queue_footer(&self, cx: &Context<Self>) -> Div {
         let line = match self.pull_request_state(cx) {
-            Some(PullRequestSummaryState::Ready(counts)) => SharedString::from(copy::queue_footer(
-                counts.review_requested as usize,
-                counts.authored as usize,
-            )),
+            Some(PullRequestSummaryState::Ready(counts)) => {
+                SharedString::from(copy::queue_footer(counts.review_requested, counts.authored))
+            }
             Some(PullRequestSummaryState::Loading) => copy::QUEUE_FOOTER_LOADING.into(),
             None => copy::QUEUE_FOOTER_UNAVAILABLE.into(),
         };

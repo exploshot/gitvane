@@ -141,7 +141,7 @@ fn page(
     items: Vec<PrInboxRow>,
     accounts: Vec<PrInboxAccountStatus>,
 ) -> PrInboxPage {
-    let count = u32::try_from(items.len()).expect("item count");
+    let count = items.len();
     PrInboxPage {
         bucket,
         items,
@@ -153,7 +153,7 @@ fn page(
     }
 }
 
-fn github_rows(count: u32) -> Vec<PrInboxRow> {
+fn github_rows(count: usize) -> Vec<PrInboxRow> {
     (1..=count)
         .map(|index| {
             let number = i32::try_from(index).expect("pull request number");

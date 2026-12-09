@@ -380,15 +380,7 @@ impl Target {
                 {
                     Ok(false)
                 }
-                Err(_) if value.contains(char::is_whitespace) => {
-                    Err(Error::Validation { reason: PATH_ARGUMENT_HOLDS_SEVERAL.to_owned() }.into())
-                }
-                Err(error) => Err(Error::Repo {
-                    operation: PATH_ARGUMENT_OPERATION,
-                    path: Some(local.path.join(value)),
-                    detail: error.to_string(),
-                }
-                .into()),
+                Err(error) => Err(path_argument_failure(value, local.path.join(value), &error)),
             },
             Self::Remote(_) => {
                 let mut current = PathBuf::new();
@@ -1616,6 +1608,14 @@ fn history_progress_unavailable() -> Failure {
     Error::ProcessStateUnavailable { state: HISTORY_INDEX_STATE, owner: JOB_OWNER }.into()
 }
 
+fn path_argument_failure(name: &str, path: PathBuf, error: &std::io::Error) -> Failure {
+    if error.kind() == ErrorKind::InvalidFilename && name.contains(char::is_whitespace) {
+        return Error::Validation { reason: PATH_ARGUMENT_HOLDS_SEVERAL.to_owned() }.into();
+    }
+    Error::Repo { operation: PATH_ARGUMENT_OPERATION, path: Some(path), detail: error.to_string() }
+        .into()
+}
+
 fn canonicalize_argument_path(path: &Path) -> Result<PathBuf, Failure> {
     let mut canonical = PathBuf::new();
     let mut components = path.components().peekable();
@@ -1630,10 +1630,12 @@ fn canonicalize_argument_path(path: &Path) -> Result<PathBuf, Failure> {
                 if components.peek().is_some() {
                     match canonical.symlink_metadata() {
                         Ok(_) => {
-                            canonical = canonical.canonicalize().map_err(|error| Error::Repo {
-                                operation: PATH_ARGUMENT_OPERATION,
-                                path: Some(canonical.clone()),
-                                detail: error.to_string(),
+                            canonical = canonical.canonicalize().map_err(|error| {
+                                path_argument_failure(
+                                    &segment.to_string_lossy(),
+                                    canonical.clone(),
+                                    &error,
+                                )
                             })?;
                         }
                         Err(error)
@@ -1642,12 +1644,11 @@ fn canonicalize_argument_path(path: &Path) -> Result<PathBuf, Failure> {
                                 ErrorKind::NotFound | ErrorKind::NotADirectory
                             ) => {}
                         Err(error) => {
-                            return Err(Error::Repo {
-                                operation: PATH_ARGUMENT_OPERATION,
-                                path: Some(canonical),
-                                detail: error.to_string(),
-                            }
-                            .into());
+                            return Err(path_argument_failure(
+                                &segment.to_string_lossy(),
+                                canonical,
+                                &error,
+                            ));
                         }
                     }
                 }

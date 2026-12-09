@@ -286,8 +286,8 @@ pub use graph_refs::{
     BranchCardView, GraphRefAction, GraphRefView, RefTone, RefTracking, short_ref_label,
 };
 pub use graph_worktrees::{
-    WorktreeDescription, WorktreeReadout, WorktreeRowView, describe_worktree, middle_ellipsis,
-    worktree_rows, worktree_status_targets, worktree_tooltip,
+    WorktreeDescription, WorktreeReadout, WorktreeRowView, current_worktree, describe_worktree,
+    middle_ellipsis, worktree_rows, worktree_status_targets, worktree_tooltip,
 };
 pub use history_purge::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,

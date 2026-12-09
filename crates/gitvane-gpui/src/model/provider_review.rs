@@ -1649,13 +1649,7 @@ fn thread_rows(
     let mut refusals = Vec::new();
     let mut threads: Vec<ReviewThread> = Vec::new();
     for group in ProviderReviewThread::group(comments) {
-        let Some(head) = refuse(
-            group.comments.first().map(Some).ok_or_else(|| Error::Validation {
-                reason: copy::REVIEW_THREAD_LINE_INVALID.to_owned(),
-            }),
-            copy::REVIEW_THREAD_ANCHOR_REFUSED,
-            &mut refusals,
-        ) else {
+        let [head, ..] = group.comments.as_slice() else {
             continue;
         };
         let resolved = group.comments.iter().any(|comment| comment.resolved == Some(true));

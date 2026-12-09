@@ -95,6 +95,7 @@ pub use settings_file::{
     SETTINGS_FILE_NAME, SavedSettings, SettingsMigrationFailure, SettingsMigrationReport,
     configured_microvm_scratch_root_in, global_path as global_settings_path,
     repository_path as repository_settings_path,
+    require_global_available as require_global_settings_available,
 };
 mod pull_request_issue_links;
 mod review_marks;

@@ -60,7 +60,7 @@ impl PreviewHost {
         }
         let resources = match discover_packaged_resource_directory() {
             Ok(Some(resources)) => resources,
-            Ok(None) | Err(Error::MicroVmRefused { .. }) => return Ok(None),
+            Ok(None) => return Ok(None),
             Err(error) => return Err(error),
         };
         let service = Arc::new(

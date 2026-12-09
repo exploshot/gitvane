@@ -348,7 +348,8 @@ impl RepositoryView {
     }
 
     fn load_provider_issue_detail(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some((repository, number)) = self.issues.provider_target(index) else {
+        let Some((generation, repository, number)) = self.issues.begin_provider_detail(index)
+        else {
             return;
         };
         let runtime = self.runtime.clone();
@@ -360,7 +361,7 @@ impl RepositoryView {
             cx,
             |view, outcome, cx| match outcome {
                 Ok(issue) => {
-                    view.issues.apply_provider_detail(&issue);
+                    view.issues.apply_provider_detail(generation, &issue);
                     cx.notify();
                 }
                 Err(error) if is_user_cancelled(&error) => {}

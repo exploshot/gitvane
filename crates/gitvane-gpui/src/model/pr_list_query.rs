@@ -18,6 +18,13 @@ use crate::messages::escape_control;
 
 pub const MAX_QUERY_TERMS: usize = 32;
 pub const MAX_TOKEN_CHARS: usize = 128;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FacetRefusal {
+    NotEditable,
+    TermLimit,
+    OpenQuote,
+}
 pub const SUGGESTION_MAX_DISTANCE: usize = 3;
 pub const MAX_VALUE_SUGGESTIONS: usize = 8;
 
@@ -291,8 +298,8 @@ impl RowFacts {
             .chain(pull_request.author.clone())
             .chain(display.labels.iter().flatten().map(|label| label.name.clone()))
             .collect::<Vec<_>>()
-            .join(TEXT_SEPARATOR)
-            .to_lowercase();
+            .join(TEXT_SEPARATOR);
+        let search_text = fold_case(&search_text);
         Self {
             author: pull_request.author.as_deref().map(str::to_lowercase),
             base: display.base_branch.as_deref().map(str::to_lowercase),
@@ -459,7 +466,7 @@ fn value_pieces(raw: &str) -> Vec<(String, Range<usize>)> {
     piece_ranges(raw)
         .into_iter()
         .filter_map(|range| {
-            let value = raw.get(range.clone())?.trim_matches(QUOTE);
+            let value = raw.get(range.clone())?.trim_matches(QUOTE).trim();
             (!value.is_empty()).then(|| (value.to_lowercase(), range))
         })
         .collect()
@@ -551,7 +558,7 @@ impl QueryTerm {
                 let allowed = self.key.allowed()?;
                 let position =
                     self.values.iter().position(|value| !allowed.contains(&value.as_str()))?;
-                let fix = suggestion.as_ref().and_then(|suggestion| {
+                let fix = suggestion.as_ref().filter(|_| !self.was_cut()).and_then(|suggestion| {
                     fix_at(input, self.value_spans.get(position)?.clone(), suggestion.clone())
                 });
                 Some(QueryHint {
@@ -589,7 +596,7 @@ impl QueryTerm {
             }
             _ => {
                 let free = token.trim_matches(QUOTE).trim_start_matches(REFERENCE_PREFIX);
-                let values = Some(free.to_lowercase()).filter(|free| !free.is_empty());
+                let values = Some(fold_case(free)).filter(|free| !free.is_empty());
                 Self {
                     text: text.to_owned(),
                     key: TermKey::Text,
@@ -602,6 +609,10 @@ impl QueryTerm {
                 }
             }
         }
+    }
+
+    fn was_cut(&self) -> bool {
+        self.text.chars().count() > MAX_TOKEN_CHARS
     }
 
     fn is_state_filter(&self) -> bool {
@@ -755,6 +766,10 @@ impl PrListQuery {
 }
 
 const MIN_HIGHLIGHT_CHARS: usize = 2;
+
+fn fold_case(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).collect()
+}
 
 fn match_end(text: &str, start: usize, needle: &str) -> Option<usize> {
     let mut wanted = needle.chars();
@@ -1045,13 +1060,20 @@ fn appendable(name: &str, value: &str) -> bool {
         && format!("{name}{KEY_SEPARATOR}{}", quoted(value)).chars().count() <= MAX_TOKEN_CHARS
 }
 
-fn append_token(input: &str, name: &str, value: &str) -> Option<String> {
+fn append_token(input: &str, name: &str, value: &str) -> Result<String, FacetRefusal> {
     let head = input.trim_end();
     let separator = if head.is_empty() { "" } else { TEXT_SEPARATOR };
     let token = format!("{name}{KEY_SEPARATOR}{}", quoted(value));
     let appended = format!("{head}{separator}{token}");
     let tail = appended.len() - token.len()..appended.len();
-    (token_spans(&appended).last() == Some(&tail)).then_some(appended)
+    let spans = token_spans(&appended);
+    if spans.last() == Some(&tail) {
+        Ok(appended)
+    } else if spans.len() >= MAX_QUERY_TERMS {
+        Err(FacetRefusal::TermLimit)
+    } else {
+        Err(FacetRefusal::OpenQuote)
+    }
 }
 
 fn value_label(key: TermKey, value: &str) -> String {
@@ -1207,15 +1229,22 @@ impl PrListQuery {
         options
     }
 
-    pub fn toggled(&self, input: &str, option: FacetKey, value: &str) -> Option<String> {
+    pub fn toggled(
+        &self,
+        input: &str,
+        option: FacetKey,
+        value: &str,
+    ) -> Result<String, FacetRefusal> {
         let mut applied = input.to_owned();
         if option.key == TermKey::Sort {
             let sorts = self.terms.iter().filter(|term| term.key == option.key && !term.negated);
             for term in sorts.rev() {
-                applied = splice_token(&applied, term.span.clone(), "")?.query;
+                applied = splice_token(&applied, term.span.clone(), "")
+                    .ok_or(FacetRefusal::NotEditable)?
+                    .query;
             }
             return if value == PrListSort::default().value() {
-                Some(applied)
+                Ok(applied)
             } else {
                 append_token(&applied, option.name, value)
             };
@@ -1224,14 +1253,14 @@ impl PrListQuery {
         let selecting = holders.is_empty();
         if selecting {
             if !appendable(option.name, value) {
-                return None;
+                return Err(FacetRefusal::NotEditable);
             }
             holders = self.holders(option, value, true).collect();
         }
         for term in holders.into_iter().rev() {
-            applied = without_value(&applied, term, value)?;
+            applied = without_value(&applied, term, value).ok_or(FacetRefusal::NotEditable)?;
         }
-        if selecting { append_token(&applied, option.name, value) } else { Some(applied) }
+        if selecting { append_token(&applied, option.name, value) } else { Ok(applied) }
     }
 }
 

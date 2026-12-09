@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 use gpui_base::h_flex;
 
-use crate::atoms::{ActionHandler, action_click, mono_text, press, text_action};
+use crate::atoms::{ActionHandler, action_click, mono_text, muted_text, press, text_action};
 use crate::copy;
 use crate::element_ids::REPO_PR_QUERY_FIX_ID;
 use crate::model::{HintProblem, QueryHint};
@@ -55,5 +55,5 @@ pub fn query_hint<A: Clone + 'static>(
         .text_color(rgb(theme::query_invalid_color()))
         .child(problem)
         .children(suggestion)
-        .child(hint_text(copy::PR_QUERY_HINT_IGNORED))
+        .child(muted_text(copy::PR_QUERY_HINT_IGNORED))
 }

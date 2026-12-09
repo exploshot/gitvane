@@ -1,3 +1,4 @@
+use crate::model::FacetRefusal;
 pub const REPO_PR_OPEN: &str = "Pull requests";
 pub const REPO_PR_OPEN_BROWSER: &str = "Open in browser";
 pub const REPO_PR_EMPTY: &str = "No pull requests match this filter.";
@@ -223,6 +224,16 @@ pub const PR_FACET_SORT_COMMENTS: &str = "Most commented";
 pub const PR_FACET_SORT_SIZE: &str = "Largest diff";
 pub const PR_FACET_EDIT_REFUSED: &str =
     "This filter cannot be edited from the menu; edit it in the query box.";
+pub const PR_FACET_TERM_LIMIT: &str = "The query already holds the maximum number of terms.";
+pub const PR_FACET_OPEN_QUOTE: &str =
+    "The query has an unclosed quote; close it in the query box first.";
+pub fn facet_edit_refused(refusal: FacetRefusal) -> &'static str {
+    match refusal {
+        FacetRefusal::NotEditable => PR_FACET_EDIT_REFUSED,
+        FacetRefusal::TermLimit => PR_FACET_TERM_LIMIT,
+        FacetRefusal::OpenQuote => PR_FACET_OPEN_QUOTE,
+    }
+}
 pub const PR_QUERY_EDIT_REFUSED: &str = "The query edit was not applied.";
 pub const PR_QUERY_EDIT_STALE: &str =
     "The query changed before the edit could apply; try the edit again.";

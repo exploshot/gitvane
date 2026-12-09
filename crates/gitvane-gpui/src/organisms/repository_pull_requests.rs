@@ -233,11 +233,10 @@ fn filtered_out(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHa
 
 fn linked(
     view: &LinkedView,
-    selected: Option<&str>,
-    (filter, density): (&PullRequestFilter, PrDensity),
-    scroll: &ScrollHandle,
+    panel: &RepositoryPullRequestsView<'_>,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
+    let RepositoryPullRequestsView { selected, filter, density, scroll, .. } = *panel;
     let visible = view.visible(filter);
     v_flex().flex_1().min_h_0().gap_1().child(
         if (view.loading || view.paging) && visible.is_empty() {
@@ -271,9 +270,7 @@ fn body_content(
         RepositoryPullRequestsBody::Local(rows) => {
             local_list(rows, view.local_form, &view.branches, on_action)
         }
-        RepositoryPullRequestsBody::Linked(linked_view) => {
-            linked(linked_view, view.selected, (view.filter, view.density), view.scroll, on_action)
-        }
+        RepositoryPullRequestsBody::Linked(linked_view) => linked(linked_view, view, on_action),
     }
 }
 

@@ -10,7 +10,7 @@ use super::query_hint::query_hint;
 use super::switcher::{SwitcherChoice, choice_row};
 use crate::atoms::{ActionHandler, action_click, avatar, color_swatch, status_dot, status_square};
 use crate::element_ids::{REPO_PR_QUERY_SUGGESTIONS_ID, repo_pr_query_suggestion_id};
-use crate::model::{Adornment, RepositoryPullRequestsModel, ReviewBucket, Suggestion};
+use crate::model::{Adornment, QueryHint, ReviewBucket, Suggestion};
 use crate::theme;
 
 fn review_swatch(bucket: ReviewBucket) -> u32 {
@@ -63,24 +63,29 @@ pub struct QueryBoxActions<A> {
     pub replace: fn(Range<usize>, String, String) -> A,
 }
 
+pub struct QueryBoxProps<'a> {
+    pub suggestions: &'a [Suggestion],
+    pub suggestions_open: bool,
+    pub highlighted: Option<usize>,
+    pub hint: Option<QueryHint>,
+}
+
 pub fn pr_query_box<A: Clone + 'static>(
     search: Div,
-    model: &RepositoryPullRequestsModel,
+    props: QueryBoxProps<'_>,
     actions: QueryBoxActions<A>,
     on_action: &ActionHandler<A>,
 ) -> Div {
     let QueryBoxActions { pick, dismiss, replace } = actions;
-    let highlighted = model.highlighted_suggestion();
-    let panel = model.suggestions_open().then(|| {
+    let QueryBoxProps { suggestions, suggestions_open, highlighted, hint } = props;
+    let panel = suggestions_open.then(|| {
         v_flex()
-            .children(model.suggestions().iter().enumerate().map(|(index, suggestion)| {
+            .children(suggestions.iter().enumerate().map(|(index, suggestion)| {
                 suggestion_row(index, suggestion, highlighted == Some(index), pick, on_action)
             }))
             .into_any_element()
     });
     let handler = Rc::clone(on_action);
-    let filter = model.filter();
-    let hint = filter.parsed.hint(&filter.query);
     let host = dropdown_host(
         REPO_PR_QUERY_SUGGESTIONS_ID,
         search,

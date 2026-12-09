@@ -28,7 +28,7 @@ use crate::model::{
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
     sync_outcome,
 };
-use crate::molecules::{QueryBoxActions, pr_query_box};
+use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{
     PullRequestDetail, RepositoryHeaderInputs, RepositoryPullRequestsHandler,
     RepositoryPullRequestsView, pull_request_detail, pull_request_detail_empty,
@@ -145,10 +145,11 @@ impl RepositoryView {
                 }
             }
             RepositoryPullRequestsAction::ToggleFacet(option, value) => {
-                if self.repository_pull_requests.toggle_facet(option, &value) {
-                    self.walk_repository_pull_request_search(cx);
-                } else {
-                    push_note(&self.messages, copy::PR_FACET_EDIT_REFUSED, None, cx);
+                match self.repository_pull_requests.toggle_facet(option, &value) {
+                    Ok(()) => self.walk_repository_pull_request_search(cx),
+                    Err(refusal) => {
+                        push_note(&self.messages, copy::facet_edit_refused(refusal), None, cx);
+                    }
                 }
             }
         }
@@ -791,7 +792,12 @@ impl RepositoryView {
                     model,
                     search: pr_query_box(
                         self.search_field(REPO_PR_SEARCH_ID),
-                        model,
+                        QueryBoxProps {
+                            suggestions: model.suggestions(),
+                            suggestions_open: model.suggestions_open(),
+                            highlighted: model.highlighted_suggestion(),
+                            hint: model.filter().parsed.hint(&model.filter().query),
+                        },
                         QueryBoxActions {
                             pick: RepositoryPullRequestsAction::PickSuggestion,
                             dismiss: RepositoryPullRequestsAction::CloseSuggestions,

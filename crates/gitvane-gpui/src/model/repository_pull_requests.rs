@@ -22,8 +22,8 @@ use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
 use super::menu_highlight::HighlightStep;
 use super::pr_list_query::{
-    FacetKey, FacetOption, PrFacet, PrListQuery, RowFacts, Suggestion, TermKey, splice_token,
-    suggestions,
+    FacetKey, FacetOption, FacetRefusal, PrFacet, PrListQuery, RowFacts, Suggestion, TermKey,
+    splice_token, suggestions,
 };
 use super::pr_saved_views::{AccountViews, PrSavedViews, ViewChipView, ViewScope};
 use super::preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
@@ -604,15 +604,13 @@ impl RepositoryPullRequestsModel {
         self.refresh_facet();
     }
 
-    pub fn toggle_facet(&mut self, option: FacetKey, value: &str) -> bool {
-        let Some(applied) = self.filter.parsed.toggled(&self.filter.query, option, value) else {
-            return false;
-        };
+    pub fn toggle_facet(&mut self, option: FacetKey, value: &str) -> Result<(), FacetRefusal> {
+        let applied = self.filter.parsed.toggled(&self.filter.query, option, value)?;
         self.set_query(applied);
         if option.key == TermKey::Sort {
             self.set_facet_menu(None);
         }
-        true
+        Ok(())
     }
 
     fn refresh_facet(&mut self) {

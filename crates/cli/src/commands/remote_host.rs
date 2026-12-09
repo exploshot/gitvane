@@ -27,6 +27,7 @@ const DIRECTORY_COMMAND: &str = "remote-host.directory";
 const SPECS_COMMAND: &str = "remote-host.specs";
 const CONNECT_COMMAND: &str = "remote-host.connect";
 const REOPEN_COMMAND: &str = "remote-host.reopen";
+const REOPEN_TEXT: &str = "reopened\n";
 const CONSENT_PREPARE_COMMAND: &str = "remote-host.consent.prepare";
 const CONSENT_GRANT_COMMAND: &str = "remote-host.consent.grant";
 const CONSENT_REVOKE_COMMAND: &str = "remote-host.consent.revoke";
@@ -116,7 +117,7 @@ struct ConsentRevocation {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ReopenedRemote {
-    endpoint: String,
+    reopened: bool,
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]
@@ -301,10 +302,9 @@ pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnec
 async fn reopen(args: ReopenArgs) -> Result<Output, Failure> {
     let transport = release_transport(args.artifact_dir, args.resource_dir)?;
     let reopener = SessionRemoteReopener::staged(Arc::new(transport.config));
-    let endpoint = reopener.connect(args.path).await.map_err(connect_failure)?;
+    reopener.connect(args.path).await.map_err(connect_failure)?;
     reopener.shutdown_all().await.map_err(connect_failure)?;
-    let reopened = ReopenedRemote { endpoint };
-    Output::new(REOPEN_COMMAND, &reopened, format!("{}\n", reopened.endpoint))
+    Output::new(REOPEN_COMMAND, &ReopenedRemote { reopened: true }, REOPEN_TEXT.to_owned())
 }
 
 fn release_transport(

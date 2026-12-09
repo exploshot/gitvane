@@ -2018,8 +2018,8 @@ impl ReviewView {
                 if view.ci_generation != generation {
                     return;
                 }
-                match outcome {
-                    Ok(insights) => view.ci = Some(CiInsightsBody::from_insights(insights)),
+                match outcome.and_then(CiInsightsBody::from_insights) {
+                    Ok(body) => view.ci = Some(body),
                     Err(error) => {
                         view.ci = None;
                         view.report(copy::REPO_PR_CI_FAILED, &error, cx);

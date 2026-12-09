@@ -27,16 +27,17 @@ fn run_row(run: &CiRunPoint) -> Div {
         .items_center()
         .gap_2()
         .child(status_dot(run.tone.color()).flex_none())
-        .child(div().flex_1().min_w_0().children(run.completed.clone().map(meta_text)))
+        .child(div().flex_1().min_w_0().child(meta_text(run.completed.clone())))
         .child(duration_cell(run.duration.clone()))
 }
 
-fn check_row(row: &CiCheckRow) -> Div {
+fn check_row(row: &CiCheckRow, run_limit: usize) -> Div {
     let palette = theme::palette();
     let runs = if row.runs.is_empty() {
         div().whitespace_nowrap().child(muted_text(copy::CI_NO_RUNS))
     } else {
-        v_flex().children(row.runs.iter().map(run_row))
+        v_flex()
+            .children(row.runs.iter().skip(row.runs.len().saturating_sub(run_limit)).map(run_row))
     };
     v_flex()
         .debug_selector(|| CI_CHECK_SELECTOR.to_owned())
@@ -52,8 +53,8 @@ fn check_row(row: &CiCheckRow) -> Div {
         .child(runs)
 }
 
-pub fn ci_check_rows(rows: &[CiCheckRow]) -> Div {
-    v_flex().children(rows.iter().map(check_row))
+pub fn ci_check_rows(rows: &[CiCheckRow], run_limit: usize) -> Div {
+    v_flex().children(rows.iter().map(|row| check_row(row, run_limit)))
 }
 
 fn bar(fraction: f32, color: u32) -> Div {

@@ -266,7 +266,9 @@ fn ci_panel(
 
 fn ci_checks_panel(frame: &Frame, ci: Option<&CiInsightsBody>) -> Div {
     ci_panel(frame, ci, INSIGHTS_CI_SELECTOR, copy::INSIGHTS_CI_CHECKS, |view| {
-        (!view.checks.is_empty()).then(|| ci_check_rows(&view.checks).into_any_element())
+        (!view.checks.is_empty()).then(|| {
+            ci_check_rows(&view.checks, theme::INSIGHTS_CI_RUNS_PER_CHECK).into_any_element()
+        })
     })
 }
 

@@ -1,5 +1,6 @@
 use gpui::prelude::*;
 use gpui::{Div, div};
+use shared_types::repository_insights::CI_INSIGHT_TREND_LIMIT;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, meta_text, press_if, section_title,
@@ -18,7 +19,7 @@ fn report(card: &CiCard) -> Div {
     v_flex()
         .gap_2()
         .child(legend(card))
-        .child(ci_check_rows(&card.checks))
+        .child(ci_check_rows(&card.checks, CI_INSIGHT_TREND_LIMIT))
         .child(ci_slow_table(card))
 }
 

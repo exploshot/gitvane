@@ -802,3 +802,34 @@ fn private_builder_worktree_stays_within_temporary_repository() {
         git_engine::inspect_agent_worktree(checkout_text, &identity).expect("worktree identity");
     assert!(inspected.identity_matches);
 }
+
+#[test]
+fn relative_gitdir_of_vanished_agent_worktree_is_typed_registered() {
+    let fixture = Fixture::new();
+    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
+        .expect("worktree must be created");
+    std::fs::remove_dir_all(&identity.canonical_path).expect("checkout must vanish");
+    let admin =
+        std::fs::read_dir(fixture.repo_path.join(GIT_DIRECTORY).join(ADMIN_WORKTREES_DIRECTORY))
+            .expect("admin directory must list")
+            .next()
+            .expect("one registration must exist")
+            .expect("registration entry must read")
+            .path();
+    let relative = std::path::Path::new("..")
+        .join("..")
+        .join(git_engine::AGENT_WORKTREE_DIRECTORY)
+        .join(run_id().to_hex())
+        .join(CHECKOUT_DIRECTORY)
+        .join(GITLINK_FILE);
+    std::fs::write(admin.join("gitdir"), format!("{}\n", relative.display()))
+        .expect("relative gitdir must be written");
+    assert!(matches!(
+        git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id()),
+        Err(Error::WorktreePathRegistered {
+            operation: ADD_OPERATION,
+            state: shared_errors::WorktreePathState::Missing,
+            ..
+        })
+    ));
+}

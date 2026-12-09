@@ -137,6 +137,7 @@ fn merge_ff_only_fast_forwards_and_refuses_a_diverged_history() {
     let (diverged, ours, _) = conflicting();
     let (exit, reply) = json_in(&diverged.path, ["merge", "start", THEIRS, "--ff-only"]);
     assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "branch_fast_forward_refused", "refused");
     assert_eq!(diverged.repo.head().unwrap().target(), Some(ours));
     assert_eq!(diverged.repo.state(), RepositoryState::Clean);
 }

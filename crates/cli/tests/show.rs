@@ -100,6 +100,7 @@ fn show_stat_lists_the_changed_files_of_the_commit() {
     assert_success(&reply, "show", "show");
     let stats = reply["result"]["data"]["stats"].as_array().unwrap();
     assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0]["path"], "other.txt");
     let human = gv_in(&fixture.path, ["show", "--stat", "HEAD"]);
     assert!(human.status.success());
     assert!(String::from_utf8(human.stdout).unwrap().contains("other.txt"));

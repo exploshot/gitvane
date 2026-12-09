@@ -2741,5 +2741,4 @@ fn log_range_lists_only_commits_reachable_from_the_tip_and_not_the_base() {
     let actual: BTreeSet<String> =
         nodes.iter().map(|node| node["sha"].as_str().unwrap().to_owned()).collect();
     assert_eq!(actual, expected);
-    assert!(!actual.contains(&fixture.head.to_string()));
 }

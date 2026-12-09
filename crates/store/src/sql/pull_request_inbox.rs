@@ -207,23 +207,21 @@ fn worse_state(
     open: Option<PullRequestInboxState>,
     recent: Option<PullRequestInboxState>,
 ) -> Option<PullRequestInboxState> {
-    match (open, recent) {
-        (Some(open), Some(recent)) => {
-            if status_severity(recent.status) > status_severity(open.status) {
-                Some(recent)
-            } else {
-                Some(open)
-            }
-        }
-        (Some(open), None) => {
-            let unswept = PullRequestInboxState {
-                status: PullRequestInboxStatus::Partial,
-                failure: None,
-                ..open.clone()
-            };
-            worse_state(Some(open), Some(unswept))
-        }
-        (None, recent) => recent,
+    let Some(open) = open else {
+        return recent;
+    };
+    let recent = match recent {
+        Some(recent) => recent,
+        None => PullRequestInboxState {
+            status: PullRequestInboxStatus::Partial,
+            failure: None,
+            ..open.clone()
+        },
+    };
+    if status_severity(recent.status) > status_severity(open.status) {
+        Some(recent)
+    } else {
+        Some(open)
     }
 }
 
@@ -825,10 +823,14 @@ pub fn list_pull_request_inbox(
     for account in &accounts {
         for state_bucket in BUCKETS {
             let open = find_state(snapshot, account, state_bucket, PrInboxStateScope::Open)?;
-            let recent = find_state(snapshot, account, state_bucket, PrInboxStateScope::Recent)?;
-            if let Some(state) = worse_state(open, recent) {
-                states.push(state);
-            }
+            let reported = if *state == PrQueryState::Open {
+                open
+            } else {
+                let recent =
+                    find_state(snapshot, account, state_bucket, PrInboxStateScope::Recent)?;
+                worse_state(open, recent)
+            };
+            states.extend(reported);
         }
     }
 

@@ -27,6 +27,14 @@ use crate::pull_requests::normalize_pull_request;
 use crate::review_drafts::ConnectedAccountIdentity;
 
 const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";
+const REVIEW_ACCOUNT_RECORD_TABLE: &str = "provider_account";
+const REVIEW_REPOSITORY_RECORD_TABLE: &str = "provider_repository";
+const REVIEW_PULL_REQUEST_RECORD_TABLE: &str = "pull_request";
+const REVIEW_ACCOUNT_NOT_CACHED: &str = "Review provider account is not present in the local cache";
+const REVIEW_REPOSITORY_NOT_CACHED: &str =
+    "Review provider repository is not present in the local cache";
+const REVIEW_PULL_REQUEST_NOT_CACHED: &str =
+    "Review pull request is not present in the local cache";
 const REVIEW_REPOSITORY_PATH_MISMATCH: &str =
     "Review repository path does not match the cached provider repository";
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
@@ -359,7 +367,10 @@ async fn find_account(
             account.remote_account_id,
         )
         .await?
-        .ok_or_else(|| invalid(REVIEW_TARGET_NOT_CACHED))
+        .ok_or_else(|| Error::RecordNotFound {
+            table: REVIEW_ACCOUNT_RECORD_TABLE,
+            detail: REVIEW_ACCOUNT_NOT_CACHED.to_owned(),
+        })
 }
 
 pub async fn resolve_review_repository_record(
@@ -381,7 +392,10 @@ pub async fn resolve_review_repository_record(
     let repository = store
         .find_provider_repository_by_remote_id(account.id.clone(), review.remote_id.clone())
         .await?
-        .ok_or_else(|| invalid(REVIEW_TARGET_NOT_CACHED))?;
+        .ok_or_else(|| Error::RecordNotFound {
+            table: REVIEW_REPOSITORY_RECORD_TABLE,
+            detail: REVIEW_REPOSITORY_NOT_CACHED.to_owned(),
+        })?;
     if !repository.full_path.eq_ignore_ascii_case(&review.full_path) {
         return Err(invalid(REVIEW_REPOSITORY_PATH_MISMATCH));
     }
@@ -398,10 +412,8 @@ pub async fn resolve_review_record(
 > {
     let (account, repository, number) =
         resolve_review_repository_record(review, store, provider).await?;
-    let pull_request = store
-        .find_pull_request_by_provider_repository_and_number(repository.id.clone(), number)
-        .await?
-        .ok_or_else(|| invalid(REVIEW_TARGET_NOT_CACHED))?;
+    let pull_request =
+        ensure_review_pull_request(review, &repository, number, store, provider).await?;
     Ok((account, repository, pull_request))
 }
 
@@ -411,11 +423,23 @@ pub async fn resolve_review_pull_request_id(
     provider: &ProviderService,
 ) -> Result<String, Error> {
     let (_, repository, number) = resolve_review_repository_record(review, store, provider).await?;
+    let pull_request =
+        ensure_review_pull_request(review, &repository, number, store, provider).await?;
+    Ok(pull_request.id.as_str().to_string())
+}
+
+async fn ensure_review_pull_request(
+    review: &WorkspaceReview,
+    repository: &store::ProviderRepositoryRecord,
+    number: i32,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<store::PullRequestRecord, Error> {
     if let Some(pull_request) = store
         .find_pull_request_by_provider_repository_and_number(repository.id.clone(), number)
         .await?
     {
-        return Ok(pull_request.id.as_str().to_string());
+        return Ok(pull_request);
     }
     let connection = provider.connection(&review.connection_id).await?;
     let repository_identity = identity::RepositoryIdentity::new(
@@ -452,7 +476,7 @@ pub async fn resolve_review_pull_request_id(
     };
     let record = store::PullRequestRecord {
         id: store::RecordId::generate()?,
-        provider_repository_id: repository.id,
+        provider_repository_id: repository.id.clone(),
         remote_pull_request_id: request.id,
         number,
         title: request.title,
@@ -474,7 +498,10 @@ pub async fn resolve_review_pull_request_id(
         display: Default::default(),
     };
     let id = store.insert_review_pull_request_if_missing(record).await?;
-    Ok(id.as_str().to_string())
+    store.find_pull_request(id).await?.ok_or_else(|| Error::RecordNotFound {
+        table: REVIEW_PULL_REQUEST_RECORD_TABLE,
+        detail: REVIEW_PULL_REQUEST_NOT_CACHED.to_owned(),
+    })
 }
 
 fn selector(

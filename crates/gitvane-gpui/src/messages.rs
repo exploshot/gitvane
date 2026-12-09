@@ -515,11 +515,10 @@ impl MessageCentre {
                     .iter()
                     .map(|(name, error)| format!("{name}: {}", failure_detail(error)))
                     .collect();
-                self.push_severity(
+                self.push_lines(
                     MessageSeverity::Error,
                     copy::batch_failed(summary, reported.len()),
-                    Some(lines.join("\n")),
-                    None,
+                    &lines,
                     cx,
                 );
             }

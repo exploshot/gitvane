@@ -62,12 +62,6 @@ const CHECK_BAR_MIN_PERCENT: f32 = 4.0;
 const REVIEW_ISSUE_KEY_LIMIT: usize = 5;
 const REVIEW_ISSUE_MENU_LIMIT: usize = 50;
 const DIRECTORY_SEPARATOR: char = '/';
-const KIND_ADDED: &str = "added";
-const KIND_MODIFIED: &str = "modified";
-const KIND_TYPE_CHANGED: &str = "typechanged";
-const KIND_REMOVED: &str = "removed";
-const KIND_RENAMED: &str = "renamed";
-const KIND_COPIED: &str = "copied";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ReviewSideTab {
@@ -589,24 +583,24 @@ impl ProviderReviewModel {
         self.threads.get(index).ok_or_else(thread_write_unavailable)
     }
 
-    pub fn write_key(&self, write: &ThreadWrite) -> Result<WriteKey> {
+    pub fn write_key(&self, write: &ThreadWrite) -> Result<Option<WriteKey>> {
         let thread_key = |index: usize| {
             self.thread_at(index)?
                 .id
                 .clone()
-                .map(WriteKey::Thread)
+                .map(|id| Some(WriteKey::Thread(id)))
                 .ok_or_else(thread_write_unavailable)
         };
         match write {
-            ThreadWrite::Reply { thread_id, .. } => Ok(WriteKey::Thread(thread_id.clone())),
+            ThreadWrite::Reply { thread_id, .. } => Ok(Some(WriteKey::Thread(thread_id.clone()))),
             ThreadWrite::Resolve { thread } => thread_key(*thread),
             ThreadWrite::Delete(at) | ThreadWrite::React(at, _) | ThreadWrite::Minimize(at, _) => {
                 thread_key(at.thread)
             }
             ThreadWrite::SubmitPending(_)
             | ThreadWrite::DeletePending
-            | ThreadWrite::EditPending { .. } => Ok(WriteKey::Pending),
-            _ => Ok(WriteKey::Other),
+            | ThreadWrite::EditPending { .. } => Ok(Some(WriteKey::Pending)),
+            _ => Ok(None),
         }
     }
 
@@ -1143,8 +1137,9 @@ impl ProviderReviewModel {
             .files
             .iter()
             .flat_map(|file| {
-                let renamed_source =
-                    (file.kind == KIND_RENAMED).then_some(file.previous_path.as_deref()).flatten();
+                let renamed_source = (file.kind == DiffFileStatus::Renamed)
+                    .then_some(file.previous_path.as_deref())
+                    .flatten();
                 [Some(file.path.as_str()), renamed_source]
             })
             .flatten()
@@ -1591,7 +1586,7 @@ fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {
             Ok(FileEntry {
                 title: SharedString::from(file.path.clone()),
                 path: SharedString::from(file.path.clone()),
-                status: StatusCode::from(status_of(&file.kind)?),
+                status: StatusCode::from(file.kind),
                 stats: stats_of(file)?,
                 stats_reason: stats_reason_of(file),
             })
@@ -1939,28 +1934,6 @@ pub(super) fn state_tone(state: ProviderRequestState) -> BadgeTone {
     }
 }
 
-fn status_of(kind: &str) -> Result<DiffFileStatus> {
-    match kind {
-        KIND_ADDED => Ok(DiffFileStatus::Added),
-        KIND_MODIFIED | KIND_TYPE_CHANGED => Ok(DiffFileStatus::Modified),
-        KIND_REMOVED => Ok(DiffFileStatus::Deleted),
-        KIND_RENAMED => Ok(DiffFileStatus::Renamed),
-        KIND_COPIED => Ok(DiffFileStatus::Copied),
-        other => Err(Error::Validation { reason: copy::review_kind_unknown(other) }),
-    }
-}
-
-fn kind_of(status: DiffFileStatus) -> &'static str {
-    match status {
-        DiffFileStatus::Added => KIND_ADDED,
-        DiffFileStatus::Modified => KIND_MODIFIED,
-        DiffFileStatus::TypeChanged => KIND_TYPE_CHANGED,
-        DiffFileStatus::Deleted => KIND_REMOVED,
-        DiffFileStatus::Renamed => KIND_RENAMED,
-        DiffFileStatus::Copied => KIND_COPIED,
-    }
-}
-
 fn provider_file_of(file: LocalReviewFile) -> Result<ProviderChangedFile> {
     let count = |value: usize| {
         u64::try_from(value)
@@ -1969,7 +1942,7 @@ fn provider_file_of(file: LocalReviewFile) -> Result<ProviderChangedFile> {
     Ok(ProviderChangedFile {
         additions: Some(count(file.additions)?),
         deletions: Some(count(file.deletions)?),
-        kind: kind_of(file.status).to_owned(),
+        kind: file.status,
         path: file.path,
         previous_path: file.previous_path,
         binary: None,
@@ -2017,7 +1990,7 @@ fn overlapping_lines(file: &DiffFile, range: Option<(u32, u32)>) -> Vec<DiffLine
 }
 
 fn diff_file(file: &ProviderChangedFile) -> Result<DiffFile> {
-    let status = status_of(&file.kind)?;
+    let status = file.kind;
     let binary = file.binary == Some(true);
     let hunks = if binary {
         Vec::new()

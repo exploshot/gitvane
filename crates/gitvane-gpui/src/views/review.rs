@@ -1110,6 +1110,8 @@ impl ReviewView {
 
     fn load_issue_options(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            let error = Error::Validation { reason: copy::REVIEW_ISSUES_NOT_LINKED.to_owned() };
+            self.report(copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED, &error, cx);
             return;
         };
         let generation = self.model.generation();
@@ -1931,20 +1933,22 @@ impl ReviewView {
             self.finish_thread_write(None, owns_compose, false);
             return;
         };
-        if key != WriteKey::Other && self.threads_writing.contains(&key) {
+        if key.as_ref().is_some_and(|key| self.threads_writing.contains(key)) {
             self.finish_thread_write(None, owns_compose, false);
+            let error = Error::Validation { reason: copy::THREAD_WRITE_BUSY.to_owned() };
+            self.report(copy::THREAD_WRITE_FAILED, &error, cx);
             return;
         }
         let request = match self.model.comment_write(&write, repository, self.current_head()) {
             Ok(request) => request,
             Err(error) => {
-                self.finish_thread_write(Some(key.clone()), owns_compose, false);
+                self.finish_thread_write(None, owns_compose, false);
                 self.report(copy::THREAD_WRITE_FAILED, &error, cx);
                 return;
             }
         };
         self.model.diff_mut().dismiss_prompt();
-        self.threads_writing.insert(key.clone());
+        self.threads_writing.extend(key.clone());
         let writing = self.runtime.write_provider_review_comment(request);
         self.spawn_tracked(
             copy::JOB_WRITING_REVIEW_COMMENT,
@@ -1953,18 +1957,18 @@ impl ReviewView {
             move |view, outcome, cx| {
                 match outcome {
                     Ok(receipt) if receipt.confirmed => {
-                        view.finish_thread_write(Some(key.clone()), owns_compose, true);
+                        view.finish_thread_write(key.clone(), owns_compose, true);
                         let generation = view.model.generation();
                         view.load_comments(generation, cx);
                     }
                     Ok(_) => {
-                        view.finish_thread_write(Some(key.clone()), owns_compose, false);
+                        view.finish_thread_write(key.clone(), owns_compose, false);
                         let error =
                             Error::Validation { reason: copy::THREAD_WRITE_UNCONFIRMED.to_owned() };
                         view.report(copy::THREAD_WRITE_FAILED, &error, cx);
                     }
                     Err(error) => {
-                        view.finish_thread_write(Some(key.clone()), owns_compose, false);
+                        view.finish_thread_write(key.clone(), owns_compose, false);
                         view.report(copy::THREAD_WRITE_FAILED, &error, cx);
                     }
                 }
@@ -2588,7 +2592,6 @@ impl ReviewView {
         }
         match action {
             ReviewAction::Back => cx.emit(ReviewEvent::Closed),
-            ReviewAction::ToggleReviewed => self.toggle_reviewed(cx),
             ReviewAction::Refresh => {
                 self.refresh(cx);
             }

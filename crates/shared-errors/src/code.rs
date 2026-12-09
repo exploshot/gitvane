@@ -414,6 +414,7 @@ define_error_codes! {
     Error::ProviderRefused { .. } => "provider_refused", Refused,
     Error::ProviderVersionBelowMinimum { .. } => "provider_version_below_minimum", Refused,
     Error::ProviderRepositoryIdentityChanged { .. } => "provider_repository_identity_changed", Conflict,
+    Error::ProviderConversationTruncated { .. } => "provider_conversation_truncated", Unavailable,
     Error::ProviderJobLogUnavailable => "provider_job_log_unavailable", Unavailable,
     Error::Provider { .. } => PROVIDER_FAILURE_CODE, Transport,
     Error::ProviderAccountMismatch { .. } => "provider_account_mismatch", Credential,

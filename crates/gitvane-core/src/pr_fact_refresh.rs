@@ -400,11 +400,16 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                     continue;
                 }
                 should_backoff = true;
+                let web_url = format!(
+                    "{}/{}",
+                    connection.account().web_origin.trim_end_matches('/'),
+                    target.full_path
+                );
                 let repository = ProviderRepository {
                     connection_id: connection.account().connection_id.clone(),
                     remote_id: target.remote_repository_id,
                     full_path: target.full_path,
-                    web_url: connection.account().web_origin.clone(),
+                    web_url,
                     can_write: false,
                 };
                 let sync = sync_pull_requests_for_adapter_with_progress(

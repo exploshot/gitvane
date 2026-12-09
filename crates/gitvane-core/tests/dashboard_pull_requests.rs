@@ -141,7 +141,7 @@ fn page(
     items: Vec<PrInboxRow>,
     accounts: Vec<PrInboxAccountStatus>,
 ) -> PrInboxPage {
-    let count = u32::try_from(items.len()).expect("item count");
+    let count = items.len();
     PrInboxPage {
         bucket,
         items,
@@ -153,7 +153,7 @@ fn page(
     }
 }
 
-fn github_rows(count: u32) -> Vec<PrInboxRow> {
+fn github_rows(count: usize) -> Vec<PrInboxRow> {
     (1..=count)
         .map(|index| {
             let number = i32::try_from(index).expect("pull request number");
@@ -198,7 +198,9 @@ fn groups_follow_dashboard_bucket_order_and_keep_rows_per_bucket() {
 
 #[test]
 fn every_fetched_row_is_kept_in_its_group() {
-    let rows = github_rows(DASHBOARD_PULL_REQUEST_FETCH_LIMIT.min(50));
+    let rows = github_rows(
+        usize::try_from(DASHBOARD_PULL_REQUEST_FETCH_LIMIT.min(50)).expect("row count"),
+    );
     let fetched = rows.len();
     assert!(fetched > 3);
     let view = DashboardPullRequests::build(

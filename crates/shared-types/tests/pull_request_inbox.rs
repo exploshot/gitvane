@@ -126,7 +126,7 @@ fn an_inbox_page_round_trips_through_json() {
         bucket: PrInboxBucket::ReviewRequested,
         items: (1..=EXPECTED_ROW_COUNT as i32).map(sample_row).collect(),
         authored_count: 4,
-        review_requested_count: EXPECTED_ROW_COUNT as u32,
+        review_requested_count: EXPECTED_ROW_COUNT,
         all_count: 5,
         truncated: false,
         accounts: vec![

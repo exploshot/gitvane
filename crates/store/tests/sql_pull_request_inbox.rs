@@ -1020,9 +1020,9 @@ async fn inbox_counts_distinct_identities_beyond_the_page_and_across_buckets() {
     .await;
     assert!(observations.len() > listing.rows.len());
     assert_eq!(listing.rows.len(), usize::try_from(NARROW_LIMIT).expect("narrow limit"));
-    assert_eq!(listing.authored_count, u32::try_from(expected_count).expect("count"));
+    assert_eq!(listing.authored_count, expected_count);
     assert_eq!(listing.review_requested_count, 1);
-    assert_eq!(listing.all_count, u32::try_from(expected_count).expect("count"));
+    assert_eq!(listing.all_count, expected_count);
     assert!(listing.truncated);
 }
 
@@ -1065,7 +1065,7 @@ async fn requests_with_matching_repository_ids_paths_and_numbers_remain_distinct
         list(&store, &accounts, PullRequestInboxBucket::ReviewRequested, &no_filter(), LIST_LIMIT)
             .await;
     assert_eq!(listed.rows.len(), accounts.len());
-    assert_eq!(listed.review_requested_count, accounts.len() as u32 - 1);
+    assert_eq!(listed.review_requested_count, accounts.len() - 1);
 }
 
 #[tokio::test]

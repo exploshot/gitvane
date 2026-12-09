@@ -276,7 +276,7 @@ impl RecordKey {
     }
 
     pub fn trailing_u64(&self) -> Option<u64> {
-        let (_, tail) = self.0.split_last_chunk::<{ u64::BITS as usize / 8 }>()?;
+        let (_, tail) = self.0.split_last_chunk::<{ size_of::<u64>() }>()?;
         Some(u64::from_be_bytes(*tail))
     }
 

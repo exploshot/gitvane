@@ -12,7 +12,6 @@ use super::{
 
 const FIXTURE_CHUNK: usize = 40;
 const BINDING_FIXTURE_CHUNK: usize = 1_000;
-const SAMPLE_FIXTURE_CHUNK: usize = 1_000;
 const NOTE_THREAD_KIND: &str = "note";
 const FIXTURE_RUN_GROUP: &str = "group";
 const FIXTURE_REPOSITORY: &str = "repo";
@@ -185,13 +184,11 @@ impl BusFixture {
     }
 
     pub fn put_capacity_samples(&self, samples: &[StoredModelPoolCapacitySample]) -> Result<()> {
-        for chunk in samples.chunks(SAMPLE_FIXTURE_CHUNK) {
+        for sample in samples {
             self.durable.commit_optimistic(|snapshot| {
                 let mut writes = WriteSet::new();
-                for sample in chunk {
-                    let key = capacity_sample_key(snapshot, sample.observed_at_ms)?;
-                    writes.put(&MODEL_POOL_CAPACITY_SAMPLES, &key, sample)?;
-                }
+                let key = capacity_sample_key(snapshot, sample.observed_at_ms)?;
+                writes.put(&MODEL_POOL_CAPACITY_SAMPLES, &key, sample)?;
                 Ok((writes, ()))
             })?;
         }

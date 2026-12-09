@@ -1380,4 +1380,3 @@ async fn daemon_rejects_run_start_outside_the_authenticated_grant() {
     ));
     fixture.server.abort();
 }
-

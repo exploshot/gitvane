@@ -96,20 +96,10 @@ impl AgentsView {
             .failing(on_failed),
             Some(canceller),
             StartedRun::outcome,
+            StartedRun::cancel_notice,
             work,
             move |view, started, cx| {
                 on_started(view);
-                if let Some(error) = &started.cancel_error {
-                    report_to(
-                        &view.messages,
-                        copy::AGENT_RUNS_CANCEL_AFTER_START_GROUP,
-                        MessageKind::AgentRunFailed,
-                        None,
-                        copy::AGENT_RUNS_CANCEL_AFTER_START_FAILED,
-                        failure_detail(error),
-                        cx,
-                    );
-                }
                 let run_id = started.run.run_id;
                 view.runs.apply_run(started.run);
                 view.runs.select(run_id);
@@ -128,6 +118,12 @@ struct StartedRun {
 }
 
 impl StartedRun {
+    fn cancel_notice(&self) -> Option<(&'static str, String)> {
+        self.cancel_error
+            .as_ref()
+            .map(|error| (copy::AGENT_RUNS_CANCEL_AFTER_START_FAILED, failure_detail(error)))
+    }
+
     fn outcome(&self) -> JobOutcome {
         if self.cancelled { JobOutcome::Cancelled } else { JobOutcome::Finished }
     }

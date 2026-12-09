@@ -201,7 +201,7 @@ impl AgentsView {
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.runs_job_cancellable(job, None, |_| JobOutcome::Finished, work, apply, cx);
+        self.runs_job_cancellable(job, None, |_| JobOutcome::Finished, |_| None, work, apply, cx);
     }
 
     pub(super) fn runs_job_cancellable<T: 'static>(
@@ -209,6 +209,7 @@ impl AgentsView {
         job: RunsJob,
         canceller: Option<JobCanceller>,
         classify: fn(&T) -> JobOutcome,
+        residual: fn(&T) -> Option<(&'static str, String)>,
         work: RuntimeFuture<T>,
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
@@ -227,6 +228,7 @@ impl AgentsView {
             job.label,
             canceller,
             classify,
+            residual,
             work,
             cx,
             move |view, outcome, cx| {

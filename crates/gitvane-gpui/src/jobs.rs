@@ -312,7 +312,17 @@ pub fn spawn_tracked<V: 'static, T: 'static>(
     cx: &mut Context<V>,
     apply: impl FnOnce(&mut V, Result<T>, &mut Context<V>) + 'static,
 ) {
-    spawn_tracked_with(jobs, messages, label, None, |_| JobOutcome::Finished, work, cx, apply);
+    spawn_tracked_with(
+        jobs,
+        messages,
+        label,
+        None,
+        |_| JobOutcome::Finished,
+        |_| None,
+        work,
+        cx,
+        apply,
+    );
 }
 
 pub fn spawn_tracked_with<V: 'static, T: 'static>(
@@ -321,6 +331,7 @@ pub fn spawn_tracked_with<V: 'static, T: 'static>(
     label: Option<&'static str>,
     canceller: Option<JobCanceller>,
     classify: fn(&T) -> JobOutcome,
+    residual: fn(&T) -> Option<(&'static str, String)>,
     work: impl Future<Output = Result<T>> + 'static,
     cx: &mut Context<V>,
     apply: impl FnOnce(&mut V, Result<T>, &mut Context<V>) + 'static,
@@ -334,6 +345,11 @@ pub fn spawn_tracked_with<V: 'static, T: 'static>(
             (Some(label), None) => track(&jobs, &messages, label, work, cx).await,
             (None, _) => work.await,
         };
+        if let Ok(value) = &outcome
+            && let Some((summary, detail)) = residual(value)
+        {
+            deliver_from_task(&messages, summary, Some(detail), cx);
+        }
         if let Some(view) = this.upgrade() {
             view.update(cx, |view, cx| {
                 apply(view, outcome, cx);

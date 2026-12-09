@@ -19,7 +19,7 @@ fn second_hover_does_not_start_a_second_lookup() {
     let mut pill = IssuePill::default();
     for key in KEYS {
         let generation = pill.begin(key).expect("first hover starts a lookup");
-        assert!(pill.resolve(generation, key.to_owned(), body()));
+        assert!(pill.resolve(generation, key.to_owned(), vec![body()]));
     }
     for key in KEYS {
         assert!(pill.begin(key).is_none());
@@ -31,7 +31,7 @@ fn second_hover_does_not_start_a_second_lookup() {
 fn refresh_forgets_resolved_cards() {
     let mut pill = IssuePill::default();
     let generation = pill.begin(KEYS[0]).expect("lookup");
-    assert!(pill.resolve(generation, KEYS[0].to_owned(), body()));
+    assert!(pill.resolve(generation, KEYS[0].to_owned(), vec![body()]));
     pill.refresh();
     assert!(pill.begin(KEYS[0]).is_some());
 }

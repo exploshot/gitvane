@@ -3,7 +3,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from daemon_bundle import BUNDLE_FILES, MACOS_TARGET, TARGETS, verify_exported_macos
+from daemon_bundle import BUNDLE_FILES, MACOS_TARGET, MAX_BINARY_BYTES, TARGETS, verify_elf, verify_exported_macos
 
 REQUIRED_KEYS = (
     'CFBundleIdentifier',
@@ -33,6 +33,9 @@ def validate(app: Path, cargo_manifest: Path) -> None:
         directory = app / DAEMON_BUNDLES / target
         if not directory.is_dir() or {path.name for path in directory.iterdir()} != set(BUNDLE_FILES):
             raise ValueError(f'daemon bundle {target} is missing or has unexpected entries')
+        if target in TARGETS:
+            with (directory / 'gitvane-daemon').open('rb') as stream:
+                verify_elf(stream.read(MAX_BINARY_BYTES + 1), target)
     verify_exported_macos(app / DAEMON_BUNDLES / MACOS_TARGET, version)
     seal = app / SEAL
     if not seal.is_file() or seal.stat().st_size == 0:

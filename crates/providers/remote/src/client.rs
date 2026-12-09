@@ -697,7 +697,7 @@ fn unreadable_envelope<P, R>(text: &str, pending: &BTreeMap<RequestId, Pending<P
             code: PROTOCOL_MISMATCH_CODE,
             class: ErrorClass::Conflict,
             message: format!(
-                "remote daemon answered {method} in a shape this client cannot read; the daemon is out of date, reopen the repository to redeploy it"
+                "remote daemon answered {method} in a shape this client cannot read; the daemon may be out of date; reopen the repository to redeploy it"
             ),
         },
         None => transport("invalid server envelope"),

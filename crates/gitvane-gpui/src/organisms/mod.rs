@@ -239,7 +239,7 @@ pub use shortcuts_modal::shortcuts_modal;
 pub use source_dialog::source_dialog;
 pub use source_editor::{SourceAction, SourceActions, SourceEditor, source_editor};
 pub use stack::{
-    PlanHandler, StackFormView, StackHandler, StackPlanSurface, StackSide, stack_panel,
+    PlanHandler, StackFormView, StackHandler, StackPlanSurface, StackSide, StackTree, stack_panel,
 };
 pub use stash_page::{StashPage, stash_page};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};

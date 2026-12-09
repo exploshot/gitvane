@@ -7,7 +7,8 @@ mod side;
 mod table;
 
 use gpui::prelude::*;
-use gpui::{Div, Stateful, div, px, rgb};
+
+use gpui::{Div, FocusHandle, Stateful, div, px, rgb};
 
 use self::centre::centre_column;
 use self::common::loading_body;
@@ -27,6 +28,7 @@ use crate::model::{
     ConsequenceView, ManagementConfirmation, SplitLayout, StackAction, StackBody, StackPlanView,
 };
 use crate::molecules::empty_state;
+use crate::organisms::SidebarKeyHandler;
 use crate::organisms::{IntentAction, inspector_panel, labelled_confirmation};
 use crate::theme;
 
@@ -42,7 +44,13 @@ pub struct StackPlanSurface {
     pub on_action: PlanHandler,
 }
 
+pub struct StackTree {
+    pub handle: FocusHandle,
+    pub on_key: SidebarKeyHandler,
+}
+
 pub struct StackSide<'a> {
+    pub tree: StackTree,
     pub layout: &'a SplitLayout,
     pub on_intent: IntentAction,
     pub handle: Option<Stateful<Div>>,
@@ -72,7 +80,7 @@ fn body_content(
                     .min_h_0()
                     .gap(px(theme::SPACE_12_PX))
                     .child(stack_rail(sections, draft, on_action))
-                    .child(centre_column(sections, on_action))
+                    .child(centre_column(sections, &side.tree, on_action))
                     .into_any_element(),
             };
             div().flex().flex_1().min_h_0().child(main).child(split_gutter(side.handle)).child(

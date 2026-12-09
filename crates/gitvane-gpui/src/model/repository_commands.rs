@@ -8,6 +8,8 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::operations::OperationAction;
 use super::rebase::short_oid;
+use gpui::SharedString;
+
 use crate::copy;
 use crate::element_ids;
 use crate::messages::MessageSeverity;
@@ -393,6 +395,10 @@ pub struct CommandPlan {
 }
 
 impl CommandPlan {
+    pub fn branch(&self) -> Option<&str> {
+        self.branch.as_deref()
+    }
+
     pub fn remote(&self) -> Option<&str> {
         self.remote.as_deref()
     }
@@ -517,6 +523,7 @@ pub struct CommandsModel {
     open: Option<CommandKind>,
     running: Option<CommandKind>,
     pull_job: Option<u64>,
+    pull_outcome: Option<(String, Vec<SharedString>)>,
     push_no_verify: bool,
 }
 
@@ -547,6 +554,27 @@ impl CommandsModel {
 
     pub fn pull_job(&self) -> Option<u64> {
         self.pull_job
+    }
+
+    pub fn pull_outcome_for(&self, branch: Option<&str>) -> &[SharedString] {
+        match (&self.pull_outcome, branch) {
+            (Some((recorded, lines)), Some(current)) if recorded == current => lines,
+            _ => &[],
+        }
+    }
+
+    pub fn record_pull_outcome(&mut self, branch: Option<&str>, report: &CommandReport) {
+        self.pull_outcome = match (branch, report.tone) {
+            (Some(branch), MessageSeverity::Info) => Some((
+                branch.to_owned(),
+                report.details.iter().cloned().map(SharedString::from).collect(),
+            )),
+            _ => None,
+        };
+    }
+
+    pub fn clear_pull_outcome(&mut self) {
+        self.pull_outcome = None;
     }
 
     pub fn set_pull_job(&mut self, job: Option<u64>) {

@@ -3480,6 +3480,7 @@ impl RepositoryView {
                         branch: data.current_branch(),
                         upstream: data.current_upstream(),
                         no_verify: self.commands.push_no_verify(),
+                        pull_outcome: self.commands.pull_outcome_for(data.current_branch()),
                     }),
                     _ => None,
                 }),

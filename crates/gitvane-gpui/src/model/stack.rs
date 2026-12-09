@@ -2780,6 +2780,13 @@ impl StackModel {
             fields.extend(value.map(|value| InspectorField { label, value, copy: None }));
         };
         push(
+            copy::STACK_FIELD_FROZEN,
+            selected
+                .frozen_branches
+                .contains(&node.branch_name)
+                .then(|| copy::STACK_FROZEN_VALUE.to_owned()),
+        );
+        push(
             copy::STACK_FIELD_PARENT,
             Some(match primary_parent(selected, &node.branch_name) {
                 Some(edge) => edge.parent_branch.clone(),

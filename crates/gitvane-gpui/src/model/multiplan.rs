@@ -6,7 +6,7 @@ use shared_errors::{Error, Result};
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanBucket, MultiplanBuildWindow, MultiplanCiStatus,
     MultiplanGraphSnapshot, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
-    MultiplanQuestionState, MultiplanRankedPr, MultiplanSize, MultiplanSnapshot,
+    MultiplanQuestionState, MultiplanRankedPr, MultiplanReadMark, MultiplanSize, MultiplanSnapshot,
     ProviderPrIdentity,
 };
 use shared_types::stack::{Stack, StackDiscoveryState, StackListing};
@@ -336,12 +336,22 @@ fn ci_pill(ci: MultiplanCiStatus) -> PillView {
     PillView::new(label, tone)
 }
 
-pub(super) fn read_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> PillView {
-    let mark = snapshot
+fn read_mark<'a>(
+    snapshot: &'a MultiplanSnapshot,
+    pr: &MultiplanPr,
+) -> Option<&'a MultiplanReadMark> {
+    snapshot
         .read_marks
         .iter()
-        .find(|mark| mark.pr_id == pr.id && mark.read_by == LOCAL_DECISION_ACTOR);
-    let (label, tone) = match mark {
+        .find(|mark| mark.pr_id == pr.id && mark.read_by == LOCAL_DECISION_ACTOR)
+}
+
+pub(super) fn is_read(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> bool {
+    read_mark(snapshot, pr).is_some_and(|mark| mark.read_content_hash == pr.content_hash)
+}
+
+pub(super) fn read_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> PillView {
+    let (label, tone) = match read_mark(snapshot, pr) {
         None => (copy::MULTIPLAN_READ_UNREAD, BadgeTone::Neutral),
         Some(mark) if mark.read_content_hash == pr.content_hash => {
             (copy::MULTIPLAN_READ_READ, BadgeTone::Success)
@@ -453,11 +463,20 @@ fn approved_count(snapshot: &MultiplanSnapshot) -> usize {
 
 impl MultiplanRowView {
     fn matches(&self, needle: &str) -> bool {
-        [&self.key, &self.title, &self.repository.name, &self.group]
-            .into_iter()
-            .chain(self.repository.path.as_ref())
-            .any(|field| field.to_lowercase().contains(needle))
+        any_field_contains(
+            [&self.key, &self.title, &self.repository.name, &self.group],
+            self.repository.path.as_ref(),
+            needle,
+        )
     }
+}
+
+fn any_field_contains<'a>(
+    fields: impl IntoIterator<Item = &'a String>,
+    path: Option<&'a String>,
+    needle: &str,
+) -> bool {
+    fields.into_iter().chain(path).any(|field| field.to_lowercase().contains(needle))
 }
 
 fn build_steps(graph: &MultiplanGraphSnapshot) -> Vec<usize> {
@@ -725,6 +744,7 @@ pub struct MultiplanTab {
     nearby: Vec<MultiplanPr>,
     pub(crate) nearby_loaded: bool,
     nearby_selected: BTreeSet<String>,
+    nearby_query: String,
     pub(crate) popover: Option<MultiplanPopover>,
     pub(crate) goal_editing: bool,
     repository_filter: Option<String>,
@@ -760,6 +780,7 @@ impl Default for MultiplanTab {
             nearby: Vec::new(),
             nearby_loaded: false,
             nearby_selected: BTreeSet::new(),
+            nearby_query: String::new(),
             popover: None,
             goal_editing: false,
             repository_filter: None,
@@ -1024,7 +1045,29 @@ impl MultiplanTab {
     }
 
     pub fn nearby(&self) -> Vec<(&MultiplanPr, MultiplanRepositoryLabel)> {
-        self.nearby.iter().map(|pr| (pr, repository_label(pr))).collect()
+        let needle = self.nearby_query.trim().to_lowercase();
+        self.nearby
+            .iter()
+            .map(|pr| (pr, repository_label(pr)))
+            .filter(|(pr, repository)| {
+                any_field_contains(
+                    [&pr.key, &pr.title, &repository.name],
+                    repository.path.as_ref(),
+                    &needle,
+                )
+            })
+            .collect()
+    }
+
+    pub fn nearby_query_is_empty(&self) -> bool {
+        self.nearby_query.is_empty()
+    }
+
+    pub fn set_nearby_query(&mut self, query: String) {
+        self.nearby_query = query;
+        let visible: BTreeSet<String> =
+            self.nearby().into_iter().map(|(pr, _)| pr.id.clone()).collect();
+        self.nearby_selected.retain(|id| visible.contains(id));
     }
 
     pub fn picked_pr(&self) -> Option<&str> {

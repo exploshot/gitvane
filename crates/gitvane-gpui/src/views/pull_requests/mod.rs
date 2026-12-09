@@ -147,6 +147,7 @@ pub struct PullRequestPanel {
     query: String,
     search: Option<SearchInput>,
     multiplan_search: Option<SearchInput>,
+    nearby_search: Option<SearchInput>,
     selected: Option<String>,
     scroll: ScrollHandle,
     detail: SplitLayout,
@@ -154,6 +155,13 @@ pub struct PullRequestPanel {
     drag: Option<SplitDrag>,
     bar: PullRequestBarState,
     ci: Option<CiInsightsBody>,
+}
+
+#[derive(Clone, Copy)]
+enum SearchTarget {
+    Panel,
+    Nearby,
+    List,
 }
 
 impl PullRequestPanel {
@@ -188,6 +196,7 @@ impl PullRequestPanel {
             query: String::new(),
             search: None,
             multiplan_search: None,
+            nearby_search: None,
             selected: None,
             scroll: ScrollHandle::new(),
             detail: SplitLayout::new(SplitSide::PullRequest),
@@ -654,30 +663,33 @@ impl PullRequestPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if let Some(search) = self
-            .multiplan_search
-            .as_ref()
-            .filter(|search| search.state().focus_handle(cx).is_focused(window))
-        {
-            match search_key(event.keystroke.key.as_str(), self.multiplan.query_is_empty()) {
-                SearchKey::Release => window.focus(&self.focus, cx),
-                SearchKey::Clear => {
-                    search.set_value("", window, cx);
-                    self.multiplan.set_query(String::new());
-                }
-                SearchKey::Ignore => {}
-            }
-            cx.notify();
-            return true;
-        }
-        let Some(search) = self.search.as_ref().filter(|_| self.search_focused(window, cx)) else {
+        let key = event.keystroke.key.as_str();
+        let focused = [
+            (SearchTarget::Panel, &self.multiplan_search, self.multiplan.query_is_empty()),
+            (SearchTarget::Nearby, &self.nearby_search, self.multiplan.nearby_query_is_empty()),
+            (SearchTarget::List, &self.search, self.query.is_empty()),
+        ]
+        .into_iter()
+        .find_map(|(target, slot, query_empty)| {
+            let search = slot.as_ref()?;
+            search
+                .state()
+                .focus_handle(cx)
+                .is_focused(window)
+                .then(|| (target, search, search_key(key, query_empty)))
+        });
+        let Some((target, search, outcome)) = focused else {
             return false;
         };
-        match search_key(event.keystroke.key.as_str(), self.query.is_empty()) {
+        match outcome {
             SearchKey::Release => window.focus(&self.focus, cx),
             SearchKey::Clear => {
                 search.set_value("", window, cx);
-                self.query.clear();
+                match target {
+                    SearchTarget::Panel => self.multiplan.set_query(String::new()),
+                    SearchTarget::Nearby => self.multiplan.set_nearby_query(String::new()),
+                    SearchTarget::List => self.query.clear(),
+                }
             }
             SearchKey::Ignore => {}
         }
@@ -813,6 +825,13 @@ impl Render for PullRequestPanel {
             cx,
             |view, query| view.multiplan.set_query(query),
         );
+        let nearby_search = search_state(
+            &mut self.nearby_search,
+            copy::MULTIPLAN_NEARBY_SEARCH_PLACEHOLDER,
+            window,
+            cx,
+            |view, query| view.multiplan.set_nearby_query(query),
+        );
         let on_action: SavedHandler = forward(cx.entity(), Self::saved_action);
         let on_panel = |action: fn(&mut Self, &mut Context<Self>)| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| action(this, cx)))
@@ -846,6 +865,7 @@ impl Render for PullRequestPanel {
                 MultiplanHandlers {
                     on_action: &on_multiplan,
                     search: &multiplan_search,
+                    nearby_search: &nearby_search,
                     canvas_bounds: &self.graph_bounds,
                     canvas_focus: &self.graph_focus,
                     on_canvas: &on_canvas,
@@ -868,7 +888,6 @@ impl Render for PullRequestPanel {
                 MultiplanDetailHandlers {
                     on_pick: &on_pick,
                     on_close: on_panel(Self::close_multiplan_pr),
-                    on_mark_read: on_panel(Self::mark_multiplan_read),
                     on_repository: on_panel(Self::open_multiplan_repository),
                     panel: PanelHandlers {
                         on_action: &on_question,

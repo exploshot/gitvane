@@ -12,7 +12,7 @@ use shared_types::{
 };
 use workspace_runtime::multiplan_actions::QuestionCommand;
 
-use super::multiplan::{find_pr, missing_pr, read_pill};
+use super::multiplan::{find_pr, is_read, missing_pr, read_pill};
 use super::{MultiplanTab, PillView, invalid};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -132,7 +132,6 @@ pub struct MultiplanPanelView {
     pub suggested: Vec<MultiplanQuestionView>,
     pub ask: Option<AskDraft>,
     pub can_ask: bool,
-    pub can_mark_read: bool,
     pub hash_copied: bool,
     pub depends_on: Vec<(String, String)>,
     pub unblocks: Vec<(String, String)>,
@@ -326,7 +325,6 @@ impl MultiplanTab {
             suggested: group(MultiplanQuestionState::Suggested),
             ask: self.panel.ask.open.then(|| self.panel.ask.clone()),
             can_ask: !locked,
-            can_mark_read: !self.busy,
             hash_copied: self.panel.copied,
             depends_on: links(snapshot, pr, true),
             unblocks: links(snapshot, pr, false),
@@ -446,14 +444,19 @@ impl MultiplanTab {
         Ok((transition, command))
     }
 
-    pub fn read_target(&self) -> Result<(String, String, i64, String)> {
+    pub fn read_request(&self) -> Result<Option<(String, String, i64, String)>> {
         let snapshot = self.loaded_snapshot()?;
-        let pr = self.selected_pr(snapshot)?;
-        Ok((
-            snapshot.multiplan.id.clone(),
-            pr.id.clone(),
-            snapshot.multiplan.revision,
-            pr.content_hash.clone(),
-        ))
+        let Some(id) = self.approval_pr.as_deref() else {
+            return Ok(None);
+        };
+        let pr = find_pr(snapshot, id)?;
+        Ok((!self.busy && !is_read(snapshot, pr)).then(|| {
+            (
+                snapshot.multiplan.id.clone(),
+                pr.id.clone(),
+                snapshot.multiplan.revision,
+                pr.content_hash.clone(),
+            )
+        }))
     }
 }

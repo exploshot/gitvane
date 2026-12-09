@@ -3,8 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::Subcommand;
 use shared_errors::{Error, MultiplanRejection};
 use shared_types::multiplan::{
-    MultiplanAnswerRequest, MultiplanAskRequest, MultiplanBuildWindow,
-    MultiplanQuestionTransitionRequest, MultiplanSuggestionResolution,
+    MultiplanAgentQuestionsRequest, MultiplanAnswerRequest, MultiplanAskRequest,
+    MultiplanBuildWindow, MultiplanQuestionTransitionRequest, MultiplanSuggestionResolution,
     MultiplanSuggestionResolutionRequest,
 };
 use workspace_runtime::build_window;
@@ -17,10 +17,14 @@ use crate::reply::{Failure, Output};
 
 const APPROVE_COMMAND: &str = "multiplan.approve";
 const APPROVE_HELP: &str = "Approve one multiplan PR for its current content";
+const READ_COMMAND: &str = "multiplan.read";
+const READ_HELP: &str = "Mark one multiplan PR read for its current content";
+const READ_SUCCESS_LABEL: &str = "Read";
 const APPROVE_SUCCESS_LABEL: &str = "Approved";
 const APPROVE_REVISION_LABEL: &str = "at revision";
 const QUESTION_LIST: &str = "multiplan.questions";
 const QUESTION_ASK: &str = "multiplan.ask";
+const QUESTION_AGENT_TOGGLE: &str = "multiplan.agent-questions";
 const QUESTION_ANSWER: &str = "multiplan.answer";
 const QUESTION_REOPEN: &str = "multiplan.reopen";
 const QUESTION_SUGGESTION: &str = "multiplan.suggestion";
@@ -62,7 +66,11 @@ const WINDOW_REVISION_HELP: &str = "Expected multiplan revision, required when u
 const REPOSITORY_NOT_REGISTERED: &str = "selected repository is not registered";
 
 const QUESTION_LIST_HELP: &str = "List questions and open counts";
-const QUESTION_ASK_HELP: &str = "Ask a manual question";
+const QUESTION_ASK_HELP: &str = "Ask a manual question, or propose one as an agent";
+const AGENT_PROPOSAL_HELP: &str = "Record the question as an agent suggestion awaiting review";
+const AGENT_TOGGLE_HELP: &str = "Enable or disable agent question suggestions";
+const AGENT_ENABLE_HELP: &str = "Allow agent suggestions";
+const AGENT_DISABLE_HELP: &str = "Refuse agent suggestions and withdraw pending ones";
 const QUESTION_PROMPT_HELP: &str = "Question prompt";
 const OPTION_LABEL_HELP: &str = "Answer option label";
 const RECOMMENDED_OPTION_HELP: &str = "One-based recommended option number";
@@ -114,6 +122,17 @@ pub enum MultiplanCommand {
     },
     #[command(about = APPROVE_HELP)]
     Approve {
+        #[arg(help = MULTIPLAN_ID_HELP)]
+        multiplan_id: String,
+        #[arg(help = PR_KEY_HELP)]
+        pr_key: String,
+        #[arg(long, help = REVISION_HELP)]
+        revision: i64,
+        #[arg(long, help = PR_CONTENT_HASH_HELP)]
+        content_hash: String,
+    },
+    #[command(about = READ_HELP)]
+    Read {
         #[arg(help = MULTIPLAN_ID_HELP)]
         multiplan_id: String,
         #[arg(help = PR_KEY_HELP)]
@@ -176,6 +195,24 @@ pub enum MultiplanCommand {
         recommendation_note: Option<String>,
         #[arg(long, help = OPTIONAL_QUESTION_HELP)]
         optional: bool,
+        #[arg(long, help = AGENT_PROPOSAL_HELP)]
+        agent: bool,
+        #[arg(long, help = REVISION_HELP)]
+        revision: i64,
+    },
+    #[command(name = "agent-questions", about = AGENT_TOGGLE_HELP)]
+    AgentQuestions {
+        #[arg(help = MULTIPLAN_ID_HELP)]
+        multiplan_id: String,
+        #[arg(
+            long,
+            conflicts_with = "disable",
+            required_unless_present = "disable",
+            help = AGENT_ENABLE_HELP
+        )]
+        enable: bool,
+        #[arg(long, help = AGENT_DISABLE_HELP)]
+        disable: bool,
         #[arg(long, help = REVISION_HELP)]
         revision: i64,
     },
@@ -377,6 +414,25 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 ),
             )
         }
+        MultiplanCommand::Read { multiplan_id, pr_key, revision, content_hash } => {
+            let pr_id = multiplan_questions::resolve_pr_key(&store, &multiplan_id, &pr_key)?;
+            let analysis = multiplan_actions::mark_read_now(
+                &store,
+                &multiplan_id,
+                &pr_id,
+                revision,
+                &content_hash,
+            )
+            .await?;
+            Output::new(
+                READ_COMMAND,
+                &analysis,
+                format!(
+                    "{READ_SUCCESS_LABEL} {pr_key} {APPROVE_REVISION_LABEL} {}\n",
+                    analysis.snapshot.multiplan.revision
+                ),
+            )
+        }
         MultiplanCommand::Goal { multiplan_id, text, revision } => {
             let Some(text) = text else {
                 let goal = multiplan_actions::goal_get(&store, &multiplan_id)?;
@@ -487,6 +543,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             recommend,
             recommendation_note,
             optional,
+            agent,
             revision,
         } => {
             let pr_id = scope_id(&store, &multiplan_id, pr_key.as_deref())?;
@@ -495,21 +552,38 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                     number.checked_sub(1).ok_or_else(|| refused(MultiplanRejection::InvalidOption))
                 })
                 .transpose()?;
-            let outcome = multiplan_questions::ask_question(
+            let request = MultiplanAskRequest {
+                multiplan_id,
+                pr_id,
+                prompt,
+                options,
+                recommended_option_index,
+                recommendation_note,
+                required: !optional,
+                expected_revision: revision,
+            };
+            let outcome = if agent {
+                multiplan_questions::propose_agent_question(&store, request, now_ms()?)?
+            } else {
+                multiplan_questions::ask_question(&store, request, now_ms()?)?
+            };
+            Output::new(QUESTION_ASK, &outcome, format!("{}\n", outcome.question.id))
+        }
+        MultiplanCommand::AgentQuestions { multiplan_id, enable, disable: _, revision } => {
+            let listed = multiplan_questions::set_agent_questions_enabled(
                 &store,
-                MultiplanAskRequest {
+                MultiplanAgentQuestionsRequest {
                     multiplan_id,
-                    pr_id,
-                    prompt,
-                    options,
-                    recommended_option_index,
-                    recommendation_note,
-                    required: !optional,
+                    enabled: enable,
                     expected_revision: revision,
                 },
                 now_ms()?,
             )?;
-            Output::new(QUESTION_ASK, &outcome, format!("{}\n", outcome.question.id))
+            Output::new(
+                QUESTION_AGENT_TOGGLE,
+                &listed,
+                format!("{} questions\n", listed.questions.len()),
+            )
         }
         MultiplanCommand::Answer {
             multiplan_id,

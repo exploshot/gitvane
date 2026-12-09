@@ -166,10 +166,10 @@ pub async fn mark_read(
     now_ms: i64,
 ) -> Result<MultiplanAnalysis> {
     let mut snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
-    checked_pr(&snapshot, pr_id, expected_revision, expected_content_hash)?;
+    let pr_id = checked_pr(&snapshot, pr_id, expected_revision, expected_content_hash)?.id.clone();
     snapshot.read_marks.retain(|mark| mark.pr_id != pr_id || mark.read_by != LOCAL_DECISION_ACTOR);
     snapshot.read_marks.push(MultiplanReadMark {
-        pr_id: pr_id.to_owned(),
+        pr_id,
         read_content_hash: expected_content_hash.to_owned(),
         read_by: LOCAL_DECISION_ACTOR.to_owned(),
         read_at_ms: now_ms,

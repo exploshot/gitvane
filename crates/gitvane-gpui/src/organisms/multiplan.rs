@@ -44,6 +44,7 @@ type Act = ActionHandler<MultiplanAction>;
 pub struct MultiplanHandlers<'a> {
     pub on_action: &'a Act,
     pub search: &'a Entity<InputState>,
+    pub nearby_search: &'a Entity<InputState>,
     pub canvas_bounds: &'a CanvasBounds,
     pub canvas_focus: &'a FocusHandle,
     pub on_canvas: &'a CanvasHandler,
@@ -225,7 +226,7 @@ fn programme_page(
     let empty = tab.section == MultiplanSection::Overview && view.graph.nodes().next().is_none();
     let editor = (tab.popover == Some(MultiplanPopover::Window))
         .then(|| window_editor(tab, on).into_any_element());
-    let add = |kind| add_popover(kind, tab, on);
+    let add = |kind| add_popover(kind, tab, handlers.nearby_search, on);
     let header = inline_row()
         .gap_3()
         .child(
@@ -581,17 +582,21 @@ fn window_chip(
     .debug_selector(|| MULTIPLAN_WINDOW_SELECTOR.to_owned())
 }
 
-fn add_popover(kind: ButtonKind, tab: &MultiplanTab, on: &Act) -> Div {
+fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>, on: &Act) -> Div {
     let rows = tab.nearby();
     let panel = (tab.popover == Some(MultiplanPopover::Add)).then(|| {
         surface(SurfaceVariant::Standard)
             .debug_selector(|| MULTIPLAN_NEARBY_SELECTOR.to_owned())
             .p_3()
             .gap_2()
-            .children(
-                (tab.nearby_loaded && rows.is_empty())
-                    .then(|| muted_text(copy::MULTIPLAN_NEARBY_EMPTY)),
-            )
+            .child(input_field(search))
+            .children((tab.nearby_loaded && rows.is_empty()).then(|| {
+                muted_text(if tab.nearby_query_is_empty() {
+                    copy::MULTIPLAN_NEARBY_EMPTY
+                } else {
+                    copy::MULTIPLAN_NO_MATCH
+                })
+            }))
             .children(rows.iter().map(|(pr, repository)| {
                 inline_row()
                     .id(prefixed_id(MULTIPLAN_NEARBY_ROW_PREFIX, &pr.id))

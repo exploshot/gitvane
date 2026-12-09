@@ -21,6 +21,8 @@ pub const MULTIPLAN_EMPTY: &str = "No multiplans";
 pub const MULTIPLAN_QUEUE: &str = "Work queue";
 pub const MULTIPLAN_ACTION_APPROVE: &str = "Approve";
 pub const MULTIPLAN_ACTION_VIEW: &str = "View";
+pub const MULTIPLAN_NEARBY_SEARCH_PLACEHOLDER: &str =
+    "Search pull requests by key, title, or repository";
 pub const MULTIPLAN_SEARCH_PLACEHOLDER: &str = "Search work queue by key, title, or repository";
 pub const MULTIPLAN_NO_MATCH: &str = "No work queue PRs match this search.";
 pub const MULTIPLAN_NEXT: &str = "Do next";
@@ -59,6 +61,8 @@ pub const MULTIPLAN_CI_RUNNING: &str = "CI running";
 pub const MULTIPLAN_CI_FLAKY: &str = "CI flaky";
 pub const MULTIPLAN_CI_UNKNOWN: &str = "CI unknown";
 
+pub const JOB_MARKING_MULTIPLAN_READ: &str = "Marking multiplan PR read";
+pub const MULTIPLAN_READ_FAILED: &str = "Could not mark the PR read";
 pub const MULTIPLAN_READ_UNREAD: &str = "Unread";
 pub const MULTIPLAN_READ_READ: &str = "Read";
 pub const MULTIPLAN_READ_CHANGED: &str = "Changed";
@@ -193,7 +197,6 @@ pub const MULTIPLAN_ANSWER_ACTION: &str = "Answer";
 pub const MULTIPLAN_REOPEN_ACTION: &str = "Reopen";
 pub const MULTIPLAN_ACCEPT_ACTION: &str = "Accept";
 pub const MULTIPLAN_DISMISS_ACTION: &str = "Dismiss";
-pub const MULTIPLAN_MARK_READ_ACTION: &str = "Mark read";
 pub const MULTIPLAN_QUESTION_OPEN: &str = "Open";
 pub const MULTIPLAN_QUESTION_SUGGESTED: &str = "Suggested";
 pub const MULTIPLAN_QUESTION_ANSWERED: &str = "Answered";
@@ -208,11 +211,9 @@ pub const MULTIPLAN_ASK_FAILED: &str = "Could not ask the question";
 pub const JOB_ANSWERING_MULTIPLAN: &str = "Answering multiplan question";
 pub const JOB_REOPENING_MULTIPLAN: &str = "Reopening multiplan question";
 pub const JOB_RESOLVING_MULTIPLAN: &str = "Resolving multiplan suggestion";
-pub const JOB_MARKING_MULTIPLAN_READ: &str = "Marking multiplan PR read";
 pub const MULTIPLAN_ANSWER_FAILED: &str = "Could not answer the question";
 pub const MULTIPLAN_REOPEN_FAILED: &str = "Could not reopen the question";
 pub const MULTIPLAN_SUGGESTION_FAILED: &str = "Could not resolve the suggestion";
-pub const MULTIPLAN_READ_FAILED: &str = "Could not mark the PR read";
 
 pub fn multiplan_recommended_option(label: &str) -> String {
     format!("{label} (recommended)")

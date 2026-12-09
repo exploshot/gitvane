@@ -7,7 +7,7 @@ use shared_types::recent_repositories::{
     RecentRemoteRepository, RecentRepositoryAvailability, RecentRepositoryEntry,
 };
 use workspace_runtime::dashboard::{
-    BranchState, DashboardRow, DashboardSnapshot, RepositoryReport, RowState,
+    BranchState, DashboardRow, DashboardSnapshot, RepositoryReport, RowState, attention_item,
 };
 use workspace_runtime::dashboard_filter::{
     EmptyReason, RECENT_PREVIEW_LIMIT, RecentFilter, select_recents,
@@ -62,6 +62,7 @@ fn all_ready() -> DashboardSnapshot {
 #[test]
 fn preview_caps_the_default_list_and_a_query_lists_every_match() {
     let snapshot = all_ready();
+    assert_eq!(snapshot.rows.iter().filter_map(attention_item).count(), 0);
     let preview = select_recents(&snapshot, &RecentFilter::default());
     assert_eq!(preview.rows.len(), RECENT_PREVIEW_LIMIT);
     assert_eq!(preview.total, ROW_COUNT);

@@ -43,7 +43,7 @@ use crate::model::{
     ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget,
     ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose,
     ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail, is_browsable,
-    node_file, ownership_window_start, patch_download_name, sync_outcome, thread_slot,
+    node_file, ownership_window_start, patch_download_name, refused, sync_outcome, thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{

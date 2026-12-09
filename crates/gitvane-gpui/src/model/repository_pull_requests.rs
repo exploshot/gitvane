@@ -604,7 +604,11 @@ impl RepositoryPullRequestsModel {
         self.refresh_facet();
     }
 
-    pub fn toggle_facet(&mut self, option: FacetKey, value: &str) -> Result<(), FacetRefusal> {
+    pub fn toggle_facet(
+        &mut self,
+        option: FacetKey,
+        value: &str,
+    ) -> std::result::Result<(), FacetRefusal> {
         let applied = self.filter.parsed.toggled(&self.filter.query, option, value)?;
         self.set_query(applied);
         if option.key == TermKey::Sort {

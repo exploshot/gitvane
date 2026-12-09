@@ -312,11 +312,44 @@ pub fn spawn_tracked<V: 'static, T: 'static>(
     cx: &mut Context<V>,
     apply: impl FnOnce(&mut V, Result<T>, &mut Context<V>) + 'static,
 ) {
+    spawn_tracked_with(
+        jobs,
+        messages,
+        label,
+        None,
+        |_| JobOutcome::Finished,
+        |_| None,
+        work,
+        cx,
+        apply,
+    );
+}
+
+pub fn spawn_tracked_with<V: 'static, T: 'static>(
+    jobs: Entity<BackgroundJobs>,
+    messages: Entity<MessageCentre>,
+    label: Option<&'static str>,
+    canceller: Option<JobCanceller>,
+    classify: fn(&T) -> JobOutcome,
+    residual: fn(&T) -> Option<(&'static str, String)>,
+    work: impl Future<Output = Result<T>> + 'static,
+    cx: &mut Context<V>,
+    apply: impl FnOnce(&mut V, Result<T>, &mut Context<V>) + 'static,
+) {
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
-        let outcome = match label {
-            Some(label) => track(&jobs, &messages, label, work, cx).await,
-            None => work.await,
+        let outcome = match (label, canceller) {
+            (Some(label), Some(canceller)) => {
+                track_cancellable_classified(&jobs, &messages, label, canceller, classify, work, cx)
+                    .await
+            }
+            (Some(label), None) => track(&jobs, &messages, label, work, cx).await,
+            (None, _) => work.await,
         };
+        if let Ok(value) = &outcome
+            && let Some((summary, detail)) = residual(value)
+        {
+            deliver_from_task(&messages, summary, Some(detail), cx);
+        }
         if let Some(view) = this.upgrade() {
             view.update(cx, |view, cx| {
                 apply(view, outcome, cx);
@@ -367,8 +400,29 @@ pub async fn track_cancellable<T>(
     work: impl Future<Output = Result<T>>,
     cx: &mut AsyncApp,
 ) -> Result<T> {
+    track_cancellable_classified(
+        jobs,
+        messages,
+        label,
+        canceller,
+        |_| JobOutcome::Finished,
+        work,
+        cx,
+    )
+    .await
+}
+
+pub async fn track_cancellable_classified<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    label: &'static str,
+    canceller: JobCanceller,
+    classify: fn(&T) -> JobOutcome,
+    work: impl Future<Output = Result<T>>,
+    cx: &mut AsyncApp,
+) -> Result<T> {
     let id = jobs.update(cx, |jobs, cx| jobs.start_cancellable(label, canceller, cx));
-    settle_work(jobs, messages, id, work, |_| JobOutcome::Finished, cx).await
+    settle_work(jobs, messages, id, work, classify, cx).await
 }
 
 async fn settle_work<T>(

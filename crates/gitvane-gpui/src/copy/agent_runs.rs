@@ -174,6 +174,7 @@ pub const AGENT_RUNS_FLOW_LINK_GROUP: &str = "agent-runs-flow-link";
 pub const AGENT_RUNS_FLOW_LINK_FAILED: &str = "The flow of this run could not be loaded";
 pub const AGENT_RUNS_LOAD_FAILED: &str = "Agent runs could not be loaded";
 pub const AGENT_RUNS_CONTROL_FAILED: &str = "Run control failed";
+pub const AGENT_RUNS_CANCEL_AFTER_START_FAILED: &str = "Run started; cancel failed";
 pub const AGENT_RUNS_START_FAILED: &str = "Agent could not be started";
 pub const AGENT_RUNS_RERUN_FLOW_OWNED: &str =
     "This run belongs to a flow and cannot be run again here. Use Open flow, then Run flow.";

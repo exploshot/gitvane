@@ -1,10 +1,17 @@
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gpui::Context;
 
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::copy;
+use crate::jobs::{JobCanceller, JobOutcome};
+use crate::messages::failure_detail;
 use crate::model::AgentTaskDraft;
 use crate::runtime::RuntimeFuture;
+use shared_errors::Error;
 use shared_types::{AgentRun, AgentRunId};
 
 impl AgentsView {
@@ -59,23 +66,64 @@ impl AgentsView {
         on_failed: fn(&mut Self),
         cx: &mut Context<Self>,
     ) {
-        self.runs_job(
+        let cancel_requested = Arc::new(AtomicBool::new(false));
+        let canceller: JobCanceller = {
+            let cancel_requested = Arc::clone(&cancel_requested);
+            Rc::new(move |_, _| cancel_requested.store(true, Ordering::SeqCst))
+        };
+        let backend = self.runs_backend.clone();
+        let work: RuntimeFuture<StartedRun> = Box::pin(async move {
+            let run = work.await?;
+            if !cancel_requested.load(Ordering::SeqCst) {
+                return Ok(StartedRun { run, cancelled: false, cancel_error: None });
+            }
+            let cancelled = match backend.detail(run.run_id).await {
+                Ok(current) => backend.cancel(run.run_id, current.run.revision).await,
+                Err(error) => Err(error),
+            };
+            Ok(match cancelled {
+                Ok(run) => StartedRun { run, cancelled: true, cancel_error: None },
+                Err(error) => StartedRun { run, cancelled: false, cancel_error: Some(error) },
+            })
+        });
+        self.runs_job_cancellable(
             RunsJob::new(
                 Some(copy::JOB_STARTING_AGENT_RUN),
                 copy::AGENT_RUNS_START_FAILED,
                 copy::AGENT_RUNS_START_GROUP,
             )
             .failing(on_failed),
+            Some(canceller),
+            StartedRun::outcome,
+            StartedRun::cancel_notice,
             work,
-            move |view, run, cx| {
+            move |view, started, cx| {
                 on_started(view);
-                let run_id = run.run_id;
-                view.runs.apply_run(run);
+                let run_id = started.run.run_id;
+                view.runs.apply_run(started.run);
                 view.runs.select(run_id);
                 view.reload_runs(cx);
                 view.load_detail(run_id, false, cx);
             },
             cx,
         );
+    }
+}
+
+struct StartedRun {
+    run: AgentRun,
+    cancelled: bool,
+    cancel_error: Option<Error>,
+}
+
+impl StartedRun {
+    fn cancel_notice(&self) -> Option<(&'static str, String)> {
+        self.cancel_error
+            .as_ref()
+            .map(|error| (copy::AGENT_RUNS_CANCEL_AFTER_START_FAILED, failure_detail(error)))
+    }
+
+    fn outcome(&self) -> JobOutcome {
+        if self.cancelled { JobOutcome::Cancelled } else { JobOutcome::Finished }
     }
 }

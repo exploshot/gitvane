@@ -2148,3 +2148,13 @@ fn invalid_profile_or_limits_never_acquire_the_lease() {
     assert_eq!(rejected, offered);
     assert!(fixture.service.snapshot().unwrap().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn legacy_boottime_identity_is_unproven_not_dead() {
+    let current = agents::current_process_identity_json().expect("current identity");
+    let mut identity: serde_json::Value = serde_json::from_str(&current).expect("identity json");
+    identity["boot_id"] = serde_json::json!("1700000000:123456");
+    let legacy = identity.to_string();
+    assert!(agents::process_identity_live_json(&legacy).is_err());
+}

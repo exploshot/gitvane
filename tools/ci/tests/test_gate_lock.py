@@ -36,8 +36,18 @@ READ_CHUNK_BYTES = 65536
 EXPECTED_WORKTREES = 3
 EXPECTED_LOCK_FILES = 2
 WRAPPER_SILENCE_SECONDS = 1.5
-NESTED_LANE_SILENCE_SECONDS = WRAPPER_SILENCE_SECONDS + LOAD_MARGIN_SECONDS
+STARTUP_HEADROOM_FACTOR = 10
 NESTED_LANE_START_DELAY_SECONDS = 0.3
+
+
+def interpreter_start_seconds():
+    started = time.monotonic()
+    subprocess.run([sys.executable, '-c', 'pass'], timeout=PROCESS_START_SECONDS, check=True)
+    return time.monotonic() - started
+
+
+def startup_proven_silence(floor_seconds):
+    return max(floor_seconds, interpreter_start_seconds() * STARTUP_HEADROOM_FACTOR)
 
 
 class GateLockTests(unittest.TestCase):
@@ -126,19 +136,20 @@ class GateLockTests(unittest.TestCase):
             lock = root / 'engine.lock'
             evidence = root / 'evidence.lock'
             marker = root / 'child.pid'
+            silence = startup_proven_silence(KILL_SILENCE_SECONDS)
             child = ('import os,pathlib,signal,sys,time; '
                      'pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); '
                      'signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); '
-                     f'time.sleep({outlasting(KILL_SILENCE_SECONDS)})')
+                     f'time.sleep({outlasting(silence)})')
             script = shlex.join([sys.executable, '-c', child, str(marker)])
             started = time.monotonic()
             result = subprocess.run(self.command(lock, evidence, 0, script,
-                                                 silence_seconds=KILL_SILENCE_SECONDS),
+                                                 silence_seconds=silence),
                                     cwd=root, capture_output=True, text=True,
                                     timeout=PROCESS_START_SECONDS, check=False)
             elapsed = time.monotonic() - started
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertLess(elapsed, ceiling(KILL_SILENCE_SECONDS))
+            self.assertLess(elapsed, ceiling(silence))
             self.assertTrue(marker.exists())
             self.assertFalse(gate.group_alive(int(marker.read_text())))
             self.assertEqual((root / f'{lock.name}.verdict.log').read_text().splitlines()[0],
@@ -157,6 +168,7 @@ class GateLockTests(unittest.TestCase):
             lock = root / 'engine.lock'
             evidence = root / 'evidence.lock'
             marker = root / 'lane-child.pid'
+            wrapper_silence = startup_proven_silence(WRAPPER_SILENCE_SECONDS)
             child = (
                 'import os,pathlib,signal,sys,time; '
                 'paths=[pathlib.Path(value) for value in sys.argv[2:]]; '
@@ -169,11 +181,11 @@ class GateLockTests(unittest.TestCase):
                 'time.sleep(30)'
             )
             lane = [sys.executable, str(SOURCE), 'lane', '--silence-seconds',
-                    str(NESTED_LANE_SILENCE_SECONDS),
+                    str(wrapper_silence + LOAD_MARGIN_SECONDS),
                     '--', sys.executable, '-c', child, str(marker), str(lock), str(evidence)]
             script = f'sleep {NESTED_LANE_START_DELAY_SECONDS}; {shlex.join(lane)}'
             result = subprocess.run(self.command(lock, evidence, 0, script,
-                                                 silence_seconds=WRAPPER_SILENCE_SECONDS),
+                                                 silence_seconds=wrapper_silence),
                                     cwd=root, capture_output=True, text=True,
                                     timeout=PROCESS_START_SECONDS, check=False)
             self.assertEqual(result.returncode, 1, result.stderr)

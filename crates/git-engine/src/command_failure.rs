@@ -8,9 +8,6 @@ const OSC_INTRODUCER: char = ']';
 const BELL: char = '\u{7}';
 const STRING_TERMINATOR: char = '\\';
 const CSI_FINAL_BYTES: std::ops::RangeInclusive<char> = '@'..='~';
-const INVISIBLE_FORMATTING: [std::ops::RangeInclusive<char>; 3] =
-    ['\u{200b}'..='\u{200f}', '\u{202a}'..='\u{202e}', '\u{2060}'..='\u{2069}'];
-const BYTE_ORDER_MARK: char = '\u{feff}';
 pub(crate) const HOOK_OUTPUT_LIMIT_BYTES: u64 = 2048;
 
 pub(crate) fn classify_git_failure(
@@ -37,8 +34,7 @@ pub(crate) fn printable(text: &str) -> String {
         if character == ESCAPE {
             skip_escape_sequence(&mut characters);
         } else if (matches!(character, '\n' | '\t') || !character.is_control())
-            && character != BYTE_ORDER_MARK
-            && !INVISIBLE_FORMATTING.iter().any(|range| range.contains(&character))
+            && !shared_types::text_safety::is_invisible_format(character)
         {
             kept.push(character);
         }

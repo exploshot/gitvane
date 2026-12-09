@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -1967,6 +1967,28 @@ pub fn parse_job(value: &Value, expected_head: &str) -> Result<CheckRun> {
         attempt: None,
         failure_excerpt,
     })
+}
+
+pub fn number_job_attempts(jobs: &mut [CheckRun]) -> Result<()> {
+    let ids = jobs
+        .iter()
+        .map(|job| job.id.parse::<u64>().map_err(|_| wire::rejected("job id")))
+        .collect::<Result<Vec<_>>>()?;
+    let mut ids_by_name: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    for (job, id) in jobs.iter().zip(&ids) {
+        ids_by_name.entry(job.name.clone()).or_default().push(*id);
+    }
+    for retries in ids_by_name.values_mut() {
+        retries.sort_unstable();
+    }
+    for (job, id) in jobs.iter_mut().zip(&ids) {
+        let position = ids_by_name
+            .get(&job.name)
+            .and_then(|retries| retries.binary_search(id).ok())
+            .ok_or_else(|| wire::rejected("job attempt"))?;
+        job.attempt = Some(u32::try_from(position + 1).map_err(|_| wire::rejected("job attempt"))?);
+    }
+    Ok(())
 }
 
 pub fn parse_commit_status(value: &Value, expected_head: &str) -> Result<CheckRun> {

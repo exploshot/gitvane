@@ -15,7 +15,8 @@ import rust_test_runner
 
 
 SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
-WORKSPACE_ARGS = ('--locked', '--workspace', '--exclude', 'ngg', '--no-fail-fast')
+EXCLUDED_PACKAGE = 'ngg'
+WORKSPACE_ARGS = ('--locked', '--workspace', '--exclude', EXCLUDED_PACKAGE, '--no-fail-fast')
 LEASE_ARGS = ('--locked', '-p', 'workspace-runtime', '--features',
               'lease-test-support', '--test', 'workspace_runtime_integration',
               '--no-fail-fast')
@@ -33,7 +34,11 @@ SOURCE_ROOT = Path('/src').resolve()
 COPY_CONFIG = Path(__file__).resolve().parents[2] / 'ci/src/sharded_cargo_paths.json'
 COPY_ROOT = Path(json.loads(COPY_CONFIG.read_text())['copyRoot']).resolve()
 MIN_SELECTED_TESTS = {'workspace': sum(count for _, count in lane_population.CONSOLIDATED_TESTS.values()), 'lease': 40}
-MIN_TEST_BINARIES = {'workspace': 147, 'lease': 1, 'package': 1}
+MIN_TEST_BINARIES = {
+    'workspace': len(lane_population.CONSOLIDATED_TESTS) + len(lane_population.ADDITIONAL_TESTS),
+    'lease': 1,
+    'package': 1,
+}
 OUTPUT_TAIL_LINES = 8
 RUNTIME_DIRECTORY_MODE = 0o700
 SERIAL_TEST_BINARIES = frozenset({('providers-remote', 'ssh_bootstrap')})
@@ -52,6 +57,13 @@ def package_metadata():
     document = json.loads(capture(['cargo', 'metadata', '--locked', '--no-deps',
                                    '--format-version', '1']))
     return {package['id']: package for package in document['packages']}
+
+
+def declared_test_targets(packages):
+    return {(package['name'], target['name'])
+            for package in packages.values() if package['name'] != EXCLUDED_PACKAGE
+            for target in package['targets']
+            if 'test' in target['kind'] and not target.get('required-features')}
 
 
 def test_names(executable, cwd):
@@ -218,6 +230,7 @@ def prepare(path, mode, root_tests=(), package=None, target=None):
                '--no-run', '--message-format=json']
     process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
     built = {}
+    built_test_targets = set()
     runtime_executables = set()
     out_dirs = set()
     for line in process.stdout:
@@ -259,11 +272,21 @@ def prepare(path, mode, root_tests=(), package=None, target=None):
         if str(executable) in built:
             raise ValueError(f'duplicate test executable: {executable}')
         built[str(executable)] = binary
+        if 'test' in artifact['target']['kind']:
+            built_test_targets.add((binary['package'], binary['target']))
     status = process.wait()
     if status:
         raise ValueError(f'cargo test --no-run exited {status}')
     if not built:
         raise ValueError('Cargo compiled no test binaries')
+    if mode == 'workspace':
+        declared = declared_test_targets(packages)
+        if not declared:
+            raise ValueError(f'{mode}: cargo metadata declared no integration test targets')
+        lost = declared - built_test_targets
+        if lost:
+            raise ValueError(f'{mode}: declared integration test targets not built: '
+                             f'{sorted(lost)}')
     binaries = []
     for binary in built.values():
         discovered = dict(binary)

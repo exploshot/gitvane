@@ -366,18 +366,19 @@ async fn gitlab_attempts(
             .id
             .parse::<u64>()
             .map_err(|_| Error::Validation { reason: INVALID_PIPELINE_ID.to_owned() })?;
+        let mut jobs = Vec::new();
         let mut cursor = PageCursor::First;
         let mut complete = false;
         for _ in 0..MAX_CHECK_PAGES {
             let page =
                 adapter.job_attempts(repository, pipeline_id, &request.head_oid, cursor).await?;
             let next = page.cursor();
-            if attempts.len() + page.items.len() > CI_INSIGHT_MAX_ATTEMPTS {
+            if attempts.len() + jobs.len() + page.items.len() > CI_INSIGHT_MAX_ATTEMPTS {
                 return Err(CiInsightReadFailure::Unavailable(
                     CiInsightsUnavailableReason::HistoryIncomplete,
                 ));
             }
-            attempts.extend(page.items.into_iter().map(attempt));
+            jobs.extend(page.items);
             match next {
                 Some(next) => cursor = next,
                 None => {
@@ -391,6 +392,8 @@ async fn gitlab_attempts(
                 CiInsightsUnavailableReason::HistoryIncomplete,
             ));
         }
+        providers::gitlab::number_job_attempts(&mut jobs)?;
+        attempts.extend(jobs.into_iter().map(attempt));
     }
     Ok(attempts)
 }

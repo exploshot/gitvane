@@ -6,6 +6,7 @@ use crate::remote_protocol::{
     ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
     RequestId, ServerWelcome,
 };
+use crate::text_safety::is_bidi_control;
 use crate::{JobId, RepositoryEndpoint, parse_repository_endpoint};
 use serde::{Deserialize, Serialize};
 use shared_errors::RemoteConnectError as Error;
@@ -732,17 +733,11 @@ const ROOT_DIRECTORY: &str = "/";
 const PATH_SEPARATOR: char = '/';
 const CURRENT_COMPONENT: &str = ".";
 const PARENT_COMPONENT: &str = "..";
-pub(crate) const BIDIRECTIONAL_CONTROLS: [char; 12] = [
-    '\u{061c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
-    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
-];
 
 type DirectoryResult<T> = std::result::Result<T, SshDirectoryError>;
 
 pub(crate) fn has_forgeable_character(value: &str) -> bool {
-    value
-        .chars()
-        .any(|character| character.is_control() || BIDIRECTIONAL_CONTROLS.contains(&character))
+    value.chars().any(|character| character.is_control() || is_bidi_control(character))
 }
 
 fn has_traversable_component(body: &str) -> bool {

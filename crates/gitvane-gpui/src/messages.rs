@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::ops::RangeInclusive;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
@@ -133,15 +132,8 @@ impl MessageKey {
     }
 }
 
-const INVISIBLE_FORMAT_RANGES: [RangeInclusive<char>; 4] = [
-    '\u{200E}'..='\u{200F}',
-    '\u{2028}'..='\u{2029}',
-    '\u{202A}'..='\u{202E}',
-    '\u{2066}'..='\u{2069}',
-];
-
 pub(crate) fn needs_escape(character: char) -> bool {
-    character.is_control() || INVISIBLE_FORMAT_RANGES.iter().any(|range| range.contains(&character))
+    character.is_control() || shared_types::text_safety::is_invisible_format(character)
 }
 
 pub(crate) fn escape_control(text: &str) -> String {

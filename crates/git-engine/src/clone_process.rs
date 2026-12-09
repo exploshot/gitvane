@@ -23,6 +23,7 @@ use shared_types::remote_clone::{
     CloneProgressUpdate, CloneStage, CloneUrl,
 };
 use shared_types::remote_protocol::{MAX_DETAIL_CHARACTERS, ProtocolText};
+use shared_types::text_safety::is_bidi_control;
 
 pub const GIT_PROGRAM: &str = "git";
 
@@ -728,7 +729,7 @@ fn failure_detail(excerpt: &str) -> Option<ProtocolText> {
     let joined = words.join(DETAIL_SEPARATOR);
     let bounded: String = joined
         .chars()
-        .filter(|character| !character.is_control() && !is_bidirectional_override(*character))
+        .filter(|character| !character.is_control() && !is_bidi_control(*character))
         .take(MAX_DETAIL_CHARACTERS)
         .collect();
     ProtocolText::try_from(bounded).ok()
@@ -748,8 +749,4 @@ fn redact_userinfo(word: &str) -> String {
         }
         None => word.to_owned(),
     }
-}
-
-fn is_bidirectional_override(character: char) -> bool {
-    matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }

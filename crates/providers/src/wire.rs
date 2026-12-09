@@ -2,7 +2,7 @@ use serde_json::Value;
 use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::repository_insights::CI_INSIGHT_MAX_NAME_BYTES;
 
-use crate::contract::dto::is_bidi_control;
+use shared_types::text_safety::is_bidi_control;
 
 pub const MAX_TEXT_BYTES: usize = 8_192;
 pub const MAX_PROSE_BYTES: usize = 262_144;

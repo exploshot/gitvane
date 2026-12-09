@@ -403,9 +403,8 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
         .children(check.outdated.then(|| badge(copy::REVIEW_CHECK_OUTDATED, BadgeTone::Warning)))
         .children(check.workflow.clone().map(meta_text))
         .children(check.duration.label().map(meta_text));
-    let skipped = check.state == ReviewCheckState::Skipped;
-    let head = match (&check.job_id, skipped) {
-        (Some(job_id), false) => {
+    let head = match &check.job_id {
+        Some(job_id) => {
             let action = if failed {
                 ReviewAction::JumpToCheckError(job_id.clone())
             } else {
@@ -414,7 +413,7 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
             pressable(head, review_check_id(index), press(action_click(on_action, action)))
                 .into_any_element()
         }
-        _ => head.into_any_element(),
+        None => head.into_any_element(),
     };
     let actions = check_actions(index, check, on_action);
     let row = if failed { danger_tint_panel().gap_1() } else { v_flex().gap_1().px_3() };

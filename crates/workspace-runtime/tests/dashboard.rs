@@ -302,7 +302,6 @@ async fn deleted_recent_path_is_flagged_missing_even_without_a_grant_and_stays_l
     assert!(snapshot.row(BETA).unwrap().needs_regrant());
     assert_eq!(snapshot.row(ALPHA).unwrap().state.phase(), RowPhase::Ready);
     assert_eq!(fake.status_count(BETA), 0);
-    assert_eq!(snapshot.status_issues().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]

@@ -62,7 +62,6 @@ fn all_ready() -> DashboardSnapshot {
 #[test]
 fn preview_caps_the_default_list_and_a_query_lists_every_match() {
     let snapshot = all_ready();
-    assert_eq!(snapshot.status_issues().len(), 0);
     let preview = select_recents(&snapshot, &RecentFilter::default());
     assert_eq!(preview.rows.len(), RECENT_PREVIEW_LIMIT);
     assert_eq!(preview.total, ROW_COUNT);

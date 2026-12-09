@@ -3894,8 +3894,12 @@ impl RepositoryView {
                     self.shown().tracked_count(),
                 )),
             )
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == KEY_ESCAPE {
+                    if !this.shown().filter().is_empty() {
+                        this.shown_mut().set_filter(String::new());
+                        cx.notify();
+                    }
                     cx.stop_propagation();
                 }
             }));

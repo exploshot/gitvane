@@ -232,7 +232,7 @@ impl Render for RowHost {
             edit: Rc::new(|_, _| {}),
             begin: Rc::new(|_, _| {}),
             typed: Rc::new(|_, _, _| {}),
-            hover: Rc::new(|_, _, _| {}),
+            hover: Rc::new(|_, _, _, _| {}),
             commit: Rc::new(|_, _| {}),
             shortcut: Rc::new(|_, _| {}),
         };

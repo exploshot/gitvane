@@ -122,33 +122,18 @@ pub(crate) fn configured_hooks_path(
             Err(error) => Err(crate::repository::git_err(HOOKS_PATH_OPERATION, error)),
         };
     }
-    let mut command = Command::new(GIT_PROGRAM);
-    command.args([GIT_CONFIG, GIT_CONFIG_PATH, GIT_CONFIG_GET, HOOKS_PATH_CONFIG]);
-    select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
-    let output = capture_capped_output(
-        &mut command,
+    let Some(stdout) = config_stdout(
+        repository,
+        environment,
+        &[GIT_CONFIG, GIT_CONFIG_PATH, GIT_CONFIG_GET, HOOKS_PATH_CONFIG],
         HOOKS_PATH_OPERATION,
-        Some(MAX_HOOKS_CONFIG_OUTPUT_BYTES),
+        MAX_HOOKS_CONFIG_OUTPUT_BYTES,
         MAX_HOOKS_CONFIG_ERROR_BYTES,
-    )?;
-    if output.status.code() == Some(MISSING_CONFIG_EXIT)
-        && output.stdout.is_empty()
-        && output.stderr.is_empty()
-    {
+    )?
+    else {
         return Ok(None);
-    }
-    if !output.status.success() {
-        return Err(Error::Git {
-            operation: HOOKS_PATH_OPERATION,
-            detail: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
-    }
-    let value = String::from_utf8(output.stdout)
-        .map_err(|_| Error::Validation { reason: INVALID_CONFIG_VALUE.to_owned() })?;
-    let value = value
-        .strip_suffix('\n')
-        .ok_or_else(|| Error::Validation { reason: INVALID_CONFIG_VALUE.to_owned() })?;
-    Ok(Some(PathBuf::from(value)))
+    };
+    Ok(Some(PathBuf::from(newline_terminated_text(stdout, INVALID_CONFIG_VALUE)?)))
 }
 
 pub(crate) fn configured_pull_value(
@@ -166,33 +151,12 @@ pub(crate) fn configured_pull_value(
             Err(error) => Err(crate::repository::git_err(PULL_CONFIG_OPERATION, error)),
         };
     }
-    let mut command = Command::new(GIT_PROGRAM);
-    command.args([GIT_CONFIG, GIT_CONFIG_GET, key]);
-    select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
-    let output = capture_capped_output(
-        &mut command,
-        PULL_CONFIG_OPERATION,
-        Some(MAX_PULL_CONFIG_OUTPUT_BYTES),
-        MAX_PULL_CONFIG_ERROR_BYTES,
-    )?;
-    if output.status.code() == Some(MISSING_CONFIG_EXIT)
-        && output.stdout.is_empty()
-        && output.stderr.is_empty()
-    {
+    let Some(stdout) =
+        pull_config_stdout(repository, environment, &[GIT_CONFIG, GIT_CONFIG_GET, key])?
+    else {
         return Ok(None);
-    }
-    if !output.status.success() {
-        return Err(Error::Git {
-            operation: PULL_CONFIG_OPERATION,
-            detail: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
-    }
-    let value = String::from_utf8(output.stdout)
-        .map_err(|_| Error::Validation { reason: INVALID_PULL_CONFIG_VALUE.to_owned() })?;
-    let value = value
-        .strip_suffix('\n')
-        .ok_or_else(|| Error::Validation { reason: INVALID_PULL_CONFIG_VALUE.to_owned() })?;
-    Ok(Some(value.to_owned()))
+    };
+    Ok(Some(newline_terminated_text(stdout, INVALID_PULL_CONFIG_VALUE)?))
 }
 
 pub(crate) fn configured_bool_value(
@@ -210,28 +174,15 @@ pub(crate) fn configured_bool_value(
             Err(error) => Err(crate::repository::git_err(PULL_CONFIG_OPERATION, error)),
         };
     }
-    let mut command = Command::new(GIT_PROGRAM);
-    command.args([GIT_CONFIG, GIT_CONFIG_TYPE_BOOL, GIT_CONFIG_GET, key]);
-    select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
-    let output = capture_capped_output(
-        &mut command,
-        PULL_CONFIG_OPERATION,
-        Some(MAX_PULL_CONFIG_OUTPUT_BYTES),
-        MAX_PULL_CONFIG_ERROR_BYTES,
-    )?;
-    if output.status.code() == Some(MISSING_CONFIG_EXIT)
-        && output.stdout.is_empty()
-        && output.stderr.is_empty()
-    {
+    let Some(stdout) = pull_config_stdout(
+        repository,
+        environment,
+        &[GIT_CONFIG, GIT_CONFIG_TYPE_BOOL, GIT_CONFIG_GET, key],
+    )?
+    else {
         return Ok(None);
-    }
-    if !output.status.success() {
-        return Err(Error::Git {
-            operation: PULL_CONFIG_OPERATION,
-            detail: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
-    }
-    match output.stdout.as_slice() {
+    };
+    match stdout.as_slice() {
         b"true\n" => Ok(Some(true)),
         b"false\n" => Ok(Some(false)),
         _ => Err(Error::Validation { reason: INVALID_PULL_CONFIG_VALUE.to_owned() }),
@@ -243,33 +194,70 @@ pub(crate) fn caller_fetch_values(
     key: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<Vec<String>, Error> {
-    let mut command = Command::new(GIT_PROGRAM);
-    command.args([GIT_CONFIG, GIT_CONFIG_GET_ALL, key]);
-    select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
-    let output = capture_capped_output(
-        &mut command,
+    let Some(stdout) = config_stdout(
+        repository,
+        environment,
+        &[GIT_CONFIG, GIT_CONFIG_GET_ALL, key],
         FETCH_CONFIG_OPERATION,
-        Some(MAX_FETCH_CONFIG_OUTPUT_BYTES),
+        MAX_FETCH_CONFIG_OUTPUT_BYTES,
         MAX_FETCH_CONFIG_ERROR_BYTES,
-    )?;
+    )?
+    else {
+        return Ok(Vec::new());
+    };
+    let value = newline_terminated_text(stdout, INVALID_FETCH_CONFIG_VALUE)?;
+    Ok(value.split('\n').map(str::to_owned).collect())
+}
+
+fn pull_config_stdout(
+    repository: &Repository,
+    environment: GitEnvironmentPolicy,
+    args: &[&str],
+) -> Result<Option<Vec<u8>>, Error> {
+    config_stdout(
+        repository,
+        environment,
+        args,
+        PULL_CONFIG_OPERATION,
+        MAX_PULL_CONFIG_OUTPUT_BYTES,
+        MAX_PULL_CONFIG_ERROR_BYTES,
+    )
+}
+
+fn config_stdout(
+    repository: &Repository,
+    environment: GitEnvironmentPolicy,
+    args: &[&str],
+    operation: &'static str,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> Result<Option<Vec<u8>>, Error> {
+    let mut command = Command::new(GIT_PROGRAM);
+    command.args(args);
+    select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
+    let output = capture_capped_output(&mut command, operation, Some(stdout_limit), stderr_limit)?;
     if output.status.code() == Some(MISSING_CONFIG_EXIT)
         && output.stdout.is_empty()
         && output.stderr.is_empty()
     {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     if !output.status.success() {
         return Err(Error::Git {
-            operation: FETCH_CONFIG_OPERATION,
+            operation,
             detail: String::from_utf8_lossy(&output.stderr).into_owned(),
         });
     }
-    let value = String::from_utf8(output.stdout)
-        .map_err(|_| Error::Validation { reason: INVALID_FETCH_CONFIG_VALUE.to_owned() })?;
-    let value = value
+    Ok(Some(output.stdout))
+}
+
+fn newline_terminated_text(stdout: Vec<u8>, invalid: &str) -> Result<String, Error> {
+    let value =
+        String::from_utf8(stdout).map_err(|_| Error::Validation { reason: invalid.to_owned() })?;
+    value
         .strip_suffix('\n')
-        .ok_or_else(|| Error::Validation { reason: INVALID_FETCH_CONFIG_VALUE.to_owned() })?;
-    Ok(value.split('\n').map(str::to_owned).collect())
+        .map(str::to_owned)
+        .ok_or_else(|| Error::Validation { reason: invalid.to_owned() })
 }
 
 pub(crate) fn spawn_error(operation: &'static str, error: &std::io::Error) -> Error {

@@ -986,46 +986,21 @@ fn selected_detached_heads(
 
 fn observed_ref_target(repo: &Repository, name: &str) -> Result<Oid, Error> {
     let moved = || Error::HistoryPurgeRefMoved { ref_name: name.to_owned() };
+    let classify = |error: git2::Error| {
+        if error.code() == git2::ErrorCode::NotFound { moved() } else { git_err(OPERATION, error) }
+    };
     if name == "main-worktree/HEAD" {
         let main = open_repository_directory(repo.commondir(), OPERATION)?;
-        return main
-            .head()
-            .map_err(|error| {
-                if error.code() == git2::ErrorCode::NotFound {
-                    moved()
-                } else {
-                    git_err(OPERATION, error)
-                }
-            })?
-            .target()
-            .ok_or_else(moved);
+        return main.head().map_err(classify)?.target().ok_or_else(moved);
     }
     if let Some(linked_name) =
         name.strip_prefix("worktrees/").and_then(|rest| rest.strip_suffix("/HEAD"))
     {
-        let worktree = repo.find_worktree(linked_name).map_err(|error| {
-            if error.code() == git2::ErrorCode::NotFound {
-                moved()
-            } else {
-                git_err(OPERATION, error)
-            }
-        })?;
+        let worktree = repo.find_worktree(linked_name).map_err(classify)?;
         let linked = open_repository_from_worktree(&worktree, OPERATION)?;
-        return linked
-            .head()
-            .map_err(|error| {
-                if error.code() == git2::ErrorCode::NotFound {
-                    moved()
-                } else {
-                    git_err(OPERATION, error)
-                }
-            })?
-            .target()
-            .ok_or_else(moved);
+        return linked.head().map_err(classify)?.target().ok_or_else(moved);
     }
-    repo.refname_to_id(name).map_err(|error| {
-        if error.code() == git2::ErrorCode::NotFound { moved() } else { git_err(OPERATION, error) }
-    })
+    repo.refname_to_id(name).map_err(classify)
 }
 
 impl Rewrite<'_> {

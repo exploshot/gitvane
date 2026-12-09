@@ -755,12 +755,8 @@ pub fn create_local_review_thread(
     environment: GitEnvironmentPolicy,
 ) -> Result<LocalReviewThreadMutationOutcome, Error> {
     validate_review_id(&request.thread_id)?;
-    if request.body.len() > MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES {
-        return Ok(LocalReviewThreadMutationOutcome::Refused(
-            LocalReviewThreadRefusal::BodyTooLarge {
-                max_bytes: MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES,
-            },
-        ));
+    if let Some(refusal) = oversized_body_refusal(&request.body) {
+        return Ok(LocalReviewThreadMutationOutcome::Refused(refusal));
     }
     let comment =
         validated_comment(&request.comment_id, &request.author, &request.body, request.created_at)?;
@@ -810,12 +806,8 @@ pub fn reply_local_review_thread(
     environment: GitEnvironmentPolicy,
 ) -> Result<LocalReviewThreadMutationOutcome, Error> {
     validate_review_id(&request.thread_id)?;
-    if request.body.len() > MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES {
-        return Ok(LocalReviewThreadMutationOutcome::Refused(
-            LocalReviewThreadRefusal::BodyTooLarge {
-                max_bytes: MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES,
-            },
-        ));
+    if let Some(refusal) = oversized_body_refusal(&request.body) {
+        return Ok(LocalReviewThreadMutationOutcome::Refused(refusal));
     }
     let comment =
         validated_comment(&request.comment_id, &request.author, &request.body, request.created_at)?;
@@ -824,15 +816,13 @@ pub fn reply_local_review_thread(
             Ok(context) => context,
             Err(reason) => return Ok(LocalReviewThreadMutationOutcome::Refused(reason)),
         };
-    let thread =
-        match context.manifest.threads.iter_mut().find(|thread| thread.id == request.thread_id) {
-            Some(thread) => thread,
-            None => {
-                return Ok(LocalReviewThreadMutationOutcome::Refused(
-                    LocalReviewThreadRefusal::ThreadMissing,
-                ));
-            }
-        };
+    let Some(thread) =
+        context.manifest.threads.iter_mut().find(|thread| thread.id == request.thread_id)
+    else {
+        return Ok(LocalReviewThreadMutationOutcome::Refused(
+            LocalReviewThreadRefusal::ThreadMissing,
+        ));
+    };
     if thread.comments.len() >= MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD {
         return Ok(LocalReviewThreadMutationOutcome::Refused(
             LocalReviewThreadRefusal::CommentLimit { max: MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD },
@@ -859,15 +849,13 @@ pub fn set_local_review_thread_resolution(
             Ok(context) => context,
             Err(reason) => return Ok(LocalReviewThreadMutationOutcome::Refused(reason)),
         };
-    let thread =
-        match context.manifest.threads.iter_mut().find(|thread| thread.id == request.thread_id) {
-            Some(thread) => thread,
-            None => {
-                return Ok(LocalReviewThreadMutationOutcome::Refused(
-                    LocalReviewThreadRefusal::ThreadMissing,
-                ));
-            }
-        };
+    let Some(thread) =
+        context.manifest.threads.iter_mut().find(|thread| thread.id == request.thread_id)
+    else {
+        return Ok(LocalReviewThreadMutationOutcome::Refused(
+            LocalReviewThreadRefusal::ThreadMissing,
+        ));
+    };
     thread.resolved = request.resolved;
     let updated = thread.clone();
     write_thread_mutation(context, updated, environment)
@@ -930,6 +918,12 @@ struct ThreadMutationContext {
     expected: Oid,
     base_oid: Oid,
     manifest: Manifest,
+}
+
+fn oversized_body_refusal(body: &str) -> Option<LocalReviewThreadRefusal> {
+    (body.len() > MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES).then_some(
+        LocalReviewThreadRefusal::BodyTooLarge { max_bytes: MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES },
+    )
 }
 
 fn thread_mutation_context(

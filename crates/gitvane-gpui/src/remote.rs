@@ -336,14 +336,16 @@ impl RemoteRuntime {
         let target = consent_target_for_recent(&path)
             .map_err(|error| Error::RemoteConnection { message: error.to_string() })?;
         let ticket = PrepareTicket(self.next_ticket.fetch_add(1, Ordering::AcqRel));
-        self.latest_tickets
-            .lock()
-            .map_err(|_| Error::Ipc { detail: PREPARE_TICKETS_UNAVAILABLE.to_owned() })?
-            .insert(target.consent_key(), ticket);
         let consent = Arc::clone(&self.consent);
+        let latest_tickets = Arc::clone(&self.latest_tickets);
         let preparing = run_on(&self.handle, async move {
             let environment = ConsentEnvironment::discover()?;
-            consent.prepare(target, &environment).await.map_err(preview_failure)
+            let request = consent.prepare(target, &environment).await.map_err(preview_failure)?;
+            latest_tickets
+                .lock()
+                .map_err(|_| Error::Ipc { detail: PREPARE_TICKETS_UNAVAILABLE.to_owned() })?
+                .insert(request.consent_key(), ticket);
+            Ok(request)
         });
         Ok((ticket, preparing))
     }

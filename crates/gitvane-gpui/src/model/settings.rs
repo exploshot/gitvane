@@ -23,20 +23,21 @@ pub fn setting_enabled(id: Option<SettingId>, status: Option<&AgentSettingsStatu
         || status.is_some_and(|status| status.effective_backend == Some(IsolationClass::MicroVm))
 }
 
-pub fn appearance_draft(row: &SettingRow, text: &str) -> Result<Option<AppearanceDraft>> {
-    let key = row.descriptor.id.key();
-    let reject = |reason| Error::SettingsEdit { key, reason };
-    let out_of_range = |_| reject(SettingsEditRejection::StoredNumberInvalid);
+pub fn appearance_draft(
+    row: &SettingRow,
+    text: &str,
+) -> std::result::Result<Option<AppearanceDraft>, SettingsEditRejection> {
+    let out_of_range = |_| SettingsEditRejection::StoredNumberInvalid;
     match (row.descriptor.id, &row.display) {
         (SettingId::Accent, SettingDisplay::Choice { .. }) => theme::accent_named(text)
             .map(|accent| Some(AppearanceDraft::Accent(accent)))
-            .ok_or_else(|| reject(SettingsEditRejection::ValueKindMismatch)),
+            .ok_or(SettingsEditRejection::ValueKindMismatch),
         (SettingId::FontSizePx, SettingDisplay::Number { bounds, .. }) => {
-            let value = copy::parse_number(*bounds, text).map_err(reject)?;
+            let value = copy::parse_number(*bounds, text)?;
             u8::try_from(value).map(|px| Some(AppearanceDraft::FontSize(px))).map_err(out_of_range)
         }
         (SettingId::ScalePercent, SettingDisplay::Number { bounds, .. }) => {
-            let value = copy::parse_number(*bounds, text).map_err(reject)?;
+            let value = copy::parse_number(*bounds, text)?;
             u16::try_from(value)
                 .map(|percent| Some(AppearanceDraft::ScalePercent(percent)))
                 .map_err(out_of_range)

@@ -36,12 +36,14 @@ pub struct SettingRowHost<'a> {
 
 pub type BeginEditHandler = Rc<dyn Fn(&'static str, &mut App)>;
 pub type TypedEditHandler = Rc<dyn Fn(&'static str, String, &mut App)>;
+pub type HoverPreviewHandler = Rc<dyn Fn(&'static str, &'static str, bool, &mut App)>;
 
 #[derive(Clone)]
 pub struct SettingRowHandlers {
     pub edit: ActionHandler<SettingEdit>,
     pub begin: BeginEditHandler,
     pub typed: TypedEditHandler,
+    pub hover: HoverPreviewHandler,
     pub commit: ActionHandler<()>,
     pub shortcut: ShortcutHandler,
 }
@@ -79,6 +81,15 @@ fn typed_click(
     }
 }
 
+fn hover_preview(
+    handler: &HoverPreviewHandler,
+    key: &'static str,
+    value: &'static str,
+) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+    let handler = Rc::clone(handler);
+    move |hovered, _, cx| handler(key, value, *hovered, cx)
+}
+
 fn accent_color(id: Option<SettingId>, option: SettingChoice) -> Option<u32> {
     (id == Some(SettingId::Accent)).then(|| theme::accent_swatch(option.value())).flatten()
 }
@@ -106,11 +117,11 @@ fn choice_control(
                 Some(color) => pressable(
                     color_swatch(color, selected),
                     control_id,
-                    press_if(
-                        enabled,
-                        typed_click(&handlers.typed, key, Some(option.value().to_owned())),
-                    ),
+                    press_if(enabled, set_click(&handlers.edit, key, SettingValue::Choice(option))),
                 )
+                .when(enabled, |swatch| {
+                    swatch.on_hover(hover_preview(&handlers.hover, key, option.value()))
+                })
                 .hint(label)
                 .into_any_element(),
                 None => pressable(

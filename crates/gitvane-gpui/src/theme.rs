@@ -396,6 +396,7 @@ pub fn resolve(appearance: &AppearanceSettings, system_dark: bool) -> Palette {
 
 thread_local! {
     static CURRENT: Cell<Palette> = const { Cell::new(DARK) };
+    static COMMITTED: Cell<Palette> = const { Cell::new(DARK) };
 }
 
 pub fn palette() -> Palette {
@@ -411,7 +412,15 @@ pub fn apply(appearance: &AppearanceSettings, cx: &mut App) {
         matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
     let resolved = resolve(appearance, system_dark);
     CURRENT.with(|current| current.set(resolved));
+    COMMITTED.with(|committed| committed.set(resolved));
     crate::theme_bridge::sync(&resolved, cx);
+    cx.refresh_windows();
+}
+
+pub fn revert_preview(cx: &mut App) {
+    let committed = COMMITTED.with(Cell::get);
+    CURRENT.with(|current| current.set(committed));
+    crate::theme_bridge::sync(&committed, cx);
     cx.refresh_windows();
 }
 

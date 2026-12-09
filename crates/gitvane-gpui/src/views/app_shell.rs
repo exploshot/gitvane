@@ -1784,6 +1784,11 @@ impl AppShell {
     }
 
     fn show_page(&mut self, cx: &mut Context<Self>) {
+        if self.navigation.page() != ShellPage::Settings
+            && let Some(settings) = &self.settings
+        {
+            settings.update(cx, |settings, cx| settings.leave(cx));
+        }
         self.sync_dashboard_refresh(cx);
         self.focus_settings = self.navigation.page() == ShellPage::Settings;
         self.focus_agents = self.navigation.page() == ShellPage::Agents;

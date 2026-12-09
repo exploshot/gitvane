@@ -52,10 +52,10 @@ use crate::molecules::{
     settings_group, settings_groups, value_row,
 };
 use crate::organisms::{
-    BeginEditHandler, SettingRowHandlers, SettingRowHost, SettingRowState, SettingsPageHeader,
-    SettingsTreeHead, TypedEditHandler, setting_row, setting_sections, settings_live_effect,
-    settings_page, settings_shell, settings_tree, signing_effective_group, signing_row,
-    skeleton_rows,
+    BeginEditHandler, HoverPreviewHandler, SettingRowHandlers, SettingRowHost, SettingRowState,
+    SettingsPageHeader, SettingsTreeHead, TypedEditHandler, setting_row, setting_sections,
+    settings_live_effect, settings_page, settings_shell, settings_tree, signing_effective_group,
+    signing_row, skeleton_rows,
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
 use crate::theme;
@@ -123,6 +123,7 @@ pub struct SettingsView {
     focus: FocusHandle,
     editing: Option<(&'static str, String)>,
     previewing: bool,
+    hover_owner: Option<&'static str>,
     danger_confirming: bool,
     recording: Option<&'static str>,
     focus_out: Option<Subscription>,
@@ -166,6 +167,7 @@ impl SettingsView {
             focus: cx.focus_handle(),
             editing: None,
             previewing: false,
+            hover_owner: None,
             danger_confirming: false,
             recording: None,
             focus_out: None,
@@ -273,8 +275,12 @@ impl SettingsView {
         }
     }
 
-    pub fn close(&mut self, cx: &mut Context<Self>) {
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.commit_editing(cx);
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.leave(cx);
         cx.emit(SettingsClosed);
     }
 
@@ -952,24 +958,60 @@ impl SettingsView {
     }
 
     fn preview_editing(&mut self, cx: &mut Context<Self>) {
-        let editing =
-            self.editing.as_ref().and_then(|(key, buffer)| Some((self.model.row(key)?, buffer)));
-        let draft = match editing {
-            Some((row, buffer)) => appearance_draft(row, buffer),
-            None => Ok(None),
+        let pending = self.editing.clone();
+        self.preview_draft(pending, cx);
+    }
+
+    fn hover_preview(
+        &mut self,
+        key: &'static str,
+        value: &'static str,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if hovered {
+            self.preview_draft(Some((key, value.to_owned())), cx);
+            self.hover_owner = Some(value);
+        } else if self.hover_owner == Some(value) {
+            self.revert_preview(cx);
+            self.preview_editing(cx);
+        }
+    }
+
+    fn preview_draft(&mut self, pending: Option<(&'static str, String)>, cx: &mut Context<Self>) {
+        let Some((key, text)) = pending else {
+            return self.revert_preview(cx);
         };
+        let draft = self
+            .model
+            .row(key)
+            .ok_or(SettingsEditRejection::StoredValueMissing)
+            .and_then(|row| appearance_draft(row, &text));
         match draft {
             Ok(Some(draft)) => {
                 theme::preview(draft, cx);
                 self.previewing = true;
             }
-            Ok(None) | Err(_) => self.revert_preview(cx),
+            Ok(None) => self.revert_preview(cx),
+            Err(reason) => {
+                self.revert_preview(cx);
+                if !copy::is_incomplete_number(reason) {
+                    self.report(
+                        MessageKind::SettingsFailed,
+                        Some(key.to_owned()),
+                        copy::settings_rejection_summary(reason),
+                        copy::labelled(Error::SettingsEdit { key, reason }, text),
+                        cx,
+                    );
+                }
+            }
         }
     }
 
     fn revert_preview(&mut self, cx: &mut Context<Self>) {
+        self.hover_owner = None;
         if std::mem::take(&mut self.previewing) {
-            cx.emit(SettingsApplied);
+            theme::revert_preview(cx);
         }
     }
 
@@ -1012,6 +1054,7 @@ impl SettingsView {
             );
         }
         let Some((key, text)) = self.editing.take() else {
+            self.revert_preview(cx);
             return;
         };
         let Some(display) = self.model.display(key).cloned() else {
@@ -1036,7 +1079,7 @@ impl SettingsView {
                     self.report(
                         MessageKind::SettingsFailed,
                         Some(key.to_owned()),
-                        copy::SETTINGS_NUMBER_REJECTED,
+                        copy::settings_rejection_summary(reason),
                         copy::labelled(Error::SettingsEdit { key, reason }, text),
                         cx,
                     )
@@ -1227,13 +1270,17 @@ impl SettingsView {
         let typed: TypedEditHandler = Rc::new(move |key, text, cx| {
             typer.update(cx, |view, cx| view.type_edit(key, text, cx))
         });
+        let hoverer = view.clone();
+        let hover: HoverPreviewHandler = Rc::new(move |key, value, hovered, cx| {
+            hoverer.update(cx, |view, cx| view.hover_preview(key, value, hovered, cx))
+        });
         let committer = view.clone();
         let commit: ActionHandler<()> =
             Rc::new(move |_, cx| committer.update(cx, |view, cx| view.commit_editing(cx)));
         let shortcut: ShortcutHandler = Rc::new(move |command, cx| {
             view.update(cx, |view, cx| view.shortcut_action(command, cx))
         });
-        SettingRowHandlers { edit, begin, typed, commit, shortcut }
+        SettingRowHandlers { edit, begin, typed, hover, commit, shortcut }
     }
 
     fn command_handler(cx: &mut Context<Self>) -> ActionHandler<ManagedCommand> {

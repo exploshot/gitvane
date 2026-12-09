@@ -1950,7 +1950,7 @@ fn cleanup_commit_index_key(
         let mut origins = write.open_table(ROW_ORIGIN).map_err(failure)?;
         let active = if snapshot.is_some() {
             let orders = write.open_table(ROW_ORDER).map_err(failure)?;
-            let order: RowOrder = require_row_order(&orders, &key)?;
+            let order: RowOrder = require_row_order(&orders, key)?;
             if order.count()? != start {
                 return Err(failure("commit row order population differs"));
             }

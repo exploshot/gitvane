@@ -125,7 +125,7 @@ fn line_status(
     snapshot: &str,
 ) -> Result<(u64, bool), Error> {
     let lines = read.open_table(LINE_META).map_err(failure)?;
-    let current = load_meta::<LineMeta>(&lines, &repository_key)?;
+    let current = load_meta::<LineMeta>(&lines, repository_key)?;
     Ok(match current {
         Some(value) if value.snapshot == line_identity(snapshot) => {
             (value.indexed_count, value.ready)

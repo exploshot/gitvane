@@ -119,6 +119,7 @@ const REPOSITORY_ITEM_SEGMENTS: [&str; 7] =
     ["files", "reviews", "comments", "commits", "statuses", "runs", "checks"];
 
 struct ApiRoute<'a> {
+    kind: ProviderKind,
     segments: Vec<&'a str>,
 }
 
@@ -128,20 +129,19 @@ impl<'a> ApiRoute<'a> {
             origin.base_path()
         } else if kind == ProviderKind::GitLab && origin.gitlab_graphql_url()? == *url {
             origin.gitlab_rest_prefix()?
-        } else if kind == ProviderKind::GitHub
-            && origin.ghes_graphql_url().is_ok_and(|graphql| graphql == *url)
-        {
+        } else if kind == ProviderKind::GitHub && origin.ghes_graphql_url()? == *url {
             origin.ghes_rest_prefix()?
         } else {
             return Err(invalid(INVALID_API_ROUTE));
         };
         let path = url.path().strip_prefix(base_path).ok_or_else(|| invalid(INVALID_API_ROUTE))?;
-        Ok(Self { segments: path.split('/').filter(|segment| !segment.is_empty()).collect() })
+        Ok(Self { kind, segments: path.split('/').filter(|segment| !segment.is_empty()).collect() })
     }
 
     fn resource(&self) -> &'static str {
         match self.segments.as_slice() {
-            [GITHUB_GRAPHQL_RESOURCE] | [GHES_API_SEGMENT, GITHUB_GRAPHQL_RESOURCE] => {
+            [GITHUB_GRAPHQL_RESOURCE] => GITHUB_GRAPHQL_RESOURCE,
+            [GHES_API_SEGMENT, GITHUB_GRAPHQL_RESOURCE] if self.kind == ProviderKind::GitHub => {
                 GITHUB_GRAPHQL_RESOURCE
             }
             [GITHUB_SEARCH_RESOURCE, CODE_SEARCH_SEGMENT, ..] => GITHUB_CODE_SEARCH_RESOURCE,

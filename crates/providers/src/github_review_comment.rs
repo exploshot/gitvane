@@ -77,7 +77,7 @@ pub struct GithubCommentDetail {
     pub permissions: Option<ProviderCommentPermissions>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubThreadDetail {
     pub outdated: Option<bool>,
     pub collapsed: Option<bool>,

@@ -7,8 +7,8 @@ use super::backoff::BackoffPolicy;
 use super::diagnostics::{BodyExpectation, WriteDelivery};
 use super::{
     ApiClient, AttemptPlan, GRAPHQL_ERROR_FORBIDDEN, GRAPHQL_ERROR_NOT_FOUND,
-    GRAPHQL_ERROR_RATE_LIMITED, GRAPHQL_SEGMENT, confirmed_outcome, encode_request,
-    graphql_error_category, uncertain_decode_detail, validate_graphql_envelope, write_outcome_for,
+    GRAPHQL_ERROR_RATE_LIMITED, confirmed_outcome, encode_request, graphql_error_category,
+    uncertain_decode_detail, validate_graphql_envelope, write_outcome_for,
 };
 use crate::contract::{
     dto::{UNCERTAIN_WRITE, WriteOutcome},
@@ -64,7 +64,7 @@ impl ApiClient {
         if self.scope().instance().kind() != ProviderKind::GitHub {
             return Err(pre_send(invalid(MUTATION_NOT_GITHUB)));
         }
-        let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[]).map_err(pre_send)?;
+        let url = self.github_graphql_url().map_err(pre_send)?;
         let bytes = encode_request(&body).map_err(pre_send)?;
         let attempted = match self
             .attempt_classified(

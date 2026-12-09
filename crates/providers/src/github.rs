@@ -2022,36 +2022,3 @@ pub(crate) fn login_or_ghost(value: &Value, field: &str) -> Result<String> {
         None => Ok(GHOST_LOGIN.to_owned()),
     }
 }
-
-pub(crate) fn parse_diff_side(value: &Value, field: &str) -> Result<DiffSide> {
-    match wire::text(value, field)?.as_str() {
-        DIFF_SIDE_LEFT => Ok(DiffSide::Original),
-        DIFF_SIDE_RIGHT => Ok(DiffSide::Modified),
-        _ => Err(wire::rejected(field)),
-    }
-}
-
-pub fn parse_comment(value: &Value) -> Result<ReviewComment> {
-    let current_line = wire::optional_count(value, "line")?;
-    let line = match current_line {
-        Some(line) => Some(line),
-        None => wire::optional_count(value, "original_line")?,
-    };
-    let commit_oid = match current_line {
-        Some(_) => wire::optional_commit_oid(value, "commit_id")?,
-        None => wire::optional_commit_oid(value, "original_commit_id")?,
-    };
-    let side = parse_diff_side(value, "side")?;
-    Ok(ReviewComment {
-        id: wire::count(value, "id")?.to_string(),
-        author: login_or_ghost(value, "user")?,
-        body: wire::prose(value, "body")?,
-        created_at: Timestamp::from_field(value, "created_at")?,
-        anchor: Some(CommentAnchor {
-            path: wire::repository_relative_path_field(value, "path")?,
-            side,
-            line,
-            commit_oid,
-        }),
-    })
-}

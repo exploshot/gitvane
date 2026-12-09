@@ -1032,6 +1032,7 @@ fn cloud_capability_sets_match_supported_adapter_operations() {
                 Capability::ForkRelationship,
                 Capability::DraftChangeRequest,
                 Capability::ReviewSummaries,
+                Capability::ReviewThreads,
                 Capability::ReviewSubmission,
                 Capability::InlineComment,
                 Capability::CheckRuns,

@@ -672,7 +672,7 @@ impl DashboardView {
         .detach();
     }
 
-    fn relocate_row(&mut self, path: String, cx: &mut Context<Self>) {
+    pub(super) fn relocate_row(&mut self, path: String, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(directory_options(copy::RELOCATE_PROMPT));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();

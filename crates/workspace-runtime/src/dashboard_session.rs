@@ -612,16 +612,27 @@ impl DashboardSession {
     }
 
     pub async fn relocate_recent(&self, path: &str, to: PathBuf) -> Result<RelocatedRepository> {
-        let was_pinned = self.pinned().await?.contains(path);
-        let (canonical, dropped_pin) = self.open_recorded(to).await?;
-        let new_path = utf8_path(&canonical)?.to_owned();
-        if new_path != path {
-            self.remove_recent(path).await?;
-            if was_pinned {
-                self.set_pinned(&new_path, true).await?;
+        let _recents = self.recents.lock().await;
+        let store = Arc::clone(&self.store);
+        let scope = Arc::clone(&self.scope);
+        let opened = run_blocking(SESSION_OPERATION, move || {
+            open_repository_tracked(store.as_ref(), scope.as_ref(), to.as_path())
+        })
+        .await?;
+        let entry = RecentRepositoryEntry {
+            path: utf8_path(&opened.canonical)?.to_owned(),
+            opened_at: 0,
+            availability: None,
+            remote: None,
+        };
+        match self.store.relocate_recent_repository(self.profile, path.to_owned(), entry).await {
+            Ok(()) => {
+                self.service.clear_row_failure(path);
+                self.service.refresh().await;
+                Ok(RelocatedRepository { canonical: opened.canonical, dropped_pin: None })
             }
+            Err(error) => Err(self.roll_back_grant(opened.canonical, opened.rollback, error).await),
         }
-        Ok(RelocatedRepository { canonical, dropped_pin })
     }
 
     pub async fn pinned(&self) -> Result<HashSet<String>> {

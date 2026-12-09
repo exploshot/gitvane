@@ -10,7 +10,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     repository_action_selector, repository_card_id, repository_card_selector,
-    repository_current_selector, repository_pin_id, unavailable_state_selector,
+    repository_current_selector, repository_pin_id, repository_title_selector,
+    unavailable_state_selector,
 };
 use crate::model::{ReadySummary, RowBody, RowView, middle_ellipsis};
 use crate::theme::{self, ThemeStyle};
@@ -132,13 +133,13 @@ fn row_action(
 }
 
 fn title_line(row: &RowView, blocked: bool) -> Div {
-    let action = repository_action_selector(&row.path, row.actions.primary);
+    let title = repository_title_selector(&row.path);
     let current = repository_current_selector(&row.path);
     div()
         .flex()
         .items_center()
         .gap_2()
-        .debug_selector(move || action)
+        .debug_selector(move || title)
         .when(blocked, |line| line.opacity(theme::DISABLED_OPACITY))
         .child(
             div().min_w_0().truncate().type_primary().child(SharedString::from(row.title.clone())),

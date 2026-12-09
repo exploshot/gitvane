@@ -1,7 +1,6 @@
 use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, Stateful, div, px};
 use workspace_runtime::dashboard::RowFailureSource;
-use workspace_runtime::dashboard_actions::RecentAction;
 use workspace_runtime::dashboard_filter::EmptyReason;
 
 use crate::atoms::{SurfaceVariant, press, press_if, surface, text_action};
@@ -95,12 +94,7 @@ impl DashboardView {
                     this.toggle_pin(pinned_path.clone(), cx)
                 })),
                 Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.run_row_action(
-                        RecentAction::Relocate,
-                        relocated.clone(),
-                        RowFailureSource::Open,
-                        cx,
-                    )
+                    this.relocate_row(relocated.clone(), cx)
                 })),
                 Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     window.focus(&this.queue_focus, cx);

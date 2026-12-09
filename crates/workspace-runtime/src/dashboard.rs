@@ -435,8 +435,7 @@ impl DashboardRow {
     }
 
     pub fn is_missing(&self) -> bool {
-        !self.is_remote()
-            && matches!(self.state.unavailable_reason(), Some(UnavailableReason::Missing))
+        matches!(self.state.unavailable_reason(), Some(UnavailableReason::Missing))
     }
 
     pub fn needs_regrant(&self) -> bool {

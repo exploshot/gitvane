@@ -8,6 +8,9 @@ use crate::copy;
 use crate::model::LoadGate;
 use crate::theme;
 
+const RANGE_SEPARATOR: &str = "..";
+const REVISION_PUNCTUATION: &str = "_-/~^@.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodeSearchStatus {
     Idle,
@@ -53,6 +56,21 @@ impl Default for CodeSearchModel {
             gate: LoadGate::default(),
         }
     }
+}
+
+fn revision_like(token: &str) -> bool {
+    !token.is_empty()
+        && !token.starts_with('.')
+        && !token.contains(RANGE_SEPARATOR)
+        && token.chars().all(|character| {
+            character.is_ascii_alphanumeric() || REVISION_PUNCTUATION.contains(character)
+        })
+}
+
+pub fn commit_range(pattern: &str) -> Option<(&str, &str)> {
+    let (base, head) = pattern.split_once(RANGE_SEPARATOR)?;
+    let (base, head) = (base.trim(), head.trim());
+    (revision_like(base) && revision_like(head)).then_some((base, head))
 }
 
 impl CodeSearchModel {

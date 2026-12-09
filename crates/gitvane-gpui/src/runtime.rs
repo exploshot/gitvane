@@ -106,14 +106,15 @@ use shared_types::{
     BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
     CommitIdentity, CommitNode, CreateLocalPullRequestRequest, DestructiveOperation,
     DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
-    GraphSeedFilter, HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JiraTransition,
-    JobId, JobProgress, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
-    LocalPullRequestId, LocalPullRequestSource, MergeConflict, MergeRecoveryToken,
-    OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
-    RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
-    ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
-    SubmoduleInspection, SuggestionApplyRequest, SyncAdvisoryCorpusRequest, WorkingFileRead,
-    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
+    GraphPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
+    HistorySearchRequest, ImageBlobRead, JiraTransition, JobId, JobProgress,
+    LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
+    LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence,
+    ProjectFileWrite, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
+    RepositorySettings, RepositoryStatus, ReviewAnalysisManifest, ReviewAnalysisPage,
+    ReviewAnalysisScope, ReviewRepositoryProgress, StackListing, SubmoduleInspection,
+    SuggestionApplyRequest, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
@@ -165,6 +166,7 @@ use crate::model::{
     AccountViews, FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange,
     PageRequest, PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget,
     RangeSummary, RepositoryData, ReviewMarksSnapshot, ReviewTarget, StackOutcome, StackPlan,
+    commit_range,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::ProviderRequestMode;
@@ -176,6 +178,7 @@ mod review_drafts;
 pub(crate) mod review_hotspots;
 
 const COMMIT_LIST_PAGE_LIMIT: u32 = 50;
+const HISTORY_RANGE_LIMIT: u32 = 200;
 const HEAD_REVISION: &str = "HEAD";
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const WATCH_OPERATION: &str = "repository_watch";
@@ -515,16 +518,6 @@ async fn read_listing<T: Send + 'static>(
     extract: fn(ReadResult) -> Result<T>,
 ) -> Listing<T> {
     Listing::from_read(read_retried(session, path, operation, extract).await)
-}
-
-async fn resolve_head(session: &Arc<DashboardSession>, path: &Path) -> Result<String> {
-    session
-        .load(
-            path.to_path_buf(),
-            ReadOperation::ResolveRevision { revision: HEAD_REVISION.to_owned() },
-        )
-        .await?
-        .into_resolve_revision()
 }
 
 async fn read_worktree_listing(
@@ -1814,7 +1807,9 @@ impl RepositoryRuntime {
 
     pub fn head_oid(&self, path: PathBuf) -> RuntimeFuture<String> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move { resolve_head(&session, &path).await })
+        run_on(&self.handle, async move {
+            resolve_revision(&session, &path, HEAD_REVISION.to_owned()).await
+        })
     }
 
     pub fn submodule_history(
@@ -2652,18 +2647,33 @@ impl RepositoryRuntime {
         path: PathBuf,
         old_sha: String,
         new_sha: String,
+        limit: Option<String>,
     ) -> RuntimeFuture<RangeSummary> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let resolve = |revision: String| {
-                session.load(path.clone(), ReadOperation::ResolveRevision { revision })
-            };
-            let old_sha = resolve(old_sha).await?.into_resolve_revision()?;
-            let new_sha = resolve(new_sha).await?.into_resolve_revision()?;
+            let old_sha = resolve_revision(&session, &path, old_sha).await?;
+            let new_sha = resolve_revision(&session, &path, new_sha).await?;
             let target = DiffTarget::TreeToTree { old_sha, new_sha };
             let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
-            let files = session.load(path, read).await?.into_diff_files()?;
+            let mut files = session.load(path, read).await?.into_diff_files()?;
+            if let Some(limit) = limit {
+                files.retain(|file| within_path(file, &limit));
+            }
             Ok(RangeSummary { target, files })
+        })
+    }
+
+    pub fn branches_containing(
+        &self,
+        path: PathBuf,
+        revision: String,
+    ) -> RuntimeFuture<Vec<BranchRef>> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::BranchesContaining { revision })
+                .await?
+                .into_branches()
         })
     }
 
@@ -2674,6 +2684,11 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<HistorySearchOutcome> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
+            if let Some((base, head)) = commit_range(&request.pattern) {
+                let base = resolve_revision(&session, &path, base.to_owned()).await?;
+                let head = resolve_revision(&session, &path, head.to_owned()).await?;
+                return history_range(&session, path, base, head).await;
+            }
             session
                 .load(path, ReadOperation::HistorySearch { request })
                 .await?
@@ -2703,21 +2718,19 @@ impl RepositoryRuntime {
         sha: String,
         parents: Vec<String>,
     ) -> RuntimeFuture<Vec<DiffFileStats>> {
-        self.diff_stats(path, commit_diff_target(&sha, &parents))
+        self.diff_stats(path, commit_diff_target(&sha, &parents), Vec::new())
     }
 
     pub fn diff_stats(
         &self,
         path: PathBuf,
         target: DiffTarget,
+        paths: Vec<String>,
     ) -> RuntimeFuture<Vec<DiffFileStats>> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {
             session
-                .load(
-                    path,
-                    ReadOperation::DiffStats { target, paths: Vec::new(), tracked_only: false },
-                )
+                .load(path, ReadOperation::DiffStats { target, paths, tracked_only: false })
                 .await?
                 .into_diff_stats()
         })
@@ -3662,4 +3675,53 @@ impl RepositoryRuntime {
             run_blocking(WATCH_OPERATION, move || hub.subscribe(&path)).await
         })
     }
+}
+
+fn within_path(file: &DiffFileSummary, limit: &str) -> bool {
+    [&file.old_path, &file.new_path].into_iter().flatten().any(|path| {
+        path.strip_prefix(limit).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
+async fn resolve_revision(
+    session: &DashboardSession,
+    path: &Path,
+    revision: String,
+) -> Result<String> {
+    session
+        .load(path.to_path_buf(), ReadOperation::ResolveRevision { revision })
+        .await?
+        .into_resolve_revision()
+}
+
+async fn history_range(
+    session: &DashboardSession,
+    path: PathBuf,
+    base: String,
+    head: String,
+) -> Result<HistorySearchOutcome> {
+    let operation = ReadOperation::LogPage {
+        request: GraphPageRequest {
+            seed_filter: Some(GraphSeedFilter { hidden_refs: vec![base], solo_ref: None }),
+            pinned_sha: None,
+            cursor: None,
+            limit: HISTORY_RANGE_LIMIT,
+        },
+        positive_refs: vec![head],
+        filter: git_engine::LogFilter::default(),
+        graph: false,
+        oneline: false,
+        cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+    };
+    let page = session.load(path, operation).await?.into_log_page()?;
+    Ok(HistorySearchOutcome {
+        examined: u32::try_from(page.nodes.len())
+            .map_err(|error| Error::Validation { reason: error.to_string() })?,
+        truncated: page.has_more || page.truncation.is_some(),
+        hits: page
+            .nodes
+            .into_iter()
+            .map(|node| HistorySearchHit { sha: node.sha, summary: node.summary })
+            .collect(),
+    })
 }

@@ -58,7 +58,9 @@ pub const SECTION_WORKTREES: &str = "Worktrees";
 pub const SECTION_SUBMODULES: &str = "Submodules";
 pub const SECTION_SUBTREES: &str = "Subtrees";
 pub const SECTION_PULL_REQUESTS: &str = "Pull requests";
-pub const SIDEBAR_FILTER_PLACEHOLDER: &str = "Filter…";
+pub const SIDEBAR_FILTER_PLACEHOLDER: &str = "Filter… or contains:<commit>";
+pub const BRANCH_CONTAINS_FAILED: &str = "Could not list the branches containing the commit";
+pub const JOB_BRANCH_CONTAINS: &str = "Finding branches containing the commit";
 pub const SIDEBAR_EMPTY: &str = "No matching entries";
 pub const SIDEBAR_EMPTY_DETAIL: &str =
     "Clear the filter to see every branch, tag, stash, worktree, submodule and subtree.";
@@ -104,8 +106,9 @@ pub const COMPARE_FORM_ACTION: &str = "Compare revisions…";
 pub const COMPARE_LOAD: &str = "Load";
 pub const COMPARE_OLD_PLACEHOLDER: &str = "Old SHA or ref";
 pub const COMPARE_NEW_PLACEHOLDER: &str = "New SHA or ref";
+pub const COMPARE_PATH_PLACEHOLDER: &str = "Limit to path (optional)";
 pub const HISTORY_FIND_PLACEHOLDER: &str = "Filter commits by message, author or SHA";
-pub const CODE_SEARCH_PLACEHOLDER: &str = "Search added or removed code in all history";
+pub const CODE_SEARCH_PLACEHOLDER: &str = "Search added or removed code, or list a range A..B";
 pub const FIND_PREVIOUS: &str = "Previous match";
 pub const FIND_NEXT: &str = "Next match";
 pub const FIND_CLOSE: &str = "Clear find";
@@ -129,8 +132,13 @@ pub const COMMIT_DATE_FORMAT: &str = "%Y-%m-%d %H:%M";
 
 pub const REPOSITORY_PATH_UNNAMED: &str = "The repository path has no directory name";
 
-pub fn compare_subject(old: &str, new: &str) -> String {
-    format!("{old}..{new}")
+const COMPARE_PATH_SEPARATOR: &str = " -- ";
+
+pub fn compare_subject(old: &str, new: &str, path: Option<&str>) -> String {
+    match path {
+        Some(path) => format!("{old}..{new}{COMPARE_PATH_SEPARATOR}{path}"),
+        None => format!("{old}..{new}"),
+    }
 }
 pub const SEARCH_FIELD_CLEAR: &str = "Clear";
 pub const COMMIT_SEARCH_SCOPE: &str = "Commits";

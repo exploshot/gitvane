@@ -37,19 +37,19 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_SCOPE_ID, COMMIT_SEARCH_SCOPE_ID,
-    COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID,
-    COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID,
-    DEPENDENCIES_SEARCH_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID,
-    HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, INSIGHTS_OPEN_ID,
-    INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB,
-    MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID,
-    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
-    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
-    compare_file_id, hunk_discard_id, hunk_revert_id, hunk_stage_id, hunk_unstage_id,
-    view_menu_item_id,
+    COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPARE_PATH_INPUT_ID,
+    COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
+    COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID, DIFF_RESIZE_HANDLE_ID,
+    DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID,
+    HISTORY_COMPARE_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_ENTER,
+    KEY_ESCAPE, KEY_SPACE, KEY_TAB, MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
+    REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
+    REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
+    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID,
+    STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID,
+    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_revert_id, hunk_stage_id,
+    hunk_unstage_id, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -62,31 +62,32 @@ use crate::jobs::{
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette,
-    CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
-    CompareField, CompareFiles, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
-    ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyConfigDialog,
-    DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffMode,
-    DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey, FileLocation, FindState,
-    GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView,
-    GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind,
-    InsightsModel, IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
-    LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel,
-    ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction, OperationsModel,
-    OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest, PaletteStep, PurgeAction,
-    RangeSummary, RebaseDraft, RefRowView, RefSection, RefSectionKind, ReleaseModel,
-    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
-    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
-    RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT,
-    SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel,
-    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention, StackModel,
-    StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu, TaskBase,
-    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, WorktreeRowView, commit_prefix, current_worktree, message_notices, next_hit,
-    reorder_block, row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, sidebar_stops,
-    stash_label, tracker_index, unavailable_line, watch_start_effect, with_saved_views,
-    with_worktree_readouts, worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    BRANCH_CONTAINS_DEBOUNCE, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel,
+    CommandAction, CommandPalette, CommandsModel, CommitCard, CommitDrafts, CommitHeader,
+    CommitMoment, CommitSelection, CompareField, CompareFiles, CompareForm, ComposerField,
+    ComposerModel, ComposerRefusal, ContainsFilter, ContextAction, ContextIntent, ContextLoad,
+    ContextMenu, DependencyConfigDialog, DependencyInsightsModel, DetailEffect, DetailModel,
+    DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
+    DivergenceKey, FileLocation, FindState, GraphColumn, GraphColumns, GraphHover, GraphInsights,
+    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel,
+    HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill, IssuesModel, LineAnchor,
+    Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
+    ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
+    OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest,
+    PaletteStep, PurgeAction, RangeSummary, RebaseDraft, RefRowView, RefSection, RefSectionKind,
+    ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
+    SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention,
+    StackModel, StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu,
+    TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
+    current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
+    saved_view_id, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
+    unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Unavailable};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
@@ -249,6 +250,8 @@ pub struct RepositoryView {
     graph_members: CommitSelection,
     graph_columns: GraphColumns,
     code_search: CodeSearchModel,
+    branch_contains: ContainsFilter,
+    branch_contains_debounce: Option<Task<()>>,
     compare_form: CompareForm,
     compare_subject: Option<String>,
     compare_file: Option<usize>,
@@ -444,6 +447,8 @@ impl RepositoryView {
             graph_members: CommitSelection::default(),
             graph_columns: GraphColumns::default(),
             code_search: CodeSearchModel::default(),
+            branch_contains: ContainsFilter::default(),
+            branch_contains_debounce: None,
             compare_form: CompareForm::default(),
             compare_subject: None,
             compare_file: None,
@@ -701,6 +706,9 @@ impl RepositoryView {
                     self.load_listings(cx);
                 }
                 let pin = self.graph.set_refs(&data.branches, &data.uncounted);
+                if let Some((generation, revision)) = self.branch_contains.refresh() {
+                    self.scan_branch_contains(generation, revision, cx);
+                }
                 if pin.cleared {
                     self.persist_pin(None, cx);
                 }
@@ -1743,8 +1751,9 @@ impl RepositoryView {
             push_note(&self.messages, copy::COMPARE_NEEDS_REVISIONS, None, cx);
             return;
         };
-        let subject = copy::compare_subject(&old, &new);
-        self.open_compare(subject, old, new, cx);
+        let path = self.compare_form.path_limit();
+        let subject = copy::compare_subject(&old, &new, path.as_deref());
+        self.open_compare(subject, old, new, path, cx);
     }
 
     pub(super) fn edit_compare_field(
@@ -1770,6 +1779,7 @@ impl RepositoryView {
         let id = match field {
             CompareField::Old => COMPARE_OLD_INPUT_ID,
             CompareField::New => COMPARE_NEW_INPUT_ID,
+            CompareField::Path => COMPARE_PATH_INPUT_ID,
         };
         self.search_field(id).on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
             if event.keystroke.key == KEY_ENTER {
@@ -1806,9 +1816,10 @@ impl RepositoryView {
             .and_then(|listing| current_worktree(&self.path, listing))
             .zip(self.working.change_counts())
             .map(|(tree, counts)| (tree.path.as_str(), WorktreeReadout::Counts(counts)));
+        let text_query = if contains_revision(&self.filter).is_some() { "" } else { &self.filter };
         self.sidebar_layout.arrange(with_saved_views(
             with_worktree_readouts(
-                sidebar_sections(data, &self.filter),
+                self.branch_contains.restrict(sidebar_sections(data, text_query)),
                 &self.worktree_counts,
                 current,
             ),
@@ -1930,28 +1941,42 @@ impl RepositoryView {
     }
 
     pub(super) fn compare_commits(&mut self, old: String, new: String, cx: &mut Context<Self>) {
-        let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new));
-        self.open_compare(subject, old, new, cx);
+        let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new), None);
+        self.open_compare(subject, old, new, None, cx);
     }
 
-    fn open_compare(&mut self, subject: String, old: String, new: String, cx: &mut Context<Self>) {
-        self.load_compare(subject, old, new, cx);
+    fn open_compare(
+        &mut self,
+        subject: String,
+        old: String,
+        new: String,
+        path: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_compare(subject, old, new, path, cx);
         self.open_diff(cx);
         cx.notify();
     }
 
     fn load_short_compare(&mut self, old: String, new: String, cx: &mut Context<Self>) {
-        let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new));
-        self.load_compare(subject, old, new, cx);
+        let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new), None);
+        self.load_compare(subject, old, new, None, cx);
     }
 
-    fn load_compare(&mut self, subject: String, old: String, new: String, cx: &mut Context<Self>) {
+    fn load_compare(
+        &mut self,
+        subject: String,
+        old: String,
+        new: String,
+        path: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.dependencies_mut(DiffSlot::History).set_commit(&new, std::slice::from_ref(&old));
         self.compare_file = None;
-        let generation = self.compare_files.begin(&subject);
+        let generation = self.compare_files.begin(&subject, path.is_some());
         self.diff.begin(&subject);
         self.compare_subject = Some(subject);
-        let loading = self.runtime.compare_files(self.path.clone(), old, new);
+        let loading = self.runtime.compare_files(self.path.clone(), old, new, path);
         self.spawn_single_flight(
             LoadKind::Diff { review: false },
             copy::JOB_LOADING_DIFF,
@@ -1990,7 +2015,8 @@ impl RepositoryView {
         let Some(target) = self.compare_files.target().cloned() else {
             return;
         };
-        let loading = self.runtime.diff_stats(self.path.clone(), target);
+        let loading =
+            self.runtime.diff_stats(self.path.clone(), target, self.compare_files.limited_paths());
         self.spawn_tracked(copy::JOB_LOADING_STATS, loading, cx, move |view, outcome, cx| {
             if let Some(Err(error)) = view.compare_files.apply_stats(generation, outcome) {
                 push_note(&view.messages, copy::DETAIL_STATS_FAILED, Some(error.to_string()), cx);
@@ -2493,8 +2519,9 @@ impl RepositoryView {
             WorkingTarget::Current => self.path.clone(),
             WorkingTarget::Inspected => self.shown_path(),
         };
-        let staged = self.runtime.diff_stats(path.clone(), DiffTarget::IndexToHead);
-        let unstaged = self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex);
+        let staged = self.runtime.diff_stats(path.clone(), DiffTarget::IndexToHead, Vec::new());
+        let unstaged =
+            self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex, Vec::new());
         let loading = async move {
             match (staged.await, unstaged.await) {
                 (Err(error), Err(_)) => Err(error),
@@ -4107,6 +4134,42 @@ impl RepositoryView {
             && self.graph.status() != GraphStatus::Failed
     }
 
+    pub(super) fn run_branch_contains(&mut self, cx: &mut Context<Self>) {
+        let begun = self.branch_contains.begin(&self.filter);
+        if begun.is_some() || contains_revision(&self.filter).is_none() {
+            self.cancel_flight(LoadKind::BranchContains, cx);
+            self.branch_contains_debounce = None;
+        }
+        let Some((generation, revision)) = begun else {
+            return;
+        };
+        self.branch_contains_debounce =
+            Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(BRANCH_CONTAINS_DEBOUNCE).await;
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| view.scan_branch_contains(generation, revision, cx));
+                }
+            }));
+    }
+
+    fn scan_branch_contains(&mut self, generation: u64, revision: String, cx: &mut Context<Self>) {
+        if !self.branch_contains.admits(generation) {
+            return;
+        }
+        let loading = self.runtime.branches_containing(self.path.clone(), revision);
+        self.spawn_single_flight(
+            LoadKind::BranchContains,
+            copy::JOB_BRANCH_CONTAINS,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if let Some(error) = view.branch_contains.apply(generation, outcome) {
+                    push_failure(&view.messages, copy::BRANCH_CONTAINS_FAILED, &error, cx);
+                }
+            },
+        );
+    }
+
     fn run_code_search(&mut self, cx: &mut Context<Self>) {
         let pattern = self.find.query().to_owned();
         if pattern.len() > theme::CODE_SEARCH_MAX_PATTERN_BYTES {
@@ -5094,6 +5157,7 @@ impl RepositoryView {
             compare_form_panel(
                 self.compare_input(CompareField::Old, cx),
                 self.compare_input(CompareField::New, cx),
+                self.compare_input(CompareField::Path, cx),
                 &self.compare_form,
                 &compare_run,
             )

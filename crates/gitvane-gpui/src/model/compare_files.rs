@@ -15,14 +15,16 @@ pub struct RangeSummary {
 pub struct CompareFiles {
     gate: LoadGate,
     subject: String,
+    limited: bool,
     target: Option<DiffTarget>,
     entries: Vec<FileEntry>,
 }
 
 impl CompareFiles {
-    pub fn begin(&mut self, subject: &str) -> u64 {
+    pub fn begin(&mut self, subject: &str, limited: bool) -> u64 {
         self.cancel();
         self.subject = subject.to_owned();
+        self.limited = limited;
         self.gate.begin()
     }
 
@@ -80,6 +82,14 @@ impl CompareFiles {
 
     pub fn path(&self, index: usize) -> Option<&str> {
         self.entries.get(index).map(|entry| entry.path.as_ref())
+    }
+
+    pub fn limited_paths(&self) -> Vec<String> {
+        if self.limited {
+            self.entries.iter().map(|entry| entry.path.to_string()).collect()
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn changed_paths(&self) -> Vec<String> {

@@ -4,6 +4,7 @@ use crate::theme;
 pub enum CompareField {
     Old,
     New,
+    Path,
 }
 
 #[derive(Debug, Default)]
@@ -11,6 +12,7 @@ pub struct CompareForm {
     open: bool,
     old: String,
     new: String,
+    path: String,
 }
 
 impl CompareForm {
@@ -30,6 +32,7 @@ impl CompareForm {
         match field {
             CompareField::Old => &self.old,
             CompareField::New => &self.new,
+            CompareField::Path => &self.path,
         }
     }
 
@@ -40,8 +43,14 @@ impl CompareForm {
         match field {
             CompareField::Old => self.old = text,
             CompareField::New => self.new = text,
+            CompareField::Path => self.path = text,
         }
         true
+    }
+
+    pub fn path_limit(&self) -> Option<String> {
+        let path = self.path.trim().trim_matches('/');
+        (!path.is_empty()).then(|| path.to_owned())
     }
 
     pub fn request(&self) -> Option<(String, String)> {

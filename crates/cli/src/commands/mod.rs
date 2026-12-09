@@ -5,6 +5,7 @@ pub mod agent_conflict;
 pub mod agent_tool;
 pub mod archive;
 pub mod branch;
+pub mod bundle;
 pub mod cat_file;
 pub mod changelog;
 pub mod checkout;
@@ -152,6 +153,7 @@ const CLONE_ABOUT: &str = "Clone a repository";
 const BRANCH_ABOUT: &str = "Inspect and manage branches";
 const CHECKOUT_ABOUT: &str = "Check out a branch or revision";
 const TAG_ABOUT: &str = "Inspect and manage tags";
+const BUNDLE_ABOUT: &str = "Create, verify and fetch from bundle files";
 const REF_ABOUT: &str = "Create, update and delete arbitrary references";
 const STASH_ABOUT: &str = "Inspect and manage stashes";
 const STAGE_ABOUT: &str = "Stage one or more paths";
@@ -536,6 +538,11 @@ pub enum Command {
     Tag {
         #[command(subcommand)]
         command: tag::TagCommand,
+    },
+    #[command(about = BUNDLE_ABOUT)]
+    Bundle {
+        #[command(subcommand)]
+        command: bundle::BundleCommand,
     },
     #[command(about = REF_ABOUT)]
     Ref {
@@ -1142,6 +1149,7 @@ async fn dispatch(
         Command::Branch { command } => branch::run(command, target).await,
         Command::Checkout { args } => checkout::run(target, args).await,
         Command::Tag { command } => tag::run(command, target).await,
+        Command::Bundle { command } => bundle::run(command, target).await,
         Command::Ref { command } => refs::run(command, target).await,
         Command::Stash { command } => stash::run(command, target).await,
         Command::Stage { args, all, update, exact, force, intent_to_add } => {

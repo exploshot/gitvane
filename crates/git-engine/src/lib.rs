@@ -23,6 +23,7 @@ pub use commit_churn::commit_churn;
 mod commit_graph;
 mod commit_heat;
 pub use commit_heat::{CommitHeat, commit_heat_batch};
+mod bundle;
 mod capped_output;
 mod conflicts;
 mod consequences;
@@ -137,6 +138,7 @@ pub use branch_integration::{
 pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;
 pub use branches::{list_branch_refs, list_branch_refs_bounded, list_branches_with_checkpoint};
+pub use bundle::{bundle_create, bundle_fetch, bundle_verify};
 pub use change_token::get_repository_change_token;
 pub use changelog::{ChangelogCommit, read_changelog_commits};
 pub use checkout::inspect_context_target;

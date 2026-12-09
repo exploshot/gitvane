@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use providers_remote::{ClientCloneProgress, ClientInvalidations, DaemonDeploymentConsent};
 use shared_errors::{Error, RemoteConnectError, Result};
+use shared_types::JobId;
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneProgressFrame, CloneStartOutcome, RemoteCloneRequest,
 };
@@ -33,6 +34,7 @@ use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryRes
 use workspace_runtime::repository_registry::{
     LabelPolicy, REPOSITORY_ALREADY_GRANTED, RegisteredRepository,
 };
+use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::remote_connections::{
     HeadlessRemoteConnection, RemoteTransportConfig, RemoteWorkerFailure, cancel_remote_clone_impl,
@@ -43,6 +45,7 @@ use crate::remote_reconnect::{Intents, ReconnectSupervision, ReconnectTarget, ca
 use crate::remote_repository_events::RepositoryEventHub;
 use crate::remote_routing::{
     mutation_request, read_request, settle_mutation, settle_read, settle_response,
+    settle_transport, transport_request,
 };
 use crate::remote_workers::{
     OutputOwner, RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerProfile,
@@ -1319,6 +1322,20 @@ impl RemoteReopener for SessionRemoteReopener {
             let session = self.session(&endpoint)?.ok_or(Error::RemoteSessionUnavailable)?;
             let result = session.request(endpoint, request).await.and_then(settle_response)?;
             settle_mutation(result, &operation)
+        })
+    }
+
+    fn transport(
+        &self,
+        endpoint: String,
+        operation: TransportOperation,
+        job: Option<JobId>,
+    ) -> DashboardFuture<'_, TransportResult> {
+        Box::pin(async move {
+            let request = transport_request(&operation, job.as_ref())?;
+            let session = self.session(&endpoint)?.ok_or(Error::RemoteSessionUnavailable)?;
+            let result = session.request(endpoint, request).await.and_then(settle_response)?;
+            settle_transport(result, &operation)
         })
     }
 }

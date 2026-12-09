@@ -14,6 +14,7 @@ use gitvane_core::remote_reopen::{
     CloneProgressReceiver, MAX_REMOTE_SESSIONS, RemoteSession, RemoteSessionConnector,
     RequestFuture, SessionFuture, SessionRemoteReopener, consent_target_for_recent,
 };
+use gitvane_core::remote_routing::is_outcome_unknown;
 use gitvane_core::remote_workers::{RemoteWorkerOrigin, RemoteWorkerSubscription, SendOutput};
 use providers_remote::{
     DaemonDeploymentConsent, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
@@ -39,6 +40,7 @@ use workspace_runtime::recent_repositories::{
     RemoteRecentLocation, RemoteRecentTarget, remote_recent_target,
 };
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+use workspace_runtime::transport::TransportOperation;
 
 const HOST: &str = "consent.example.test";
 const USER: &str = "operator";
@@ -63,6 +65,7 @@ enum Probe {
     ChangeToken,
     Refused,
     PeerClosed,
+    OutcomeUnknownOnTransport,
 }
 
 type Gate = Box<dyn Fn(usize) -> Result<(), RemoteConnectError> + Send + Sync>;
@@ -114,6 +117,13 @@ fn refusal() -> RpcResponse<RepositoryResult> {
     })
 }
 
+fn outcome_unknown() -> RpcResponse<RepositoryResult> {
+    let RpcResponse::Failure(mut failure) = refusal() else { unreachable!("refusal is a failure") };
+    failure.error.code = RpcFailureCode::OutcomeUnknown;
+    failure.error.typed = None;
+    RpcResponse::Failure(failure)
+}
+
 const DAEMON_VERSION: &str = "test-daemon";
 
 impl RemoteSession for FakeSession {
@@ -130,8 +140,19 @@ impl RemoteSession for FakeSession {
         let probe = self.probe;
         Box::pin(async move {
             assert!(self.endpoints.contains(&endpoint));
-            assert!(matches!(operation, RepositoryOperation::Read(_)));
+            assert!(matches!(
+                operation,
+                RepositoryOperation::Read(_) | RepositoryOperation::Transport(_)
+            ));
             match probe {
+                Probe::OutcomeUnknownOnTransport
+                    if matches!(operation, RepositoryOperation::Transport(_)) =>
+                {
+                    Ok(outcome_unknown())
+                }
+                Probe::OutcomeUnknownOnTransport => Ok(success(RepositoryResult::Read(
+                    ReadResult::ChangeToken(CHANGE_TOKEN.to_owned()),
+                ))),
                 Probe::ChangeToken => Ok(success(RepositoryResult::Read(ReadResult::ChangeToken(
                     CHANGE_TOKEN.to_owned(),
                 )))),
@@ -800,4 +821,28 @@ async fn location_reports_the_live_session_location_and_misses_typed() {
         reopener.location(&session_endpoint(1)),
         Err(Error::RemoteSessionUnavailable)
     ));
+}
+
+#[tokio::test]
+async fn remote_transport_surfaces_an_unknown_outcome_and_refuses_a_misjobbed_pull() {
+    let connector = FakeConnector::open(Probe::OutcomeUnknownOnTransport);
+    let (_reopener, reopen) = reopen_over(&connector);
+    let endpoint = session_endpoint(0);
+    assert_eq!(reopen.reopen(RECENT).await, ReopenOutcome::Reopened { endpoint: endpoint.clone() });
+    let fetch = TransportOperation::Fetch {
+        request: shared_types::FetchRequest {
+            remote_name: "origin".to_owned(),
+            refspecs: Vec::new(),
+            prune: false,
+            download_tags: false,
+        },
+    };
+    let unknown = reopen.transport(endpoint.clone(), fetch.clone(), None).await.unwrap_err();
+    assert!(is_outcome_unknown(&unknown));
+    let misjobbed = reopen.transport(
+        endpoint,
+        fetch,
+        Some(shared_types::JobId { query_key: "pull".to_owned(), sequence: 1 }),
+    );
+    assert!(matches!(misjobbed.await, Err(Error::Validation { .. })));
 }

@@ -1,15 +1,18 @@
 use shared_errors::{Error, Result};
-use shared_types::RepositoryEndpoint;
 use shared_types::endpoint::{REMOTE_SCHEME, parse_repository_endpoint};
-use shared_types::remote_protocol::RpcResponse;
+use shared_types::remote_protocol::{RpcFailureCode, RpcResponse};
+use shared_types::{JobId, RepositoryEndpoint};
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::live_jobs::rpc_failure;
+use crate::remote_connections::remote_code;
 
 const RESULT_MISMATCH: &str = "remote result mismatch";
+const TRANSPORT_JOB: &str = "remote pulls require a job identity; fetch and push accept none";
 
 pub fn unsupported() -> Error {
     Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }
@@ -64,6 +67,37 @@ pub fn settle_mutation(
 ) -> Result<MutationResult> {
     match result {
         RepositoryResult::Mutation(value) if value.matches(operation) => Ok(value),
+        _ => Err(mismatch()),
+    }
+}
+
+pub fn is_outcome_unknown(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::RemoteCall { code, .. } if *code == remote_code(RpcFailureCode::OutcomeUnknown).0
+    )
+}
+
+pub fn transport_request(
+    operation: &TransportOperation,
+    job: Option<&JobId>,
+) -> Result<RepositoryOperation> {
+    let pull = matches!(
+        operation,
+        TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. }
+    );
+    if pull != job.is_some() {
+        return Err(Error::Validation { reason: TRANSPORT_JOB.to_owned() });
+    }
+    Ok(RepositoryOperation::Transport(operation.clone()))
+}
+
+pub fn settle_transport(
+    result: RepositoryResult,
+    operation: &TransportOperation,
+) -> Result<TransportResult> {
+    match result {
+        RepositoryResult::Transport(value) if value.matches(operation) => Ok(value),
         _ => Err(mismatch()),
     }
 }

@@ -4,6 +4,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use shared_errors::{Error, RemoteConnectError, Result};
+use shared_types::JobId;
 use shared_types::endpoint::REMOTE_SCHEME;
 
 use crate::dashboard::{
@@ -12,6 +13,7 @@ use crate::dashboard::{
 use crate::jobs::JobLane;
 use crate::mutations::{MutationOperation, MutationResult};
 use crate::reads::{ReadOperation, ReadResult};
+use crate::transport::{TransportOperation, TransportResult};
 
 pub type ConnectFuture<'a> =
     Pin<Box<dyn Future<Output = std::result::Result<String, RemoteConnectError>> + Send + 'a>>;
@@ -32,6 +34,14 @@ pub trait RemoteReopener: Send + Sync + 'static {
         _endpoint: String,
         _operation: MutationOperation,
     ) -> DashboardFuture<'_, MutationResult> {
+        Box::pin(async { Err(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }) })
+    }
+    fn transport(
+        &self,
+        _endpoint: String,
+        _operation: TransportOperation,
+        _job: Option<JobId>,
+    ) -> DashboardFuture<'_, TransportResult> {
         Box::pin(async { Err(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }) })
     }
 }
@@ -145,6 +155,15 @@ impl RemoteReopen {
         operation: MutationOperation,
     ) -> DashboardFuture<'_, MutationResult> {
         self.reopener.mutate(endpoint, operation)
+    }
+
+    pub fn transport(
+        &self,
+        endpoint: String,
+        operation: TransportOperation,
+        job: Option<JobId>,
+    ) -> DashboardFuture<'_, TransportResult> {
+        self.reopener.transport(endpoint, operation, job)
     }
 
     pub fn new(reopener: Arc<dyn RemoteReopener>, policy: RetryPolicy) -> Self {

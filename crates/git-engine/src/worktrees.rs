@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 #[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -1365,12 +1367,23 @@ fn present<T>(result: std::io::Result<T>) -> Result<Option<T>, Error> {
     }
 }
 
-fn read_worktree_link(path: &Path) -> Result<Option<String>, Error> {
-    let Some(file) = present(std::fs::File::open(path))? else {
-        return Ok(None);
+fn read_link_bytes(path: &Path, operation: &'static str) -> Result<Option<Vec<u8>>, Error> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if is_absent(&error) => return Ok(None),
+        Err(error) => return Err(worktree_err(operation, &error.to_string())),
     };
     let mut bytes = Vec::new();
-    file.take((MAX_WORKTREE_LINK_BYTES + 1) as u64).read_to_end(&mut bytes).map_err(prune_error)?;
+    file.take((MAX_WORKTREE_LINK_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| worktree_err(operation, &error.to_string()))?;
+    Ok(Some(bytes))
+}
+
+fn read_worktree_link(path: &Path) -> Result<Option<String>, Error> {
+    let Some(bytes) = read_link_bytes(path, PRUNE_OPERATION)? else {
+        return Ok(None);
+    };
     if bytes.len() > MAX_WORKTREE_LINK_BYTES {
         return Err(worktree_err(PRUNE_OPERATION, WORKTREE_LINK_TOO_LONG));
     }
@@ -1569,8 +1582,6 @@ fn unignored_nested_repository(repo: &Repository, checkout: &Path) -> Result<boo
 
 #[cfg(unix)]
 fn worktree_removal_path(bytes: &[u8]) -> Result<&Path, Error> {
-    use std::os::unix::ffi::OsStrExt;
-
     Ok(Path::new(std::ffi::OsStr::from_bytes(bytes)))
 }
 
@@ -5127,15 +5138,14 @@ fn resolve_outside_repository_path(
 }
 
 fn reject_registered_agent_target(repo: &Repository, target: &Path) -> Result<(), Error> {
-    let expected_link = target.join(GITLINK_FILE).to_string_lossy().into_owned();
+    let expected_link = target.join(GITLINK_FILE);
     let Some(entries) = present(std::fs::read_dir(repo.commondir().join(WORKTREE_ADMIN_DIR)))?
     else {
         return Ok(());
     };
     for entry in entries {
         let entry = entry.map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
-        let link = read_worktree_link(&entry.path().join(GITDIR_FILE))?;
-        if link.as_deref() != Some(expected_link.as_str()) {
+        if registered_gitlink(&entry.path())?.as_deref() != Some(expected_link.as_path()) {
             continue;
         }
         let name = entry.file_name();
@@ -5147,6 +5157,27 @@ fn reject_registered_agent_target(repo: &Repository, target: &Path) -> Result<()
         return reject_conflicting_worktree_path(&[record], target, false);
     }
     Ok(())
+}
+
+fn registered_gitlink(admin: &Path) -> Result<Option<PathBuf>, Error> {
+    let Some(bytes) = read_link_bytes(&admin.join(GITDIR_FILE), ADD_OPERATION)? else {
+        return Ok(None);
+    };
+    if bytes.len() > MAX_WORKTREE_LINK_BYTES {
+        return Ok(None);
+    }
+    let link = Path::new(std::ffi::OsStr::from_bytes(bytes.trim_ascii_end()));
+    let mut resolved = PathBuf::new();
+    for component in canonicalize_path(admin, ADD_OPERATION)?.join(link).components() {
+        match component {
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            Component::CurDir => {}
+            other => resolved.push(other),
+        }
+    }
+    Ok(Some(resolved))
 }
 
 fn reject_conflicting_worktree_path(

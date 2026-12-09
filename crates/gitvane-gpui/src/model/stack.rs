@@ -27,7 +27,10 @@ use crate::model::stack_operation::{
     AgentLane, AgentTrack, agent_entries, pause_detail, pause_entries, selected_pause, step_entries,
 };
 use crate::model::times::relative_long;
-use crate::model::{InspectorField, LoadGate, ManagementConfirmation, short_oid, stack_rails};
+use crate::model::{
+    InspectorField, LoadGate, ManagementConfirmation, SidebarKey, cursor_target, short_oid,
+    stack_rails,
+};
 
 const MILLIS_PER_SECOND: i64 = 1000;
 const RESTORE_POINT_VISIBLE_LIMIT: usize = 3;
@@ -1249,6 +1252,15 @@ fn checkout_action(summary: Option<&StackBranchSummary>, index: usize) -> Option
     summary.is_some_and(|summary| !summary.checked_out).then_some(StackAction::Checkout(index))
 }
 
+fn visible_order(stack: &Stack, collapsed: &[String]) -> Vec<usize> {
+    let (nodes, edges, kept) = pruned(stack, &hidden_branches(stack, collapsed));
+    stack_rails(&nodes, &edges).into_iter().map(|(index, _)| kept[index]).collect()
+}
+
+fn node_index(stack: &Stack, branch: &str) -> Option<usize> {
+    stack.nodes.iter().position(|node| node.branch_name == branch)
+}
+
 fn walk_order(stack: &Stack) -> Vec<usize> {
     stack_rails(&stack.nodes, &stack.edges).into_iter().map(|(index, _)| index).collect()
 }
@@ -2459,6 +2471,44 @@ impl StackModel {
         let name =
             self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?.branch_name.clone();
         self.reveal(name)
+    }
+
+    pub fn key_action(&self, key: SidebarKey) -> Option<StackAction> {
+        let stack = self.selected().ok()?;
+        let order = visible_order(stack, &self.collapsed);
+        let current = self.focused_index(stack);
+        let position = current.and_then(|index| order.iter().position(|row| *row == index));
+        let branch = |index: usize| stack.nodes[index].branch_name.as_str();
+        let folded = |index: usize| self.collapsed.iter().any(|lane| lane == branch(index));
+        match (key, current?) {
+            (SidebarKey::Move(movement), _) => {
+                let target = cursor_target(movement, position, order.len())?;
+                order.get(target).map(|index| StackAction::SelectBranch(*index))
+            }
+            (SidebarKey::Open, index) => {
+                let summary = self
+                    .data
+                    .as_ref()?
+                    .summaries
+                    .iter()
+                    .find(|row| row.branch_name == branch(index));
+                checkout_action(summary, index)
+            }
+            (SidebarKey::Expand, index) if folded(index) => Some(StackAction::ToggleLane(index)),
+            (SidebarKey::Expand, index) => {
+                let child = *primary_children(stack).get(branch(index))?.first()?;
+                node_index(stack, child).map(StackAction::SelectBranch)
+            }
+            (SidebarKey::Collapse, index)
+                if child_count(stack, branch(index)) > 0 && !folded(index) =>
+            {
+                Some(StackAction::ToggleLane(index))
+            }
+            (SidebarKey::Collapse, index) => {
+                let parent = primary_parent(stack, branch(index))?;
+                node_index(stack, &parent.parent_branch).map(StackAction::SelectBranch)
+            }
+        }
     }
 
     pub fn step_focus(&mut self, forward: bool) -> Result<(), StackRefusal> {

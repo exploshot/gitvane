@@ -1,6 +1,7 @@
 use std::time::SystemTime;
 
-use gpui::{ClipboardItem, Context, Div};
+use gpui::prelude::*;
+use gpui::{ClipboardItem, Context, Div, KeyDownEvent, MouseButton};
 
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
@@ -9,12 +10,12 @@ use super::{LoadKind, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
 use crate::jobs::{JobAction, JobOutcome};
-use crate::model::is_browsable;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     ConflictScope, SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal, import_issues,
     submission_notice,
 };
+use crate::model::{SidebarKey, is_browsable};
 use crate::organisms::{IntentAction, StackFormView, StackHandler, StackSide, stack_panel};
 use crate::runtime::{credential_warning_sink, drain_warnings};
 
@@ -560,11 +561,19 @@ impl RepositoryView {
         }
     }
 
+    fn stack_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let action = SidebarKey::of(&event.keystroke).and_then(|key| self.stack.key_action(key));
+        if let Some(action) = action {
+            self.stack_action(action, cx);
+        }
+    }
+
     pub(super) fn stack_panel(&self, cx: &mut Context<Self>) -> Div {
         let form = self.stack.renaming().then(|| StackFormView {
             subject: self.stack.form_subject(),
             input: self.search_field(STACK_INPUT_ID),
         });
+        let focus = self.stack_focus_handle.clone();
         stack_panel(
             &self.stack.body(epoch_seconds(SystemTime::now())),
             form,
@@ -574,6 +583,13 @@ impl RepositoryView {
             self.stack_side(cx),
             &self.stack_handler(cx),
         )
+        .track_focus(&self.stack_focus_handle)
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            if this.stack_focus_handle.is_focused(window) {
+                this.stack_key(event, cx);
+            }
+        }))
     }
 
     fn stack_side(&self, cx: &mut Context<Self>) -> StackSide<'_> {

@@ -7,6 +7,7 @@ use shared_types::{
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::operations::OperationAction;
+use super::rebase::short_oid;
 use crate::copy;
 use crate::element_ids;
 use crate::messages::MessageSeverity;

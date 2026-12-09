@@ -77,8 +77,13 @@ def binary_schema(directory: Path) -> int:
 
 def record_schema(release: Path, schema: int) -> None:
     with tempfile.NamedTemporaryFile('w', dir=release, prefix=STAGED_PREFIX, delete=False) as partial:
-        partial.write(f'{schema}\n')
-    os.replace(partial.name, release / SCHEMA_FILE)
+        try:
+            partial.write(f'{schema}\n')
+            partial.flush()
+            os.replace(partial.name, release / SCHEMA_FILE)
+        except BaseException:
+            Path(partial.name).unlink(missing_ok=True)
+            raise
 
 
 def add_release(source: Path, releases: Path) -> str:

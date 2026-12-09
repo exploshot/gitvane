@@ -153,6 +153,7 @@ pub fn aggregate_agent_runs(
 pub async fn repository_agent_run_stats(
     services: &RunServices,
     repository_path: String,
+    created_since_ms: Option<i64>,
 ) -> Result<RepositoryAgentRunStatsOutcome> {
     validate_agent_run_repository_path(&repository_path)?;
     match path_available(Path::new(&repository_path)) {
@@ -199,6 +200,9 @@ pub async fn repository_agent_run_stats(
         };
         let (rows, next) = page.into_parts();
         for run in rows {
+            if created_since_ms.is_some_and(|since| run.created_at_ms < since) {
+                continue;
+            }
             let reported = usage.get(&run.run_id).copied();
             stats.observe(run, reported)?;
         }

@@ -229,11 +229,13 @@ pub async fn execute(
             .list(repository_path(admission)?, cursor, limit)
             .await
             .map(AgentRunResult::List),
-        AgentRunOperation::Stats => {
-            crate::agent_stats::repository_agent_run_stats(services, repository_path(admission)?)
-                .await
-                .map(AgentRunResult::Stats)
-        }
+        AgentRunOperation::Stats => crate::agent_stats::repository_agent_run_stats(
+            services,
+            repository_path(admission)?,
+            None,
+        )
+        .await
+        .map(AgentRunResult::Stats),
         AgentRunOperation::Replay { since_sequence } => services
             .replay_events_since(repository_path(admission)?, since_sequence)
             .await

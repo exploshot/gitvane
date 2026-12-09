@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Local, NaiveDate};
+use chrono::{DateTime, Local, NaiveDate, NaiveTime, Offset, TimeDelta};
 use shared_types::AgentRun;
 use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStatsOutcome};
 
@@ -103,6 +103,14 @@ fn tile(label: &'static str, value: String) -> StatTile {
 fn day_of(run: &AgentRun) -> Option<NaiveDate> {
     DateTime::from_timestamp_millis(run.created_at_ms)
         .map(|started| started.with_timezone(&Local).date_naive())
+}
+
+pub fn throughput_window_start_ms() -> i64 {
+    let now = Local::now();
+    let span = TimeDelta::days(theme::AGENT_METRICS_THROUGHPUT_DAYS as i64 - 1);
+    let first = now.date_naive() - span;
+    let utc_midnight = first.and_time(NaiveTime::MIN).and_utc().timestamp_millis();
+    utc_midnight - i64::from(now.offset().fix().local_minus_utc()) * MILLIS_PER_SECOND
 }
 
 fn days(runs: &[AgentRun], today: NaiveDate) -> Vec<DayRow> {

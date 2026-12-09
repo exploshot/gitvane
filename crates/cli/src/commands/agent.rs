@@ -1004,9 +1004,10 @@ async fn run_with_services_mode(
             list_output(page)
         }
         RunCommand::Stats => {
-            let stats =
-                workspace_runtime::agent_stats::repository_agent_run_stats(services, repository)
-                    .await?;
+            let stats = workspace_runtime::agent_stats::repository_agent_run_stats(
+                services, repository, None,
+            )
+            .await?;
             stats_output(&stats)
         }
         RunCommand::Replay { since_sequence } => {

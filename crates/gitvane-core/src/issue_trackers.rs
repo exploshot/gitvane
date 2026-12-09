@@ -1178,32 +1178,13 @@ async fn connect_with_token(
     let client =
         service.http.client(ValidatedTrackerConnection::new(&canonical)?, token.clone())?;
     client.verify_account().await?;
-    let _edit = service.edits.lock().await;
-    let lock = service.store.provider_refresh_lock();
-    let connection_id = canonical.connection_id.clone();
-    let _connection_lock = blocking_store(move || lock.acquire(&connection_id)).await?;
-    let credential_update = service.begin_credential_update(&canonical.connection_id).await?;
-    let previous = previous_connection_at_origin(service, &canonical).await?;
-    service.invalidate_connection(&canonical.connection_id).await?;
-    service.credentials.save_guarded(
-        &ValidatedTrackerConnection::new(&canonical)?,
-        &token,
-        Arc::clone(&credential_update) as Arc<dyn Send + Sync>,
-    )?;
-    let store = Arc::clone(&service.store);
-    let saved = canonical.clone();
-    let persisted = blocking_store(move || store::put_tracker_connection(&store, &saved)).await;
-    persist_connected_tracker(
-        canonical.clone(),
-        previous.is_some(),
-        || persisted,
-        || {
-            service.credentials.disconnect_guarded(
-                &ValidatedTrackerConnection::new(&canonical)?,
-                Arc::clone(&credential_update) as Arc<dyn Send + Sync>,
-            )
-        },
+    replace_credentialed_connection(
+        service,
+        canonical,
+        |validated, update| service.credentials.save_guarded(validated, &token, update),
+        |validated, update| service.credentials.disconnect_guarded(validated, update),
     )
+    .await
 }
 
 pub async fn connect_jira_impl(
@@ -1232,6 +1213,21 @@ async fn connect_jira_with_credential(
         JiraCredential::new(credential.email(), credential.token().clone())?,
     )?;
     client.verify_account().await?;
+    replace_credentialed_connection(
+        service,
+        canonical,
+        |validated, update| service.jira_credentials.save_guarded(validated, &credential, update),
+        |validated, update| service.jira_credentials.disconnect_guarded(validated, update),
+    )
+    .await
+}
+
+async fn replace_credentialed_connection(
+    service: &TrackerService,
+    canonical: TrackerConnection,
+    save: impl FnOnce(&ValidatedTrackerConnection, Arc<dyn Send + Sync>) -> Result<(), Error>,
+    disconnect: impl FnOnce(&ValidatedTrackerConnection, Arc<dyn Send + Sync>) -> Result<(), Error>,
+) -> Result<TrackerPersistence, Error> {
     let _edit = service.edits.lock().await;
     let lock = service.store.provider_refresh_lock();
     let connection_id = canonical.connection_id.clone();
@@ -1240,11 +1236,7 @@ async fn connect_jira_with_credential(
     let previous = previous_connection_at_origin(service, &canonical).await?;
     service.invalidate_connection(&canonical.connection_id).await?;
     let validated = ValidatedTrackerConnection::new(&canonical)?;
-    service.jira_credentials.save_guarded(
-        &validated,
-        &credential,
-        Arc::clone(&credential_update) as Arc<dyn Send + Sync>,
-    )?;
+    save(&validated, Arc::clone(&credential_update) as Arc<dyn Send + Sync>)?;
     let store = Arc::clone(&service.store);
     let saved = canonical.clone();
     let persisted = blocking_store(move || store::put_tracker_connection(&store, &saved)).await;
@@ -1252,12 +1244,7 @@ async fn connect_jira_with_credential(
         canonical,
         previous.is_some(),
         || persisted,
-        || {
-            service.jira_credentials.disconnect_guarded(
-                &validated,
-                Arc::clone(&credential_update) as Arc<dyn Send + Sync>,
-            )
-        },
+        || disconnect(&validated, credential_update as Arc<dyn Send + Sync>),
     )
 }
 

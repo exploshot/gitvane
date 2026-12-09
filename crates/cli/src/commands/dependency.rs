@@ -159,7 +159,7 @@ fn configured() -> Result<(std::path::PathBuf, DependencyInsightSettings), Error
 }
 
 fn network_permission(allowed: bool, configured: &DependencyInsightSettings) -> Result<(), Error> {
-    if !allowed && configured.offline_only {
+    if !allowed && !configured.network_mode.is_online() {
         return Err(Error::Validation { reason: NETWORK_PERMISSION_REQUIRED.to_owned() });
     }
     Ok(())

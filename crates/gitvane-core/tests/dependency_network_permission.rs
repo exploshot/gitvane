@@ -53,8 +53,7 @@ fn scan_fixture()
         ecosystems: vec![Ecosystem::Npm],
     };
     let settings = DependencyInsightSettings {
-        online_scan_enabled: true,
-        offline_only: false,
+        network_mode: shared_types::DependencyNetworkMode::Online,
         ..DependencyInsightSettings::default()
     };
     (scope, rows, settings)
@@ -62,18 +61,12 @@ fn scan_fixture()
 
 #[test]
 fn online_scan_requires_a_host_grant_or_persisted_network_setting() {
-    let mut settings = DependencyInsightSettings {
-        online_scan_enabled: true,
-        ..DependencyInsightSettings::default()
-    };
+    let mut settings = DependencyInsightSettings::default();
     assert!(require_online_with_host(&settings, false).is_err());
     assert!(require_online_with_host(&settings, true).is_ok());
 
-    settings.offline_only = false;
+    settings.network_mode = shared_types::DependencyNetworkMode::Online;
     assert!(require_online_with_host(&settings, false).is_ok());
-
-    settings.online_scan_enabled = false;
-    assert!(require_online_with_host(&settings, true).is_err());
 }
 
 #[test]
@@ -159,7 +152,10 @@ async fn shared_scan_rechecks_network_permission_before_lookup() {
         version: Some("1.0.0".to_owned()),
     };
     let transport = RecordingTransport(Mutex::new(Vec::new()));
-    let revoked = DependencyInsightSettings { offline_only: true, ..settings.clone() };
+    let revoked = DependencyInsightSettings {
+        network_mode: shared_types::DependencyNetworkMode::Offline,
+        ..settings.clone()
+    };
     let result = scan_rows(
         ScanRows { scope, head: rows },
         &[selector],

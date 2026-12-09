@@ -10,15 +10,16 @@ use shared_types::{
     DEPENDENCY_ECOSYSTEMS, DEPENDENCY_INSIGHT_STATUS_COUNT, DEPENDENCY_INSIGHT_STATUSES,
     DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DeclaredConstraint, DependencyAnalysisScope,
     DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightReport,
-    DependencyInsightSettings, DependencyInsightStatus, Ecosystem, EcosystemAdvisoryCount,
-    EcosystemCorpusStatus, MAX_ADVISORY_ALIASES, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES,
-    MAX_ADVISORY_BUNDLE_BYTES, MAX_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_FINDINGS,
-    MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES, MAX_ADVISORY_SYNC_CADENCE_HOURS,
-    MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_PATH_BYTES,
-    MAX_DEPENDENCY_VERSION_BYTES, MIN_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_SYNC_CADENCE_HOURS,
-    OSV_BULK_EXPORT_SOURCE_NAME, PACKAGE_SOURCE_COUNT, PACKAGE_SOURCES, PackageSource,
-    ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion, SourceSpan,
-    SurfaceDensity, SyncAdvisoryCorpusRequest, TransmittablePackageName,
+    DependencyInsightSettings, DependencyInsightStatus, DependencyNetworkMode, Ecosystem,
+    EcosystemAdvisoryCount, EcosystemCorpusStatus, MAX_ADVISORY_ALIASES,
+    MAX_ADVISORY_ARCHIVE_ENTRY_BYTES, MAX_ADVISORY_BUNDLE_BYTES, MAX_ADVISORY_CORPUS_BYTES,
+    MAX_ADVISORY_FINDINGS, MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES,
+    MAX_ADVISORY_SYNC_CADENCE_HOURS, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES,
+    MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_VERSION_BYTES, MIN_ADVISORY_CORPUS_BYTES,
+    MIN_ADVISORY_SYNC_CADENCE_HOURS, OSV_BULK_EXPORT_SOURCE_NAME, PACKAGE_SOURCE_COUNT,
+    PACKAGE_SOURCES, PackageSource, ReleaseAvailability, ReleaseState, ResolutionState,
+    ResolvedVersion, SourceSpan, SurfaceDensity, SyncAdvisoryCorpusRequest,
+    TransmittablePackageName,
 };
 
 const DEPENDENCY_INSIGHTS_SOURCE: &str = include_str!("../src/dependency_insights.rs");
@@ -133,8 +134,7 @@ fn rejection(error: Error) -> DependencyInsightsRejection {
 #[test]
 fn settings_default_to_offline_both_ecosystems_and_a_one_gibibyte_budget() {
     let settings = DependencyInsightSettings::default();
-    assert!(!settings.online_scan_enabled);
-    assert!(settings.offline_only);
+    assert_eq!(settings.network_mode, DependencyNetworkMode::Offline);
     assert_eq!(settings.enabled_ecosystems, vec![Ecosystem::Npm, Ecosystem::CratesIo]);
     assert_eq!(settings.enabled_ecosystems.len(), source_variant_count("Ecosystem"));
     assert_eq!(settings.corpus_budget_bytes, BYTES_PER_GIBIBYTE);
@@ -150,9 +150,8 @@ fn settings_travel_in_camel_case_and_reject_an_unrecognised_key() {
     assert_eq!(
         encoded,
         json!({
-            "offlineOnly": true,
+            "networkMode": "offline",
             "enabledEcosystems": ["npm", "cratesIo"],
-            "onlineScanEnabled": false,
             "syncCadenceHours": DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
             "corpusBudgetBytes": DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
         })
@@ -162,10 +161,10 @@ fn settings_travel_in_camel_case_and_reject_an_unrecognised_key() {
     assert_eq!(decoded, settings);
 
     let rejected = [
-        json!({ "online_scan_enabled": true }),
+        json!({ "network_mode": "online" }),
         json!({ "enabled_ecosystems": ["npm"] }),
         json!({ "transmitPrivateNames": true }),
-        json!({ "onlineScanEnabled": true, "advisoryFeedTier": "premium" }),
+        json!({ "networkMode": "online", "advisoryFeedTier": "premium" }),
     ];
     assert_eq!(rejected.len(), 4);
     for value in rejected {
@@ -182,14 +181,8 @@ fn settings_travel_in_camel_case_and_reject_an_unrecognised_key() {
     }
 }
 
-fn encoded_keys() -> [&'static str; 5] {
-    [
-        "offlineOnly",
-        "enabledEcosystems",
-        "onlineScanEnabled",
-        "syncCadenceHours",
-        "corpusBudgetBytes",
-    ]
+fn encoded_keys() -> [&'static str; 4] {
+    ["networkMode", "enabledEcosystems", "syncCadenceHours", "corpusBudgetBytes"]
 }
 
 #[test]
@@ -205,7 +198,7 @@ fn stored_settings_without_dependency_insights_decode_to_the_default() {
     assert_eq!(decoded.dependency_insights, DependencyInsightSettings::default());
 
     let encoded = serde_json::to_value(AppSettings::default()).expect("serialize app settings");
-    assert_eq!(encoded["dependencyInsights"]["onlineScanEnabled"], json!(false));
+    assert_eq!(encoded["dependencyInsights"]["networkMode"], json!("offline"));
     assert_eq!(encoded["dependencyInsights"]["enabledEcosystems"], json!(["npm", "cratesIo"]));
 }
 

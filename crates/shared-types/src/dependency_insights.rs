@@ -758,12 +758,25 @@ pub struct SyncAdvisoryCorpusRequest {
     pub force: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DependencyNetworkMode {
+    #[default]
+    Offline,
+    Online,
+}
+
+impl DependencyNetworkMode {
+    pub const fn is_online(self) -> bool {
+        matches!(self, Self::Online)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct DependencyInsightSettings {
-    pub offline_only: bool,
+    pub network_mode: DependencyNetworkMode,
     pub enabled_ecosystems: Vec<Ecosystem>,
-    pub online_scan_enabled: bool,
     pub sync_cadence_hours: u32,
     pub corpus_budget_bytes: u64,
 }
@@ -771,9 +784,8 @@ pub struct DependencyInsightSettings {
 impl Default for DependencyInsightSettings {
     fn default() -> Self {
         Self {
-            offline_only: true,
+            network_mode: DependencyNetworkMode::Offline,
             enabled_ecosystems: default_enabled_ecosystems(),
-            online_scan_enabled: false,
             sync_cadence_hours: DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
             corpus_budget_bytes: DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
         }

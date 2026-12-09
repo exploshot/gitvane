@@ -16,10 +16,10 @@ use shared_types::{
     DeclaredConstraint, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
     DependencyInsight, DependencyInsightReport, DependencyInsightSelector,
     DependencyInsightSettings, DependencyInsightStatus, DependencyInventory,
-    DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
-    DependencyPolicyState, DependencyReadLimit, DependencyRelation, DependencyRevision,
-    DependencyUnavailable, Ecosystem, PackageSource, ReleaseAvailability, ReleaseState,
-    ResolutionState, ResolvedVersion,
+    DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead,
+    DependencyNetworkMode, DependencyNode, DependencyPolicyState, DependencyReadLimit,
+    DependencyRelation, DependencyRevision, DependencyUnavailable, Ecosystem, PackageSource,
+    ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::fetch_dependency_inventory;
@@ -218,7 +218,7 @@ pub fn detail_from(
 }
 
 pub fn online_scan_available(settings: &DependencyInsightSettings) -> bool {
-    !settings.offline_only && settings.online_scan_enabled
+    settings.network_mode.is_online()
 }
 
 pub fn summarize_file<'a>(
@@ -684,7 +684,7 @@ pub fn require_online_with_host(
     host_network_allowed: bool,
 ) -> Result<()> {
     settings.validated()?;
-    if !settings.online_scan_enabled || (settings.offline_only && !host_network_allowed) {
+    if !settings.network_mode.is_online() && !host_network_allowed {
         return Err(Error::DependencyInsights {
             reason: DependencyInsightsRejection::OnlineScanDisabled,
         });
@@ -824,7 +824,7 @@ where
     let mut current = load_settings().await?;
     require_online_with_host(&current, host_network_allowed)?;
     if host_network_allowed {
-        current.offline_only = false;
+        current.network_mode = DependencyNetworkMode::Online;
     }
     current.ecosystem_enabled(ecosystem)?;
     Ok(current)

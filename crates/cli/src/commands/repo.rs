@@ -416,9 +416,8 @@ enum SettingsKey {
     AppearanceGraphHoverLineage,
     DiffLayout,
     ReviewOrder,
-    DependencyOfflineOnly,
+    DependencyNetworkMode,
     DependencyEnabledEcosystems,
-    DependencyOnlineScanEnabled,
     DependencySyncCadenceHours,
     DependencyCorpusBudgetBytes,
     BranchIntegrationDefaultOperation,
@@ -464,9 +463,8 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.appearance.graphHoverLineage", SettingsKey::AppearanceGraphHoverLineage),
     ("app.diffLayout", SettingsKey::DiffLayout),
     ("app.reviewOrder", SettingsKey::ReviewOrder),
-    ("app.dependencyInsights.offlineOnly", SettingsKey::DependencyOfflineOnly),
+    ("app.dependencyInsights.networkMode", SettingsKey::DependencyNetworkMode),
     ("app.dependencyInsights.enabledEcosystems", SettingsKey::DependencyEnabledEcosystems),
-    ("app.dependencyInsights.onlineScanEnabled", SettingsKey::DependencyOnlineScanEnabled),
     ("app.dependencyInsights.syncCadenceHours", SettingsKey::DependencySyncCadenceHours),
     ("app.dependencyInsights.corpusBudgetBytes", SettingsKey::DependencyCorpusBudgetBytes),
     ("app.branchIntegration.defaultOperation", SettingsKey::BranchIntegrationDefaultOperation),
@@ -562,14 +560,11 @@ impl SettingsKey {
             }
             Self::DiffLayout => setting_value(&settings.app.diff_layout),
             Self::ReviewOrder => setting_value(&settings.app.review_order),
-            Self::DependencyOfflineOnly => {
-                setting_value(&settings.app.dependency_insights.offline_only)
+            Self::DependencyNetworkMode => {
+                setting_value(&settings.app.dependency_insights.network_mode)
             }
             Self::DependencyEnabledEcosystems => {
                 setting_value(&settings.app.dependency_insights.enabled_ecosystems)
-            }
-            Self::DependencyOnlineScanEnabled => {
-                setting_value(&settings.app.dependency_insights.online_scan_enabled)
             }
             Self::DependencySyncCadenceHours => {
                 setting_value(&settings.app.dependency_insights.sync_cadence_hours)
@@ -764,17 +759,13 @@ impl SettingsKey {
             Self::ReviewOrder => {
                 settings.app.review_order = serde_json::from_str(value).map_err(|_| invalid())?
             }
-            Self::DependencyOfflineOnly => {
-                settings.app.dependency_insights.offline_only =
-                    value.parse().map_err(|_| invalid())?
+            Self::DependencyNetworkMode => {
+                settings.app.dependency_insights.network_mode =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
             }
             Self::DependencyEnabledEcosystems => {
                 settings.app.dependency_insights.enabled_ecosystems =
                     serde_json::from_str(value).map_err(|_| invalid())?
-            }
-            Self::DependencyOnlineScanEnabled => {
-                settings.app.dependency_insights.online_scan_enabled =
-                    value.parse().map_err(|_| invalid())?
             }
             Self::DependencySyncCadenceHours => {
                 settings.app.dependency_insights.sync_cadence_hours =
@@ -1097,7 +1088,7 @@ fn settings_text(settings: &SettingsScopes) -> String {
     format!(
         "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {SETTINGS_OS_SANDBOX_AGENTS_LABEL} {}\n",
         settings.app.review_order.version,
-        if settings.app.dependency_insights.online_scan_enabled {
+        if settings.app.dependency_insights.network_mode.is_online() {
             SETTINGS_ONLINE
         } else {
             SETTINGS_OFFLINE

@@ -32,7 +32,7 @@ impl ReleaseRequest {
         constraint: &str,
         installed: Option<&str>,
     ) -> Result<Self> {
-        if !settings.online_scan_enabled || settings.offline_only {
+        if !settings.network_mode.is_online() {
             return Err(Error::DependencyInsights {
                 reason: DependencyInsightsRejection::OnlineScanDisabled,
             });

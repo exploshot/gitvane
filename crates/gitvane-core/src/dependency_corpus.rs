@@ -228,7 +228,7 @@ pub async fn run_corpus_refresh<L, LF, P>(
             let settings = load_settings();
             async move {
                 let settings = settings.await?;
-                if settings.offline_only || !settings.online_scan_enabled {
+                if !settings.network_mode.is_online() {
                     return Ok(None);
                 }
                 let request = SyncAdvisoryCorpusRequest {

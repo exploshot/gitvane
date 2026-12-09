@@ -87,6 +87,7 @@ test('arm64 engine cross-builds static x86_64 musl gv and helper', async () => {
   assert.ok(has('statically linked'))
   assert.ok(has('container (platform: "linux/amd64")'))
   assert.ok(has('/bundle/gv --version | sed'))
+  assert.ok(has('test -s /bundle/schema'))
   assert.ok(has('withFile (path: "schema",source: '))
   assert.ok(has('withFile (path: "/bundle/gv",source: '))
   assert.ok(has('"/cli-output/gv"'))

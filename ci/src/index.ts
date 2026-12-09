@@ -1728,7 +1728,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       const runtime = dag.container({ platform: this.muslPlatform(target) })
         .from(MUSL_RUNTIME_IMAGE)
         .withFile(`/bundle/${CLI_BINARY}`, builder.file(`/cli-output/${CLI_BINARY}`))
-        .withExec(['sh', '-ec', `/bundle/${CLI_BINARY} --version | sed -En '${CLI_SCHEMA_SED}' > /bundle/${CLI_SCHEMA_FILE}`])
+        .withExec(['sh', '-ec', `/bundle/${CLI_BINARY} --version | sed -En '${CLI_SCHEMA_SED}' > /bundle/${CLI_SCHEMA_FILE} && test -s /bundle/${CLI_SCHEMA_FILE}`])
       await runtime.stdout()
       return builder.directory('/cli-output').withFile(CLI_SCHEMA_FILE, runtime.file(`/bundle/${CLI_SCHEMA_FILE}`))
     }
@@ -1743,7 +1743,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['sh', '-ec', `file target/${target}/debug/${STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}'`])
       .withExec(['install', '-D', `target/${target}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
       .withExec(['install', '-D', `target/${target}/debug/${STRUCTURAL_HELPER}`, `/cli-output/${STRUCTURAL_HELPER}`])
-      .withExec(['sh', '-ec', `/cli-output/${CLI_BINARY} --version | sed -En '${CLI_SCHEMA_SED}' > /cli-output/${CLI_SCHEMA_FILE}`])
+      .withExec(['sh', '-ec', `/cli-output/${CLI_BINARY} --version | sed -En '${CLI_SCHEMA_SED}' > /cli-output/${CLI_SCHEMA_FILE} && test -s /cli-output/${CLI_SCHEMA_FILE}`])
     return builder.directory('/cli-output')
   }
 

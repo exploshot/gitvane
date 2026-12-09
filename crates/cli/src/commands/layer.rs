@@ -4,7 +4,7 @@ use crate::reply::{Failure, Output, expect_variant, settle_live};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use clap::Subcommand;
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use shared_errors::{Error, JobCancellationCause, MicroVmRefusal, MicroVmStage};
 use shared_types::guest_artifact::GuestLayerFetch;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
 use std::collections::HashSet;
@@ -227,10 +227,12 @@ async fn import_names(
             interrupt = &mut signal => interrupted(interrupt),
         };
         if let Err(failure) = streamed {
-            let aborted = session
-                .call(LiveOperation::LayerImportAbort { token: token.clone() })
-                .await
-                .map(|_| ());
+            let aborted = tokio::select! {
+                aborted = session.call(LiveOperation::LayerImportAbort { token: token.clone() }) => {
+                    aborted.map(|_| ())
+                }
+                interrupt = tokio::signal::ctrl_c() => interrupted(interrupt),
+            };
             return settle_live(Err(failure), aborted).map(|(imported, _)| imported);
         }
         let result = tokio::select! {
@@ -250,7 +252,13 @@ async fn import_names(
 
 fn interrupted<T>(signal: std::io::Result<()>) -> Result<T, Failure> {
     signal.map_err(|error| Error::Ipc { detail: error.to_string() })?;
-    Err(Error::Validation { reason: IMPORT_INTERRUPTED.to_owned() }.into())
+    Err(Error::JobCancelled {
+        query_key: IMPORT_COMMAND.to_owned(),
+        sequence: 0,
+        reason: IMPORT_INTERRUPTED.to_owned(),
+        cause: JobCancellationCause::RequestedByUser,
+    }
+    .into())
 }
 
 async fn stream_blobs(

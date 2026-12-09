@@ -213,7 +213,18 @@ impl CacheRoot {
     }
 
     fn path_exists(&self, relative: &Path) -> Result<bool> {
-        match statat(&self.directory, relative, AtFlags::SYMLINK_NOFOLLOW) {
+        let name = relative.file_name().ok_or_else(invalid)?;
+        let parent = relative.parent().ok_or_else(invalid)?;
+        let directory = match self.directory(parent, false) {
+            Ok((directory, _)) => directory,
+            Err(Error::MicroVmRefused {
+                reason: MicroVmRefusal::GuestLayerUnavailable, ..
+            }) => {
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        };
+        match statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(_) => Ok(true),
             Err(rustix::io::Errno::NOENT) => Ok(false),
             Err(_) => Err(unavailable()),

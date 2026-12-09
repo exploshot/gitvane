@@ -106,7 +106,9 @@ def setup_harness_source():
 #define MS_NODEV 64
 #define MS_NOSUID 128
 #define FIXTURE_CHILD 2165
-#define PREVIEW_UID getuid()
+static uid_t unmapped_uid = (uid_t)-1;
+static int reject_unmapped_owner;
+#define PREVIEW_UID (unmapped_uid == (uid_t)-1 ? getuid() : unmapped_uid)
 #define PREVIEW_GID getgid()
 struct task { char *environment[2]; uint8_t agent_setup_overlay; };
 static const char *host_root;
@@ -298,6 +300,10 @@ static int fake_mkdir(const char *path, mode_t mode)
 static int fake_fchown(int descriptor, uid_t uid, gid_t gid)
 {
     (void)descriptor;
+    if (reject_unmapped_owner && uid != getuid()) {
+        errno = EPERM;
+        return -1;
+    }
     if (ownership_expected && uid == 4242 && gid == 4243) {
         ownership_preserved++;
     }
@@ -760,6 +766,12 @@ int main(int argc, char **argv)
                 return sync_agent_overlay(getpid()) == 0
                     && ownership_preserved == 1 ? 0 : 65;
             }
+            if (strcmp(argv[3], "new-entry-inherits-parent-owner") == 0) {
+                if (agent_write("created.txt", "new entry") != 0) { return 64; }
+                unmapped_uid = getuid() + 1;
+                reject_unmapped_owner = 1;
+                return sync_agent_overlay(getpid()) == 0 ? 0 : 65;
+            }
             if (strcmp(argv[3], "opaque-ownership-preserved") == 0) {
                 if (agent_write("tracked.txt", "replacement") != 0) { return 64; }
                 char guest[4096];
@@ -1099,6 +1111,32 @@ class GuestSetupOverlayTests(unittest.TestCase):
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
+
+    def test_new_entry_inherits_parent_owner_not_unmapped_uid(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'worktree').mkdir()
+            (root / 'worktree/tracked.txt').write_text('original')
+            (root / 'run/gitvane').mkdir(parents=True)
+            upper = root / 'scratch/agent-setup-output/upper'
+            upper.mkdir(parents=True, mode=0o700)
+            upper.parent.chmod(0o700)
+            (upper / 'installed.txt').write_text('setup dependency')
+            (upper.parent / 'complete').write_text('1')
+            program = root / 'overlay-harness'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=setup_harness_source(), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            result = subprocess.run([str(program), str(root), 'restore',
+                                     'new-entry-inherits-parent-owner'],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / 'worktree/created.txt').read_text(), 'new entry')
 
     def test_opaque_replacement_keeps_existing_owner(self):
         compiler = shutil.which('cc')

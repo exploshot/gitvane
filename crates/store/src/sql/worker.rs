@@ -18,9 +18,9 @@ use shared_errors::{AgentBusRejection, AgentRunError, Error, FlowRejection, Resu
 use shared_types::agent_runtime::{AgentRunId, RunState};
 use shared_types::{
     ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
-    LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrQuery,
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewAnalysisScope,
-    ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrInboxStateScope,
+    PrQuery, PrQueryState, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage,
+    ReviewAnalysisScope, ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
     SetReviewNodesExpandedRequest, ViewerTeams,
 };
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
@@ -3144,16 +3144,18 @@ impl SqlStore {
         &self,
         provider_account_id: RecordId,
         bucket: PullRequestInboxBucket,
+        scope: PrInboxStateScope,
         started_at: i64,
     ) -> Result<PullRequestInboxSweep> {
         let durable = self.durable_handle();
         self.maintenance(
-            payload_bytes_of(&(&bucket, &provider_account_id, &started_at))?,
+            payload_bytes_of(&(&bucket, &scope, &provider_account_id, &started_at))?,
             move || {
                 pull_request_inbox::begin_pull_request_inbox_sweep(
                     &durable,
                     &provider_account_id,
                     bucket,
+                    scope,
                     started_at,
                 )
             },
@@ -3196,6 +3198,7 @@ impl SqlStore {
         &self,
         provider_account_ids: Vec<RecordId>,
         bucket: PullRequestInboxBucket,
+        state: PrQueryState,
         filter: PrInboxFilter,
         limit: u32,
     ) -> Result<PullRequestInboxListing> {
@@ -3205,6 +3208,7 @@ impl SqlStore {
                 &durable.snapshot()?,
                 &provider_account_ids,
                 bucket,
+                &state,
                 &filter,
                 limit,
             )

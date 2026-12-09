@@ -45,7 +45,8 @@ const PROJECT_LIST_QUERY_KEY: &str = "issue-tracker-project-list";
 pub const PROJECT_LIST_CACHE_CAPACITY: usize = 128;
 const PROJECT_LIST_CACHE_AGE_SECONDS: u64 = 10 * 60;
 const ISSUE_PREFIX_COMMIT_WINDOW: usize = git_engine::MAX_COMMIT_GRAPH_NODES;
-pub const MAX_ISSUE_PREFIX_REFS: usize = 256;
+use workspace_runtime::reads::IssuePrefixSources;
+pub use workspace_runtime::reads::MAX_ISSUE_PREFIX_REFS;
 const MAX_PREFIX_BYTES: usize = 16;
 const MAX_ISSUE_DIGITS: usize = 10;
 pub const MAX_ISSUE_PREFIX_SCAN_BYTES: usize = 65_536;
@@ -1357,18 +1358,30 @@ pub fn get_bindings_impl(
     store: &store::SqlStore,
     repo_path: &str,
 ) -> Result<Vec<RepositoryTrackerBinding>, Error> {
-    let configured = store::get_repository_tracker_bindings(store, Path::new(repo_path))?;
-    let connections = store::list_tracker_connections(store)?;
-    let branches = git_engine::list_branch_refs_bounded(repo_path, MAX_ISSUE_PREFIX_REFS)?;
-    let snapshot = git_engine::capture_commit_graph_refs_bounded(repo_path, MAX_ISSUE_PREFIX_REFS)?;
-    let commits = git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, Vec::new())?;
-    let texts = branches
-        .iter()
-        .filter_map(branch_issue_short_name)
-        .chain(commits.nodes.iter().map(|commit| commit.summary.as_str()));
-    if commits.nodes.len() > ISSUE_PREFIX_COMMIT_WINDOW {
+    bindings_from_sources(
+        store,
+        repo_path,
+        &workspace_runtime::reads::issue_prefix_sources(repo_path)?,
+    )
+}
+
+pub fn bindings_from_sources(
+    store: &store::SqlStore,
+    repo_path: &str,
+    sources: &IssuePrefixSources,
+) -> Result<Vec<RepositoryTrackerBinding>, Error> {
+    if sources.branches.len() > MAX_ISSUE_PREFIX_REFS
+        || sources.summaries.len() > ISSUE_PREFIX_COMMIT_WINDOW
+    {
         return Err(invalid("issue prefix history window exceeded"));
     }
+    let configured = store::get_repository_tracker_bindings(store, Path::new(repo_path))?;
+    let connections = store::list_tracker_connections(store)?;
+    let texts = sources
+        .branches
+        .iter()
+        .filter_map(branch_issue_short_name)
+        .chain(sources.summaries.iter().map(String::as_str));
     let prefixes = detected_prefixes(texts);
     Ok(resolve_bindings(repo_path, configured, &connections, &prefixes))
 }

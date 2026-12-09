@@ -252,15 +252,31 @@ async fn target_scope(
     .await
 }
 
+async fn tracker_bindings(
+    session: &Arc<DashboardSession>,
+    issues: &IssueIntake,
+    path: &Path,
+) -> Result<Vec<RepositoryTrackerBinding>> {
+    let sources = read_retried(
+        session,
+        path,
+        ReadOperation::IssuePrefixSources {},
+        ReadResult::into_issue_prefix_sources,
+    )
+    .await?;
+    read_tracker_bindings(issues, path_text(path)?, sources).await
+}
+
 async fn open_tracked_issue(
+    session: Arc<DashboardSession>,
     issues: Result<Arc<IssueIntake>>,
     path: PathBuf,
     issue_id: String,
     connection: Option<String>,
 ) -> Result<()> {
     let issues = issues?;
-    let repository = repository_text(&path)?;
-    let configured = read_tracker_bindings(&issues, repository).await?;
+    let repository = path_text(&path)?;
+    let configured = tracker_bindings(&session, &issues, &path).await?;
     let connection_id = match connection {
         Some(connection_id) => connection_id,
         None => key_connection(&configured, &issue_id)?,
@@ -1683,10 +1699,11 @@ impl RepositoryRuntime {
         cursor: IssueCursor,
     ) -> RuntimeFuture<IssueListing> {
         let issues = self.issue_intake();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let issues = issues?;
-            let repository = repository_text(&path)?;
-            let configured = read_tracker_bindings(&issues, repository).await?;
+            let repository = path_text(&path)?;
+            let configured = tracker_bindings(&session, &issues, &path).await?;
             issues.list(repository, scope, &cursor, configured).await
         })
     }
@@ -1698,12 +1715,17 @@ impl RepositoryRuntime {
         issue_id: String,
     ) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
-        run_on(&self.handle, open_tracked_issue(issues, path, issue_id, Some(connection_id)))
+        let session = Arc::clone(&self.session);
+        run_on(
+            &self.handle,
+            open_tracked_issue(session, issues, path, issue_id, Some(connection_id)),
+        )
     }
 
     pub fn open_issue_key(&self, path: PathBuf, issue_id: String) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
-        run_on(&self.handle, open_tracked_issue(issues, path, issue_id, None))
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, open_tracked_issue(session, issues, path, issue_id, None))
     }
 
     pub fn issue_preview(
@@ -1713,10 +1735,11 @@ impl RepositoryRuntime {
         connection: Option<String>,
     ) -> RuntimeFuture<TrackerIssueOutcome> {
         let issues = self.issue_intake();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let issues = issues?;
-            let repository = repository_text(&path)?;
-            let configured = read_tracker_bindings(&issues, repository).await?;
+            let repository = path_text(&path)?;
+            let configured = tracker_bindings(&session, &issues, &path).await?;
             let connection_id = match connection {
                 Some(connection_id) => connection_id,
                 None => key_connection(&configured, &issue_id)?,
@@ -1876,10 +1899,11 @@ impl RepositoryRuntime {
         action: JiraIssueAction,
     ) -> RuntimeFuture<Vec<JiraTransition>> {
         let issues = self.issue_intake();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let issues = issues?;
-            let repository = repository_text(&path)?;
-            let configured = read_tracker_bindings(&issues, repository).await?;
+            let repository = path_text(&path)?;
+            let configured = tracker_bindings(&session, &issues, &path).await?;
             issues.jira(repository, &connection_id, &issue_id, action, configured).await
         })
     }

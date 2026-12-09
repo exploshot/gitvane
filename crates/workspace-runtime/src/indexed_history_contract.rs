@@ -339,6 +339,7 @@ impl ReadOperation {
             | Self::CommitGraph { .. }
             | Self::Branches { .. }
             | Self::BranchRefs { .. }
+            | Self::IssuePrefixSources {}
             | Self::BranchRemoteContainment { .. }
             | Self::Tags { .. }
             | Self::Status { .. }
@@ -812,6 +813,7 @@ impl ReadResult {
                 | Self::ContextTarget(_)
                 | Self::CommitGraph(_)
                 | Self::Branches(_)
+                | Self::IssuePrefixSources(_)
                 | Self::BranchHygiene(_)
                 | Self::PrepareBranchCleanup(_)
                 | Self::Tags(_)

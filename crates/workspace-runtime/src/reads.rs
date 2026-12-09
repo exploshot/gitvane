@@ -57,6 +57,23 @@ const METADATA_REFRESH_SETTLE: Duration = Duration::from_millis(40);
 
 pub type InProgressOperations = git_engine::InProgressOperations;
 
+pub const MAX_ISSUE_PREFIX_REFS: usize = 256;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IssuePrefixSources {
+    pub branches: Vec<BranchRef>,
+    pub summaries: Vec<String>,
+}
+
+pub fn issue_prefix_sources(path: &str) -> Result<IssuePrefixSources, Error> {
+    let branches = git_engine::list_branch_refs_bounded(path, MAX_ISSUE_PREFIX_REFS)?;
+    let snapshot = git_engine::capture_commit_graph_refs_bounded(path, MAX_ISSUE_PREFIX_REFS)?;
+    let commits = git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, Vec::new())?;
+    let summaries = commits.nodes.into_iter().map(|commit| commit.summary).collect();
+    Ok(IssuePrefixSources { branches, summaries })
+}
+
 pub fn retry_automatic_refresh<T>(
     mut read: impl FnMut() -> Result<T, Error>,
     validate: impl Fn() -> Result<(), Error>,
@@ -261,6 +278,7 @@ pub enum ReadOperation {
     },
     Branches {},
     BranchRefs {},
+    IssuePrefixSources {},
     BranchRemoteContainment {},
     BranchesContaining {
         revision: String,
@@ -477,6 +495,7 @@ pub enum ReadResult {
 
     CommitGraph(Arc<Vec<CommitNode>>),
     Branches(Vec<BranchRef>),
+    IssuePrefixSources(IssuePrefixSources),
     BranchRemoteContainment(Vec<shared_types::BranchRemoteContainment>),
     PrepareBranchCleanup(crate::branch_hygiene::BranchCleanupPreparation),
     BranchHygiene(shared_types::BranchHygieneReport),
@@ -579,6 +598,7 @@ impl ReadOperation {
             Self::CommitGraph { .. } => "get_commit_graph",
             Self::Branches { .. } => "list_branches",
             Self::BranchRefs { .. } => "list_branch_refs",
+            Self::IssuePrefixSources { .. } => "issue_prefix_sources",
             Self::BranchRemoteContainment { .. } => "list_branch_remote_containment",
             Self::BranchesContaining { .. } => "list_branches_containing",
             Self::BranchHygiene { .. } => "classify_branch_hygiene",
@@ -682,6 +702,7 @@ impl ReadOperation {
             Self::CommitGraph { .. } => GitOperationKind::InitialGraph,
             Self::Branches { .. } => GitOperationKind::BackgroundRead,
             Self::BranchRefs { .. } => GitOperationKind::Read,
+            Self::IssuePrefixSources { .. } => GitOperationKind::Read,
             Self::BranchRemoteContainment { .. } => GitOperationKind::HeavyRead,
             Self::BranchesContaining { .. } => GitOperationKind::HeavyRead,
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
@@ -784,6 +805,7 @@ impl ReadResult {
         into_context_target => ContextTarget: ContextTargetState,
         into_commit_graph => CommitGraph: Arc<Vec<CommitNode>>,
         into_branches => Branches: Vec<BranchRef>,
+        into_issue_prefix_sources => IssuePrefixSources: IssuePrefixSources,
         into_branch_remote_containment => BranchRemoteContainment: Vec<shared_types::BranchRemoteContainment>,
         into_branch_hygiene => BranchHygiene: shared_types::BranchHygieneReport,
         into_prepare_branch_cleanup => PrepareBranchCleanup: crate::branch_hygiene::BranchCleanupPreparation,
@@ -921,6 +943,7 @@ impl ReadResult {
                         | ReadOperation::BranchRefs { .. }
                         | ReadOperation::BranchesContaining { .. }
                 )
+                | (Self::IssuePrefixSources(_), ReadOperation::IssuePrefixSources {})
                 | (Self::BranchRemoteContainment(_), ReadOperation::BranchRemoteContainment { .. })
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
                 | (Self::PrepareBranchCleanup(_), ReadOperation::PrepareBranchCleanup { .. })
@@ -1744,6 +1767,9 @@ fn dispatch_read(
         }
         ReadOperation::Branches {} => {
             Ok(ReadResult::Branches(git_engine::list_branches_with_checkpoint(path, checkpoint)?))
+        }
+        ReadOperation::IssuePrefixSources {} => {
+            issue_prefix_sources(path).map(ReadResult::IssuePrefixSources)
         }
         ReadOperation::BranchRemoteContainment {} => {
             git_engine::list_branch_remote_containment(path)

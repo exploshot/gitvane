@@ -10,14 +10,14 @@ use shared_types::{
 pub const WORKTREE_STATE_MISSING: &str = "The worktree state read returned no state";
 const NOT_REMOTE_ENDPOINT: &str = "worktree listing endpoint is not remote";
 
-fn mark_current(endpoint: &str, current: &str, listed: Vec<Worktree>) -> Result<Vec<Worktree>> {
+fn mark_current(endpoint: &str, listed: Vec<Worktree>) -> Result<Vec<Worktree>> {
     let RepositoryEndpoint::Remote { host, port, .. } = parse_repository_endpoint(endpoint)? else {
         return Err(Error::Validation { reason: NOT_REMOTE_ENDPOINT.to_owned() });
     };
     listed
         .into_iter()
         .map(|worktree| {
-            if worktree.path == current {
+            if worktree.is_current {
                 return Ok(Worktree { path: endpoint.to_owned(), ..worktree });
             }
             let uri = repository_endpoint_uri(&RepositoryEndpoint::Remote {
@@ -37,10 +37,8 @@ pub fn remote_worktree_listing(path: &Path, read: Result<Vec<Worktree>>) -> Resu
         return read;
     };
     let listed = read?;
-    let current = listed
-        .iter()
-        .find(|worktree| worktree.is_current)
-        .map(|worktree| worktree.path.clone())
-        .ok_or_else(|| Error::Validation { reason: WORKTREE_STATE_MISSING.to_owned() })?;
-    mark_current(endpoint, &current, listed)
+    if !listed.iter().any(|worktree| worktree.is_current) {
+        return Err(Error::Validation { reason: WORKTREE_STATE_MISSING.to_owned() });
+    }
+    mark_current(endpoint, listed)
 }

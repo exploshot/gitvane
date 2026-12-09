@@ -519,6 +519,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::FileAtRevision(_)
             | ReadResult::ListFiles(_)
             | ReadResult::ReadObject(_)
+            | ReadResult::BundleVerify(_)
             | ReadResult::ListTree(_)
             | ReadResult::GrepTree(_)
             | ReadResult::FileBlame(_)

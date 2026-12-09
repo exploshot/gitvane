@@ -930,6 +930,9 @@ pub enum Error {
     #[error("branch '{branch_name}' refused: {detail}")]
     BranchMutationRefused { branch_name: String, detail: String },
 
+    #[error("bundle '{file}' refused: {detail}")]
+    BundleRefused { file: String, detail: String },
+
     #[error("tag '{tag_name}' already exists")]
     TagExists { tag_name: String },
 

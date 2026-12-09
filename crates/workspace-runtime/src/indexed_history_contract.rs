@@ -382,6 +382,7 @@ impl ReadOperation {
             }
             Self::ResolveRevision { revision, .. }
             | Self::BranchesContaining { revision }
+            | Self::BundleVerify { file: revision }
             | Self::ReadObject { object: revision, .. } => {
                 !revision.is_empty()
                     && revision.len() <= REVISION_BYTES
@@ -777,7 +778,8 @@ impl ReadResult {
                 OBJECT_KINDS.contains(&read.kind.as_str())
             }
             (
-                Self::Remotes(_)
+                Self::BundleVerify(_)
+                | Self::Remotes(_)
                 | Self::ResolveRepositoryProviderLink(_)
                 | Self::RemoteShow(_)
                 | Self::ConfiguredFetchRefspecs(_)

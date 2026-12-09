@@ -17,12 +17,13 @@ use shared_types::{
 };
 use shared_types::{BranchIntegrationOutcome, BranchIntegrationRequest};
 use shared_types::{
-    ConflictResolution, PatchApplyOutcome, PatchApplyRequest, ProjectFileWrite, RebasePause,
-    RebasePlan, RebaseRecovery, SuggestionApplyRequest, WorkingFileSave, WorkingFileSaveRequest,
+    BundleCreateRequest, BundleFetchRequest, BundleReport, HistoryEdit, RebaseExecution,
+    RefDeleteRequest, RefSetRequest, RefWriteOutcome, ResetRequest, RevertRequest,
+    TagCreateOutcome, TagCreateRequest,
 };
 use shared_types::{
-    HistoryEdit, RebaseExecution, RefDeleteRequest, RefSetRequest, RefWriteOutcome, ResetRequest,
-    RevertRequest, TagCreateOutcome, TagCreateRequest,
+    ConflictResolution, PatchApplyOutcome, PatchApplyRequest, ProjectFileWrite, RebasePause,
+    RebasePlan, RebaseRecovery, SuggestionApplyRequest, WorkingFileSave, WorkingFileSaveRequest,
 };
 use shared_types::{
     LocalCheckVerdict, LocalCommitOid, LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy,
@@ -224,6 +225,12 @@ pub enum MutationOperation {
     DeleteTag {
         name: String,
     },
+    BundleCreate {
+        request: BundleCreateRequest,
+    },
+    BundleFetch {
+        request: BundleFetchRequest,
+    },
     SetRef {
         request: RefSetRequest,
     },
@@ -414,6 +421,8 @@ pub enum MutationResult {
 
     CreateTag(TagCreateOutcome),
     DeleteTag(()),
+    BundleCreate(BundleReport),
+    BundleFetch(BundleReport),
     SetRef(RefWriteOutcome),
     DeleteRef(RefWriteOutcome),
     ResetBranch(CommitOutcome),
@@ -556,6 +565,8 @@ impl MutationOperation {
             Self::PruneWorktrees { .. } => "prune_worktrees",
             Self::CreateTag { .. } => "create_tag",
             Self::DeleteTag { .. } => "delete_tag",
+            Self::BundleCreate { .. } => "bundle_create",
+            Self::BundleFetch { .. } => "bundle_fetch",
             Self::SetRef { .. } => "set_ref",
             Self::DeleteRef { .. } => "delete_ref",
             Self::ResetBranch { .. } => "reset_branch",
@@ -666,6 +677,8 @@ impl MutationResult {
         into_prune_worktrees => PruneWorktrees: WorktreePruneResult,
         into_create_tag => CreateTag: TagCreateOutcome,
         into_delete_tag => DeleteTag: (),
+        into_bundle_create => BundleCreate: BundleReport,
+        into_bundle_fetch => BundleFetch: BundleReport,
         into_set_ref => SetRef: RefWriteOutcome,
         into_delete_ref => DeleteRef: RefWriteOutcome,
         into_reset_branch => ResetBranch: CommitOutcome,
@@ -782,6 +795,8 @@ impl MutationResult {
                 | (Self::PruneWorktrees(_), MutationOperation::PruneWorktrees { .. })
                 | (Self::CreateTag(_), MutationOperation::CreateTag { .. })
                 | (Self::DeleteTag(_), MutationOperation::DeleteTag { .. })
+                | (Self::BundleCreate(_), MutationOperation::BundleCreate { .. })
+                | (Self::BundleFetch(_), MutationOperation::BundleFetch { .. })
                 | (Self::SetRef(_), MutationOperation::SetRef { .. })
                 | (Self::DeleteRef(_), MutationOperation::DeleteRef { .. })
                 | (Self::ResetBranch(_), MutationOperation::ResetBranch { .. })
@@ -1369,6 +1384,12 @@ fn dispatch_mutation(
         }
         MutationOperation::DeleteTag { name } => {
             git_engine::delete_tag(path, &name, environment).map(MutationResult::DeleteTag)
+        }
+        MutationOperation::BundleCreate { request } => {
+            git_engine::bundle_create(path, &request).map(MutationResult::BundleCreate)
+        }
+        MutationOperation::BundleFetch { request } => {
+            git_engine::bundle_fetch(path, &request, environment).map(MutationResult::BundleFetch)
         }
         MutationOperation::SetRef { request } => {
             git_engine::set_ref(path, &request).map(MutationResult::SetRef)

@@ -201,6 +201,7 @@ pub const REVIEW_PATCH_EXPORT_FAILED: &str = "Could not save the patch";
 pub const REVIEW_CREDENTIAL_PENDING: &str = "Waiting for keychain";
 pub const REVIEW_REFERENCED_ISSUE: &str = "Referenced by this pull request";
 pub const REVIEW_ISSUES_LOAD_FAILED: &str = "Could not load linked issues";
+pub const REVIEW_ISSUES_NOT_LINKED: &str = "Link a local repository to list its issues";
 pub const REVIEW_ISSUE_OPTIONS_LOAD_FAILED: &str = "Could not load issues to link";
 pub const REVIEW_ISSUE_SAVE_FAILED: &str = "Could not save the issue link";
 pub const JOB_LOADING_REVIEW_ISSUES: &str = "Loading linked issues";

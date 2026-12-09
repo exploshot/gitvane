@@ -1110,6 +1110,8 @@ impl ReviewView {
 
     fn load_issue_options(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            let error = Error::Validation { reason: copy::REVIEW_ISSUES_NOT_LINKED.to_owned() };
+            self.report(copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED, &error, cx);
             return;
         };
         let generation = self.model.generation();

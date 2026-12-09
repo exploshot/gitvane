@@ -223,7 +223,11 @@ fn connection_form(
             press(action_click(on_action, AccountAction::CancelEdit)),
         )
     });
-    let submit_label = if editing { copy::ACCOUNT_REPLACE_TOKEN } else { copy::ACCOUNT_CONNECT };
+    let submit_label = match (editing, tracker) {
+        (true, _) => copy::ACCOUNT_REPLACE_TOKEN,
+        (false, true) => copy::ACCOUNT_CONNECT_TRACKER_SUBMIT,
+        (false, false) => copy::ACCOUNT_CONNECT,
+    };
     let help = if tracker { copy::ACCOUNT_TRACKER_TOKEN_HELP } else { copy::ACCOUNT_TOKEN_HELP };
     div()
         .debug_selector(|| ACCOUNT_CONNECT_SELECTOR.to_owned())

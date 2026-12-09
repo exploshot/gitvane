@@ -83,7 +83,7 @@ use crate::model::{
     StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu, TaskBase,
     ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
     WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, WorktreeRowView, commit_prefix, commit_range, contains_revision,
+    WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
     current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
     saved_view_id, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
     unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
@@ -251,6 +251,7 @@ pub struct RepositoryView {
     graph_columns: GraphColumns,
     code_search: CodeSearchModel,
     branch_contains: ContainsFilter,
+    branch_contains_debounce: Option<Task<()>>,
     compare_form: CompareForm,
     compare_subject: Option<String>,
     compare_file: Option<usize>,
@@ -447,6 +448,7 @@ impl RepositoryView {
             graph_columns: GraphColumns::default(),
             code_search: CodeSearchModel::default(),
             branch_contains: ContainsFilter::default(),
+            branch_contains_debounce: None,
             compare_form: CompareForm::default(),
             compare_subject: None,
             compare_file: None,
@@ -704,6 +706,9 @@ impl RepositoryView {
                     self.load_listings(cx);
                 }
                 let pin = self.graph.set_refs(&data.branches, &data.uncounted);
+                if let Some((generation, revision)) = self.branch_contains.refresh() {
+                    self.scan_branch_contains(generation, revision, cx);
+                }
                 if pin.cleared {
                     self.persist_pin(None, cx);
                 }
@@ -1746,8 +1751,8 @@ impl RepositoryView {
             push_note(&self.messages, copy::COMPARE_NEEDS_REVISIONS, None, cx);
             return;
         };
-        let subject = copy::compare_subject(&old, &new);
         let path = self.compare_form.path_limit();
+        let subject = copy::compare_subject(&old, &new, path.as_deref());
         self.open_compare(subject, old, new, path, cx);
     }
 
@@ -1936,7 +1941,7 @@ impl RepositoryView {
     }
 
     pub(super) fn compare_commits(&mut self, old: String, new: String, cx: &mut Context<Self>) {
-        let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new));
+        let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new), None);
         self.open_compare(subject, old, new, None, cx);
     }
 
@@ -1954,7 +1959,7 @@ impl RepositoryView {
     }
 
     fn load_short_compare(&mut self, old: String, new: String, cx: &mut Context<Self>) {
-        let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new));
+        let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new), None);
         self.load_compare(subject, old, new, None, cx);
     }
 
@@ -1968,7 +1973,7 @@ impl RepositoryView {
     ) {
         self.dependencies_mut(DiffSlot::History).set_commit(&new, std::slice::from_ref(&old));
         self.compare_file = None;
-        let generation = self.compare_files.begin(&subject);
+        let generation = self.compare_files.begin(&subject, path.is_some());
         self.diff.begin(&subject);
         self.compare_subject = Some(subject);
         let loading = self.runtime.compare_files(self.path.clone(), old, new, path);
@@ -2010,7 +2015,7 @@ impl RepositoryView {
         let Some(target) = self.compare_files.target().cloned() else {
             return;
         };
-        let loading = self.runtime.diff_stats(self.path.clone(), target);
+        let loading = self.runtime.diff_stats(self.path.clone(), target, self.compare_files.limited_paths());
         self.spawn_tracked(copy::JOB_LOADING_STATS, loading, cx, move |view, outcome, cx| {
             if let Some(Err(error)) = view.compare_files.apply_stats(generation, outcome) {
                 push_note(&view.messages, copy::DETAIL_STATS_FAILED, Some(error.to_string()), cx);
@@ -2513,8 +2518,8 @@ impl RepositoryView {
             WorkingTarget::Current => self.path.clone(),
             WorkingTarget::Inspected => self.shown_path(),
         };
-        let staged = self.runtime.diff_stats(path.clone(), DiffTarget::IndexToHead);
-        let unstaged = self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex);
+        let staged = self.runtime.diff_stats(path.clone(), DiffTarget::IndexToHead, Vec::new());
+        let unstaged = self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex, Vec::new());
         let loading = async move {
             match (staged.await, unstaged.await) {
                 (Err(error), Err(_)) => Err(error),
@@ -4128,15 +4133,41 @@ impl RepositoryView {
     }
 
     pub(super) fn run_branch_contains(&mut self, cx: &mut Context<Self>) {
-        let Some((generation, revision)) = self.branch_contains.begin(&self.filter) else {
+        let begun = self.branch_contains.begin(&self.filter);
+        if begun.is_some() || contains_revision(&self.filter).is_none() {
+            self.cancel_flight(LoadKind::BranchContains, cx);
+            self.branch_contains_debounce = None;
+        }
+        let Some((generation, revision)) = begun else {
             return;
         };
+        self.branch_contains_debounce =
+            Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(theme::BRANCH_CONTAINS_DEBOUNCE).await;
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| {
+                        view.scan_branch_contains(generation, revision, cx)
+                    });
+                }
+            }));
+    }
+
+    fn scan_branch_contains(&mut self, generation: u64, revision: String, cx: &mut Context<Self>) {
+        if !self.branch_contains.admits(generation) {
+            return;
+        }
         let loading = self.runtime.branches_containing(self.path.clone(), revision);
-        self.spawn_tracked(copy::JOB_BRANCH_CONTAINS, loading, cx, move |view, outcome, cx| {
-            if let Some(error) = view.branch_contains.apply(generation, outcome) {
-                push_failure(&view.messages, copy::BRANCH_CONTAINS_FAILED, &error, cx);
-            }
-        });
+        self.spawn_single_flight(
+            LoadKind::BranchContains,
+            copy::JOB_BRANCH_CONTAINS,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if let Some(error) = view.branch_contains.apply(generation, outcome) {
+                    push_failure(&view.messages, copy::BRANCH_CONTAINS_FAILED, &error, cx);
+                }
+            },
+        );
     }
 
     fn run_code_search(&mut self, cx: &mut Context<Self>) {
@@ -4145,23 +4176,12 @@ impl RepositoryView {
             push_note(&self.messages, copy::CODE_SEARCH_TOO_LONG, None, cx);
             return;
         }
-        let ready = self.code_search_ready();
-        let (generation, loading) = match commit_range(&pattern) {
-            Some((base, head)) => {
-                let Some(generation) = self.code_search.begin_range(ready, &pattern) else {
-                    return;
-                };
-                let range =
-                    self.runtime.history_range(self.path.clone(), base.to_owned(), head.to_owned());
-                (generation, range)
-            }
-            None => {
-                let Some((generation, request)) = self.code_search.begin(ready, &pattern) else {
-                    return;
-                };
-                (generation, self.runtime.history_search(self.path.clone(), request))
-            }
+        let Some((generation, request)) =
+            self.code_search.begin(self.code_search_ready(), &pattern)
+        else {
+            return;
         };
+        let loading = self.runtime.history_search(self.path.clone(), request);
         self.spawn_tracked(copy::JOB_CODE_SEARCH, loading, cx, move |view, outcome, cx| match view
             .code_search
             .apply(generation, outcome)

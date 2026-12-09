@@ -167,6 +167,7 @@ pub use agent_task_draft::{
     TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
+pub use branch_contains::{ContainsFilter, contains_revision};
 pub use check_log::{CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step};
 pub use check_log_parse::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,
@@ -175,7 +176,6 @@ pub use ci_insights::{
     CiCard, CiCheckRow, CiInsightsBody, CiRunPoint, CiSlowRow, ci_job_outcome, ci_percent,
     ci_seconds, ci_unavailable_line,
 };
-pub use branch_contains::{ContainsFilter, contains_revision};
 pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus, commit_range};
 pub use command_palette::{
     CommandPalette, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,

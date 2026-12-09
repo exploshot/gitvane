@@ -166,6 +166,7 @@ use crate::model::{
     AccountViews, FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange,
     PageRequest, PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget,
     RangeSummary, RepositoryData, ReviewMarksSnapshot, ReviewTarget, StackOutcome, StackPlan,
+    commit_range,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::ProviderRequestMode;
@@ -2634,11 +2635,8 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<RangeSummary> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let resolve = |revision: String| {
-                session.load(path.clone(), ReadOperation::ResolveRevision { revision })
-            };
-            let old_sha = resolve(old_sha).await?.into_resolve_revision()?;
-            let new_sha = resolve(new_sha).await?.into_resolve_revision()?;
+            let old_sha = resolve_revision(&session, &path, old_sha).await?;
+            let new_sha = resolve_revision(&session, &path, new_sha).await?;
             let target = DiffTarget::TreeToTree { old_sha, new_sha };
             let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
             let mut files = session.load(path, read).await?.into_diff_files()?;
@@ -2663,46 +2661,6 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn history_range(
-        &self,
-        path: PathBuf,
-        base: String,
-        head: String,
-    ) -> RuntimeFuture<HistorySearchOutcome> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            let resolve = |revision: String| {
-                session.load(path.clone(), ReadOperation::ResolveRevision { revision })
-            };
-            let base = resolve(base).await?.into_resolve_revision()?;
-            let head = resolve(head).await?.into_resolve_revision()?;
-            let operation = ReadOperation::LogPage {
-                request: GraphPageRequest {
-                    seed_filter: Some(GraphSeedFilter { hidden_refs: vec![base], solo_ref: None }),
-                    pinned_sha: None,
-                    cursor: None,
-                    limit: HISTORY_RANGE_LIMIT,
-                },
-                positive_refs: vec![head],
-                filter: git_engine::LogFilter::default(),
-                graph: false,
-                oneline: false,
-                cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
-            };
-            let page = session.load(path, operation).await?.into_log_page()?;
-            Ok(HistorySearchOutcome {
-                examined: u32::try_from(page.nodes.len())
-                    .map_err(|error| Error::Validation { reason: error.to_string() })?,
-                truncated: page.has_more,
-                hits: page
-                    .nodes
-                    .into_iter()
-                    .map(|node| HistorySearchHit { sha: node.sha, summary: node.summary })
-                    .collect(),
-            })
-        })
-    }
-
     pub fn history_search(
         &self,
         path: PathBuf,
@@ -2710,6 +2668,13 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<HistorySearchOutcome> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
+            if let Some((base, head)) = commit_range(&request.pattern) {
+                let base = resolve_revision(&session, &path, base.to_owned()).await;
+                let head = resolve_revision(&session, &path, head.to_owned()).await;
+                if let (Ok(base), Ok(head)) = (base, head) {
+                    return history_range(&session, path, base, head).await;
+                }
+            }
             session
                 .load(path, ReadOperation::HistorySearch { request })
                 .await?
@@ -2739,21 +2704,19 @@ impl RepositoryRuntime {
         sha: String,
         parents: Vec<String>,
     ) -> RuntimeFuture<Vec<DiffFileStats>> {
-        self.diff_stats(path, commit_diff_target(&sha, &parents))
+        self.diff_stats(path, commit_diff_target(&sha, &parents), Vec::new())
     }
 
     pub fn diff_stats(
         &self,
         path: PathBuf,
         target: DiffTarget,
+        paths: Vec<String>,
     ) -> RuntimeFuture<Vec<DiffFileStats>> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {
             session
-                .load(
-                    path,
-                    ReadOperation::DiffStats { target, paths: Vec::new(), tracked_only: false },
-                )
+                .load(path, ReadOperation::DiffStats { target, paths, tracked_only: false })
                 .await?
                 .into_diff_stats()
         })
@@ -3703,5 +3666,48 @@ impl RepositoryRuntime {
 fn within_path(file: &DiffFileSummary, limit: &str) -> bool {
     [&file.old_path, &file.new_path].into_iter().flatten().any(|path| {
         path.strip_prefix(limit).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
+async fn resolve_revision(
+    session: &DashboardSession,
+    path: &Path,
+    revision: String,
+) -> Result<String> {
+    session
+        .load(path.to_path_buf(), ReadOperation::ResolveRevision { revision })
+        .await?
+        .into_resolve_revision()
+}
+
+async fn history_range(
+    session: &DashboardSession,
+    path: PathBuf,
+    base: String,
+    head: String,
+) -> Result<HistorySearchOutcome> {
+    let operation = ReadOperation::LogPage {
+        request: GraphPageRequest {
+            seed_filter: Some(GraphSeedFilter { hidden_refs: vec![base], solo_ref: None }),
+            pinned_sha: None,
+            cursor: None,
+            limit: HISTORY_RANGE_LIMIT,
+        },
+        positive_refs: vec![head],
+        filter: git_engine::LogFilter::default(),
+        graph: false,
+        oneline: false,
+        cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+    };
+    let page = session.load(path, operation).await?.into_log_page()?;
+    Ok(HistorySearchOutcome {
+        examined: u32::try_from(page.nodes.len())
+            .map_err(|error| Error::Validation { reason: error.to_string() })?,
+        truncated: page.has_more || page.truncation.is_some(),
+        hits: page
+            .nodes
+            .into_iter()
+            .map(|node| HistorySearchHit { sha: node.sha, summary: node.summary })
+            .collect(),
     })
 }

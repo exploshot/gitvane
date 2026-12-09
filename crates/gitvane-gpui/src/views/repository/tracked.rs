@@ -19,6 +19,7 @@ pub(super) enum LoadKind {
     Subtrees,
     Working,
     Stats,
+    BranchContains,
     WorktreeStatus,
     CommandOptions,
     MessageInsights,
@@ -94,12 +95,13 @@ impl RepositoryView {
             | LoadKind::Blame
             | LoadKind::CommandOptions
             | LoadKind::MessageInsights
+            | LoadKind::BranchContains
             | LoadKind::Stacks
             | LoadKind::Leases => {}
         }
     }
 
-    fn cancel_flight(&mut self, kind: LoadKind, cx: &mut Context<Self>) {
+    pub(super) fn cancel_flight(&mut self, kind: LoadKind, cx: &mut Context<Self>) {
         if let Some((id, _task)) = self.flights.remove(&kind) {
             self.finish_cancelled(id, cx);
         }

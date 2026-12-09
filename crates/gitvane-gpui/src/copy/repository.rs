@@ -132,8 +132,13 @@ pub const COMMIT_DATE_FORMAT: &str = "%Y-%m-%d %H:%M";
 
 pub const REPOSITORY_PATH_UNNAMED: &str = "The repository path has no directory name";
 
-pub fn compare_subject(old: &str, new: &str) -> String {
-    format!("{old}..{new}")
+const COMPARE_PATH_SEPARATOR: &str = " -- ";
+
+pub fn compare_subject(old: &str, new: &str, path: Option<&str>) -> String {
+    match path {
+        Some(path) => format!("{old}..{new}{COMPARE_PATH_SEPARATOR}{path}"),
+        None => format!("{old}..{new}"),
+    }
 }
 pub const SEARCH_FIELD_CLEAR: &str = "Clear";
 pub const COMMIT_SEARCH_SCOPE: &str = "Commits";

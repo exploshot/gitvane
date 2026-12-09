@@ -15,10 +15,18 @@ const _: () =
 
 const WINDOW_ARITHMETIC_OVERFLOW: &str = "page window calculation overflowed";
 
-pub fn stack_designation(name: Option<&str>, position: Option<i64>) -> Option<String> {
-    match (name, position) {
-        (Some(name), Some(position)) => Some(format!("{name} · #{position}")),
-        (None, Some(position)) => Some(format!("#{position}")),
+pub fn stack_designation(
+    name: Option<&str>,
+    position: Option<i64>,
+    size: Option<i64>,
+) -> Option<String> {
+    let place = position.map(|position| match size {
+        Some(size) => format!("#{position} of {size}"),
+        None => format!("#{position}"),
+    });
+    match (name, place) {
+        (Some(name), Some(place)) => Some(format!("{name} · {place}")),
+        (None, Some(place)) => Some(place),
         (Some(name), None) => Some(name.to_owned()),
         (None, None) => None,
     }

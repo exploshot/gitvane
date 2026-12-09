@@ -216,6 +216,7 @@ pub(crate) struct Latest {
 pub(crate) struct Stack {
     pub position: Option<i64>,
     pub number: Option<i64>,
+    pub size: Option<i64>,
 }
 
 pub(crate) struct Reviews {
@@ -535,7 +536,8 @@ fn sync_fields(node: SyncNode) -> Result<PullRequestFields> {
         ci,
         stack: node.stack_entry.map(|entry| Stack {
             position: Some(entry.position),
-            number: entry.stack.map(|stack| stack.number),
+            number: entry.stack.as_ref().map(|stack| stack.number),
+            size: entry.stack.map(|stack| stack.size),
         }),
         review_decision: node.review_decision.map(sync_scalars::review_decision).transpose()?,
         updated_at: node.updated_at,
@@ -806,6 +808,12 @@ fn parse_record(
         .and_then(|stack| stack.position)
         .map(|position| non_negative(position, "position"))
         .transpose()?;
+    let stack_size = fields
+        .stack
+        .as_ref()
+        .and_then(|stack| stack.size)
+        .map(|size| non_negative(size, "size"))
+        .transpose()?;
     let stack_name = fields
         .stack
         .and_then(|stack| stack.number)
@@ -849,6 +857,7 @@ fn parse_record(
                 .map(|body| wire::bounded_prose(&body, "body", MAX_SYNC_DESCRIPTION_BYTES))
                 .transpose()?,
             stack_position,
+            stack_size,
             stack_name,
             created_at: facts.created_at,
             mergeability,

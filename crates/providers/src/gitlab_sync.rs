@@ -815,6 +815,7 @@ fn parse_gitlab_record(
                 Some(_) => return Err(wire::rejected("description").into()),
             },
             stack_position: None,
+            stack_size: None,
             stack_name: None,
             created_at: facts.created_at,
             mergeability: PullRequestMergeability::from_conflict(facts.has_conflict),

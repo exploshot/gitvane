@@ -99,6 +99,7 @@ async fn provider_display_survives_cache_reopen() {
         }]),
         description: Some("Review this change".to_owned()),
         stack_position: Some(2),
+        stack_size: Some(3),
         stack_name: None,
         created_at: Some(1_700_000_000),
         mergeability: Some(PullRequestMergeability::Mergeable),

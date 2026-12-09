@@ -481,8 +481,8 @@ fn transitive_rows(
 
 fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
     let lockfile_path = node.lockfile.clone().ok_or_else(|| Error::DependencyInsights {
-        reason: DependencyInsightsRejection::LockfileParseFailed {
-            lockfile: node.manifest.clone(),
+        reason: DependencyInsightsRejection::ManifestParseFailed {
+            manifest: node.manifest.clone(),
             detail: TRANSITIVE_LOCKFILE_MISSING.to_owned(),
         },
     })?;

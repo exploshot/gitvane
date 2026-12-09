@@ -1,10 +1,10 @@
 use providers::oauth::config::{OAuthClientConfig, api_origin, web_origin};
+use shared_errors::Error;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile,
     ProviderSignInState, ProviderSignInStatus, ProviderTokenKind,
 };
 use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerSource};
-use shared_errors::Error;
 
 use crate::copy;
 

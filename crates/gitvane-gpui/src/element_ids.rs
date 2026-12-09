@@ -2963,3 +2963,16 @@ pub const AGENT_METRICS_COST_SELECTOR: &str = "agent-metrics-cost";
 pub const AGENT_METRICS_KIND_SELECTOR: &str = "agent-metrics-kinds";
 pub const AGENT_METRICS_THROUGHPUT_SELECTOR: &str = "agent-metrics-throughput";
 pub const AGENT_METRICS_UNAVAILABLE_SELECTOR: &str = "agent-metrics-unavailable";
+pub const REVISION_BROWSER_MODAL_SELECTOR: &str = "revision-browser-modal";
+pub const REVISION_BROWSER_EMPTY_SELECTOR: &str = "revision-browser-empty";
+pub const REVISION_BROWSER_MENU_ID: &str = "history-revision-browser-menu";
+pub const REVISION_BROWSER_CLOSE_ID: &str = "revision-browser-close";
+pub const REVISION_BROWSER_BACK_ID: &str = "revision-browser-back";
+pub const REVISION_BROWSER_FIND_ID: &str = "revision-browser-find";
+pub const REVISION_BROWSER_SEARCH_ID: &str = "revision-browser-search";
+pub const REVISION_BROWSER_LIST_ID: &str = "revision-browser-list";
+pub const REVISION_BROWSER_FILE_ID: &str = "revision-browser-file";
+const REVISION_BROWSER_ROW_PREFIX: &str = "revision-browser-row-";
+pub fn revision_browser_row_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVISION_BROWSER_ROW_PREFIX}{index}"))
+}

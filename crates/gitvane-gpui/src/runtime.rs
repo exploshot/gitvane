@@ -2643,6 +2643,37 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn list_tree(
+        &self,
+        path: PathBuf,
+        revision: String,
+    ) -> RuntimeFuture<Vec<git_engine::TreeEntry>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::ListTree { revision, path: None, recursive: true })
+                .await?
+                .into_list_tree()
+        })
+    }
+
+    pub fn grep_tree(
+        &self,
+        path: PathBuf,
+        revision: String,
+        pattern: String,
+    ) -> RuntimeFuture<git_engine::GrepReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = ReadOperation::GrepTree {
+                pattern,
+                revision: Some(revision),
+                pathspecs: Vec::new(),
+            };
+            session.load(path, read).await?.into_grep_tree()
+        })
+    }
+
     pub fn compare_files(
         &self,
         path: PathBuf,

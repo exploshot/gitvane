@@ -74,7 +74,6 @@ pub const JOB_REFRESHING_STORAGE: &str = "Reading storage identity";
 pub const TOKEN_PERSONAL: &str = "personal access token";
 pub const TOKEN_OAUTH: &str = "OAuth";
 pub const UNAVAILABLE_ACCOUNT: &str = "unavailable";
-
 pub const ENGINE_CONSENT_EMPTY: &str = "No remote deployments are approved";
 pub const ENGINE_CONSENT_EMPTY_HINT: &str = "Approve a host when connecting to a remote repository";
 pub const ENGINE_NO_REPOSITORY: &str = "No repository is open";
@@ -116,28 +115,6 @@ pub const AGENT_MCP_ID: &str = "agents-mcp";
 pub const AGENT_MCP_TITLE: &str = "MCP endpoint";
 pub const AGENT_MCP_AVAILABLE: &str = "Available";
 pub const AGENT_MCP_UNAVAILABLE: &str = "Unavailable";
-
-pub fn arrow(from: &str, to: &str) -> String {
-    format!("{from} -> {to}")
-}
-
-pub fn consent_destination(user: Option<&str>, host: &str, port: u16) -> String {
-    match user {
-        Some(user) => format!("{user}@{host}:{port}"),
-        None => format!("{host}:{port}"),
-    }
-}
-
-pub fn page_label(page: ManagedPage) -> &'static str {
-    match page {
-        ManagedPage::GitAccounts => "Accounts & trackers",
-        ManagedPage::ModelProviders => "Model providers",
-        ManagedPage::GuestImage => "Guest image",
-        ManagedPage::UserLayers => "Guest layers",
-        ManagedPage::EngineRemotes => "Engine and remotes",
-        ManagedPage::About => "About and storage",
-    }
-}
 pub const MANAGED_TASK_FAILED: &str = "Managed settings task failed";
 pub const JOB_FETCHING_GUEST_LAYER: &str = "Fetching guest layer";
 pub const JOB_REMOVING_GUEST_LAYER: &str = "Removing guest layer";
@@ -164,13 +141,34 @@ pub const GUEST_LAYER_LABELS: [(&str, &str); 5] = [
     (guest_layers::RUST_TOOLCHAIN_LAYER_NAME, "Rust toolchain"),
     (guest_layers::NIX_BUILDER_LAYER_NAME, "Nix builder"),
 ];
+const DIGEST_ALGORITHM_PREFIX: &str = "sha256:";
+const SHORT_DIGEST_LEN: usize = 12;
+
+pub fn arrow(from: &str, to: &str) -> String {
+    format!("{from} -> {to}")
+}
+
+pub fn consent_destination(user: Option<&str>, host: &str, port: u16) -> String {
+    match user {
+        Some(user) => format!("{user}@{host}:{port}"),
+        None => format!("{host}:{port}"),
+    }
+}
+
+pub fn page_label(page: ManagedPage) -> &'static str {
+    match page {
+        ManagedPage::GitAccounts => "Accounts & trackers",
+        ManagedPage::ModelProviders => "Model providers",
+        ManagedPage::GuestImage => "Guest image",
+        ManagedPage::UserLayers => "Guest layers",
+        ManagedPage::EngineRemotes => "Engine and remotes",
+        ManagedPage::About => "About and storage",
+    }
+}
 
 pub fn guest_layer_bytes(bytes: u64) -> String {
     format!("{bytes} B")
 }
-
-const DIGEST_ALGORITHM_PREFIX: &str = "sha256:";
-const SHORT_DIGEST_LEN: usize = 12;
 
 fn bare_digest(value: &str) -> &str {
     value.trim_start_matches(DIGEST_ALGORITHM_PREFIX)
@@ -239,5 +237,46 @@ pub fn agent_backend_detail(
     match fallback {
         Some(reason) => format!("{label}{GUEST_LAYER_DETAIL_SEPARATOR}{reason}"),
         None => label.to_owned(),
+    }
+}
+
+pub fn labelled(label: impl std::fmt::Display, value: impl std::fmt::Display) -> String {
+    format!("{label}: {value}")
+}
+
+pub fn unavailable_account(connection_id: &str) -> String {
+    format!("{connection_id} ({UNAVAILABLE_ACCOUNT})")
+}
+
+pub fn model_cli_missing(name: &str) -> String {
+    format!(
+        "{name} {}{}{}",
+        super::MODEL_CLI_MISSING,
+        super::MODEL_SEPARATOR,
+        super::MODEL_INSTALL_GUIDANCE
+    )
+}
+
+pub fn model_disabled_running(running: usize) -> String {
+    format!(
+        "{}{}{}",
+        super::EFFECT_DISABLED,
+        super::MODEL_SEPARATOR,
+        super::model_count(running, super::MODEL_RUNNING)
+    )
+}
+
+pub fn settings_path_code(path: impl std::fmt::Display, code: &str) -> String {
+    format!("{path}:{code}")
+}
+
+pub fn settings_invalid_detail(
+    path: impl std::fmt::Display,
+    line: Option<u32>,
+    reason: &str,
+) -> String {
+    match line {
+        Some(line) => format!("{path}:{line}: {reason}"),
+        None => format!("{path}: {reason}"),
     }
 }

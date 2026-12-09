@@ -20,7 +20,7 @@ fn consent_row(grant: &RemoteDeploymentConsentGrant) -> ManagedRow {
     let key = grant.consent_key();
     let destination = copy::consent_destination(grant.user.as_deref(), &grant.host, grant.port);
     let (granted, failure) = match grant_time_label(grant.granted_at_unix_seconds, &grant.host) {
-        Ok(label) => (Some(format!("{}: {label}", copy::ENGINE_CONSENT_GRANTED)), None),
+        Ok(label) => (Some(copy::labelled(copy::ENGINE_CONSENT_GRANTED, label)), None),
         Err(error) => (None, Some(error.to_string())),
     };
     let versions = grant
@@ -30,18 +30,15 @@ fn consent_row(grant: &RemoteDeploymentConsentGrant) -> ManagedRow {
         .collect::<Vec<_>>()
         .join(copy::ENGINE_VERSION_SEPARATOR);
     let lines = [
-        grant
-            .proxy_jump
-            .as_ref()
-            .map(|jump| format!("{}: {jump}", copy::ENGINE_CONSENT_PROXY_JUMP)),
+        grant.proxy_jump.as_ref().map(|jump| copy::labelled(copy::ENGINE_CONSENT_PROXY_JUMP, jump)),
         grant
             .proxy_command
             .as_ref()
-            .map(|command| format!("{}: {command}", copy::ENGINE_CONSENT_PROXY_COMMAND)),
+            .map(|command| copy::labelled(copy::ENGINE_CONSENT_PROXY_COMMAND, command)),
         granted,
         Some(versions)
             .filter(|versions| !versions.is_empty())
-            .map(|versions| format!("{}: {versions}", copy::ENGINE_CONSENT_BUILD)),
+            .map(|versions| copy::labelled(copy::ENGINE_CONSENT_BUILD, versions)),
     ];
     ManagedRow {
         failure,

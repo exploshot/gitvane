@@ -11,7 +11,7 @@ use std::rc::Rc;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    APPEARANCE_PREVIEW_SELECTOR, KEY_ENTER, KEY_ESCAPE, SETTINGS_CLOSE_ID,
+    APPEARANCE_PREVIEW_SELECTOR, KEY_ENTER, KEY_ESCAPE, SETTING_CONTROL_TEXT, SETTINGS_CLOSE_ID,
     SETTINGS_UNAVAILABLE_SELECTOR, setting_control_id, setting_row_selector,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
@@ -990,10 +990,7 @@ fn font_edit_session(view: &gpui::Entity<SettingsView>, cx: &mut VisualTestConte
         view.open_at(SettingsDestination::Category(SettingCategory::Appearance), cx)
     });
     support::redraw(cx);
-    click_support::click(
-        cx,
-        setting_control_id(FONT_SIZE_KEY, copy::SETTINGS_TEXT_PLACEHOLDER).to_string(),
-    );
+    click_support::click(cx, setting_control_id(FONT_SIZE_KEY, SETTING_CONTROL_TEXT).to_string());
     cx.update(|window, cx| view.update(cx, |view, cx| view.focus(window, cx)));
     support::redraw(cx);
 }

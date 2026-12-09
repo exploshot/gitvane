@@ -553,7 +553,7 @@ impl SettingsView {
     ) {
         self.set_target(RepositoryTarget::Unresolved, cx);
         let code = match repository {
-            Some(path) => format!("{}:{}", path.display(), error.code()),
+            Some(path) => copy::settings_path_code(path.display(), error.code()),
             None => error.code().to_owned(),
         };
         report_to(
@@ -651,11 +651,7 @@ impl SettingsView {
                 cx.emit(SettingsApplied);
             }
             SettingsEvent::Invalid { path, line, reason } => {
-                let location = match line {
-                    Some(line) => format!(":{line}"),
-                    None => String::new(),
-                };
-                let detail = format!("{}{location}: {reason}", path.display());
+                let detail = copy::settings_invalid_detail(path.display(), line, &reason);
                 let scope = match self.scope_of(&path) {
                     Ok(Some(scope)) => scope,
                     Ok(None) => {
@@ -1034,7 +1030,7 @@ impl SettingsView {
                     MessageKind::SettingsFailed,
                     Some(key.to_owned()),
                     copy::SETTINGS_RULE_REJECTED,
-                    format!("{}: {text}", Error::SettingsEdit { key, reason }),
+                    copy::labelled(Error::SettingsEdit { key, reason }, &text),
                     cx,
                 ),
             },
@@ -1135,7 +1131,7 @@ impl SettingsView {
                 MessageKind::SettingsFailed,
                 Some(path.display().to_string()),
                 copy::SETTINGS_OPEN_FAILED,
-                format!("{}: {}", copy::SETTINGS_FILE_MISSING, path.display()),
+                copy::labelled(copy::SETTINGS_FILE_MISSING, path.display()),
                 cx,
             ),
             Err(error) => self.report(

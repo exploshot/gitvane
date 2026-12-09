@@ -1214,6 +1214,11 @@ const SETTINGS_SCOPE_GLOBAL_SLUG: &str = "global";
 const SETTINGS_SCOPE_REPOSITORY_SLUG: &str = "repository";
 const SETTING_ROW_PREFIX: &str = "setting-row-";
 const SETTING_CONTROL_PREFIX: &str = "setting-control-";
+pub const SETTING_CONTROL_TEXT: &str = "text";
+pub const SETTING_CONTROL_SLIDER: &str = "slider";
+pub const SETTING_CONTROL_ENABLE: &str = "enable";
+pub const SETTING_CONTROL_OVERRIDE: &str = "override";
+pub const SETTING_CONTROL_RULE_ADD: &str = "add-rule";
 const SETTING_RESET_PREFIX: &str = "setting-reset-";
 
 pub fn settings_category_id(slug: &str) -> SharedString {

@@ -15,7 +15,11 @@ use crate::atoms::{
     tab_pill, text_action, text_input, toggle, value_slider,
 };
 use crate::copy;
-use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
+use crate::element_ids::{
+    SETTING_CONTROL_ENABLE, SETTING_CONTROL_OVERRIDE, SETTING_CONTROL_RULE_ADD,
+    SETTING_CONTROL_SLIDER, SETTING_CONTROL_TEXT, setting_control_id, setting_reset_id,
+    setting_row_selector,
+};
 use crate::model::{ACCENT_KEY, cli_gate, setting_enabled};
 use crate::molecules::{
     SettingRowMeta, ShortcutHandler, derivation_editor, ecosystem_editor, setting_row_frame,
@@ -91,32 +95,41 @@ fn choice_control(
         Some(buffer) => buffer,
         None => current,
     };
-    let choices = div().flex().whitespace_nowrap().gap_2().children(options.iter().map(|option| {
-        let gate = cli_gate(key, option.value, status);
-        let selected = option.value == shown;
-        let id = setting_control_id(key, option.value);
-        match accent_color(key, option) {
-            Some(color) => pressable(
-                color_swatch(color, selected),
-                id,
-                press_if(enabled, typed_click(&handlers.typed, key, Some(option.value.to_owned()))),
-            )
-            .hint(option.label)
-            .into_any_element(),
-            None => pressable(
-                tab_pill(
-                    div().type_primary().child(copy::agent_cli_option(option.label, gate.status)),
-                    selected,
-                ),
-                id,
-                press_if(
-                    gate.enabled && enabled,
-                    set_click(&handlers.edit, key, SettingValue::Choice(option.value.to_owned())),
-                ),
-            )
-            .into_any_element(),
-        }
-    }));
+    let choices =
+        div().flex().whitespace_nowrap().gap_2().children(options.iter().filter_map(|option| {
+            let label = copy::setting_option_label(key, option.value)?;
+            let gate = cli_gate(key, option.value, status);
+            let selected = option.value == shown;
+            let id = setting_control_id(key, option.value);
+            Some(match accent_color(key, option) {
+                Some(color) => pressable(
+                    color_swatch(color, selected),
+                    id,
+                    press_if(
+                        enabled,
+                        typed_click(&handlers.typed, key, Some(option.value.to_owned())),
+                    ),
+                )
+                .hint(label)
+                .into_any_element(),
+                None => pressable(
+                    tab_pill(
+                        div().type_primary().child(copy::agent_cli_option(label, gate.status)),
+                        selected,
+                    ),
+                    id,
+                    press_if(
+                        gate.enabled && enabled,
+                        set_click(
+                            &handlers.edit,
+                            key,
+                            SettingValue::Choice(option.value.to_owned()),
+                        ),
+                    ),
+                )
+                .into_any_element(),
+            })
+        }));
     choices.when(key == ACCENT_KEY, pending_edit)
 }
 
@@ -133,7 +146,7 @@ fn editable_field(
         None => current,
     };
     let field = text_input(
-        setting_control_id(key, copy::SETTINGS_TEXT_PLACEHOLDER),
+        setting_control_id(key, SETTING_CONTROL_TEXT),
         shown,
         copy::SETTINGS_TEXT_PLACEHOLDER,
         move |text, _, cx| {
@@ -144,9 +157,7 @@ fn editable_field(
     )
     .on_enter_action(&handlers.commit, ());
     div()
-        .debug_selector(move || {
-            setting_control_id(key, copy::SETTINGS_TEXT_PLACEHOLDER).to_string()
-        })
+        .debug_selector(move || setting_control_id(key, SETTING_CONTROL_TEXT).to_string())
         .w_full()
         .child(field)
 }
@@ -178,7 +189,7 @@ fn number_control(
         let typed = Rc::clone(&handlers.typed);
         let unit = bounds.unit;
         let state = slider_state(
-            setting_control_id(key, copy::SETTINGS_SLIDER),
+            setting_control_id(key, SETTING_CONTROL_SLIDER),
             SliderRange {
                 min: bounds.min as f32,
                 max: bounds.max as f32,
@@ -230,12 +241,14 @@ fn number_control(
 }
 
 fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div {
-    let (value, label, on) = match SettingDescriptor::repository_toggle_default(key) {
-        Some(on) => (copy::default_toggle(on), copy::SETTINGS_OVERRIDE, on),
-        None => (copy::VALUE_UNSET.to_owned(), copy::ACTION_ENABLE, true),
+    let (value, label, slug, on) = match SettingDescriptor::repository_toggle_default(key) {
+        Some(on) => {
+            (copy::default_toggle(on), copy::SETTINGS_OVERRIDE, SETTING_CONTROL_OVERRIDE, on)
+        }
+        None => (copy::VALUE_UNSET.to_owned(), copy::ACTION_ENABLE, SETTING_CONTROL_ENABLE, true),
     };
     div().flex().items_center().gap_2().child(muted_text(value)).child(text_action(
-        setting_control_id(key, label),
+        setting_control_id(key, slug),
         label,
         press(set_click(&handlers.edit, key, SettingValue::Toggle(on))),
     ))
@@ -244,7 +257,7 @@ fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div
 fn add_rule_button(key: &'static str, handlers: &SettingRowHandlers) -> AnyElement {
     let begin = Rc::clone(&handlers.begin);
     text_action(
-        setting_control_id(key, copy::SETTINGS_RULE_ADD),
+        setting_control_id(key, SETTING_CONTROL_RULE_ADD),
         copy::SETTINGS_RULE_ADD,
         press(move |_, _, cx| begin(key, cx)),
     )
@@ -262,13 +275,15 @@ fn control(
     let enabled = setting_enabled(key, state.agent_status);
     match display {
         SettingDisplay::Toggle(on) => div().child(toggle(
-            setting_control_id(key, copy::ACTION_ENABLE),
+            setting_control_id(key, SETTING_CONTROL_ENABLE),
             *on,
             press(set_click(&handlers.edit, key, SettingValue::Toggle(!on))),
         )),
         SettingDisplay::UnsetToggle => unset_toggle_control(key, handlers),
         SettingDisplay::Choice { options: [only], current } if only.value == current.as_str() => {
-            div().child(muted_text(only.label))
+            div().children(
+                copy::setting_option_label(key, only.value).map(|label| muted_text(label)),
+            )
         }
         SettingDisplay::Choice { options, current } => {
             choice_control(key, options, current, editing, state.agent_status, enabled, handlers)
@@ -320,6 +335,11 @@ pub fn setting_row(
     host: SettingRowHost,
 ) -> Div {
     let key = row.descriptor.key;
+    let (Some(label), Some(description)) =
+        (copy::setting_label(key), copy::setting_description(key))
+    else {
+        return div();
+    };
     let reset = row.modified.then(|| {
         icon_button(
             setting_reset_id(key),
@@ -333,10 +353,10 @@ pub fn setting_row(
     setting_row_frame(
         setting_row_selector(key),
         SettingRowMeta {
-            label: row.descriptor.label.into(),
+            label: label.into(),
             help: match row.display {
                 SettingDisplay::Bindings(_) => copy::SETTINGS_SHORTCUT_HINT.into(),
-                _ => row.descriptor.description.into(),
+                _ => description.into(),
             },
             tag: origin_tag(row, scope),
             modified: row.modified,

@@ -3,7 +3,7 @@ use std::path::Path;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
-use shared_types::settings_schema::{NumberUnit, SettingCategory, SettingScope, option_label};
+use shared_types::settings_schema::{NumberUnit, SettingCategory, SettingScope};
 use workspace_runtime::settings_document::{NumberBounds, SettingDisplay};
 use workspace_runtime::signing_rows::SigningKey;
 
@@ -90,8 +90,8 @@ fn display_text(key: &'static str, display: &SettingDisplay) -> Result<String> {
     match display {
         SettingDisplay::Toggle(true) => Ok(copy::EFFECT_ENABLED.to_owned()),
         SettingDisplay::Toggle(false) => Ok(copy::EFFECT_DISABLED.to_owned()),
-        SettingDisplay::Choice { options, current } => {
-            option_label(options, current).map(str::to_owned).ok_or(mismatch(key))
+        SettingDisplay::Choice { current, .. } => {
+            copy::setting_option_label(key, current).map(str::to_owned).ok_or(mismatch(key))
         }
         SettingDisplay::Number { value, bounds } => Ok(copy::number_value(bounds.unit, *value)),
         SettingDisplay::Text(text) => Ok(text.clone()),
@@ -113,12 +113,14 @@ fn category_lines(model: &SettingsModel, category: SettingCategory) -> Result<Ve
         .scope_rows(category)
         .filter(|row| !is_blank(&row.display))
         .map(|row| {
-            display_text(row.descriptor.key, &row.display).map(|text| match row.display {
+            let key = row.descriptor.key;
+            let label = copy::setting_label(key).ok_or(mismatch(key))?;
+            display_text(key, &row.display).map(|text| match row.display {
                 SettingDisplay::Number {
                     bounds: NumberBounds { unit: NumberUnit::Count(unit), .. },
                     ..
-                } if unit == row.descriptor.label => text,
-                _ => copy::effect_line(row.descriptor.label, &text),
+                } if unit == label => text,
+                _ => copy::effect_line(label, &text),
             })
         })
         .collect()
@@ -146,7 +148,9 @@ fn worktree_lines(model: &SettingsModel) -> Result<Vec<String>> {
         if let Some((_, fallback)) =
             WORKTREE_FALLBACKS.iter().find(|(key, _)| *key == row.descriptor.key)
         {
-            lines.push(copy::effect_line(row.descriptor.label, fallback));
+            let key = row.descriptor.key;
+            let label = copy::setting_label(key).ok_or(mismatch(key))?;
+            lines.push(copy::effect_line(label, fallback));
         }
     }
     Ok(lines)

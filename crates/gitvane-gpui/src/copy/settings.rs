@@ -39,11 +39,6 @@ pub const SETTINGS_RULE_EXAMPLE: &str = "A rule pairs files that belong together
 pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
 pub const SETTINGS_RULE_NONE: &str = "No rules yet. A rule tells the review which files belong together so they are read in sequence.";
 pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
-
-pub fn number_rejection(reason: &str, text: &str) -> String {
-    format!("{reason}: {text}")
-}
-
 pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Empty";
 pub const SETTINGS_NO_MATCHES: &str = "No settings match your search.";
 pub const SETTINGS_NO_REPOSITORY: &str = "Open a repository to edit its settings.";
@@ -81,6 +76,349 @@ pub const SETTINGS_DANGER_WARNING: &str =
 pub const SETTINGS_DANGER_CONFIRM: &str = "Reset overrides";
 pub const SETTINGS_DANGER_KEY: &str = "settings-reset-all";
 pub const JOB_SAVING_SETTING: &str = "Saving setting";
+pub const SIGNING_LOAD_FAILED: &str = "Commit signing settings could not be loaded";
+pub const SIGNING_LOAD_GROUP: &str = "settings-signing-load";
+pub const JOB_LOADING_SIGNING: &str = "Reading commit signing settings";
+pub const SIGNING_EFFECTIVE_GROUP: &str = "Active repository";
+pub const SIGNING_NO_REPOSITORY: &str = "Open a repository to inspect effective values.";
+pub const SIGNING_DEFAULT_SOURCE: &str = "default";
+pub const SETTINGS_LIVE_EFFECT: &str = "Live effect";
+pub const SETTINGS_LIVE_EFFECT_FAILED: &str = "The live effect could not be shown";
+pub const EFFECT_ENABLED: &str = "Enabled";
+pub const EFFECT_DISABLED: &str = "Disabled";
+pub const EFFECT_SIGNING: &str = "Commit signing";
+pub const EFFECT_SHORTCUTS: &str = "Available shortcuts";
+pub const EFFECT_KEYBOARD: &str = "Shortcuts are listed on the Keyboard page.";
+pub const EFFECT_BACKEND: &str = "Isolation in use";
+pub const EFFECT_NETWORK: &str = "Network";
+pub const EFFECT_NETWORK_OFF: &str = "Off";
+pub const EFFECT_ENGINE_SCOPE: &str =
+    "Fetch and push apply to this repository and its current branch.";
+pub const EFFECT_ENGINE_NO_REPOSITORY: &str =
+    "No repository is open, so remote operations are unavailable.";
+pub const EFFECT_BRANCH_LOADING: &str = "Loading branches\u{2026}";
+pub const EFFECT_SESSION_NONE: &str = "No tabs will be restored on the next launch.";
+pub const EFFECT_SESSION_OFF: &str =
+    "The next launch will start without reopening the saved workspace.";
+pub const EFFECT_STORE_RECORDS: &str = "Cache records";
+pub const EFFECT_STORE_SNAPSHOT: &str = "Counts reflect the latest read of the cache database.";
+pub const EFFECT_DISK: &str = "Disk usage unavailable";
+pub const EFFECT_DISK_REASON: &str = "The store reports record counts, not disk usage in bytes.";
+pub const EFFECT_APPLICATION: &str = "This installation";
+pub const EFFECT_ACCOUNTS: &str = "Connected accounts";
+pub const EFFECT_WORKTREE_PARENT_DEFAULT: &str = "Beside the repository folder";
+pub const EFFECT_WORKTREE_PREFIX_NONE: &str = "None, new branches keep the name you give them";
+pub const SETTINGS_SESSION_READ_FAILED: &str = "Could not read the saved session for Settings";
+pub const SETTINGS_SESSION_READ_GROUP: &str = "settings-session-read";
+const EFFECT_LINE_SEPARATOR: &str = ": ";
+const PLURAL_SUFFIX: char = 's';
+const SINGULAR_COUNT: u64 = 1;
+pub const APPEARANCE_PREVIEW_TITLE: &str = "Preview";
+pub const APPEARANCE_PREVIEW_TEXT: &str =
+    "The quick brown fox jumps over the lazy dog. Changes show here before they are saved.";
+pub const APPEARANCE_PREVIEW_ACTION: &str = "Primary action";
+
+const SETTING_TEXTS: &[SettingText] = &[
+    SettingText {
+        key: "general.restoreSessionOnLaunch",
+        label: "Restore session",
+        description: "Reopen the previous tabs on launch.",
+        options: &[],
+    },
+    SettingText {
+        key: "appearance.density",
+        label: "Row density",
+        description: "Compact shows more rows, spacious is easier to hit.",
+        options: &[("compact", "Compact"), ("comfortable", "Standard"), ("spacious", "Spacious")],
+    },
+    SettingText {
+        key: "appearance.theme",
+        label: "Theme",
+        description: "Light, dark or follow the system.",
+        options: &[("system", "System"), ("light", "Light"), ("dark", "Dark")],
+    },
+    SettingText {
+        key: "appearance.accent",
+        label: "Accent",
+        description: "Accent colour of the interface.",
+        options: &[
+            ("violet", "Violet"),
+            ("blue", "Blue"),
+            ("teal", "Teal"),
+            ("rose", "Rose"),
+            ("amber", "Amber"),
+        ],
+    },
+    SettingText {
+        key: "appearance.fontSizePx",
+        label: "Font size",
+        description: "Base interface font size.",
+        options: &[],
+    },
+    SettingText {
+        key: "appearance.scalePercent",
+        label: "Interface scale",
+        description: "Zoom of the whole interface.",
+        options: &[],
+    },
+    SettingText {
+        key: "appearance.contentWidth",
+        label: "Content width",
+        description: "Fluid or readable page width.",
+        options: &[("fluid", "Fluid"), ("readable", "Readable")],
+    },
+    SettingText {
+        key: "appearance.graphHoverLineage",
+        label: "Graph hover highlight",
+        description: "Which commits stay bright while hovering a commit in the graph.",
+        options: &[
+            ("ancestors", "Ancestors only"),
+            ("descendants", "Descendants only"),
+            ("both", "Ancestors and descendants"),
+        ],
+    },
+    SettingText {
+        key: "diffLayout",
+        label: "Diff layout",
+        description: "Unified or split diff.",
+        options: &[("unified", "Unified"), ("split", "Split")],
+    },
+    SettingText {
+        key: "reviewOrder",
+        label: "Review order",
+        description: "Rules that order files in a review.",
+        options: &[],
+    },
+    SettingText {
+        key: "dependencyInsights.offlineOnly",
+        label: "Offline only",
+        description: "Never contact advisory sources.",
+        options: &[],
+    },
+    SettingText {
+        key: "dependencyInsights.enabledEcosystems",
+        label: "Ecosystems",
+        description: "Package ecosystems to scan.",
+        options: &[],
+    },
+    SettingText {
+        key: "dependencyInsights.onlineScanEnabled",
+        label: "Online scan",
+        description: "Query advisory sources online.",
+        options: &[],
+    },
+    SettingText {
+        key: "dependencyInsights.syncCadenceHours",
+        label: "Sync cadence",
+        description: "Hours between advisory syncs.",
+        options: &[],
+    },
+    SettingText {
+        key: "dependencyInsights.corpusBudgetBytes",
+        label: "Corpus budget",
+        description: "Disk budget of the advisory corpus.",
+        options: &[],
+    },
+    SettingText {
+        key: "branchIntegration.defaultOperation",
+        label: "Default integration",
+        description: "Operation used to integrate a branch.",
+        options: &[
+            ("fastForwardOrMerge", "Fast-forward or merge"),
+            ("merge", "Merge commit"),
+            ("rebase", "Rebase"),
+        ],
+    },
+    SettingText {
+        key: "branchIntegration.showChoiceMenu",
+        label: "Show choice menu",
+        description: "Offer the other integration operations.",
+        options: &[],
+    },
+    SettingText {
+        key: "performance.graphPageSize",
+        label: "Graph page size",
+        description: "Commits loaded per graph page.",
+        options: &[],
+    },
+    SettingText {
+        key: "performance.graphNodeLimit",
+        label: "Graph node limit",
+        description: "Commits kept in a graph snapshot.",
+        options: &[],
+    },
+    SettingText {
+        key: "performance.refreshIntervalMs",
+        label: "Refresh interval",
+        description: "Delay between status refreshes.",
+        options: &[],
+    },
+    SettingText {
+        key: "performance.reconciliationIntervalMs",
+        label: "Reconciliation interval",
+        description: "Delay between full reconciliations.",
+        options: &[],
+    },
+    SettingText {
+        key: "keyboard.bindings",
+        label: "Shortcuts",
+        description: "Chord bound to each shortcut id.",
+        options: &[],
+    },
+    SettingText {
+        key: "agents.reviewerCli",
+        label: "Reviewer CLI",
+        description: "Agent CLI for review runs.",
+        options: &[("codex", "Codex"), ("claudeCode", "Claude Code")],
+    },
+    SettingText {
+        key: "agents.featureCli",
+        label: "Feature CLI",
+        description: "Agent CLI for feature runs.",
+        options: &[("codex", "Codex"), ("claudeCode", "Claude Code")],
+    },
+    SettingText {
+        key: "agents.conflictCli",
+        label: "Conflict CLI",
+        description: "Agent CLI for conflict runs.",
+        options: &[("codex", "Codex"), ("claudeCode", "Claude Code")],
+    },
+    SettingText {
+        key: "agents.codexModel",
+        label: "Codex model",
+        description: "Model used by the Codex CLI.",
+        options: &[],
+    },
+    SettingText {
+        key: "agents.claudeCodeModel",
+        label: "Claude Code model",
+        description: "Model used by the Claude Code CLI.",
+        options: &[],
+    },
+    SettingText {
+        key: "agents.maxConcurrentAgents",
+        label: "Concurrent agents",
+        description: "Agent runs executing at once.",
+        options: &[],
+    },
+    SettingText {
+        key: "sandboxing.isolationBackend",
+        label: "Isolation backend",
+        description: "Sandbox that isolates agent runs.",
+        options: &[("microVm", "Micro VM")],
+    },
+    SettingText {
+        key: "sandboxing.networkPolicy",
+        label: "Network policy",
+        description: "Network access of agent runs.",
+        options: &[("off", "Off"), ("allowlist", "Allowlist")],
+    },
+    SettingText {
+        key: "sandboxing.microvmScratchRoot",
+        label: "Scratch root",
+        description: "Directory on an external disk for micro VM scratch space.",
+        options: &[],
+    },
+    SettingText {
+        key: "sandboxing.cpuCount",
+        label: "vCPUs",
+        description: "Virtual CPUs per agent run.",
+        options: &[],
+    },
+    SettingText {
+        key: "sandboxing.memoryBytes",
+        label: "Memory",
+        description: "Memory per agent run.",
+        options: &[],
+    },
+    SettingText {
+        key: "sandboxing.runtimeSeconds",
+        label: "Runtime limit",
+        description: "Wall-clock limit per agent run.",
+        options: &[],
+    },
+    SettingText {
+        key: "sandboxing.outputBytes",
+        label: "Output limit",
+        description: "Output kept per agent run.",
+        options: &[],
+    },
+    SettingText {
+        key: "worktrees.defaultParentTemplate",
+        label: "Parent directory",
+        description: "Where new worktrees are created.",
+        options: &[],
+    },
+    SettingText {
+        key: "worktrees.branchPrefix",
+        label: "Branch prefix",
+        description: "Prefix of new worktree branches.",
+        options: &[],
+    },
+    SettingText {
+        key: "worktrees.pruneStaleOnOpen",
+        label: "Prune on open",
+        description: "Prune stale worktrees on open.",
+        options: &[],
+    },
+    SettingText {
+        key: "structuralMergeEnabled",
+        label: "Structural merge",
+        description: "Resolve merges structurally.",
+        options: &[],
+    },
+    SettingText {
+        key: "osSandboxAgentsEnabled",
+        label: "OS sandbox",
+        description: "Run agents in an OS sandbox.",
+        options: &[],
+    },
+    SettingText {
+        key: "pullRequests.automaticSync",
+        label: "Automatic sync",
+        description: "Sync pull requests in the background.",
+        options: &[],
+    },
+    SettingText {
+        key: "git.fetch.prune",
+        label: "Prune on fetch",
+        description: "Prune deleted remote branches.",
+        options: &[],
+    },
+    SettingText {
+        key: "git.fetch.tags",
+        label: "Fetch tags",
+        description: "Fetch tags with every fetch.",
+        options: &[],
+    },
+];
+
+struct SettingText {
+    key: &'static str,
+    label: &'static str,
+    description: &'static str,
+    options: &'static [(&'static str, &'static str)],
+}
+
+fn setting_text(key: &str) -> Option<&'static SettingText> {
+    SETTING_TEXTS.iter().find(|text| text.key == key)
+}
+
+pub fn setting_label(key: &str) -> Option<&'static str> {
+    setting_text(key).map(|text| text.label)
+}
+
+pub fn setting_description(key: &str) -> Option<&'static str> {
+    setting_text(key).map(|text| text.description)
+}
+
+pub fn setting_option_label(key: &str, value: &str) -> Option<&'static str> {
+    setting_text(key)?.options.iter().find(|(option, _)| *option == value).map(|(_, label)| *label)
+}
+
+pub fn number_rejection(reason: &str, text: &str) -> String {
+    format!("{reason}: {text}")
+}
 
 pub fn invalid_group(scope: SettingScope) -> &'static str {
     match scope {
@@ -177,13 +515,6 @@ pub fn page_description(page: ManagedPage) -> &'static str {
     }
 }
 
-pub const SIGNING_LOAD_FAILED: &str = "Commit signing settings could not be loaded";
-pub const SIGNING_LOAD_GROUP: &str = "settings-signing-load";
-pub const JOB_LOADING_SIGNING: &str = "Reading commit signing settings";
-pub const SIGNING_EFFECTIVE_GROUP: &str = "Active repository";
-pub const SIGNING_NO_REPOSITORY: &str = "Open a repository to inspect effective values.";
-pub const SIGNING_DEFAULT_SOURCE: &str = "default";
-
 pub fn signing_label(key: SigningKey) -> &'static str {
     match key {
         SigningKey::Format => "Signature format",
@@ -218,36 +549,6 @@ pub fn signing_effective(key: SigningKey, effective: &SourcedSigningValue) -> St
     format!("{}: {value} ({source})", signing_label(key))
 }
 
-pub const SETTINGS_LIVE_EFFECT: &str = "Live effect";
-pub const SETTINGS_LIVE_EFFECT_FAILED: &str = "The live effect could not be shown";
-pub const EFFECT_ENABLED: &str = "Enabled";
-pub const EFFECT_DISABLED: &str = "Disabled";
-pub const EFFECT_SIGNING: &str = "Commit signing";
-pub const EFFECT_SHORTCUTS: &str = "Available shortcuts";
-pub const EFFECT_KEYBOARD: &str = "Shortcuts are listed on the Keyboard page.";
-pub const EFFECT_BACKEND: &str = "Isolation in use";
-pub const EFFECT_NETWORK: &str = "Network";
-pub const EFFECT_NETWORK_OFF: &str = "Off";
-pub const EFFECT_ENGINE_SCOPE: &str =
-    "Fetch and push apply to this repository and its current branch.";
-pub const EFFECT_ENGINE_NO_REPOSITORY: &str =
-    "No repository is open, so remote operations are unavailable.";
-pub const EFFECT_BRANCH_LOADING: &str = "Loading branches\u{2026}";
-pub const EFFECT_SESSION_NONE: &str = "No tabs will be restored on the next launch.";
-pub const EFFECT_SESSION_OFF: &str =
-    "The next launch will start without reopening the saved workspace.";
-pub const EFFECT_STORE_RECORDS: &str = "Cache records";
-pub const EFFECT_STORE_SNAPSHOT: &str = "Counts reflect the latest read of the cache database.";
-pub const EFFECT_DISK: &str = "Disk usage unavailable";
-pub const EFFECT_DISK_REASON: &str = "The store reports record counts, not disk usage in bytes.";
-pub const EFFECT_APPLICATION: &str = "This installation";
-pub const EFFECT_ACCOUNTS: &str = "Connected accounts";
-pub const EFFECT_WORKTREE_PARENT_DEFAULT: &str = "Beside the repository folder";
-pub const EFFECT_WORKTREE_PREFIX_NONE: &str = "None, new branches keep the name you give them";
-pub const SETTINGS_SESSION_READ_FAILED: &str = "Could not read the saved session for Settings";
-pub const SETTINGS_SESSION_READ_GROUP: &str = "settings-session-read";
-const EFFECT_LINE_SEPARATOR: &str = ": ";
-
 pub fn effect_session_tabs(session: SavedSession) -> String {
     match session {
         SavedSession::Absent | SavedSession::Tabs(0) => EFFECT_SESSION_NONE.to_owned(),
@@ -256,9 +557,6 @@ pub fn effect_session_tabs(session: SavedSession) -> String {
         }
     }
 }
-
-const PLURAL_SUFFIX: char = 's';
-const SINGULAR_COUNT: u64 = 1;
 
 pub fn number_value(unit: NumberUnit, value: u64) -> String {
     let singular = match unit {
@@ -305,10 +603,6 @@ pub fn effect_theme(value: &str) -> Option<&'static str> {
 pub fn effect_line(label: &str, value: &str) -> String {
     format!("{label}{EFFECT_LINE_SEPARATOR}{value}")
 }
-pub const APPEARANCE_PREVIEW_TITLE: &str = "Preview";
-pub const APPEARANCE_PREVIEW_TEXT: &str =
-    "The quick brown fox jumps over the lazy dog. Changes show here before they are saved.";
-pub const APPEARANCE_PREVIEW_ACTION: &str = "Primary action";
 
 pub fn overridden_settings(count: usize) -> String {
     match count {

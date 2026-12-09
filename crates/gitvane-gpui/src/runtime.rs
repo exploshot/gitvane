@@ -72,7 +72,7 @@ use providers::git_config_credentials::GitConfigCredentials;
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
-use shared_errors::{Error, JobCancellationCause, Result};
+use shared_errors::{Error, JobCancellationCause, PullRequestStartRejection, Result};
 use shared_types::ContextTargetState;
 use shared_types::WorktreeStateRead;
 use shared_types::dependency_policy::{DependencyPolicyDraft, DependencyPolicyState, PolicyGroup};
@@ -90,6 +90,7 @@ use shared_types::provider::{
     ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
+use shared_types::pull_request_issue_links::PullRequestIssueScope;
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
@@ -195,7 +196,6 @@ const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
 const REVIEW_PAGE_CURSOR_STALLED: &str = "the provider repeated its file page cursor";
 const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
 const REVIEW_ANALYSIS_PAGE_ABSENT: &str = "a stored review analysis page is absent";
-const REPOSITORY_NOT_LINKED: &str = "the repository is not linked to a provider";
 
 const CLONE_UNAVAILABLE: &str = "local clones are not configured";
 const CLONE_PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver closed";
@@ -232,6 +232,19 @@ fn create_refusal(reason: &LocalPullRequestCreateRefusal) -> &'static str {
         LocalPullRequestCreateRefusal::Busy => crate::copy::REPO_PR_LOCAL_BUSY,
         LocalPullRequestCreateRefusal::AlreadyExists { .. } => crate::copy::REPO_PR_LOCAL_EXISTS,
     }
+}
+
+async fn target_scope(
+    environment: &ProviderEnvironment,
+    target: ReviewTarget,
+) -> Result<PullRequestIssueScope> {
+    connected_pull_request_scope(
+        environment.provider(),
+        &target.connection_id,
+        target.remote_id,
+        target.number,
+    )
+    .await
 }
 
 async fn open_tracked_issue(
@@ -1114,9 +1127,9 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let repository = resolve_linked_repository(&environment, path)
-                .await?
-                .ok_or_else(|| Error::Validation { reason: REPOSITORY_NOT_LINKED.to_owned() })?;
+            let repository = resolve_linked_repository(&environment, path).await?.ok_or(
+                Error::PullRequestStart { reason: PullRequestStartRejection::RemoteNotLinked },
+            )?;
             let provider = environment.provider();
             let lookup = get_provider_reference_impl(
                 provider.as_ref(),
@@ -1323,13 +1336,7 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let scope = connected_pull_request_scope(
-                environment.provider(),
-                &target.connection_id,
-                target.remote_id,
-                target.number,
-            )
-            .await?;
+            let scope = target_scope(&environment, target).await?;
             environment.store().list_pull_request_issues(scope).await
         })
     }
@@ -1343,13 +1350,7 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let scope = connected_pull_request_scope(
-                environment.provider(),
-                &target.connection_id,
-                target.remote_id,
-                target.number,
-            )
-            .await?;
+            let scope = target_scope(&environment, target).await?;
             set_pull_request_issue(environment.store(), scope, &issue_key, linked).await
         })
     }

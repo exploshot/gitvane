@@ -1287,6 +1287,7 @@ impl ProviderReviewModel {
         let admitted = self.gate.admits(generation);
         if admitted {
             self.set_threads(Vec::new(), ReviewThreadsStatus::Failed)?;
+            self.pending_review = None;
         }
         Ok(admitted)
     }

@@ -172,6 +172,14 @@ pub enum ThreadWrite {
 }
 
 impl ThreadWrite {
+    pub fn thread_key(&self) -> Option<usize> {
+        match self {
+            Self::Resolve { thread } => Some(*thread),
+            Self::Delete(at) | Self::React(at, _) | Self::Minimize(at, _) => Some(at.thread),
+            _ => None,
+        }
+    }
+
     pub fn is_compose(&self) -> bool {
         matches!(
             self,

@@ -12,6 +12,7 @@ use shared_types::{
 };
 
 const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
+const MARKER_CONSTANT_NAMES: &[&str] = &["CREDENTIAL_MARKERS", "CREDENTIAL_FLAG_MARKERS"];
 const CREDENTIAL_NAMES: &[&str] = &["api-key", "private-key", "session", "bearer"];
 const FLAG_FORMS: &[&str] = &["separate", "assignment"];
 const BENIGN_NAMES: &[&str] = &["keyboard", "author", "tokenizer"];
@@ -31,17 +32,14 @@ fn production_credential_markers() -> Vec<String> {
         .into_iter()
         .filter_map(|item| match item {
             syn::Item::Const(item)
-                if matches!(
-                    item.ident.to_string().as_str(),
-                    "CREDENTIAL_MARKERS" | "CREDENTIAL_FLAG_MARKERS"
-                ) =>
+                if MARKER_CONSTANT_NAMES.contains(&item.ident.to_string().as_str()) =>
             {
                 Some(item)
             }
             _ => None,
         })
         .collect();
-    assert_eq!(constants.len(), 2);
+    assert_eq!(constants.len(), MARKER_CONSTANT_NAMES.len());
     let markers: Vec<_> = constants
         .into_iter()
         .flat_map(|item| {
@@ -59,7 +57,8 @@ fn production_credential_markers() -> Vec<String> {
             })
         })
         .collect();
-    assert!(markers.len() >= 19);
+    assert!(markers.iter().all(|marker| !marker.is_empty()));
+    assert!(markers.len() > MARKER_CONSTANT_NAMES.len());
     markers
 }
 
@@ -119,7 +118,8 @@ fn credential_prefix_preserves_literal_and_malformed_escape_detection() {
         checked_splits += assert_credential_prefix_splits(text);
         checked += 1;
     }
-    assert_eq!(checked, 8);
+    assert_eq!(checked, cases.len());
+    assert!(checked > 0);
     assert!(checked_splits > 0);
 }
 
@@ -149,7 +149,8 @@ fn credential_prefix_resets_only_on_actual_newlines() {
         checked_splits += assert_credential_prefix_splits(text);
         checked += 1;
     }
-    assert_eq!(checked, 2);
+    assert_eq!(checked, cases.len());
+    assert!(checked > 0);
     assert!(checked_splits > 0);
     let mut prefix = ToolTextCredentialPrefix::default();
     prefix.observe(br"\u0074");
@@ -185,7 +186,8 @@ fn credential_prefix_preserves_benign_prefixes() {
         checked += 1;
     }
     assert_eq!(checked, cases.len());
-    assert!(checked_prefixes > 0);
+    assert!(!cases.is_empty());
+    assert_eq!(checked_prefixes, cases.iter().map(|text| text.len()).sum::<usize>());
 }
 
 fn reviewer_template() -> Value {

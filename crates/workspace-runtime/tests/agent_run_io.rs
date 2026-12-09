@@ -108,6 +108,9 @@ const FAILED_CREDENTIAL_SHAPES: &[(&str, &str)] = &[
     ("fatal --token opaque123", "fatal [redacted]"),
     ("fatal --token=opaque123", "fatal [redacted]"),
     ("fatal --token = opaque123", "fatal [redacted]"),
+    (r"fatal \\u0074oken=opaque123", "fatal [redacted]"),
+    (r"fatal \x74oken=opaque123", "fatal [redacted]"),
+    (r"fatal \\x74oken=opaque123", "fatal [redacted]"),
 ];
 const INVALID_UTF8_BYTES: &[u8] = &[0xff, 0xfe];
 const CONTROL_CHARACTER_OUTPUT: &[u8] = b"bell\x07output";

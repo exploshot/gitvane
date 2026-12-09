@@ -26,6 +26,7 @@ use crate::pull_request_inbox::{account_statuses, every_bucket_filter, provider_
 use crate::pull_requests::normalize_pull_request;
 use crate::review_drafts::ConnectedAccountIdentity;
 
+const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";
 const REVIEW_ACCOUNT_RECORD_TABLE: &str = "provider_account";
 const REVIEW_REPOSITORY_RECORD_TABLE: &str = "provider_repository";
 const REVIEW_PULL_REQUEST_RECORD_TABLE: &str = "pull_request";

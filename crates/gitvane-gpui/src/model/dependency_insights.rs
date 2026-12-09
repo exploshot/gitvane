@@ -1110,6 +1110,7 @@ struct InventoryData {
     releases_offline: bool,
     advisories_offline: bool,
     releases_checked_millis: Option<i64>,
+    releases_unchecked: usize,
     advisory_npm_packages: BTreeSet<String>,
 }
 
@@ -1138,7 +1139,12 @@ impl InventoryData {
             Some(copy::DEPENDENCY_DATA_OFFLINE.to_owned())
         } else {
             self.releases_checked_millis.map(|millis| {
-                relative_short(millis / MILLIS_PER_SECOND, epoch_seconds(SystemTime::now()))
+                let checked =
+                    relative_short(millis / MILLIS_PER_SECOND, epoch_seconds(SystemTime::now()));
+                match self.releases_unchecked {
+                    0 => checked,
+                    count => format!("{checked}, {count} {}", copy::DEPENDENCY_DATA_NOT_CHECKED),
+                }
             })
         };
     }
@@ -1148,14 +1154,15 @@ impl InventoryData {
             ReleaseFetch::Offline => self.releases_offline = true,
             ReleaseFetch::Fetched(fetched) => {
                 self.releases_checked_millis = Some(fetched.fetched_at_millis);
+                self.releases_unchecked = fetched.unchecked;
+                let by_node: std::collections::HashMap<_, _> = fetched
+                    .rows
+                    .iter()
+                    .map(|row| ((&row.identity, row.resolved_version.as_str()), row))
+                    .collect();
                 for (node, facts) in self.nodes.iter().zip(&mut self.facts) {
-                    if !matches!(node.relation, DependencyRelation::Direct) {
-                        continue;
-                    }
-                    let Some(row) = fetched.rows.iter().find(|row| {
-                        row.identity == node.identity
-                            && row.resolved_version == node.resolved_version
-                    }) else {
+                    let Some(row) = by_node.get(&(&node.identity, node.resolved_version.as_str()))
+                    else {
                         continue;
                     };
                     facts.release = Some(ReleaseFacts {
@@ -1936,8 +1943,12 @@ impl DependencyInsightsModel {
                     releases_offline: false,
                     advisories_offline,
                     releases_checked_millis: None,
+                    releases_unchecked: 0,
                 };
-                (InventoryLoad::Ready(data), Some(read.direct))
+                (
+                    InventoryLoad::Ready(data),
+                    Some(read.direct.into_iter().chain(transitive).collect()),
+                )
             }
             DependencyInventoryOutcome::Unavailable { reason } => {
                 (InventoryLoad::Unavailable(reason), None)

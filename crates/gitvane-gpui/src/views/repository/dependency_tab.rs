@@ -70,12 +70,12 @@ impl RepositoryView {
                     }
                     _ => None,
                 };
-                let mut direct = None;
+                let mut rows = None;
                 view.settle_dependency_load(
                     outcome,
                     copy::DEPENDENCY_INVENTORY_FAILED,
                     |model, outcome| {
-                        direct = model.apply_inventory(generation, outcome);
+                        rows = model.apply_inventory(generation, outcome);
                         None
                     },
                     move |model| model.fail_inventory(generation),
@@ -89,8 +89,8 @@ impl RepositoryView {
                         cx,
                     );
                 }
-                if let Some(direct) = direct {
-                    view.load_dependency_releases(generation, direct, cx);
+                if let Some(rows) = rows {
+                    view.load_dependency_releases(generation, rows, cx);
                 }
             },
         );
@@ -123,14 +123,14 @@ impl RepositoryView {
     fn load_dependency_releases(
         &mut self,
         generation: u64,
-        direct: Vec<DependencyInsight>,
+        rows: Vec<DependencyInsight>,
         cx: &mut Context<Self>,
     ) {
         if !self.history_deps_mut().inventory_admits(generation) {
             return;
         }
         let latest = self.history_deps_mut().inventory_latest();
-        let fetching = self.runtime.dependency_releases(&self.path, direct, latest, generation);
+        let fetching = self.runtime.dependency_releases(&self.path, rows, latest, generation);
         self.spawn_tracked(
             copy::JOB_FETCHING_DEPENDENCY_RELEASES,
             fetching,

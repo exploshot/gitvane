@@ -1,4 +1,6 @@
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use shared_types::history_reorder::{
     HistoryReorderPreflight, HistoryReorderRefusal, HistoryReorderRowRefusal,
@@ -12,6 +14,7 @@ use crate::copy;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitDrag {
     pub sha: String,
+    pub armed: Rc<Cell<bool>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

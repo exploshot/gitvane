@@ -17,9 +17,9 @@ use gpui::{
     Window, div,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
-use shared_types::AgentSettingsStatus;
 use shared_types::settings_id::SettingChoice;
 use shared_types::settings_schema::{SettingCategory, SettingScope};
+use shared_types::{AgentSettingsStatus, TrackerConnection};
 use store::{SqlStore, get_workspace_session};
 use workspace_runtime::repository_settings;
 use workspace_runtime::settings_document::{
@@ -39,7 +39,7 @@ use crate::element_ids::{
     SETTINGS_MANAGED_RETRY_ID, SETTINGS_OPEN_FILE_ID, SETTINGS_UNAVAILABLE_SELECTOR,
     SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
-use crate::jobs::{BackgroundJobs, track};
+use crate::jobs::{BackgroundJobs, spawn_tracked, track};
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
@@ -426,6 +426,34 @@ impl SettingsView {
         .detach();
     }
 
+    fn load_tracker_email(&mut self, tracker: TrackerConnection, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let messages = self.messages.clone();
+        let connection_id = tracker.connection_id.clone();
+        spawn_tracked(
+            self.jobs.clone(),
+            messages.clone(),
+            None,
+            backend.tracker_email(tracker),
+            cx,
+            move |view, loaded, cx| {
+                if let Err(error) = view.accounts.prefill_tracker_email(&connection_id, loaded) {
+                    report_to(
+                        &messages,
+                        copy::MANAGED_LOAD_GROUP,
+                        MessageKind::SettingsFailed,
+                        Some(connection_id),
+                        copy::TRACKER_EMAIL_LOAD_FAILED,
+                        error.to_string(),
+                        cx,
+                    );
+                }
+            },
+        );
+    }
+
     pub fn run_managed(&mut self, command: ManagedCommand, cx: &mut Context<Self>) {
         if let ManagedCommand::BeginRemoveTracker(tracker) = &command {
             self.accounts.begin_tracker_removal(tracker.clone());
@@ -434,6 +462,7 @@ impl SettingsView {
         }
         if let ManagedCommand::BeginEditTracker(tracker) = &command {
             self.accounts.begin_tracker_edit(tracker);
+            self.load_tracker_email(tracker.clone(), cx);
             cx.notify();
             return;
         }

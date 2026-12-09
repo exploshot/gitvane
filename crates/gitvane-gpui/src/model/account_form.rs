@@ -1,4 +1,5 @@
 use providers::oauth::config::{OAuthClientConfig, api_origin, web_origin};
+use shared_errors::Error;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile,
     ProviderSignInState, ProviderSignInStatus, ProviderTokenKind,
@@ -287,6 +288,20 @@ impl AccountForm {
         self.editing = Some(connection.connection_id.clone());
         self.menu = None;
         self.visibility = Visibility::Open;
+    }
+
+    pub fn prefill_email(
+        &mut self,
+        connection_id: &str,
+        loaded: Result<Option<String>, Error>,
+    ) -> Result<(), Error> {
+        if let Some(email) = loaded?
+            && self.editing.as_deref() == Some(connection_id)
+            && self.email.is_empty()
+        {
+            self.email = email;
+        }
+        Ok(())
     }
 
     pub fn close(&mut self) {

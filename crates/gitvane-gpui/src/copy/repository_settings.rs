@@ -69,6 +69,7 @@ pub const REPO_SETTINGS_CONNECT: &str = "Connect";
 pub const JOB_LOADING_TRACKERS: &str = "Loading issue trackers";
 pub const JOB_DISCONNECTING_ACCOUNT: &str = "Disconnecting Git host account";
 pub const JOB_REMOVING_TRACKER: &str = "Disconnecting issue tracker";
+pub const TRACKER_EMAIL_LOAD_FAILED: &str = "Could not load the stored Jira email";
 pub const TRACKERS_LOAD_FAILED: &str = "Could not load issue trackers";
 pub const ACCOUNT_DISCONNECT_FAILED: &str = "The account could not be disconnected";
 pub const TRACKER_REMOVE_FAILED: &str = "The issue tracker could not be disconnected";

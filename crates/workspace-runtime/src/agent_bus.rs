@@ -1,5 +1,4 @@
 use crate::random_hex::random_hex;
-use serde::Serialize;
 use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::AgentRunId;
 use shared_types::agent_bus::{
@@ -95,19 +94,11 @@ struct ObservedRecipient {
     receipts: Vec<StoredBusReceiptState>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OverlapGenerationChanged {
-    pub repo_path: String,
-    pub generation: String,
-}
-
 #[derive(Clone)]
 pub struct BusService {
     store: Arc<GuiBusStore>,
     clock: Arc<dyn BusClock>,
     signals: Arc<Mutex<BusSignals>>,
-    overlap_changes: Arc<watch::Sender<Option<OverlapGenerationChanged>>>,
     gui_human: Arc<Mutex<Option<BusPrincipalId>>>,
     gui_receipt_changes: watch::Sender<u64>,
     #[cfg(feature = "test-support")]
@@ -133,13 +124,11 @@ impl BusService {
     }
 
     fn clocked(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
-        let (overlap_changes, _) = watch::channel(None);
         let gui_receipt_changes = store.receipt_changes();
         Self {
             store: Arc::new(store),
             clock,
             signals: Arc::new(Mutex::new(BusSignals::new())),
-            overlap_changes: Arc::new(overlap_changes),
             gui_human: Arc::new(Mutex::new(None)),
             gui_receipt_changes,
             #[cfg(feature = "test-support")]
@@ -324,10 +313,6 @@ impl BusService {
         let message = self.store.sent_bus_message(human.0.clone(), outcome.message_id.0).await?;
         self.notify(&human.0)?;
         Ok(message)
-    }
-
-    pub fn publish_overlap(&self, event: OverlapGenerationChanged) {
-        self.overlap_changes.send_replace(Some(event));
     }
 
     pub async fn send(

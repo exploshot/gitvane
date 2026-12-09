@@ -1,9 +1,9 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{Div, Role, SharedString, div};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, TooltipExt, action_click, badge, icon,
-    icon_button, muted_text, press,
+    icon_button, muted_text, named, press,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -11,7 +11,7 @@ use crate::element_ids::{
     DEPENDENCY_BANNER_SETTINGS_ID, DEPENDENCY_BANNER_TAG_ID,
 };
 use crate::model::{DependencyAction, DependencyBannerView};
-use crate::theme;
+use crate::molecules::banner_strip;
 
 fn online_pill(online: bool) -> impl IntoElement {
     let (label, tone, hint) = if online {
@@ -19,14 +19,15 @@ fn online_pill(online: bool) -> impl IntoElement {
     } else {
         (copy::DEPENDENCY_ONLINE_OFF, BadgeTone::Neutral, copy::DEPENDENCY_ONLINE_DISABLED_HINT)
     };
-    div().id(DEPENDENCY_BANNER_ONLINE_ID).hint(hint).child(badge(label, tone))
+    named(div().id(DEPENDENCY_BANNER_ONLINE_ID), Role::Group, label)
+        .hint(hint)
+        .child(badge(label, tone))
 }
 
 pub fn dependency_banner(
     view: &DependencyBannerView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    let palette = theme::palette();
     let (tag, hint) = view.surface.tag();
     let scan = (view.online && view.surface.scannable()).then(|| {
         icon_button(
@@ -37,22 +38,16 @@ pub fn dependency_banner(
             press(action_click(on_action, DependencyAction::Scan)),
         )
     });
-    div()
-        .debug_selector(|| DEPENDENCY_BANNER_SELECTOR.to_owned())
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_2()
-        .px(px(theme::SPACE_16_PX))
-        .py_1()
-        .border_b_1()
-        .border_color(rgb(palette.border))
-        .bg(rgb(palette.surface_raised))
+    banner_strip(DEPENDENCY_BANNER_SELECTOR)
         .child(div().flex_none().child(icon(view.status.icon, view.status.tone.color())))
         .child(
             div().min_w_0().truncate().child(muted_text(SharedString::from(view.summary.clone()))),
         )
-        .child(div().id(DEPENDENCY_BANNER_TAG_ID).hint(hint).child(badge(tag, BadgeTone::Neutral)))
+        .child(
+            named(div().id(DEPENDENCY_BANNER_TAG_ID), Role::Group, tag)
+                .hint(hint)
+                .child(badge(tag, BadgeTone::Neutral)),
+        )
         .child(
             div()
                 .ml_auto()

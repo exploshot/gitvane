@@ -29,6 +29,7 @@ LEGACY_LAUNCHER_PREFIX = b'#!/usr/bin/env python3\n'
 SCHEMA_FILE = 'schema'
 SCHEMA_PROBE_SECONDS = 120
 SCHEMA_OUTPUT = re.compile(r' schema (\d+)\s*$')
+SCHEMA_RECORD = re.compile(r'[0-9]+\n')
 
 
 class RetirementCleanupError(ValueError):
@@ -58,10 +59,10 @@ def binary_schema(directory: Path) -> int:
     binary = directory / CLI_BINARY
     recorded = directory / SCHEMA_FILE
     if recorded.is_file():
-        try:
-            return int(recorded.read_text())
-        except ValueError as error:
-            raise ValueError(f'cannot determine database schema of {binary}: invalid {recorded}') from error
+        text = recorded.read_text()
+        if SCHEMA_RECORD.fullmatch(text) is None:
+            raise ValueError(f'cannot determine database schema of {binary}: invalid {recorded}')
+        return int(text)
     try:
         result = subprocess.run([str(binary), '--version'], capture_output=True,
                                 text=True, check=False, timeout=SCHEMA_PROBE_SECONDS)
@@ -69,12 +70,15 @@ def binary_schema(directory: Path) -> int:
         raise ValueError(f'cannot determine database schema of {binary}: {error}') from error
     found = SCHEMA_OUTPUT.search(result.stdout) if result.returncode == 0 else None
     if found is None:
-        raise ValueError(f'cannot determine database schema of {binary}: exit {result.returncode}')
+        raise ValueError(f'cannot determine database schema of {binary}: exit {result.returncode}: '
+                         f'{result.stderr.strip()}')
     return int(found.group(1))
 
 
 def record_schema(release: Path, schema: int) -> None:
-    (release / SCHEMA_FILE).write_text(f'{schema}\n')
+    with tempfile.NamedTemporaryFile('w', dir=release, prefix=STAGED_PREFIX, delete=False) as partial:
+        partial.write(f'{schema}\n')
+    os.replace(partial.name, release / SCHEMA_FILE)
 
 
 def add_release(source: Path, releases: Path) -> str:

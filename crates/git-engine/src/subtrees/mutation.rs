@@ -15,7 +15,7 @@ use git2::{
 use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
 use shared_types::{
     ConfiguredSubtreeRemote, SubmoduleIssueReason, SubmoduleUrlScheme, SubtreeEntry,
-    SubtreeProvenanceSkips, SubtreePushOutcome,
+    SubtreeProvenanceSkips, SubtreePushOutcome, SubtreePushRequest,
 };
 
 use crate::conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths};
@@ -285,14 +285,13 @@ pub fn subtree_push_credential_identity(
 
 pub fn push_subtree_with_remote(
     repo_path: &str,
-    prefix: &str,
-    remote_url: &str,
-    git_ref: &str,
-    configured_remote: Option<&ConfiguredSubtreeRemote>,
+    request: &SubtreePushRequest,
     credentials: &dyn CredentialSource,
     environment: crate::GitEnvironmentPolicy,
     transport_checkpoint: &dyn Fn(crate::TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<SubtreePushOutcome, Error> {
+    let SubtreePushRequest { prefix, remote_url, git_ref, configured_remote } = request;
+    let configured_remote = configured_remote.as_ref();
     let phase_checkpoint = || transport_checkpoint(crate::TransportCheckpointPhase::BeforeDispatch);
     let bounded = with_deadline(&phase_checkpoint, SCAN_TIME_BUDGET, PUSH_TIMED_OUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;

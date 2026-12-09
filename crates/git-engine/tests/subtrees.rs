@@ -596,10 +596,12 @@ fn push_subtree_publishes_split_history_of_the_prefix_only() {
     let destination = Repository::init_bare(destination_directory.path()).unwrap();
     let pushed = git_engine::push_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &destination_directory.path().to_string_lossy(),
-        "split-target",
-        None,
+        &shared_types::SubtreePushRequest {
+            prefix: "vendor/lib".to_string(),
+            remote_url: &destination_directory.path().to_string_lossy().to_string(),
+            git_ref: "split-target".to_string(),
+            configured_remote: None,
+        },
         &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &|_| no_checkpoint(),
@@ -653,10 +655,12 @@ fn push_subtree_after_pull_keeps_local_edits_under_the_prefix() {
     let destination = Repository::init_bare(destination_directory.path()).unwrap();
     git_engine::push_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &destination_directory.path().to_string_lossy(),
-        "split-target",
-        None,
+        &shared_types::SubtreePushRequest {
+            prefix: "vendor/lib".to_string(),
+            remote_url: &destination_directory.path().to_string_lossy().to_string(),
+            git_ref: "split-target".to_string(),
+            configured_remote: None,
+        },
         &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &|_| no_checkpoint(),
@@ -696,10 +700,12 @@ fn assert_forged_split_refused(main: &Fixture, forged_split: Oid) {
     let destination = Repository::init_bare(destination_directory.path()).unwrap();
     let error = git_engine::push_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &destination_directory.path().to_string_lossy(),
-        "split-target",
-        None,
+        &shared_types::SubtreePushRequest {
+            prefix: "vendor/lib".to_string(),
+            remote_url: &destination_directory.path().to_string_lossy().to_string(),
+            git_ref: "split-target".to_string(),
+            configured_remote: None,
+        },
         &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &|_| no_checkpoint(),
@@ -756,10 +762,12 @@ fn push_subtree_refuses_a_split_trailer_whose_history_reaches_the_mainline() {
     let destination = Repository::init_bare(destination_directory.path()).unwrap();
     let error = git_engine::push_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &destination_directory.path().to_string_lossy(),
-        "split-target",
-        None,
+        &shared_types::SubtreePushRequest {
+            prefix: "vendor/lib".to_string(),
+            remote_url: &destination_directory.path().to_string_lossy().to_string(),
+            git_ref: "split-target".to_string(),
+            configured_remote: None,
+        },
         &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &|_| no_checkpoint(),
@@ -788,10 +796,12 @@ fn push_subtree_refuses_a_split_trailer_naming_another_subtrees_upstream() {
     let destination = Repository::init_bare(destination_directory.path()).unwrap();
     let error = git_engine::push_subtree_with_remote(
         &main.path_argument(),
-        "vendor/other",
-        &destination_directory.path().to_string_lossy(),
-        "split-target",
-        None,
+        &shared_types::SubtreePushRequest {
+            prefix: "vendor/other".to_string(),
+            remote_url: &destination_directory.path().to_string_lossy().to_string(),
+            git_ref: "split-target".to_string(),
+            configured_remote: None,
+        },
         &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &|_| no_checkpoint(),
@@ -838,10 +848,12 @@ fn assert_upstream_added_on_ref_is_protected(add_ref: &str) {
     let destination = Repository::init_bare(destination_directory.path()).unwrap();
     let error = git_engine::push_subtree_with_remote(
         &main.path_argument(),
-        "vendor/other",
-        &destination_directory.path().to_string_lossy(),
-        "split-target",
-        None,
+        &shared_types::SubtreePushRequest {
+            prefix: "vendor/other".to_string(),
+            remote_url: &destination_directory.path().to_string_lossy().to_string(),
+            git_ref: "split-target".to_string(),
+            configured_remote: None,
+        },
         &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &|_| no_checkpoint(),
@@ -886,10 +898,12 @@ fn push_subtree_ignores_a_lightweight_tag_that_names_a_tree() {
     let destination = Repository::init_bare(destination_directory.path()).unwrap();
     let outcome = git_engine::push_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &destination_directory.path().to_string_lossy(),
-        "split-target",
-        None,
+        &shared_types::SubtreePushRequest {
+            prefix: "vendor/lib".to_string(),
+            remote_url: &destination_directory.path().to_string_lossy().to_string(),
+            git_ref: "split-target".to_string(),
+            configured_remote: None,
+        },
         &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &|_| no_checkpoint(),
@@ -926,10 +940,12 @@ fn push_subtree_ignores_a_malformed_split_trailer_for_a_foreign_prefix() {
     let destination = Repository::init_bare(destination_directory.path()).unwrap();
     let outcome = git_engine::push_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &destination_directory.path().to_string_lossy(),
-        "split-target",
-        None,
+        &shared_types::SubtreePushRequest {
+            prefix: "vendor/lib".to_string(),
+            remote_url: &destination_directory.path().to_string_lossy().to_string(),
+            git_ref: "split-target".to_string(),
+            configured_remote: None,
+        },
         &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &|_| no_checkpoint(),
@@ -966,10 +982,12 @@ fn push_subtree_succeeds_when_the_mainline_below_the_add_exceeds_the_walk_cap() 
     let destination = Repository::init_bare(destination_directory.path()).unwrap();
     git_engine::push_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &destination_directory.path().to_string_lossy(),
-        "split-target",
-        None,
+        &shared_types::SubtreePushRequest {
+            prefix: "vendor/lib".to_string(),
+            remote_url: &destination_directory.path().to_string_lossy().to_string(),
+            git_ref: "split-target".to_string(),
+            configured_remote: None,
+        },
         &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &|_| no_checkpoint(),
@@ -999,10 +1017,12 @@ fn push_subtree_after_squash_pull_keeps_local_edits_under_the_prefix() {
     let destination = Repository::init_bare(destination_directory.path()).unwrap();
     git_engine::push_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &destination_directory.path().to_string_lossy(),
-        "split-target",
-        None,
+        &shared_types::SubtreePushRequest {
+            prefix: "vendor/lib".to_string(),
+            remote_url: &destination_directory.path().to_string_lossy().to_string(),
+            git_ref: "split-target".to_string(),
+            configured_remote: None,
+        },
         &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &|_| no_checkpoint(),
@@ -1047,10 +1067,12 @@ fn push_subtree_history_walk_observes_the_checkpoint_before_publishing() {
     };
     let error = git_engine::push_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &destination_directory.path().to_string_lossy(),
-        "split-target",
-        None,
+        &shared_types::SubtreePushRequest {
+            prefix: "vendor/lib".to_string(),
+            remote_url: &destination_directory.path().to_string_lossy().to_string(),
+            git_ref: "split-target".to_string(),
+            configured_remote: None,
+        },
         &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &exhausted_after_limit,
@@ -1073,10 +1095,12 @@ fn push_subtree_without_the_prefix_is_refused() {
 
     let error = git_engine::push_subtree_with_remote(
         &main.path_argument(),
-        "vendor/missing",
-        &destination_directory.path().to_string_lossy(),
-        "split-target",
-        None,
+        &shared_types::SubtreePushRequest {
+            prefix: "vendor/missing".to_string(),
+            remote_url: &destination_directory.path().to_string_lossy().to_string(),
+            git_ref: "split-target".to_string(),
+            configured_remote: None,
+        },
         &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         &|_| no_checkpoint(),

@@ -308,10 +308,7 @@ fn dispatch_transport(
         .map(TransportResult::PushRefspec),
         TransportOperation::PushSubtree { request } => git_engine::push_subtree_with_remote(
             path,
-            &request.prefix,
-            &request.remote_url,
-            &request.git_ref,
-            request.configured_remote.as_ref(),
+            &request,
             credentials,
             environment,
             authority,

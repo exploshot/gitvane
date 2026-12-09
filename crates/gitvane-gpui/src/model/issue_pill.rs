@@ -2,10 +2,12 @@ use std::collections::{HashMap, HashSet};
 
 use super::PillCardBody;
 
+const FIRST_SOURCE: usize = 0;
+
 #[derive(Debug, Default)]
 pub struct IssuePill {
     generation: u64,
-    resolved: HashMap<String, PillCardBody>,
+    resolved: HashMap<String, (Vec<PillCardBody>, usize)>,
     pending: HashSet<String>,
     clicked: HashSet<String>,
 }
@@ -37,12 +39,12 @@ impl IssuePill {
         self.resolved.clear();
     }
 
-    pub fn resolve(&mut self, generation: u64, key: String, body: PillCardBody) -> bool {
+    pub fn resolve(&mut self, generation: u64, key: String, bodies: Vec<PillCardBody>) -> bool {
         let current = self.generation == generation;
         if current {
             self.pending.remove(&key);
             self.clicked.remove(&key);
-            self.resolved.insert(key, body);
+            self.resolved.insert(key, (bodies, FIRST_SOURCE));
         }
         current
     }
@@ -57,6 +59,28 @@ impl IssuePill {
     }
 
     pub fn ready(&self, key: &str) -> Option<&PillCardBody> {
-        self.resolved.get(key)
+        let (bodies, chosen) = self.resolved.get(key)?;
+        bodies.get(*chosen)
+    }
+
+    pub fn choose(&mut self, key: &str, index: usize) {
+        if let Some((bodies, chosen)) = self.resolved.get_mut(key)
+            && index < bodies.len()
+        {
+            *chosen = index;
+        }
+    }
+
+    pub fn sources(&self, key: &str) -> Vec<(String, bool)> {
+        self.resolved
+            .get(key)
+            .into_iter()
+            .flat_map(|(bodies, chosen)| {
+                bodies
+                    .iter()
+                    .enumerate()
+                    .map(move |(index, body)| (body.source_label(), index == *chosen))
+            })
+            .collect()
     }
 }

@@ -378,11 +378,8 @@ impl RepositoryView {
         target: IssueTarget,
         cx: &mut Context<Self>,
     ) {
-        let working = self.runtime.issue_preview(
-            self.path.clone(),
-            target.issue_id,
-            Some(target.connection_id),
-        );
+        let working =
+            self.runtime.issue_preview(self.path.clone(), target.issue_id, target.connection_id);
         self.spawn_tracked(copy::ISSUE_DESCRIPTION_JOB, working, cx, move |view, outcome, cx| {
             let (text, refusal) = match &outcome {
                 Ok(TrackerIssueOutcome::Found { issue }) => {

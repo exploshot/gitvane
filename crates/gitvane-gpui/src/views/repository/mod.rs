@@ -5317,6 +5317,7 @@ impl RepositoryView {
                 card_copied: self.card.copied(),
                 issue_card: self.pill_card.open().map(|key| GraphIssueCard {
                     body: pill.as_ref(),
+                    sources: self.issue_pill_sources(&entity),
                     key,
                     anchor: self.pill_card.anchor(),
                 }),

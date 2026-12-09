@@ -68,6 +68,11 @@ where
             .await?;
             Ok(TrackerPreviewResult::Preview(outcome))
         }
+        TrackerPreviewOperation::Sources { repo_path, issue_id } => {
+            let outcomes =
+                issue_trackers::sources_admitted(service, repo_path, issue_id, admitted).await?;
+            Ok(TrackerPreviewResult::Sourced(outcomes))
+        }
         TrackerPreviewOperation::Cancel { request_id } => {
             service.cancel_preview_request(&request_id)?;
             Ok(TrackerPreviewResult::Cancelled)

@@ -1,13 +1,15 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{App, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
     BadgeTone, avatar, badge, muted_text, secondary_button, skeleton_line, status_dot,
 };
 use crate::copy;
-use crate::element_ids::{ISSUE_CARD_OPEN_ID, ISSUE_CARD_SELECTOR};
+use crate::element_ids::{ISSUE_CARD_OPEN_ID, ISSUE_CARD_SELECTOR, issue_source_row_id};
 use crate::model::{CardValue, CardView, initials};
-use crate::molecules::{hovercard_frame, hovercard_header};
+use crate::molecules::{hovercard_frame, hovercard_header, menu_row};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -50,7 +52,28 @@ pub fn card_sections(card: &CardView) -> Div {
     )
 }
 
-pub fn issue_hovercard(card: &CardView) -> impl IntoElement + use<> {
+pub struct SourcePicker {
+    pub items: Vec<(String, bool)>,
+    pub on_pick: Rc<dyn Fn(usize, &mut App)>,
+}
+
+fn source_picker(picker: &SourcePicker) -> Div {
+    v_flex().children(picker.items.iter().enumerate().map(|(index, (label, chosen))| {
+        let on_pick = Rc::clone(&picker.on_pick);
+        let shown = if *chosen { copy::issue_source_chosen(label) } else { label.clone() };
+        menu_row(
+            SharedString::from(issue_source_row_id(index)),
+            shown,
+            false,
+            Some(Box::new(move |_, _, cx| on_pick(index, cx))),
+        )
+    }))
+}
+
+pub fn issue_hovercard(
+    card: &CardView,
+    sources: Option<&SourcePicker>,
+) -> impl IntoElement + use<> {
     let palette = theme::palette();
     let web_url = card.web_url.clone();
     hovercard_frame(ISSUE_CARD_SELECTOR)
@@ -73,6 +96,7 @@ pub fn issue_hovercard(card: &CardView) -> impl IntoElement + use<> {
                         .gap_1()
                         .children(card.badges.iter().map(|(label, tone)| badge(*label, *tone)))
                 }))
+                .children(sources.map(source_picker))
                 .child(card_sections(card))
                 .children(web_url.map(|url| {
                     secondary_button(

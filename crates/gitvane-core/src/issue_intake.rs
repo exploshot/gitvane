@@ -10,7 +10,7 @@ use shared_types::{
 use crate::issue_trackers::{
     JiraIssueAction, TrackerService, jira_action_admitted, list_assigned_admitted,
     list_connections_impl, list_open_admitted, open_issue_admitted, preview_admitted,
-    put_binding_impl,
+    put_binding_impl, sources_admitted,
 };
 
 pub const WORK_BRANCH_PREFIX: &str = "issue/";
@@ -264,6 +264,22 @@ impl IssueIntake {
             &self.service,
             repo_path.to_owned(),
             connection_id.to_owned(),
+            issue_id.to_owned(),
+            move |_, _| async move { Ok::<_, AdmittedFailure>(configured) },
+        )
+        .await
+        .map_err(|AdmittedFailure(error)| error)
+    }
+
+    pub async fn preview_sources(
+        &self,
+        repo_path: &str,
+        issue_id: &str,
+        configured: Vec<RepositoryTrackerBinding>,
+    ) -> Result<Vec<TrackerIssueOutcome>> {
+        sources_admitted(
+            &self.service,
+            repo_path.to_owned(),
             issue_id.to_owned(),
             move |_, _| async move { Ok::<_, AdmittedFailure>(configured) },
         )

@@ -64,6 +64,13 @@ pub enum PillCardBody {
 }
 
 impl PillCardBody {
+    pub fn source_label(&self) -> String {
+        match self {
+            Self::Tracker(issue) => issue.project.name.clone(),
+            Self::Provider(card) => card.heading.clone(),
+        }
+    }
+
     pub fn card(&self, branches: Vec<String>) -> CardView {
         match self {
             Self::Tracker(issue) => {

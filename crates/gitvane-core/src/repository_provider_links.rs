@@ -1309,13 +1309,13 @@ async fn review_tab_link_validity(
     }
 }
 
-pub async fn resolve_review_tab_repository_impl(
+async fn find_cached_account_and_repository(
     store: &store::SqlStore,
     identity: &crate::review_drafts::ConnectedAccountIdentity,
     connection_id: &str,
     remote_id: &str,
-    admission: impl ReviewTabRepositoryAdmission,
-) -> Result<(store::RecordId, String, Vec<Error>), Error> {
+    detail_prefix: &str,
+) -> Result<(store::ProviderAccountRecord, store::ProviderRepositoryRecord), Error> {
     let account = store
         .find_provider_account_by_natural_key(
             identity.provider_kind,
@@ -1327,20 +1327,35 @@ pub async fn resolve_review_tab_repository_impl(
         .ok_or_else(|| Error::RecordNotFound {
             table: store::PROVIDER_ACCOUNT_TABLE,
             detail: format!(
-                "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_ACCOUNT_NOT_IN_STORE}: \
-                 connection {connection_id}"
+                "{detail_prefix}{REVIEW_TAB_ACCOUNT_NOT_IN_STORE}: connection {connection_id}"
             ),
         })?;
-    let provider_repository = store
+    let repository = store
         .find_provider_repository_by_remote_id(account.id.clone(), remote_id.to_string())
         .await?
         .ok_or_else(|| Error::RecordNotFound {
             table: store::PROVIDER_REPOSITORY_TABLE,
-            detail: format!(
-                "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_REPO_NOT_CACHED}: \
-                 remote_id {remote_id}"
-            ),
+            detail: format!("{detail_prefix}{REVIEW_TAB_REPO_NOT_CACHED}: remote_id {remote_id}"),
         })?;
+    Ok((account, repository))
+}
+
+pub async fn resolve_review_tab_repository_impl(
+    store: &store::SqlStore,
+    identity: &crate::review_drafts::ConnectedAccountIdentity,
+    connection_id: &str,
+    remote_id: &str,
+    admission: impl ReviewTabRepositoryAdmission,
+) -> Result<(store::RecordId, String, Vec<Error>), Error> {
+    let operation_prefix = format!("{REVIEW_TAB_RESOLUTION_OPERATION}: ");
+    let (account, provider_repository) = find_cached_account_and_repository(
+        store,
+        identity,
+        connection_id,
+        remote_id,
+        &operation_prefix,
+    )
+    .await?;
     let origin_port = provider_origin_port(&account.origin)?;
     let existing_link = store
         .find_repository_provider_link_by_provider_repository(provider_repository.id.clone())
@@ -1620,25 +1635,8 @@ async fn link_review_tab_repository_with_scope(
     discovery: RepositoryLinkDiscovery,
     admitted_common: Option<&Path>,
 ) -> Result<(), Error> {
-    let account = store
-        .find_provider_account_by_natural_key(
-            identity.provider_kind,
-            identity.host.clone(),
-            identity.origin.canonical(),
-            identity.remote_account_id.clone(),
-        )
-        .await?
-        .ok_or_else(|| Error::RecordNotFound {
-            table: store::PROVIDER_ACCOUNT_TABLE,
-            detail: format!("{REVIEW_TAB_ACCOUNT_NOT_IN_STORE}: connection {connection_id}"),
-        })?;
-    let repository = store
-        .find_provider_repository_by_remote_id(account.id.clone(), remote_id.to_string())
-        .await?
-        .ok_or_else(|| Error::RecordNotFound {
-            table: store::PROVIDER_REPOSITORY_TABLE,
-            detail: format!("{REVIEW_TAB_REPO_NOT_CACHED}: remote_id {remote_id}"),
-        })?;
+    let (account, repository) =
+        find_cached_account_and_repository(store, identity, connection_id, remote_id, "").await?;
     let origin_port = provider_origin_port(&account.origin)?;
     if !discovery.identities.iter().any(|remote| {
         remote_matches_repository(remote, account.host.as_str(), origin_port, &repository.full_path)

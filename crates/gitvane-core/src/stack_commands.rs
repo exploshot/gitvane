@@ -277,6 +277,56 @@ fn stale_stack_restore_point_ids(
         .collect())
 }
 
+fn prune_stale_restore_points(
+    store: &store::SqlStore,
+    workspace: &RestackWorkspace,
+    stack: &Stack,
+) -> shared_errors::Result<()> {
+    let stale_restore_points =
+        stale_stack_restore_point_ids(store, stack.id.as_str(), &workspace.repository_identity)?;
+    if !stale_restore_points.is_empty() {
+        git_engine::delete_restore_points(&workspace.repo_path, &stale_restore_points)?;
+    }
+    Ok(())
+}
+
+fn restack_context<'a>(
+    workspace: &'a RestackWorkspace,
+    store: &store::SqlStore,
+    now_unix_ms: i64,
+) -> shared_errors::Result<git_engine::StackRestackContext<'a>> {
+    Ok(git_engine::StackRestackContext {
+        repo_path: &workspace.repo_path,
+        worktree_root: &workspace.worktree_root,
+        now_unix_ms,
+        synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+        structural_policy: workspace_runtime::repository_settings::policy(
+            store,
+            Path::new(&workspace.repository_identity),
+        )?,
+    })
+}
+
+fn load_restack_target(
+    services: &StackServices,
+    store: &store::SqlStore,
+    workspace: &RestackWorkspace,
+    operation_id: &str,
+    command: &'static str,
+) -> shared_errors::Result<(StackOperation, Stack, git_engine::ValidatedStack)> {
+    let operation = load_stack_operation(
+        services,
+        store,
+        &workspace.repository_identity,
+        operation_id,
+        command,
+    )?;
+    let stack =
+        load_operation_stack(services, store, &workspace.repository_identity, &operation, command)?;
+    let validated = validated_stack(&workspace.repo_path, &stack)?;
+    Ok((operation, stack, validated))
+}
+
 fn load_stack_operation(
     services: &StackServices,
     store: &store::SqlStore,
@@ -741,16 +791,7 @@ pub fn apply_stack_restack_impl(
         None => block_on(store.write_stack(record))?,
     }
     check_not_cancelled(job_context, &job)?;
-    let context = git_engine::StackRestackContext {
-        repo_path: &workspace.repo_path,
-        worktree_root: &workspace.worktree_root,
-        now_unix_ms: timestamp,
-        synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
-        structural_policy: workspace_runtime::repository_settings::policy(
-            &store,
-            Path::new(&workspace.repository_identity),
-        )?,
-    };
+    let context = restack_context(&workspace, &store, timestamp)?;
     let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
         complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
     };
@@ -770,14 +811,7 @@ pub fn apply_stack_restack_impl(
             Err(error)
         }
         Ok(operation) => {
-            let stale_restore_points = stale_stack_restore_point_ids(
-                &store,
-                stack.id.as_str(),
-                &workspace.repository_identity,
-            )?;
-            if !stale_restore_points.is_empty() {
-                git_engine::delete_restore_points(&workspace.repo_path, &stale_restore_points)?;
-            }
+            prune_stale_restore_points(&store, &workspace, &stack)?;
             Ok(operation)
         }
         Err(error) => Err(error),
@@ -794,32 +828,15 @@ pub fn continue_stack_restack_impl(
     let StackExecutionScope { services, store, canonical } = scope;
     check_not_cancelled(job_context, &job)?;
     let workspace = restack_workspace(&canonical)?;
-    let operation = load_stack_operation(
+    let (operation, stack, validated) = load_restack_target(
         services,
         &store,
-        &workspace.repository_identity,
+        &workspace,
         &operation_id,
         CONTINUE_STACK_RESTACK_COMMAND,
     )?;
-    let stack = load_operation_stack(
-        services,
-        &store,
-        &workspace.repository_identity,
-        &operation,
-        CONTINUE_STACK_RESTACK_COMMAND,
-    )?;
-    let validated = validated_stack(&workspace.repo_path, &stack)?;
     check_not_cancelled(job_context, &job)?;
-    let context = git_engine::StackRestackContext {
-        repo_path: &workspace.repo_path,
-        worktree_root: &workspace.worktree_root,
-        now_unix_ms: now_unix_ms()?,
-        synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
-        structural_policy: workspace_runtime::repository_settings::policy(
-            &store,
-            Path::new(&workspace.repository_identity),
-        )?,
-    };
+    let context = restack_context(&workspace, &store, now_unix_ms()?)?;
     let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
         complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
     };
@@ -832,11 +849,7 @@ pub fn continue_stack_restack_impl(
         &mut journal,
     );
     let outcome = result.operation?;
-    let stale_restore_points =
-        stale_stack_restore_point_ids(&store, stack.id.as_str(), &workspace.repository_identity)?;
-    if !stale_restore_points.is_empty() {
-        git_engine::delete_restore_points(&workspace.repo_path, &stale_restore_points)?;
-    }
+    prune_stale_restore_points(&store, &workspace, &stack)?;
     Ok(outcome)
 }
 
@@ -850,32 +863,15 @@ pub fn skip_stack_restack_node_impl(
     let StackExecutionScope { services, store, canonical } = scope;
     check_not_cancelled(job_context, &job)?;
     let workspace = restack_workspace(&canonical)?;
-    let operation = load_stack_operation(
+    let (operation, stack, validated) = load_restack_target(
         services,
         &store,
-        &workspace.repository_identity,
+        &workspace,
         &operation_id,
         SKIP_STACK_RESTACK_COMMAND,
     )?;
-    let stack = load_operation_stack(
-        services,
-        &store,
-        &workspace.repository_identity,
-        &operation,
-        SKIP_STACK_RESTACK_COMMAND,
-    )?;
-    let validated = validated_stack(&workspace.repo_path, &stack)?;
     check_not_cancelled(job_context, &job)?;
-    let context = git_engine::StackRestackContext {
-        repo_path: &workspace.repo_path,
-        worktree_root: &workspace.worktree_root,
-        now_unix_ms: now_unix_ms()?,
-        synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
-        structural_policy: workspace_runtime::repository_settings::policy(
-            &store,
-            Path::new(&workspace.repository_identity),
-        )?,
-    };
+    let context = restack_context(&workspace, &store, now_unix_ms()?)?;
     let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
         complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
     };
@@ -888,11 +884,7 @@ pub fn skip_stack_restack_node_impl(
         &mut journal,
     );
     let outcome = result.operation?;
-    let stale_restore_points =
-        stale_stack_restore_point_ids(&store, stack.id.as_str(), &workspace.repository_identity)?;
-    if !stale_restore_points.is_empty() {
-        git_engine::delete_restore_points(&workspace.repo_path, &stale_restore_points)?;
-    }
+    prune_stale_restore_points(&store, &workspace, &stack)?;
     Ok(outcome)
 }
 
@@ -907,31 +899,14 @@ pub fn abort_stack_restack_impl(
 ) -> shared_errors::Result<StackOperation> {
     check_not_cancelled(job_context, &job)?;
     let workspace = restack_workspace(&canonical)?;
-    let operation = load_stack_operation(
+    let (operation, stack, validated) = load_restack_target(
         services,
         &store,
-        &workspace.repository_identity,
+        &workspace,
         &operation_id,
         ABORT_STACK_RESTACK_COMMAND,
     )?;
-    let stack = load_operation_stack(
-        services,
-        &store,
-        &workspace.repository_identity,
-        &operation,
-        ABORT_STACK_RESTACK_COMMAND,
-    )?;
-    let validated = validated_stack(&workspace.repo_path, &stack)?;
-    let context = git_engine::StackRestackContext {
-        repo_path: &workspace.repo_path,
-        worktree_root: &workspace.worktree_root,
-        now_unix_ms: now_unix_ms()?,
-        synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
-        structural_policy: workspace_runtime::repository_settings::policy(
-            &store,
-            Path::new(&workspace.repository_identity),
-        )?,
-    };
+    let context = restack_context(&workspace, &store, now_unix_ms()?)?;
     let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
         complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
     };

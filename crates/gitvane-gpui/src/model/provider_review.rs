@@ -1547,14 +1547,19 @@ impl ProviderReviewModel {
         Ok(())
     }
 
-    pub fn file_notice(&self, linked: bool) -> Option<&'static str> {
+    pub fn file_notice(&self, linked: bool) -> Option<SharedString> {
         let file = self.selected_file()?;
         if file.binary == Some(true) || (linked && self.local_diff_request().is_some()) {
-            None
-        } else if file.patch.is_none() {
-            Some(copy::REVIEW_PATCH_UNAVAILABLE)
-        } else {
-            None
+            return None;
+        }
+        let metadata = metadata_change(file);
+        match (file.patch.as_deref(), metadata) {
+            (Some(patch), Some(change)) if patch.is_empty() => Some(change),
+            (None, Some(change)) if file.additions.zip(file.deletions) == Some((0, 0)) => {
+                Some(change)
+            }
+            (None, _) => Some(SharedString::from(copy::REVIEW_PATCH_UNAVAILABLE)),
+            _ => None,
         }
     }
 
@@ -1980,9 +1985,28 @@ fn provider_file_of(file: LocalReviewFile) -> Result<ProviderChangedFile> {
         kind: file.status,
         path: file.path,
         previous_path: file.previous_path,
+        mode_change: None,
         binary: None,
         patch: None,
     })
+}
+
+fn metadata_change(file: &ProviderChangedFile) -> Option<SharedString> {
+    let renamed =
+        file.previous_path.as_ref().filter(|previous| **previous != file.path).map(|previous| {
+            format!("{previous}{}{}", copy::REVIEW_PATH_CHANGE_SEPARATOR, file.path)
+        });
+    let mode = file.mode_change.as_ref().map(|change| {
+        format!(
+            "{}{}{}{}",
+            copy::REVIEW_MODE_LABEL,
+            change.old,
+            copy::REVIEW_PATH_CHANGE_SEPARATOR,
+            change.new
+        )
+    });
+    let parts: Vec<String> = renamed.into_iter().chain(mode).collect();
+    (!parts.is_empty()).then(|| SharedString::from(parts.join(copy::REVIEW_NOTICE_SEPARATOR)))
 }
 
 fn stats_of(file: &ProviderChangedFile) -> Result<FileStats> {

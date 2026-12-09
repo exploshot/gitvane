@@ -778,6 +778,7 @@ fn file_dto(value: domain::ChangedFile) -> ProviderChangedFile {
     ProviderChangedFile {
         path: value.path,
         previous_path: value.previous_path,
+        mode_change: value.mode_change,
         kind: diff_status(value.kind),
         additions: value.additions,
         deletions: value.deletions,

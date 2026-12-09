@@ -67,6 +67,7 @@ fn maps_captured_review_into_shared_provider_and_comparison_records() {
                 file: ChangedFile {
                     path: "src/lib.rs".to_owned(),
                     previous_path: None,
+                    mode_change: None,
                     kind: FileChangeKind::Modified,
                     additions: Some(1),
                     deletions: Some(1),
@@ -82,6 +83,7 @@ fn maps_captured_review_into_shared_provider_and_comparison_records() {
                 file: ChangedFile {
                     path: "asset.bin".to_owned(),
                     previous_path: None,
+                    mode_change: None,
                     kind: FileChangeKind::Added,
                     additions: None,
                     deletions: None,

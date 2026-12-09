@@ -35,7 +35,7 @@ fn field_row(
         text_input(
             account_field_id(field.label()),
             form.text(field),
-            field.placeholder(),
+            field_placeholder(form, field),
             edit_action(on_action, move |text| AccountAction::Edit(field, text)),
         )
         .multiline_when(field.multiline(), theme::TRUSTED_ROOT_MIN_HEIGHT_PX)
@@ -44,6 +44,14 @@ fn field_row(
         .readonly(field == AccountField::BaseUrl && form.editing().is_some())
         .on_enter_action(on_action, enter_action(field)),
     )
+}
+
+fn field_placeholder(form: &AccountForm, field: AccountField) -> &'static str {
+    if form.editing().is_some() && field.keeps_stored_when_empty() {
+        copy::ACCOUNT_KEEP_STORED_PLACEHOLDER
+    } else {
+        field.placeholder()
+    }
 }
 
 fn enter_action(field: AccountField) -> AccountAction {
@@ -223,7 +231,12 @@ fn connection_form(
             press(action_click(on_action, AccountAction::CancelEdit)),
         )
     });
-    let submit_label = if editing { copy::ACCOUNT_REPLACE_TOKEN } else { copy::ACCOUNT_CONNECT };
+    let submit_label = match (editing, tracker) {
+        (true, _) if form.text(AccountField::Token).trim().is_empty() => copy::ACCOUNT_SAVE_EDIT,
+        (true, _) => copy::ACCOUNT_REPLACE_TOKEN,
+        (false, true) => copy::ACCOUNT_CONNECT_TRACKER_SUBMIT,
+        (false, false) => copy::ACCOUNT_CONNECT,
+    };
     let help = if tracker { copy::ACCOUNT_TRACKER_TOKEN_HELP } else { copy::ACCOUNT_TOKEN_HELP };
     div()
         .debug_selector(|| ACCOUNT_CONNECT_SELECTOR.to_owned())

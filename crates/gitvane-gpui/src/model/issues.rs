@@ -376,6 +376,7 @@ pub struct IssuesModel {
     stale_reported: bool,
     description: Description,
     description_loads: LoadGate,
+    provider_detail_loads: LoadGate,
     failures_reported:
         HashSet<(String, std::result::Result<Discriminant<TrackerIssueListFailure>, String>)>,
     provider_origin: Option<IssueOrigin>,
@@ -592,7 +593,18 @@ impl IssuesModel {
         self.state.provider_state()
     }
 
-    pub fn apply_provider_detail(&mut self, issue: &ProviderIssue) {
+    pub fn begin_provider_detail(
+        &mut self,
+        index: usize,
+    ) -> Option<(u64, ProviderRepository, u64)> {
+        let (repository, number) = self.provider_target(index)?;
+        Some((self.provider_detail_loads.begin(), repository, number))
+    }
+
+    pub fn apply_provider_detail(&mut self, generation: u64, issue: &ProviderIssue) {
+        if !self.provider_detail_loads.admits(generation) {
+            return;
+        }
         let ProviderListing::Linked(linked) = &mut self.provider else {
             return;
         };
@@ -742,6 +754,9 @@ impl IssuesModel {
         }
         self.provider_paging.busy = false;
         self.provider_failure_reported = false;
+        if !appended {
+            self.provider_detail_loads.begin();
+        }
         let Some((repository, page)) = outcome else {
             self.provider = ProviderListing::Unlinked;
             return false;

@@ -77,6 +77,7 @@ pub const TRACKER_PARTIAL_METADATA: &str = "Connection setup is incomplete. Cred
      changed; settings were not saved";
 pub const TRACKER_PARTIAL_CLEANUP: &str = "The incomplete connection could not be cleaned up. \
      Remove the remaining credentials";
+pub const TRACKER_TOKEN_REQUIRED: &str = "Tracker connections need an access token";
 pub const TRACKER_EMAIL_REQUIRED: &str = "Jira Cloud needs an account email";
 pub const REPO_SETTINGS_EDIT: &str = "Edit";
 pub const REPO_SETTINGS_PREFIXES: &str = "Project keys";

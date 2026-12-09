@@ -515,10 +515,6 @@ impl DashboardSnapshot {
         self.row_failures.get(path)
     }
 
-    pub fn status_issues(&self) -> Vec<&DashboardRow> {
-        self.rows.iter().filter(|row| matches!(row.state, RowState::Unavailable(_))).collect()
-    }
-
     pub fn valid(&self) -> bool {
         !self.rows.is_empty() && self.rows.iter().all(|row| matches!(row.state, RowState::Ready(_)))
     }

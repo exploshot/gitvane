@@ -9,7 +9,7 @@ pub const ACCOUNT_MANAGE: &str = "Manage accounts";
 pub const ACCOUNT_ADD: &str = "Add account";
 pub const ACCOUNT_CARD_DESCRIPTION: &str = "Git hosts you are signed in to. Sign in or connect a token to browse repositories and pull requests.";
 pub const ACCOUNT_TRACKERS_DESCRIPTION: &str =
-    "Issue trackers such as YouTrack, Jira and GitLab used to link issues to commits and branches.";
+    "Issue trackers such as YouTrack and Jira used to link issues to commits and branches.";
 pub const ACCOUNT_CLOSE_FORM: &str = "Close connection form";
 pub const ACCOUNT_SIGN_IN_HELP: &str = "GitVane opens your browser to authorise this device. \
     Tokens are saved in the OS keychain.";
@@ -40,6 +40,7 @@ pub const ACCOUNT_SCOPE_READ_ONLY: &str = "Read only";
 pub const ACCOUNT_API_ORIGIN_PLACEHOLDER: &str = "https://api.example.com";
 pub const ACCOUNT_WEB_ORIGIN_PLACEHOLDER: &str = "https://example.com";
 pub const ACCOUNT_TOKEN_PLACEHOLDER: &str = "Paste your access token";
+pub const ACCOUNT_KEEP_STORED_PLACEHOLDER: &str = "Leave empty to keep the stored value";
 pub const ACCOUNT_PROXY_PLACEHOLDER: &str = "Optional proxy URL";
 pub const ACCOUNT_TRUSTED_ROOT_PLACEHOLDER: &str = "Optional PEM certificate";
 pub const ACCOUNT_SIGN_IN_GROUP: &str = "settings-account-sign-in";
@@ -68,12 +69,14 @@ pub const ACCOUNT_TOKEN_HELP: &str = "Use a token with repository read access an
     to submit reviews. Tokens are saved in the OS keychain.";
 pub const ACCOUNT_TRACKER_TOKEN_HELP: &str = "Tokens are saved in the OS keychain.";
 pub const ACCOUNT_TRACKERS_TITLE: &str = "Issue trackers";
-pub const ACCOUNT_CONNECT_TRACKER: &str = "Add issue tracker";
+pub const ACCOUNT_CONNECT_TRACKER: &str = "Connect issue tracker";
 pub const ACCOUNT_TRACKERS_EMPTY: &str = "No issue trackers connected";
 pub const ACCOUNT_SOURCE: &str = "Source";
 pub const ACCOUNT_PROXY: &str = "Proxy URL";
 pub const ACCOUNT_TRUSTED_ROOT: &str = "Trusted CA certificate (PEM)";
 pub const ACCOUNT_CONNECT: &str = "Connect account";
+pub const ACCOUNT_CONNECT_TRACKER_SUBMIT: &str = "Connect";
+pub const ACCOUNT_SAVE_EDIT: &str = "Save";
 pub const ACCOUNT_REPLACE_TOKEN: &str = "Replace token and save";
 pub const ACCOUNT_REMOVE_REMAINING: &str = "Remove remaining credentials";
 pub const ACCOUNT_CANCEL_EDIT: &str = "Cancel edit";

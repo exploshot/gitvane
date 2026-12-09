@@ -78,6 +78,14 @@ impl JiraCredential {
         Ok(Self { email: email.to_owned(), token })
     }
 
+    pub fn email(&self) -> &str {
+        &self.email
+    }
+
+    pub fn token(&self) -> &ApiToken {
+        &self.token
+    }
+
     pub fn fingerprint(&self) -> [u8; 32] {
         let mut digest = Sha256::new();
         digest.update(self.email.len().to_be_bytes());

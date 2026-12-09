@@ -23,6 +23,7 @@ const UNBINDABLE_TOKEN: &str = "provider API token cannot be encoded as a reques
 const CROSS_ORIGIN_CREDENTIAL: &str =
     "refusing to attach a provider credential to a url outside its bound origin";
 
+#[derive(Clone)]
 pub struct ApiToken(Vec<u8>);
 
 impl ApiToken {

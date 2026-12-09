@@ -283,14 +283,13 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
         .flex_wrap()
         .items_center()
         .children(count.map(|total| muted_text(copy::issues_shown(total))))
-        .children(filter_tabs(
+        .child(choice_segments(
             states.iter().copied(),
-            |option| option == state,
+            state,
             issues_state_id,
             IssueStateFilter::label,
-            on_action,
             IssuesAction::SetState,
-            &[],
+            on_action,
         ))
         .child(muted_text(copy::ISSUES_SCOPE_HEADING))
         .child(choice_segments(

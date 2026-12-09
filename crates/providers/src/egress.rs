@@ -749,6 +749,7 @@ impl ProfileCredentials {
                 account.tool,
                 &account.credential,
                 &account.id,
+                true,
             )?;
         }
         Ok((policy, credentials))
@@ -766,6 +767,7 @@ impl ProfileCredentials {
             tool,
             &AccountCredentialReference::SubscriptionProfile,
             account,
+            false,
         )?;
         Ok((policy, credentials))
     }
@@ -790,6 +792,7 @@ impl ProfileCredentials {
         tool: AccountToolKind,
         credential: &AccountCredentialReference,
         account: &ModelAccountId,
+        refreshable: bool,
     ) -> Result<()> {
         let hosts: &[&'static str] = match tool {
             AccountToolKind::ClaudeCode => &[MODEL_ANTHROPIC_HOST],
@@ -815,7 +818,8 @@ impl ProfileCredentials {
                 handle: handle.clone(),
             });
         }
-        if tool == AccountToolKind::Codex
+        if refreshable
+            && tool == AccountToolKind::Codex
             && matches!(credential, AccountCredentialReference::SubscriptionProfile)
         {
             policy.hosts.push(AllowedHost::new(CODEX_AUTH_HOST, vec![EgressMethod::Post])?);

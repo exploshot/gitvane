@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -54,6 +54,7 @@ pub(crate) const GITLAB_QUERY_STATE_ALL: &str = "all";
 const GITLAB_QUERY_MERGE_STATUS_RECHECK_KEY: &str = "with_merge_status_recheck";
 const GITLAB_QUERY_MERGE_STATUS_RECHECK: &str = "true";
 const GITLAB_INCLUDE_RETRIED: &str = "true";
+const GITLAB_MAX_JOB_ATTEMPT_PAGES: usize = 5;
 const GITLAB_CAPPED_CHANGES_COUNT: &str = "1000+";
 const GITLAB_MERGE_WEB_ROOT: &str = "-";
 const GITLAB_MERGE_WEB_SEGMENT: &str = "merge_requests";
@@ -1098,7 +1099,23 @@ impl GitlabAdapter {
         expected_head: &str,
         cursor: PageCursor,
     ) -> Result<Page<CheckRun>> {
-        self.jobs_with_history(repository, pipeline, expected_head, cursor, true).await
+        let mut page =
+            self.jobs_with_history(repository, pipeline, expected_head, cursor, true).await?;
+        let mut fetched = 1;
+        while let Some(next) = page.cursor() {
+            if fetched == GITLAB_MAX_JOB_ATTEMPT_PAGES {
+                return Err(wire::rejected("job attempt pages"));
+            }
+            let following =
+                self.jobs_with_history(repository, pipeline, expected_head, next, true).await?;
+            page.items.extend(following.items);
+            page.next = following.next;
+            page.rate_limit = following.rate_limit;
+            page.visited_pages = following.visited_pages;
+            fetched += 1;
+        }
+        number_job_attempts(&mut page.items)?;
+        Ok(page)
     }
 
     async fn jobs_with_history(
@@ -1967,6 +1984,28 @@ pub fn parse_job(value: &Value, expected_head: &str) -> Result<CheckRun> {
         attempt: None,
         failure_excerpt,
     })
+}
+
+fn number_job_attempts(jobs: &mut [CheckRun]) -> Result<()> {
+    let ids = jobs
+        .iter()
+        .map(|job| job.id.parse::<u64>().map_err(|_| wire::rejected("job id")))
+        .collect::<Result<Vec<_>>>()?;
+    let mut ids_by_name: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    for (job, id) in jobs.iter().zip(&ids) {
+        ids_by_name.entry(job.name.clone()).or_default().push(*id);
+    }
+    for retries in ids_by_name.values_mut() {
+        retries.sort_unstable();
+    }
+    for (job, id) in jobs.iter_mut().zip(&ids) {
+        let position = ids_by_name
+            .get(&job.name)
+            .and_then(|retries| retries.binary_search(id).ok())
+            .ok_or_else(|| wire::rejected("job attempt"))?;
+        job.attempt = Some(u32::try_from(position + 1).map_err(|_| wire::rejected("job attempt"))?);
+    }
+    Ok(())
 }
 
 pub fn parse_commit_status(value: &Value, expected_head: &str) -> Result<CheckRun> {

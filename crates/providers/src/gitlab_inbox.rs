@@ -1,16 +1,19 @@
 use serde_json::Value;
 use shared_errors::Result;
-use shared_types::{MAX_PR_INBOX_PAGES_PER_BUCKET, PrInboxBucket};
+use shared_types::{PrInboxBucket, PrInboxStateScope};
 
 use crate::contract::{
     capability::CapabilityOutcome,
     identity::{ProviderKind, RemoteRepositoryId},
     inbox::{
         InboxRepositoryRef, PullRequestInboxCursor, PullRequestInboxItem, PullRequestInboxPage,
+        inbox_page_bound, recent_since,
     },
-    sync::{MAX_PULL_REQUESTS_PER_PAGE, PullRequestSyncState},
+    sync::MAX_PULL_REQUESTS_PER_PAGE,
+    time::Clock,
 };
 use crate::github::page_query;
+use crate::github_inbox::state_in_scope;
 use crate::gitlab::{GITLAB_QUERY_STATE_OPENED, GitlabAdapter};
 use crate::gitlab_sync::{
     extract_page_number, parse_gitlab_item_for_project, reject_duplicate_items,
@@ -30,11 +33,13 @@ const NON_ARCHIVED_ONLY: &str = "true";
 // see NGG-321/NGG-336: newest-created first, so the page cap drops the oldest.
 pub(crate) const ORDER_BY_KEY: &str = "order_by";
 const ORDER_BY_CREATED_AT: &str = "created_at";
+pub(crate) const ORDER_BY_UPDATED_AT: &str = "updated_at";
+const GITLAB_QUERY_STATE_ALL: &str = "all";
+const UPDATED_AFTER_KEY: &str = "updated_after";
 pub(crate) const SORT_KEY: &str = "sort";
 pub(crate) const SORT_DESCENDING: &str = "desc";
 
 const FIRST_PAGE: u32 = 1;
-const PAGE_AFTER_CAP: u32 = MAX_PR_INBOX_PAGES_PER_BUCKET + 1;
 const REFERENCE_SEPARATOR: char = '!';
 pub(crate) const ACCOUNT_ID_FIELD: &str = "account id";
 
@@ -57,15 +62,16 @@ impl GitlabAdapter {
         if self.scope().instance().kind() != ProviderKind::GitLab {
             return Err(wire::rejected("provider kind"));
         }
-        cursor.verify(self.scope(), bucket)?;
+        let state = cursor.state();
+        cursor.verify(self.scope(), bucket, state)?;
         let account_id =
             wire::positive_number_field(self.scope().account().as_str(), ACCOUNT_ID_FIELD)?;
         let current_page = match cursor.checkpoint() {
             None => FIRST_PAGE,
-            Some(checkpoint) => parse_inbox_page(checkpoint)?,
+            Some(checkpoint) => parse_inbox_page(checkpoint, state)?,
         };
         let segments = [MERGE_REQUESTS_SEGMENT];
-        let query = inbox_query(bucket, &account_id);
+        let query = inbox_query(bucket, &account_id, state, self.client().clock.as_ref())?;
         let page_cursor = if current_page == FIRST_PAGE {
             PageCursor::First
         } else {
@@ -77,11 +83,15 @@ impl GitlabAdapter {
         if page.items.len() > MAX_PULL_REQUESTS_PER_PAGE {
             return Err(wire::rejected("merge_requests.nodes"));
         }
-        let items = page
-            .items
-            .iter()
-            .map(|node| parse_inbox_item(node, bucket, &account_id))
-            .collect::<Result<Vec<_>>>()?;
+        let mut items = Vec::with_capacity(page.items.len());
+        for node in &page.items {
+            let inbox = parse_inbox_item(node, bucket, &account_id)?;
+            if state_in_scope(inbox.item.state, state) {
+                items.push(inbox);
+            } else if state == PrInboxStateScope::Open {
+                return Err(invalid(INBOX_ITEM_NOT_OPEN));
+            }
+        }
         reject_duplicate_items(items.iter().map(|inbox| &inbox.item))?;
         let next = match page.next {
             None => None,
@@ -90,40 +100,61 @@ impl GitlabAdapter {
                 if next_page <= current_page {
                     return Err(invalid(REPEATED_INBOX_PAGE));
                 }
+                let page_bound = inbox_page_bound(state);
                 let is_truncation_cursor =
-                    current_page == MAX_PR_INBOX_PAGES_PER_BUCKET && next_page == PAGE_AFTER_CAP;
-                if next_page > MAX_PR_INBOX_PAGES_PER_BUCKET && !is_truncation_cursor {
+                    current_page == page_bound && next_page == page_bound + 1;
+                if next_page > page_bound && !is_truncation_cursor {
                     return Err(invalid(INVALID_INBOX_PAGE));
                 }
-                Some(PullRequestInboxCursor::next(self.scope(), bucket, &next_page.to_string())?)
+                Some(PullRequestInboxCursor::next(
+                    self.scope(),
+                    bucket,
+                    state,
+                    &next_page.to_string(),
+                )?)
             }
         };
         Ok(CapabilityOutcome::Available(PullRequestInboxPage::new(items, next, page.rate_limit)?))
     }
 }
 
-fn parse_inbox_page(checkpoint: &str) -> Result<u32> {
+fn parse_inbox_page(checkpoint: &str, state: PrInboxStateScope) -> Result<u32> {
     let page = checkpoint.parse::<u32>().map_err(|_| invalid(INVALID_INBOX_PAGE))?;
     let canonical = page.to_string() == checkpoint;
-    if !canonical || page <= FIRST_PAGE || page > MAX_PR_INBOX_PAGES_PER_BUCKET {
+    if !canonical || page <= FIRST_PAGE || page > inbox_page_bound(state) {
         return Err(invalid(INVALID_INBOX_PAGE));
     }
     Ok(page)
 }
 
-fn inbox_query(bucket: PrInboxBucket, account_id: &str) -> Vec<(&'static str, String)> {
-    let mut query = page_query();
-    query.extend(open_merge_request_filter(bucket, account_id));
-    query.push((ORDER_BY_KEY, ORDER_BY_CREATED_AT.to_owned()));
-    query.push((SORT_KEY, SORT_DESCENDING.to_owned()));
-    query
-}
-
-pub(crate) fn open_merge_request_filter(
+fn inbox_query(
     bucket: PrInboxBucket,
     account_id: &str,
+    state: PrInboxStateScope,
+    clock: &dyn Clock,
+) -> Result<Vec<(&'static str, String)>> {
+    let mut query = page_query();
+    match state {
+        PrInboxStateScope::Open => {
+            query.extend(merge_request_filter(bucket, account_id, GITLAB_QUERY_STATE_OPENED));
+            query.push((ORDER_BY_KEY, ORDER_BY_CREATED_AT.to_owned()));
+        }
+        PrInboxStateScope::Recent => {
+            query.extend(merge_request_filter(bucket, account_id, GITLAB_QUERY_STATE_ALL));
+            query.push((UPDATED_AFTER_KEY, recent_since(clock)?));
+            query.push((ORDER_BY_KEY, ORDER_BY_UPDATED_AT.to_owned()));
+        }
+    }
+    query.push((SORT_KEY, SORT_DESCENDING.to_owned()));
+    Ok(query)
+}
+
+pub(crate) fn merge_request_filter(
+    bucket: PrInboxBucket,
+    account_id: &str,
+    state: &str,
 ) -> Vec<(&'static str, String)> {
-    let mut query = vec![(STATE_KEY, GITLAB_QUERY_STATE_OPENED.to_owned())];
+    let mut query = vec![(STATE_KEY, state.to_owned())];
     match bucket {
         PrInboxBucket::Authored => {
             query.push((SCOPE_KEY, SCOPE_CREATED_BY_ME.to_owned()));
@@ -147,9 +178,6 @@ fn parse_inbox_item(
     }
     let project_id = wire::count(value, "project_id")?;
     let item = parse_gitlab_item_for_project(value, &RemoteRepositoryId::from_number(project_id))?;
-    if item.state != PullRequestSyncState::Open {
-        return Err(invalid(INBOX_ITEM_NOT_OPEN));
-    }
     let references = wire::object(value, "references")?;
     let full_reference = wire::text(references, "full")?;
     let (full_path, number) = full_reference

@@ -2,7 +2,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use shared_errors::{Error, Result};
-use shared_types::{MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter};
+use shared_types::{
+    MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT, PR_INBOX_STATE_SCOPES, PrInboxBucket,
+    PrInboxFilter, PrInboxStateCounts, PrInboxStateScope, PrQueryState,
+};
 
 use crate::durable_engine::DurableEngine;
 use crate::engine::{
@@ -10,6 +13,7 @@ use crate::engine::{
 };
 use crate::sql::db_models::{PullRequestFilterView, StoredPullRequestInboxEntry};
 use crate::sql::error::bounded_value;
+use crate::sql::filter::stored_pull_request_state;
 use crate::sql::limits::{MAX_PR_INBOX_ACCOUNTS, MAX_PULL_REQUEST_PAGE_SIZE};
 use crate::sql::pull_request_sync::{PullRequestObservation, ReviewAnalysisEffect};
 use crate::sql::records::{
@@ -46,6 +50,7 @@ const TOO_MANY_ACCOUNTS: &str = "inbox account scope exceeds limit";
 const ENTRY_MISSING: &str = "inbox row has no membership entry for its account";
 const ACCOUNT_MISSING: &str = "inbox row has no provider account";
 const LIMIT_UNREPRESENTABLE: &str = "inbox list limit is unrepresentable as usize";
+const RECENT_SCOPE_KEY_SUFFIX: &str = "/recent";
 const BUCKETS: [PullRequestInboxBucket; 2] =
     [PullRequestInboxBucket::Authored, PullRequestInboxBucket::ReviewRequested];
 
@@ -71,6 +76,7 @@ impl From<PullRequestInboxBucket> for PrInboxBucket {
 pub struct PullRequestInboxSweep {
     pub provider_account_id: RecordId,
     pub bucket: PullRequestInboxBucket,
+    pub scope: PrInboxStateScope,
     pub generation: i64,
     pub previous_status: Option<PullRequestInboxStatus>,
     pub previous_failure: Option<PullRequestSyncFailure>,
@@ -135,6 +141,7 @@ pub struct PullRequestInboxListing {
     pub authored_count: usize,
     pub review_requested_count: usize,
     pub all_count: usize,
+    pub state_counts: PrInboxStateCounts,
     pub truncated: bool,
     pub states: Vec<PullRequestInboxState>,
 }
@@ -147,32 +154,90 @@ impl PullRequestInboxObservation {
     }
 }
 
-fn state_key(provider_account_id: &RecordId, bucket: PullRequestInboxBucket) -> RecordKey {
-    RecordKey::new().text(provider_account_id.as_str()).text(bucket.as_str())
+fn scope_of(state: PullRequestState) -> PrInboxStateScope {
+    match state {
+        PullRequestState::Open => PrInboxStateScope::Open,
+        PullRequestState::Merged | PullRequestState::Closed | PullRequestState::Locked => {
+            PrInboxStateScope::Recent
+        }
+    }
+}
+
+fn state_key(
+    provider_account_id: &RecordId,
+    bucket: PullRequestInboxBucket,
+    scope: PrInboxStateScope,
+) -> RecordKey {
+    let segment = match scope {
+        PrInboxStateScope::Open => bucket.as_str().to_owned(),
+        PrInboxStateScope::Recent => format!("{}{RECENT_SCOPE_KEY_SUFFIX}", bucket.as_str()),
+    };
+    RecordKey::new().text(provider_account_id.as_str()).text(&segment)
 }
 
 fn entry_key(
     provider_account_id: &RecordId,
     bucket: PullRequestInboxBucket,
+    scope: PrInboxStateScope,
     pull_request_id: &RecordId,
 ) -> RecordKey {
-    state_key(provider_account_id, bucket).text(pull_request_id.as_str())
+    state_key(provider_account_id, bucket, scope).text(pull_request_id.as_str())
 }
 
-fn find_state(
+pub(crate) fn find_state(
     snapshot: &Snapshot,
     provider_account_id: &RecordId,
     bucket: PullRequestInboxBucket,
+    scope: PrInboxStateScope,
 ) -> Result<Option<PullRequestInboxState>> {
     Ok(snapshot
-        .get(&PULL_REQUEST_INBOX_STATES, &state_key(provider_account_id, bucket))?
+        .get(&PULL_REQUEST_INBOX_STATES, &state_key(provider_account_id, bucket, scope))?
         .map(|record| record.value))
 }
 
-fn stage_state(writes: &mut WriteSet, state: &PullRequestInboxState) -> Result<()> {
+const SEVERITY_SETTLED: u8 = 0;
+const SEVERITY_PARTIAL: u8 = 1;
+const SEVERITY_FAILED: u8 = 2;
+
+fn status_severity(status: PullRequestInboxStatus) -> u8 {
+    match status {
+        PullRequestInboxStatus::Complete | PullRequestInboxStatus::Truncated => SEVERITY_SETTLED,
+        PullRequestInboxStatus::Partial => SEVERITY_PARTIAL,
+        PullRequestInboxStatus::Failed => SEVERITY_FAILED,
+    }
+}
+
+fn worse_state(
+    open: Option<PullRequestInboxState>,
+    recent: Option<PullRequestInboxState>,
+) -> Option<PullRequestInboxState> {
+    let Some(open) = open else {
+        return recent;
+    };
+    let recent = match recent {
+        Some(recent) => recent,
+        None => PullRequestInboxState {
+            status: PullRequestInboxStatus::Partial,
+            failure: None,
+            last_complete_at: None,
+            ..open.clone()
+        },
+    };
+    if status_severity(recent.status) > status_severity(open.status) {
+        Some(recent)
+    } else {
+        Some(open)
+    }
+}
+
+fn stage_state(
+    writes: &mut WriteSet,
+    state: &PullRequestInboxState,
+    scope: PrInboxStateScope,
+) -> Result<()> {
     writes.put(
         &PULL_REQUEST_INBOX_STATES,
-        &state_key(&state.provider_account_id, state.bucket),
+        &state_key(&state.provider_account_id, state.bucket, scope),
         state,
     )?;
     Ok(())
@@ -221,7 +286,7 @@ fn validate_page(items: &[PullRequestInboxObservation]) -> Result<()> {
 }
 
 fn fence(snapshot: &Snapshot, sweep: &PullRequestInboxSweep) -> Result<PullRequestInboxState> {
-    let current = find_state(snapshot, &sweep.provider_account_id, sweep.bucket)?
+    let current = find_state(snapshot, &sweep.provider_account_id, sweep.bucket, sweep.scope)?
         .ok_or_else(|| Error::Validation { reason: SWEEP_NOT_BEGUN.to_string() })?;
     if current.sweep_generation != sweep.generation {
         return Err(Error::Validation {
@@ -251,11 +316,12 @@ pub(crate) fn begin_pull_request_inbox_sweep(
     engine: &DurableEngine,
     provider_account_id: &RecordId,
     bucket: PullRequestInboxBucket,
+    scope: PrInboxStateScope,
     started_at: i64,
 ) -> Result<PullRequestInboxSweep> {
     require_non_negative(started_at)?;
     engine.commit_optimistic(|snapshot| {
-        let existing = find_state(snapshot, provider_account_id, bucket)?;
+        let existing = find_state(snapshot, provider_account_id, bucket, scope)?;
         let (generation, last_complete_at, previous_status, previous_failure) = match existing {
             Some(current) => (
                 current
@@ -278,12 +344,13 @@ pub(crate) fn begin_pull_request_inbox_sweep(
             last_complete_at,
         };
         let mut writes = WriteSet::new();
-        stage_state(&mut writes, &state)?;
+        stage_state(&mut writes, &state, scope)?;
         Ok((
             writes,
             PullRequestInboxSweep {
                 provider_account_id: provider_account_id.clone(),
                 bucket,
+                scope,
                 generation,
                 previous_status,
                 previous_failure,
@@ -448,7 +515,7 @@ fn stage_page(
         }
         let previous_entry = snapshot.get(
             &PULL_REQUEST_INBOX_ENTRIES,
-            &entry_key(&sweep.provider_account_id, sweep.bucket, &pull_request_id),
+            &entry_key(&sweep.provider_account_id, sweep.bucket, sweep.scope, &pull_request_id),
         )?;
         let membership_changed = previous_entry
             .as_ref()
@@ -459,7 +526,7 @@ fn stage_page(
         };
         writes.put(
             &PULL_REQUEST_INBOX_ENTRIES,
-            &entry_key(&sweep.provider_account_id, sweep.bucket, &pull_request_id),
+            &entry_key(&sweep.provider_account_id, sweep.bucket, sweep.scope, &pull_request_id),
             &StoredPullRequestInboxEntry {
                 pull_request_id: pull_request_id.clone(),
                 is_draft,
@@ -526,7 +593,7 @@ pub(crate) fn finish_pull_request_inbox_sweep(
         let mut changed_remote_ids = BTreeSet::new();
         let mut evicted = 0;
         if matches!(&outcome, PullRequestInboxSweepOutcome::Complete) {
-            let prefix = state_key(&sweep.provider_account_id, sweep.bucket);
+            let prefix = state_key(&sweep.provider_account_id, sweep.bucket, sweep.scope);
             for (key, entry) in snapshot.scan_prefix(&PULL_REQUEST_INBOX_ENTRIES, &prefix)? {
                 if entry.value.sweep_generation >= sweep.generation {
                     continue;
@@ -551,7 +618,7 @@ pub(crate) fn finish_pull_request_inbox_sweep(
             last_attempt_at: finished_at,
             last_complete_at,
         };
-        stage_state(&mut writes, &state)?;
+        stage_state(&mut writes, &state, sweep.scope)?;
         Ok((
             writes,
             PullRequestInboxSweepFinish {
@@ -567,6 +634,7 @@ struct InboxMatch {
     stored: PullRequestFilterView,
     repository: ProviderRepositoryRecord,
     buckets: BTreeSet<PullRequestInboxBucket>,
+    scope: PrInboxStateScope,
 }
 
 fn matching_members(
@@ -575,24 +643,36 @@ fn matching_members(
     accounts: &BTreeSet<RecordId>,
     filter: &PrInboxFilter,
 ) -> Result<Vec<InboxMatch>> {
-    let mut memberships: BTreeMap<RecordId, BTreeSet<PullRequestInboxBucket>> = BTreeMap::new();
+    let mut memberships: BTreeMap<RecordId, BTreeSet<(PullRequestInboxBucket, PrInboxStateScope)>> =
+        BTreeMap::new();
     for account in accounts {
         for bucket in BUCKETS {
-            for (_, entry) in
-                snapshot.scan_prefix(&PULL_REQUEST_INBOX_ENTRIES, &state_key(account, bucket))?
-            {
-                if !entry.value.is_draft || filter.include_drafts {
-                    memberships.entry(entry.value.pull_request_id).or_default().insert(bucket);
+            for scope in PR_INBOX_STATE_SCOPES {
+                for (_, entry) in snapshot
+                    .scan_prefix(&PULL_REQUEST_INBOX_ENTRIES, &state_key(account, bucket, scope))?
+                {
+                    if !entry.value.is_draft || filter.include_drafts {
+                        memberships
+                            .entry(entry.value.pull_request_id)
+                            .or_default()
+                            .insert((bucket, scope));
+                    }
                 }
             }
         }
     }
     let mut matched = Vec::new();
-    for (pull_request_id, buckets) in memberships {
+    for (pull_request_id, held) in memberships {
         let Some(stored) = pull_request::find_view(snapshot, &pull_request_id)? else {
             continue;
         };
-        if stored.state != PullRequestState::Open {
+        let scope = scope_of(stored.state);
+        let buckets: BTreeSet<PullRequestInboxBucket> = held
+            .into_iter()
+            .filter(|(_, held_scope)| *held_scope == scope)
+            .map(|(bucket, _)| bucket)
+            .collect();
+        if buckets.is_empty() {
             continue;
         }
         let Some(repository) = provider_repository::find(snapshot, &stored.provider_repository_id)?
@@ -607,7 +687,7 @@ fn matching_members(
             None => true,
         };
         if query_matches {
-            matched.push(InboxMatch { stored, repository, buckets });
+            matched.push(InboxMatch { stored, repository, buckets, scope });
         }
     }
     Ok(matched)
@@ -633,10 +713,19 @@ fn count_identities<'a>(
     distinct.len()
 }
 
+fn count_in_state(
+    matched: &[InboxMatch],
+    identities: &BTreeMap<RecordId, AccountIdentity>,
+    state: PullRequestState,
+) -> usize {
+    count_identities(matched.iter().filter(|member| member.stored.state == state), identities)
+}
+
 pub fn list_pull_request_inbox(
     snapshot: &Snapshot,
     provider_account_ids: &[RecordId],
     bucket: PullRequestInboxBucket,
+    state: &PrQueryState,
     filter: &PrInboxFilter,
     limit: u32,
 ) -> Result<PullRequestInboxListing> {
@@ -661,6 +750,7 @@ pub fn list_pull_request_inbox(
             authored_count: 0,
             review_requested_count: 0,
             all_count: 0,
+            state_counts: PrInboxStateCounts::default(),
             truncated: false,
             states: Vec::new(),
         });
@@ -675,6 +765,14 @@ pub fn list_pull_request_inbox(
     }
     let evaluator = QueryEvaluator::new(snapshot)?;
     let mut matched = matching_members(snapshot, &evaluator, &accounts, filter)?;
+
+    let state_counts = PrInboxStateCounts {
+        open: count_in_state(&matched, &identities, PullRequestState::Open),
+        closed: count_in_state(&matched, &identities, PullRequestState::Closed),
+        merged: count_in_state(&matched, &identities, PullRequestState::Merged),
+    };
+    let requested_state = stored_pull_request_state(state);
+    matched.retain(|member| member.stored.state == requested_state);
 
     let authored_count = count_identities(
         matched.iter().filter(|member| member.buckets.contains(&PullRequestInboxBucket::Authored)),
@@ -707,7 +805,10 @@ pub fn list_pull_request_inbox(
                 reason: format!("{ACCOUNT_MISSING}: {account_id}"),
             })?;
         let entry = snapshot
-            .get(&PULL_REQUEST_INBOX_ENTRIES, &entry_key(&account_id, bucket, &member.stored.id))?
+            .get(
+                &PULL_REQUEST_INBOX_ENTRIES,
+                &entry_key(&account_id, bucket, member.scope, &member.stored.id),
+            )?
             .ok_or_else(|| Error::Validation {
                 reason: format!("{ENTRY_MISSING}: {}", member.stored.id),
             })?;
@@ -726,9 +827,15 @@ pub fn list_pull_request_inbox(
     let mut states = Vec::new();
     for account in &accounts {
         for state_bucket in BUCKETS {
-            if let Some(state) = find_state(snapshot, account, state_bucket)? {
-                states.push(state);
-            }
+            let open = find_state(snapshot, account, state_bucket, PrInboxStateScope::Open)?;
+            let reported = if *state == PrQueryState::Open {
+                open
+            } else {
+                let recent =
+                    find_state(snapshot, account, state_bucket, PrInboxStateScope::Recent)?;
+                worse_state(open, recent)
+            };
+            states.extend(reported);
         }
     }
 
@@ -737,6 +844,7 @@ pub fn list_pull_request_inbox(
         authored_count,
         review_requested_count,
         all_count,
+        state_counts,
         truncated,
         states,
     })

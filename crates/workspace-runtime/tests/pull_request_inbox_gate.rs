@@ -1,3 +1,5 @@
+use shared_types::pr_query::PrQueryState;
+use shared_types::pull_request_inbox::{PR_INBOX_STATE_SCOPES, PrInboxStateScope};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::{future::Future, pin::Pin};
@@ -38,7 +40,7 @@ struct ConcurrentSource {
 impl InboxPageSource for ConcurrentSource {
     type Cursor = ();
 
-    fn first_cursor(&self, _bucket: PrInboxBucket) -> Self::Cursor {}
+    fn first_cursor(&self, _bucket: PrInboxBucket, _scope: PrInboxStateScope) -> Self::Cursor {}
 
     fn fetch_page(
         &self,
@@ -48,7 +50,12 @@ impl InboxPageSource for ConcurrentSource {
         Box::pin(async { Ok(InboxFetch::Page(InboxPage { observations: Vec::new(), next: None })) })
     }
 
-    fn verify_next(&self, _next: &Self::Cursor, _bucket: PrInboxBucket) -> Result<(), Error> {
+    fn verify_next(
+        &self,
+        _next: &Self::Cursor,
+        _bucket: PrInboxBucket,
+        _scope: PrInboxStateScope,
+    ) -> Result<(), Error> {
         Ok(())
     }
 
@@ -157,7 +164,7 @@ struct StatusSource(AtomicU8);
 impl InboxPageSource for StatusSource {
     type Cursor = ();
 
-    fn first_cursor(&self, _bucket: PrInboxBucket) -> Self::Cursor {}
+    fn first_cursor(&self, _bucket: PrInboxBucket, _scope: PrInboxStateScope) -> Self::Cursor {}
 
     fn fetch_page(
         &self,
@@ -174,7 +181,12 @@ impl InboxPageSource for StatusSource {
         })
     }
 
-    fn verify_next(&self, _next: &Self::Cursor, _bucket: PrInboxBucket) -> Result<(), Error> {
+    fn verify_next(
+        &self,
+        _next: &Self::Cursor,
+        _bucket: PrInboxBucket,
+        _scope: PrInboxStateScope,
+    ) -> Result<(), Error> {
         Ok(())
     }
 
@@ -218,7 +230,7 @@ async fn inbox_status_and_failure_transitions_emit_change_without_items() {
     let now = || Ok(BASE_TIMESTAMP);
 
     let complete = sweep_account(&store, &account, &source, &now).await.expect("complete sweep");
-    assert_eq!(complete.len(), PR_INBOX_BUCKETS.len());
+    assert_eq!(complete.len(), PR_INBOX_BUCKETS.len() * PR_INBOX_STATE_SCOPES.len());
     assert!(!complete.is_empty(), "bucket population");
     assert!(complete.iter().all(|bucket| bucket.changed));
     assert!(complete.iter().all(|bucket| bucket.state.status == PullRequestInboxStatus::Complete));
@@ -252,6 +264,7 @@ async fn inbox_status_and_failure_transitions_emit_change_without_items() {
         .list_pull_request_inbox(
             vec![account],
             PrInboxBucket::Authored.into(),
+            PrQueryState::Open,
             PrInboxFilter { query: None, include_drafts: false },
             MIN_PR_INBOX_LIST_LIMIT,
         )

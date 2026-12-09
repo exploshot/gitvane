@@ -12,7 +12,7 @@ use shared_types::saved_pr_view_ipc::{
     SavedPrViewRejectionReason,
 };
 
-use super::{PrFacet, PrListSort};
+use super::{PrFacet, PrListSort, PullRequestStateFilter};
 use super::{form_focus::FieldFocus, invalid};
 use crate::copy;
 
@@ -80,6 +80,7 @@ pub enum SavedAction {
     SetScope(DashboardPullRequestFilter),
     OpenHeaderMenu(PrFacet),
     SetSort(PrListSort),
+    SetState(PullRequestStateFilter),
     CloseHeaderMenu,
 }
 

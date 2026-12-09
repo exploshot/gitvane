@@ -13,7 +13,7 @@ use shared_errors::{
 use shared_types::ViewerTeams;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderMergeMethod;
-use shared_types::pull_request_inbox::PrInboxBucket;
+use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxStateCounts};
 use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrReviewDecision, PullRequestMergeability, PullRequestReviewerDisplay,
     PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
@@ -25,6 +25,7 @@ use crate::copy;
 use crate::model::TooltipCard;
 use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::{PrListSort, RowFacts, has_reviewed};
+use crate::model::repository_pull_requests::{PullRequestStateFilter, StateCounts, count_text};
 use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{
     MILLIS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, absolute_label,
@@ -511,6 +512,8 @@ pub struct PullRequestGroupView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestCardView {
     pub filter: DashboardPullRequestFilter,
+    pub state: PullRequestStateFilter,
+    pub state_counts: StateCounts,
     pub counts: DashboardPullRequestCounts,
     pub groups: Vec<PullRequestGroupView>,
     pub chips: Vec<FilterChip>,
@@ -758,6 +761,10 @@ fn group_view(
     }
 }
 
+fn state_counts(counts: &PrInboxStateCounts) -> StateCounts {
+    [counts.open, counts.closed, counts.merged].map(|count| Some(count_text(count, false)))
+}
+
 impl PullRequestCardState {
     pub fn from_pull_requests(
         pull_requests: &DashboardPullRequests,
@@ -769,6 +776,8 @@ impl PullRequestCardState {
         }
         Self::Ready(PullRequestCardView {
             filter,
+            state: PullRequestStateFilter::default(),
+            state_counts: state_counts(&pull_requests.state_counts),
             counts: pull_requests.counts,
             groups: pull_requests
                 .groups_for(filter)
@@ -789,6 +798,13 @@ impl PullRequestCardState {
     pub fn with_sort(mut self, sort: PrListSort) -> Self {
         if let Self::Ready(view) = &mut self {
             view.groups.iter_mut().for_each(|group| sort.sort_rows(&mut group.rows));
+        }
+        self
+    }
+
+    pub fn with_state(mut self, state: PullRequestStateFilter) -> Self {
+        if let Self::Ready(view) = &mut self {
+            view.state = state;
         }
         self
     }

@@ -21,7 +21,7 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
-use shared_types::PrInboxBucket;
+use shared_types::{PrInboxBucket, PrInboxStateScope};
 
 const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -240,7 +240,12 @@ async fn fetch_first(
     adapter: &GithubAdapter,
     bucket: PrInboxBucket,
 ) -> Result<PullRequestInboxPage> {
-    fetch(adapter, bucket, PullRequestInboxCursor::first(adapter.scope(), bucket)).await
+    fetch(
+        adapter,
+        bucket,
+        PullRequestInboxCursor::first(adapter.scope(), bucket, PrInboxStateScope::Open),
+    )
+    .await
 }
 
 fn assert_validation(result: Result<PullRequestInboxPage>) {
@@ -276,7 +281,11 @@ async fn eighty_one_pr_inbox_uses_three_batched_provider_requests() {
         search_reply(nodes[PAGE_ITEMS * 2..].to_vec(), None),
     ]);
     let adapter = adapter(&scope, transport.clone());
-    let mut cursor = PullRequestInboxCursor::first(adapter.scope(), PrInboxBucket::Authored);
+    let mut cursor = PullRequestInboxCursor::first(
+        adapter.scope(),
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+    );
     let mut observed = 0;
     loop {
         let page = fetch(&adapter, PrInboxBucket::Authored, cursor).await.unwrap();
@@ -502,8 +511,13 @@ async fn a_repeated_cursor_is_rejected() {
         Some("c2FtZQ=="),
     )]);
     let adapter = adapter(&scope, transport.clone());
-    let cursor =
-        PullRequestInboxCursor::next(adapter.scope(), PrInboxBucket::Authored, "c2FtZQ==").unwrap();
+    let cursor = PullRequestInboxCursor::next(
+        adapter.scope(),
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+        "c2FtZQ==",
+    )
+    .unwrap();
 
     assert_validation(fetch(&adapter, PrInboxBucket::Authored, cursor).await);
     transport.assert_exhausted(1);
@@ -537,11 +551,19 @@ async fn a_cursor_for_another_bucket_or_account_sends_no_request() {
     let cases = [
         (
             PrInboxBucket::Authored,
-            PullRequestInboxCursor::first(adapter.scope(), PrInboxBucket::ReviewRequested),
+            PullRequestInboxCursor::first(
+                adapter.scope(),
+                PrInboxBucket::ReviewRequested,
+                PrInboxStateScope::Open,
+            ),
         ),
         (
             PrInboxBucket::Authored,
-            PullRequestInboxCursor::first(&other_account, PrInboxBucket::Authored),
+            PullRequestInboxCursor::first(
+                &other_account,
+                PrInboxBucket::Authored,
+                PrInboxStateScope::Open,
+            ),
         ),
     ];
     const EXPECTED_CASES: usize = 2;
@@ -556,7 +578,15 @@ async fn a_cursor_for_another_bucket_or_account_sends_no_request() {
 async fn an_oversized_cursor_is_rejected() {
     let scope = cloud_scope();
     let oversized = "a".repeat(MAX_INBOX_CURSOR_BYTES + 1);
-    assert!(PullRequestInboxCursor::next(&scope, PrInboxBucket::Authored, &oversized).is_err());
+    assert!(
+        PullRequestInboxCursor::next(
+            &scope,
+            PrInboxBucket::Authored,
+            PrInboxStateScope::Open,
+            &oversized
+        )
+        .is_err()
+    );
 
     let transport = ScriptedTransport::new(vec![search_reply(
         vec![Node::open(9201, 1, 42, "octocat/hello-world").json()],
@@ -658,7 +688,11 @@ async fn a_self_hosted_instance_is_unavailable_without_a_request() {
         scope_at("https://ghes.internal/api/v3", "https://ghes.internal", Deployment::SelfHosted);
     let transport = ScriptedTransport::new(Vec::new());
     let adapter = adapter(&scope, transport.clone());
-    let cursor = PullRequestInboxCursor::first(adapter.scope(), PrInboxBucket::Authored);
+    let cursor = PullRequestInboxCursor::first(
+        adapter.scope(),
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+    );
 
     let outcome =
         adapter.list_pull_request_inbox_page(PrInboxBucket::Authored, cursor).await.unwrap();
@@ -672,7 +706,11 @@ async fn a_custom_cloud_origin_is_rejected_without_a_request() {
     let scope = scope_at("https://custom.github.com", "https://github.com", Deployment::Cloud);
     let transport = ScriptedTransport::new(Vec::new());
     let adapter = adapter(&scope, transport.clone());
-    let cursor = PullRequestInboxCursor::first(adapter.scope(), PrInboxBucket::Authored);
+    let cursor = PullRequestInboxCursor::first(
+        adapter.scope(),
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+    );
 
     let result = adapter.list_pull_request_inbox_page(PrInboxBucket::Authored, cursor).await;
 

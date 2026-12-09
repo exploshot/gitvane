@@ -14,7 +14,7 @@ use gitvane_gpui::model::{
 };
 use shared_types::PrQueryState;
 use shared_types::provider::ProviderKind;
-use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxRow};
+use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxRow, PrInboxStateCounts};
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrReviewDecision, PullRequestDisplay};
 use shared_types::saved_pr_view_ipc::SavedPrViewMatchPreview;
 
@@ -101,6 +101,7 @@ fn row_view_of(row: DashboardPullRequestRow, shows_account_login: bool) -> PullR
     group.rows = vec![row];
     let source = DashboardPullRequests {
         counts: DashboardPullRequestCounts::default(),
+        state_counts: PrInboxStateCounts::default(),
         groups: vec![group],
         account_identities: HashMap::new(),
         shows_account_login,
@@ -121,6 +122,7 @@ fn row_view_of(row: DashboardPullRequestRow, shows_account_login: bool) -> PullR
 fn pull_requests(accounts_exist: bool) -> DashboardPullRequests {
     DashboardPullRequests {
         counts: DashboardPullRequestCounts::default(),
+        state_counts: PrInboxStateCounts::default(),
         groups: vec![
             group(PrInboxBucket::ReviewRequested, None),
             group(PrInboxBucket::Authored, Some(DashboardPullRequestNotice::Truncated)),

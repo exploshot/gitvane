@@ -61,6 +61,10 @@ impl PullRequestPanel {
                 self.rebuild();
                 cx.notify();
             }
+            SavedAction::SetState(state) => {
+                self.state_filter = state;
+                self.reload(false, cx);
+            }
             SavedAction::CloseHeaderMenu => {}
             SavedAction::ToggleDrafts => self.saved.toggle_draft_drafts(),
             SavedAction::ClearFilter => {

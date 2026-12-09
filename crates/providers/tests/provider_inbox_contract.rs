@@ -11,7 +11,7 @@ use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::RateLimit;
 use serde_json::json;
 use shared_errors::Error;
-use shared_types::PrInboxBucket;
+use shared_types::{PrInboxBucket, PrInboxStateScope};
 
 fn scope(account_id: &str) -> AccountScope {
     let api_origin = InstanceOrigin::parse("https://api.github.com").unwrap();
@@ -82,32 +82,56 @@ fn cursors_are_bounded_visible_ascii() {
     let failures = rejected
         .iter()
         .filter(|raw| {
-            PullRequestInboxCursor::next(&account, PrInboxBucket::Authored, raw)
-                .is_err_and(|error| is_validation(&error))
+            PullRequestInboxCursor::next(
+                &account,
+                PrInboxBucket::Authored,
+                PrInboxStateScope::Open,
+                raw,
+            )
+            .is_err_and(|error| is_validation(&error))
         })
         .count();
     assert_eq!(failures, EXPECTED_REJECTED);
 
     let boundary = "a".repeat(MAX_INBOX_CURSOR_BYTES);
-    let cursor =
-        PullRequestInboxCursor::next(&account, PrInboxBucket::Authored, &boundary).unwrap();
+    let cursor = PullRequestInboxCursor::next(
+        &account,
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+        &boundary,
+    )
+    .unwrap();
     assert_eq!(cursor.checkpoint(), Some(boundary.as_str()));
-    assert_eq!(PullRequestInboxCursor::first(&account, PrInboxBucket::Authored).checkpoint(), None);
+    assert_eq!(
+        PullRequestInboxCursor::first(&account, PrInboxBucket::Authored, PrInboxStateScope::Open)
+            .checkpoint(),
+        None
+    );
 }
 
 #[test]
 fn a_cursor_is_bound_to_its_scope_and_bucket() {
     let owner = scope("octocat");
     let other = scope("hubot");
-    let cursor =
-        PullRequestInboxCursor::next(&owner, PrInboxBucket::ReviewRequested, "Y3Vyc29yOjEw")
-            .unwrap();
+    let cursor = PullRequestInboxCursor::next(
+        &owner,
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        "Y3Vyc29yOjEw",
+    )
+    .unwrap();
     assert_eq!(cursor.bucket(), PrInboxBucket::ReviewRequested);
-    assert!(cursor.verify(&owner, PrInboxBucket::ReviewRequested).is_ok());
+    assert!(cursor.verify(&owner, PrInboxBucket::ReviewRequested, PrInboxStateScope::Open).is_ok());
     assert!(
-        cursor.verify(&other, PrInboxBucket::ReviewRequested).is_err_and(|e| is_validation(&e))
+        cursor
+            .verify(&other, PrInboxBucket::ReviewRequested, PrInboxStateScope::Open)
+            .is_err_and(|e| is_validation(&e))
     );
-    assert!(cursor.verify(&owner, PrInboxBucket::Authored).is_err_and(|e| is_validation(&e)));
+    assert!(
+        cursor
+            .verify(&owner, PrInboxBucket::Authored, PrInboxStateScope::Open)
+            .is_err_and(|e| is_validation(&e))
+    );
 }
 
 #[test]

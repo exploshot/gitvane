@@ -1,4 +1,5 @@
 use providers::transport::SpendCaller;
+use shared_types::pr_query::PrQueryState;
 use std::sync::Arc;
 
 use gitvane_core::provider_service::{InboxAccountId, ProviderService};
@@ -62,6 +63,7 @@ fn request() -> PrInboxListRequest {
         limit: MIN_PR_INBOX_LIST_LIMIT,
         provider_account_id: None,
         connection_id: None,
+        state: PrQueryState::Open,
     }
 }
 

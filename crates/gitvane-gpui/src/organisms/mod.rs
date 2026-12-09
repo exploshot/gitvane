@@ -69,7 +69,7 @@ mod pull_request_states;
 mod release;
 mod remote_worker_panel;
 mod repository_commands;
-mod repository_pull_request_header;
+pub(crate) mod repository_pull_request_header;
 mod repository_pull_requests;
 mod repository_recovery;
 mod repository_row;

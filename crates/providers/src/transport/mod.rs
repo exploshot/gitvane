@@ -26,7 +26,9 @@ use reqwest::{
 use serde::Deserialize;
 use serde_json::Value;
 use shared_errors::{DispatchPhase, Error, RateLimitKind, Result};
-use shared_types::pull_request_inbox::{ConditionalValidatorRecord, PrInboxBucket};
+use shared_types::pull_request_inbox::{
+    ConditionalValidatorRecord, PrInboxBucket, PrInboxStateScope,
+};
 use shared_types::text_safety::is_bidi_control;
 use tokio::sync::Semaphore;
 
@@ -309,9 +311,12 @@ const GRAPHQL_SYNC_REVIEW_REQUESTS_PATH: &str = "repository.pullRequests.nodes.r
 const GRAPHQL_SYNC_LATEST_REVIEWS_PATH: &str = "repository.pullRequests.nodes.latestReviews";
 const STALE_NOT_MODIFIED: &str =
     "the provider answered not-modified for a validator that is no longer cached";
-const AUTHORED_INBOX_SEARCH: &str = "is:pr is:open archived:false author:@me sort:created-desc";
-const REVIEW_REQUESTED_INBOX_SEARCH: &str =
-    "is:pr is:open archived:false review-requested:@me sort:created-desc";
+const AUTHORED_INBOX_QUALIFIER: &str = "author:@me";
+const REVIEW_REQUESTED_INBOX_QUALIFIER: &str = "review-requested:@me";
+const OPEN_INBOX_STATE_QUALIFIER: &str = "is:open";
+const RECENT_INBOX_STATE_QUALIFIER: &str = "is:closed";
+const OPEN_INBOX_SORT: &str = "created-desc";
+const RECENT_INBOX_SORT: &str = "updated-desc";
 const INVALID_OWNER: &str = "invalid repository owner";
 const INVALID_NAME: &str = "invalid repository name";
 const INVALID_SYNC_CURSOR: &str = "invalid sync cursor";
@@ -511,16 +516,23 @@ impl GitHubSyncRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubInboxRequest {
     bucket: PrInboxBucket,
+    state: PrInboxStateScope,
+    recent_since: String,
     cursor: Option<String>,
 }
 
 impl GitHubInboxRequest {
-    pub fn new(bucket: PrInboxBucket, cursor: Option<&str>) -> Result<Self> {
+    pub fn new(
+        bucket: PrInboxBucket,
+        state: PrInboxStateScope,
+        recent_since: String,
+        cursor: Option<&str>,
+    ) -> Result<Self> {
         let cursor = match cursor {
             Some(raw) => Some(checked_inbox_cursor(raw)?.to_owned()),
             None => None,
         };
-        Ok(Self { bucket, cursor })
+        Ok(Self { bucket, state, recent_since, cursor })
     }
 
     pub fn bucket(&self) -> PrInboxBucket {
@@ -533,16 +545,27 @@ impl GitHubInboxRequest {
 
     pub(crate) fn probe_variables(&self) -> Result<pull_request_inbox_probe::Variables> {
         Ok(pull_request_inbox_probe::Variables {
-            search: self.search().to_owned(),
+            search: self.search(),
             cursor: self.cursor.clone(),
             page_size: to_graphql_int(INBOX_GRAPHQL_PAGE_SIZE)?,
         })
     }
 
-    pub fn search(&self) -> &'static str {
-        match self.bucket {
-            PrInboxBucket::Authored => AUTHORED_INBOX_SEARCH,
-            PrInboxBucket::ReviewRequested => REVIEW_REQUESTED_INBOX_SEARCH,
+    pub fn search(&self) -> String {
+        let role = match self.bucket {
+            PrInboxBucket::Authored => AUTHORED_INBOX_QUALIFIER,
+            PrInboxBucket::ReviewRequested => REVIEW_REQUESTED_INBOX_QUALIFIER,
+        };
+        match self.state {
+            PrInboxStateScope::Open => {
+                format!(
+                    "is:pr {OPEN_INBOX_STATE_QUALIFIER} archived:false {role} sort:{OPEN_INBOX_SORT}"
+                )
+            }
+            PrInboxStateScope::Recent => format!(
+                "is:pr {RECENT_INBOX_STATE_QUALIFIER} archived:false {role} updated:>={} sort:{RECENT_INBOX_SORT}",
+                self.recent_since
+            ),
         }
     }
 }
@@ -582,7 +605,7 @@ impl GitHubGraphQlRequest {
             )),
             Self::Inbox(request) => serde_json::to_value(PullRequestInboxPage::build_query(
                 pull_request_inbox_page::Variables {
-                    search: request.search().to_owned(),
+                    search: request.search(),
                     cursor: request.cursor().map(str::to_owned),
                     page_size: to_graphql_int(INBOX_GRAPHQL_PAGE_SIZE)?,
                     label_size,

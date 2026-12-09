@@ -150,6 +150,7 @@ fn page(
         all_count: count,
         truncated: false,
         accounts,
+        state_counts: Default::default(),
     }
 }
 
@@ -219,7 +220,8 @@ fn every_fetched_row_is_kept_in_its_group() {
 #[test]
 fn dashboard_request_fetches_the_inbox_limit_with_drafts() {
     for bucket in DASHBOARD_PULL_REQUEST_BUCKETS {
-        let request = dashboard_inbox_request(bucket, &dashboard_default_filter());
+        let request =
+            dashboard_inbox_request(bucket, &PrQueryState::Open, &dashboard_default_filter());
         assert_eq!(request.bucket, bucket);
         assert_eq!(request.limit, DASHBOARD_PULL_REQUEST_FETCH_LIMIT);
         assert!(request.filter.include_drafts);
@@ -510,9 +512,13 @@ async fn environment_opens_a_data_dir_without_tauri() {
     )
     .expect("provider environment");
     assert!(!dashboard_pull_request_accounts_exist(&environment).await.expect("accounts"));
-    let view = load_dashboard_pull_requests(&environment, &dashboard_default_filter())
-        .await
-        .expect("dashboard view");
+    let view = load_dashboard_pull_requests(
+        &environment,
+        &PrQueryState::Open,
+        &dashboard_default_filter(),
+    )
+    .await
+    .expect("dashboard view");
     assert_eq!(view.groups.len(), DASHBOARD_PULL_REQUEST_BUCKETS.len());
     assert!(!view.accounts_exist);
     assert!(view.needs_initial_sweep);

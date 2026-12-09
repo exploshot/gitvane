@@ -24,7 +24,7 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
-use shared_types::PrInboxBucket;
+use shared_types::{PrInboxBucket, PrInboxStateScope};
 
 const NOW_SECONDS: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
@@ -147,7 +147,12 @@ async fn fetch_first(
     adapter: &GithubAdapter,
     bucket: PrInboxBucket,
 ) -> Result<PullRequestInboxPage> {
-    fetch(adapter, bucket, PullRequestInboxCursor::first(adapter.scope(), bucket)).await
+    fetch(
+        adapter,
+        bucket,
+        PullRequestInboxCursor::first(adapter.scope(), bucket, PrInboxStateScope::Open),
+    )
+    .await
 }
 
 const GRAPHQL_RESET_AT: &str = "2023-11-14T22:43:20Z";

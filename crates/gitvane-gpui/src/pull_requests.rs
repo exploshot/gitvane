@@ -29,7 +29,7 @@ use shared_types::multiplan::{
     MultiplanBuildWindow, MultiplanPr, MultiplanQuestionTransitionRequest, MultiplanQueuedBuild,
     ProviderPrIdentity,
 };
-use shared_types::pr_query::PrQuery;
+use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
 use shared_types::saved_pr_view_ipc::{
     SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin,
@@ -143,12 +143,15 @@ impl PullRequestRuntime {
         })
     }
 
-    pub fn load(&self, filter: PrInboxFilter) -> RuntimeFuture<DashboardPullRequests> {
+    pub fn load(
+        &self,
+        filter: PrInboxFilter,
+        state: PrQueryState,
+    ) -> RuntimeFuture<DashboardPullRequests> {
         let environment = Arc::clone(&self.environment);
-        run_on(
-            &self.handle,
-            async move { load_dashboard_pull_requests(&environment, &filter).await },
-        )
+        run_on(&self.handle, async move {
+            load_dashboard_pull_requests(&environment, &state, &filter).await
+        })
     }
 
     pub fn saved(&self) -> RuntimeFuture<SavedSnapshot> {

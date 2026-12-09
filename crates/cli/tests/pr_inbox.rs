@@ -5,7 +5,7 @@ use gitvane_cli::{
 };
 use serde_json::Value;
 use shared_types::pr_query::{PrQuery, PrQueryState};
-use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxListRequest};
+use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxListRequest, PrInboxStateScope};
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
 use shared_types::saved_pr_view_ipc::SavedPrViewInput;
 use std::collections::{HashMap, VecDeque};
@@ -204,6 +204,7 @@ fn pr_inbox_command_tree_and_existing_commands_parse() {
     let mut scoped = PrCommand::Inbox {
         command: InboxCommand::List {
             bucket: gitvane_cli::commands::pr::InboxBucketArg::Authored,
+            state: gitvane_cli::commands::pr::PrStateArg::Open,
             limit: 1,
             provider_account_id: None,
             include_drafts: false,
@@ -396,6 +397,7 @@ fn two_account_inbox_pages_keep_account_statuses_isolated() {
         limit: 1,
         provider_account_id: None,
         connection_id: None,
+        state: PrQueryState::Open,
     };
     let first_page = runtime
         .block_on(gitvane_core::pull_request_inbox::list_pull_request_inbox_with(
@@ -693,8 +695,13 @@ impl ScriptedInboxSource {
             is_draft: false,
         };
         let next = next.map(|cursor| {
-            providers::contract::inbox::PullRequestInboxCursor::next(&self.scope, bucket, cursor)
-                .expect("next cursor")
+            providers::contract::inbox::PullRequestInboxCursor::next(
+                &self.scope,
+                bucket,
+                PrInboxStateScope::Open,
+                cursor,
+            )
+            .expect("next cursor")
         });
         providers::contract::inbox::PullRequestInboxPage::new(
             vec![item],
@@ -702,6 +709,20 @@ impl ScriptedInboxSource {
             providers::transport::pagination::RateLimit::default(),
         )
         .expect("inbox page")
+    }
+
+    fn script_recent_pages(&self) {
+        for bucket in [PrInboxBucket::Authored, PrInboxBucket::ReviewRequested] {
+            self.script(
+                bucket,
+                providers::contract::inbox::PullRequestInboxPage::new(
+                    Vec::new(),
+                    None,
+                    providers::transport::pagination::RateLimit::default(),
+                )
+                .expect("recent page"),
+            );
+        }
     }
 
     fn script(
@@ -806,6 +827,7 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
             .expect("empty page"),
         );
     }
+    source.script_recent_pages();
     let accounts = [gitvane_core::pull_request_inbox::InboxAccount {
         id: gitvane_core::provider_service::InboxAccountId {
             connection_id: ACCOUNT_ONE.to_owned(),
@@ -891,6 +913,7 @@ async fn peer_poll_cannot_reclaim_an_account_during_a_long_gui_poll() {
             .expect("empty page"),
         );
     }
+    gui_source.script_recent_pages();
     let peer_source = ScriptedInboxSource::new(
         ACCOUNT_ONE,
         providers::contract::inbox::InboxSignal::Changed { poll_interval: None },
@@ -998,6 +1021,8 @@ async fn two_account_paged_sweep_and_poll_keep_validators_isolated() {
         )
         .expect("poll review page"),
     );
+    first_source.script_recent_pages();
+    second_source.script_recent_pages();
     let first_scope = first_source.scope.clone();
     let second_scope = second_source.scope.clone();
     let accounts = vec![
@@ -1039,6 +1064,7 @@ async fn two_account_paged_sweep_and_poll_keep_validators_isolated() {
             limit: 1,
             provider_account_id: None,
             connection_id: None,
+            state: PrQueryState::Open,
         },
         &providers::contract::time::SystemClock,
     )
@@ -1096,6 +1122,7 @@ async fn stale_inbox_cursor_does_not_commit_or_persist_signal_validator() {
     let stale = providers::contract::inbox::PullRequestInboxCursor::next(
         &foreign.scope,
         PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
         "foreign-page",
     )
     .expect("foreign cursor");
@@ -1117,6 +1144,7 @@ async fn stale_inbox_cursor_does_not_commit_or_persist_signal_validator() {
         )
         .expect("review page"),
     );
+    source.script_recent_pages();
     let scope_id = source.scope.id();
     let accounts = vec![gitvane_core::pull_request_inbox::InboxAccount {
         id: gitvane_core::provider_service::InboxAccountId {

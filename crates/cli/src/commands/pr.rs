@@ -242,6 +242,8 @@ pub enum InboxCommand {
     List {
         #[arg(long, value_enum, default_value_t = InboxBucketArg::Authored, help = "Pull request inbox bucket to list")]
         bucket: InboxBucketArg,
+        #[arg(long, value_enum, default_value_t = PrStateArg::Open, help = "Pull request state to list")]
+        state: PrStateArg,
         #[arg(long, default_value_t = PR_INBOX_LIST_LIMIT, help = "Maximum number of entries to return")]
         limit: u32,
         #[arg(long, value_parser = crate::parse_text, help = "Provider account to use")]
@@ -731,12 +733,13 @@ async fn run_inbox(command: InboxCommand, sql: &Arc<store::SqlStore>) -> Result<
             .await?;
             Output::new("pr.inbox.poll", &outcome, "pull request inbox polled\n".to_owned())
         }
-        InboxCommand::List { bucket, limit, provider_account_id, include_drafts, query } => {
+        InboxCommand::List { bucket, state, limit, provider_account_id, include_drafts, query } => {
             let service = provider_service(sql)?;
             service.restore().await?;
             let query = query.as_deref().map(parse_query).transpose()?;
             let request = PrInboxListRequest {
                 bucket: bucket.into(),
+                state: state.into(),
                 filter: PrInboxFilter { query, include_drafts },
                 limit,
                 provider_account_id: None,

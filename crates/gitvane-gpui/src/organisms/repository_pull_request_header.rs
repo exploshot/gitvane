@@ -64,10 +64,11 @@ fn menu(facet: Option<PrFacet>) -> MenuActions<RepositoryPullRequestsAction> {
     }
 }
 
-fn states(
-    model: &RepositoryPullRequestsModel,
+pub(crate) fn states<A: Clone + 'static>(
+    active: PullRequestStateFilter,
     counts: &[Option<String>],
-    on_action: &Handler,
+    on_action: &ActionHandler<A>,
+    select: impl Fn(PullRequestStateFilter) -> A,
 ) -> Vec<Segment> {
     PullRequestStateFilter::ORDERED
         .into_iter()
@@ -78,12 +79,9 @@ fn states(
                 option.label(),
                 counts.get(index).and_then(|count| count.as_deref()),
             )),
-            active: option == model.filter().state,
+            active: option == active,
             focus: None,
-            on_click: Some(Box::new(action_click(
-                on_action,
-                RepositoryPullRequestsAction::SetStateFilter(option),
-            ))),
+            on_click: Some(Box::new(action_click(on_action, select(option)))),
         })
         .collect()
 }
@@ -292,7 +290,12 @@ pub fn repository_pull_request_header(
                 open: model.facet_open() == Some(PrFacet::Scope),
                 actions: menu(Some(PrFacet::Scope)),
             },
-            states: Some(states(model, counts, on_action)),
+            states: Some(states(
+                model.filter().state,
+                counts,
+                on_action,
+                RepositoryPullRequestsAction::SetStateFilter,
+            )),
             filters: filters_dropdown(model, filter_input, open, on_action),
             sort: Some(sort_dropdown(model, open, on_action)),
         },

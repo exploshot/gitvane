@@ -7,8 +7,8 @@ use shared_types::provider::{
     ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderPullRequestAction,
 };
 use shared_types::{
-    IssueDetails, MAX_VIEWER_TEAMS, PrInboxBucket, PrTeamMembershipUnavailableReason, ViewerTeam,
-    ViewerTeams, ViewerTeamsOutcome,
+    IssueDetails, MAX_VIEWER_TEAMS, PrInboxBucket, PrInboxStateScope,
+    PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams, ViewerTeamsOutcome,
 };
 
 use crate::contract::{
@@ -80,7 +80,7 @@ pub struct GithubAdapter {
 }
 
 pub(crate) type SyncPageKey = (String, String, Option<String>);
-pub(crate) type InboxPageKey = (PrInboxBucket, Option<String>);
+pub(crate) type InboxPageKey = (PrInboxBucket, PrInboxStateScope, Option<String>);
 
 struct WorkflowRun {
     name: String,

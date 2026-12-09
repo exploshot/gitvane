@@ -18,7 +18,9 @@ use shared_types::pull_request_inbox::{
     PrInboxListRequest, PrInboxPage, PrInboxPollOutcome, PrInboxProviderFailure, PrInboxRow,
     PrInboxStaleReason, PrInboxSyncSummary,
 };
-use shared_types::{PrTeamMembershipStatus, PrTeamMembershipUnavailableReason};
+use shared_types::{
+    PrInboxStateScope, PrQueryState, PrTeamMembershipStatus, PrTeamMembershipUnavailableReason,
+};
 use workspace_runtime::pull_request_inbox_sweep::{
     self, InboxFetch, InboxPage, InboxPageSource, InboxSweepAccount,
 };
@@ -151,8 +153,9 @@ fn checked_next(
     next: &PullRequestInboxCursor,
     scope: &AccountScope,
     bucket: PrInboxBucket,
+    state: PrInboxStateScope,
 ) -> Result<(), Error> {
-    next.verify(scope, bucket)?;
+    next.verify(scope, bucket, state)?;
     next.checkpoint()
         .ok_or_else(|| Error::Validation { reason: MISSING_NEXT_CHECKPOINT.to_string() })?;
     Ok(())
@@ -163,8 +166,8 @@ struct InboxSweepSource<'a, S>(&'a S);
 impl<S: PullRequestInboxSource> InboxPageSource for InboxSweepSource<'_, S> {
     type Cursor = PullRequestInboxCursor;
 
-    fn first_cursor(&self, bucket: PrInboxBucket) -> Self::Cursor {
-        PullRequestInboxCursor::first(self.0.scope(), bucket)
+    fn first_cursor(&self, bucket: PrInboxBucket, scope: PrInboxStateScope) -> Self::Cursor {
+        PullRequestInboxCursor::first(self.0.scope(), bucket, scope)
     }
 
     fn fetch_page(
@@ -190,8 +193,13 @@ impl<S: PullRequestInboxSource> InboxPageSource for InboxSweepSource<'_, S> {
         })
     }
 
-    fn verify_next(&self, next: &Self::Cursor, bucket: PrInboxBucket) -> Result<(), Error> {
-        checked_next(next, self.0.scope(), bucket)
+    fn verify_next(
+        &self,
+        next: &Self::Cursor,
+        bucket: PrInboxBucket,
+        scope: PrInboxStateScope,
+    ) -> Result<(), Error> {
+        checked_next(next, self.0.scope(), bucket, scope)
     }
 
     fn classify_failure(&self, error: &Error) -> store::PullRequestSyncFailure {
@@ -254,6 +262,7 @@ async fn account_states(
         .list_pull_request_inbox(
             ids,
             PrInboxBucket::Authored.into(),
+            PrQueryState::Open,
             every_bucket_filter(),
             MIN_PR_INBOX_LIST_LIMIT,
         )
@@ -682,6 +691,7 @@ pub async fn list_pull_request_inbox_with(
         .list_pull_request_inbox(
             provider_account_ids(connected),
             request.bucket.into(),
+            request.state,
             request.filter,
             request.limit,
         )
@@ -730,6 +740,7 @@ pub async fn list_pull_request_inbox_with(
         authored_count: listing.authored_count,
         review_requested_count: listing.review_requested_count,
         all_count: listing.all_count,
+        state_counts: listing.state_counts,
         truncated: listing.truncated,
         accounts,
     })

@@ -101,10 +101,19 @@ fn forward<A: 'static>(
     Rc::new(move |action, cx| entity.update(cx, |this, cx| apply(this, action, cx)))
 }
 
+const REFRESH_GROUP_SEPARATOR: char = '\u{1f}';
+
 fn notice_key(notice: &PullRequestNotice) -> MessageKey {
     MessageKey {
         code: Some(notice.identity()),
         ..MessageKey::bare(copy::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
+    }
+}
+
+fn refresh_group(account: &str, repository: Option<&str>) -> String {
+    match repository {
+        Some(repository) => format!("{account}{REFRESH_GROUP_SEPARATOR}{repository}"),
+        None => account.to_owned(),
     }
 }
 
@@ -298,8 +307,10 @@ impl PullRequestPanel {
     fn on_fact_refresh(&mut self, event: PrFactRefreshEvent, cx: &mut Context<Self>) {
         let account = event.provider_account_id;
         let (kind, code, reason, repository, summary) = match event.outcome {
-            PrFactRefreshOutcome::Succeeded { skipped } => {
+            PrFactRefreshOutcome::Succeeded { skipped, repository } => {
+                let group = refresh_group(&account, repository.as_deref());
                 self.messages.update(cx, |messages, cx| {
+                    messages.dismiss_group(&group, cx);
                     messages.dismiss_group(&account, cx);
                     messages.push_skipped_pull_requests(skipped, cx);
                 });
@@ -320,7 +331,7 @@ impl PullRequestPanel {
             code.as_deref(),
             reason.as_deref(),
         );
-        let key = MessageKey { group: account, kind, code };
+        let key = MessageKey { group: refresh_group(&account, repository.as_deref()), kind, code };
         self.messages.update(cx, |messages, cx| {
             if let Some(code) = key.code.as_deref() {
                 messages.dismiss_group_except(&key.group, code, cx);

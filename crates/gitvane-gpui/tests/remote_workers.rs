@@ -235,7 +235,7 @@ fn launch_gating_follows_bundle_status_and_input() {
         Some(PROFILE),
         "x"
     ));
-    assert!(model.can_launch(ENDPOINT, ResourceBundleStatus::Missing, false, Some(PROFILE), "x"));
+    assert!(!model.can_launch(ENDPOINT, ResourceBundleStatus::Missing, false, Some(PROFILE), "x"));
 }
 
 #[test]

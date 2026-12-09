@@ -1,11 +1,14 @@
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use clap::{Args, Subcommand};
-use gitvane_core::remote_connections::{self, SshConfigListingFailure, SshProbeFailure};
+use gitvane_core::remote_connections::{
+    self, SSH_DIRECTORY_CODE, SshConfigListingFailure, SshProbeFailure,
+};
 use gitvane_core::remote_connections::{
     HeadlessRemoteConnection, ReleaseTransportError, ReleaseTransportInputs,
 };
 use gitvane_core::remote_consent::{ConsentPreviewFailure, DeploymentConsentService};
+use gitvane_core::remote_reopen::SessionRemoteReopener;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, ErrorClass, SshDirectoryError, SshHostSpecsError};
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog};
@@ -16,18 +19,20 @@ use shared_types::remote_consent::{
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use std::path::PathBuf;
 use std::sync::Arc;
+use workspace_runtime::dashboard_reopen::RemoteReopener;
 use workspace_runtime::live_control::LiveConnection;
 
 const HOSTS_COMMAND: &str = "remote-host.hosts";
 const DIRECTORY_COMMAND: &str = "remote-host.directory";
 const SPECS_COMMAND: &str = "remote-host.specs";
 const CONNECT_COMMAND: &str = "remote-host.connect";
+const REOPEN_COMMAND: &str = "remote-host.reopen";
+const REOPEN_TEXT: &str = "reopened\n";
 const CONSENT_PREPARE_COMMAND: &str = "remote-host.consent.prepare";
 const CONSENT_GRANT_COMMAND: &str = "remote-host.consent.grant";
 const CONSENT_REVOKE_COMMAND: &str = "remote-host.consent.revoke";
 const CONSENT_LIST_COMMAND: &str = "remote-host.consent.list";
 const SSH_CONFIG_CODE: &str = "ssh_config";
-const SSH_DIRECTORY_CODE: &str = "ssh_directory";
 const SSH_SPECS_CODE: &str = "ssh_host_specs";
 const SSH_CONFIG_TASK: &str = "SSH config listing task failed";
 const CONSENT_DISCOVERY_CODE: &str = "remote_connect";
@@ -109,6 +114,22 @@ struct ConsentRevocation {
     revoked: bool,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReopenedRemote {
+    reopened: bool,
+}
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct ReopenArgs {
+    #[arg(value_parser = crate::parse_text, help = "Recent remote repository path to reopen")]
+    pub path: String,
+    #[arg(long, value_name = "DIRECTORY", value_parser = crate::parse_path, help = "Directory containing deployment artifacts")]
+    pub artifact_dir: PathBuf,
+    #[arg(long, value_name = "DIRECTORY", value_parser = crate::parse_path, help = "Directory containing host resources")]
+    pub resource_dir: Option<PathBuf>,
+}
+
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct HostArgs {
     #[arg(value_parser = crate::parse_text, help = "Remote host to inspect or control")]
@@ -135,6 +156,11 @@ pub enum RemoteHostCommand {
     Connect {
         #[command(flatten)]
         connection: ConnectionArgs,
+    },
+    #[command(about = "Reopen a recent remote repository, then remove the staged daemon")]
+    Reopen {
+        #[command(flatten)]
+        reopen: ReopenArgs,
     },
     #[command(about = "List SSH configuration hosts")]
     Hosts,
@@ -197,6 +223,7 @@ pub async fn run(command: RemoteHostCommand) -> Result<Output, Failure> {
             connected.shutdown().await.map_err(connect_failure)?;
             Output::new(CONNECT_COMMAND, &probe, probe.text())
         }
+        RemoteHostCommand::Reopen { reopen: args } => reopen(args).await,
         RemoteHostCommand::Hosts => {
             let hosts = remote_connections::list_ssh_config_hosts_impl().await.map_err(
                 |error| match error {
@@ -266,27 +293,42 @@ pub(crate) fn live_connection(args: ConnectionArgs) -> Result<LiveConnection, Fa
 pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnection, Failure> {
     let intent: RemoteConnectIntent = serde_json::from_str(&args.intent)
         .map_err(|_| Error::Validation { reason: CONNECT_INTENT_INVALID.to_owned() })?;
+    let transport = release_transport(args.artifact_dir, args.resource_dir)?;
+    remote_connections::connect_headless_staged(&transport.config, intent)
+        .await
+        .map_err(connect_failure)
+}
+
+async fn reopen(args: ReopenArgs) -> Result<Output, Failure> {
+    let transport = release_transport(args.artifact_dir, args.resource_dir)?;
+    let reopener = SessionRemoteReopener::staged(Arc::new(transport.config));
+    reopener.connect(args.path).await.map_err(connect_failure)?;
+    reopener.shutdown_all().await.map_err(connect_failure)?;
+    Output::new(REOPEN_COMMAND, &ReopenedRemote { reopened: true }, REOPEN_TEXT.to_owned())
+}
+
+fn release_transport(
+    artifact_dir: PathBuf,
+    resource_dir: Option<PathBuf>,
+) -> Result<remote_connections::ConsentedTransport, Failure> {
     let database = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let catalog = providers_remote::load_daemon_artifact_catalog(
-        &args.artifact_dir,
+        &artifact_dir,
         shared_errors::ResourceDirectorySource::Argument,
         env!("CARGO_PKG_VERSION"),
     );
     let rejected_artifacts = catalog.rejected.clone();
     let artifact_search = catalog.search.clone();
     let artifacts = catalog.require_artifacts()?;
-    let transport = remote_connections::consented_release_transport(ReleaseTransportInputs {
+    remote_connections::consented_release_transport(ReleaseTransportInputs {
         database,
         artifacts,
         rejected_artifacts,
         artifact_search,
-        resource_dir: args.resource_dir,
+        resource_dir,
         grantee: store::DurableGrantee::Cli,
     })
-    .map_err(release_transport_failure)?;
-    remote_connections::connect_headless_staged(&transport.config, intent)
-        .await
-        .map_err(connect_failure)
+    .map_err(release_transport_failure)
 }
 
 pub fn release_transport_failure(error: ReleaseTransportError) -> Failure {

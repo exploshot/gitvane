@@ -862,7 +862,7 @@ impl AppShell {
             for (path, label, load) in loads {
                 match load.await {
                     Ok(loaded) => groups.extend(LocalPullRequestGroup::of(path, label, &loaded)),
-                    Err(error) => failures.push((label, error)),
+                    Err(error) => failures.push(error),
                 }
             }
             Ok((groups, failures))
@@ -883,9 +883,8 @@ impl AppShell {
                     Ok(loaded) => loaded,
                     Err(error) => return shell.report(copy::PR_LOCAL_LOAD_FAILED, error, cx),
                 };
-                for (label, error) in failures {
-                    let reason = copy::local_pull_requests_failure(&label, &error);
-                    shell.report(copy::PR_LOCAL_LOAD_FAILED, Error::Validation { reason }, cx);
+                for error in failures {
+                    shell.report(copy::PR_LOCAL_LOAD_FAILED, error, cx);
                 }
                 match shell.dashboard.read(cx).pull_request_panel().cloned() {
                     Some(panel) => {

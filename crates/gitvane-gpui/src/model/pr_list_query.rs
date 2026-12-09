@@ -1003,10 +1003,6 @@ impl PrFacet {
     pub fn filter_tab(self) -> bool {
         !matches!(self, Self::Sort | Self::Scope | Self::Overflow)
     }
-
-    pub fn single_select(self) -> bool {
-        self == Self::Sort
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

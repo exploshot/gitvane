@@ -140,10 +140,11 @@ impl HostPaths {
             if self.registered.contains(path) {
                 continue;
             }
-            let forms: Vec<String> =
-                root_form(path).into_iter().chain(canonical_root(path)?).collect();
-            self.registered.insert(path.clone());
-            self.worktree_roots.extend(forms);
+            let canonical = canonical_root(path)?;
+            if canonical.is_some() {
+                self.registered.insert(path.clone());
+            }
+            self.worktree_roots.extend(root_form(path).into_iter().chain(canonical));
             grew = true;
         }
         if grew {

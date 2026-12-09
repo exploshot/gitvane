@@ -616,8 +616,13 @@ impl<H: ReadHandler> RemoteServer<H> {
                                                 }
                                                 Err(error) => {
                                                     let mut paths = task_host_paths.lock().await;
-                                                    if let Some(current) = handler.repository_grants(&task_welcome)? {
-                                                        paths.refresh(&current)?;
+                                                    let refreshed = handler.repository_grants(&task_welcome).and_then(|current| match current {
+                                                        Some(catalog) => paths.refresh(&catalog),
+                                                        None => Ok(()),
+                                                    });
+                                                    if let Err(refusal) = refreshed {
+                                                        let completion = Completion { id, response: Err(refusal), _slot: slot, _bytes: bytes };
+                                                        return completed.send(completion).await.map_err(|_| transport("session closed before read completion"));
                                                     }
                                                     RpcResponse::Failure(RpcErrorResponse {
                                                         jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,

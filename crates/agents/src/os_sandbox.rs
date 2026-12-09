@@ -14,7 +14,8 @@ const SANDBOX_PROGRAM: &str = "/usr/bin/sandbox-exec";
 #[cfg(target_os = "linux")]
 const SANDBOX_PROGRAM: &str = "/usr/bin/bwrap";
 #[cfg(target_os = "linux")]
-const SANDBOX_PROBE_ARGUMENTS: &[&str] = &["--unshare-all", "--ro-bind", "/", "/", "--", "true"];
+const SANDBOX_PROBE_ARGUMENTS: &[&str] =
+    &["--unshare-all", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--", "true"];
 #[cfg(target_os = "macos")]
 const MACOS_READ_ROOTS: &[&str] =
     &["/System", "/Library", "/usr", "/bin", "/sbin", "/dev", "/private/etc", "/nix/store"];

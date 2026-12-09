@@ -18,8 +18,8 @@ use shared_types::{
     DependencyInsightSettings, DependencyInsightStatus, DependencyInventory,
     DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead,
     DependencyNetworkMode, DependencyNode, DependencyPolicyState, DependencyReadLimit,
-    DependencyRelation, DependencyRevision, DependencyUnavailable, Ecosystem, PackageSource,
-    ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion,
+    DependencyRelation, DependencyRevision, DependencyUnavailable, DependencyUnsupportedReason,
+    Ecosystem, PackageSource, ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::fetch_dependency_inventory;
@@ -57,7 +57,6 @@ const DIFF_SELECTION_ID: &str = "gitvane-diff";
 const DIFF_GENERATION: u32 = 1;
 const INVENTORY_OPERATION: &str = "dependency_inventory";
 const TRANSITIVE_LOCKFILE_MISSING: &str = "transitive dependency has no lockfile path";
-const TRANSITIVE_VERSION_UNSUPPORTED: &str = "locked version is not valid semver";
 const MATCH_WORKER: &str = "dependency matching worker failed";
 const INVALID_VISIBLE_SELECTION: &str =
     "online scan requires distinct dependencies visible in the diff";
@@ -490,7 +489,7 @@ fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
         },
         resolved: None,
         resolution_state: ResolutionState::Unresolved,
-        unsupported_reason: Some(TRANSITIVE_VERSION_UNSUPPORTED.to_owned()),
+        unsupported_reason: Some(DependencyUnsupportedReason::TransitiveVersionNotSemver),
         failure_reason: None,
         findings: Vec::new(),
         releases: ReleaseAvailability::default(),

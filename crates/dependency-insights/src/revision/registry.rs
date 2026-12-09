@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::{Error, Result};
 use shared_types::{
-    DependencyInsight, DependencyInsightStatus, PackageSource, ReleaseState, ResolutionState,
+    DependencyInsight, DependencyInsightStatus, DependencyUnsupportedReason, PackageSource,
+    ReleaseState, ResolutionState,
 };
 
 use super::invalid;
@@ -15,6 +16,8 @@ pub const MAX_CONFIG_NODES: usize = 2048;
 const INVALID_CONFIG: &str = "repository registry configuration is invalid or exceeds bounds";
 const NPM_REGISTRY: &str = "registry";
 const NPM_SCOPE_SUFFIX: &str = ":registry";
+const YARN_REGISTRY: &str = "npmRegistryServer";
+const YARN_SCOPES: &str = "npmScopes";
 const PUBLIC_NPM: [&str; 2] = ["https://registry.npmjs.org", "https://registry.npmjs.org/"];
 const CRATES_IO: &str = "crates-io";
 const PUBLIC_CARGO: [&str; 2] =
@@ -89,6 +92,34 @@ impl NpmConfig {
         Ok(())
     }
 
+    pub fn merge_yarn(&mut self, path: &str, bytes: &[u8]) -> Result<()> {
+        let text = bounded_text(bytes)?;
+        let root = crate::npm::yaml_object(path, text.as_bytes())?;
+        if root.len() > MAX_CONFIG_ENTRIES {
+            return Err(invalid(INVALID_CONFIG));
+        }
+        if let Some(server) = root.get(YARN_REGISTRY) {
+            self.default = Some(npm_public(yarn_server(server)?));
+        }
+        if let Some(scopes) = root.get(YARN_SCOPES) {
+            let scopes = scopes.as_object().ok_or_else(|| invalid(INVALID_CONFIG))?;
+            for (name, settings) in scopes {
+                let scope = format!("@{name}");
+                if !valid_scope(&scope) {
+                    return Err(invalid(INVALID_CONFIG));
+                }
+                let settings = settings.as_object().ok_or_else(|| invalid(INVALID_CONFIG))?;
+                if let Some(server) = settings.get(YARN_REGISTRY) {
+                    self.scopes.insert(scope, npm_public(yarn_server(server)?));
+                }
+                if self.scopes.len() > MAX_CONFIG_ENTRIES {
+                    return Err(invalid(INVALID_CONFIG));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn context(&self) -> crate::npm::RegistryContext {
         let provenance = |public: bool| {
             if public {
@@ -109,6 +140,14 @@ impl NpmConfig {
                 .collect(),
         }
     }
+}
+
+fn yarn_server(value: &serde_json::Value) -> Result<&str> {
+    let value = value.as_str().ok_or_else(|| invalid(INVALID_CONFIG))?;
+    if value.is_empty() || value.len() > MAX_CONFIG_LINE_BYTES {
+        return Err(invalid(INVALID_CONFIG));
+    }
+    Ok(value)
 }
 
 fn npm_public(value: &str) -> bool {
@@ -276,10 +315,10 @@ pub fn refuse_redirected<T: Redirects>(
     workspace: &Configuration<T>,
 ) {
     let reason = match (configured, workspace) {
-        (Configuration::Invalid(error), _) | (_, Configuration::Invalid(error)) => {
-            Some(error.to_string())
+        (Configuration::Invalid(_), _) | (_, Configuration::Invalid(_)) => {
+            DependencyUnsupportedReason::RegistryConfigurationInvalid
         }
-        _ => None,
+        _ => DependencyUnsupportedReason::RegistryRedirected,
     };
     for row in rows {
         let redirected = match (configured, workspace) {
@@ -289,19 +328,19 @@ pub fn refuse_redirected<T: Redirects>(
             _ => true,
         };
         if redirected {
-            refuse(row, reason.clone());
+            refuse(row, reason);
         }
     }
 }
 
-fn refuse(row: &mut DependencyInsight, reason: Option<String>) {
+fn refuse(row: &mut DependencyInsight, reason: DependencyUnsupportedReason) {
     if matches!(row.identity.source, PackageSource::Registry | PackageSource::Unsupported) {
         row.identity.source = PackageSource::Unsupported;
         row.resolution_state = ResolutionState::UnsupportedSource;
         row.status = DependencyInsightStatus::Unsupported;
         row.resolved = None;
         row.releases.state = ReleaseState::Unsupported;
-        row.unsupported_reason = reason;
+        row.unsupported_reason = Some(reason);
     }
 }
 

@@ -5,7 +5,8 @@ use dependency_insights::cargo::{
 use dependency_insights::inventory::inventory_with_direct;
 use dependency_insights::revision;
 use shared_types::{
-    DependencyInsightStatus, DependencyNotice, Ecosystem, PackageSource, ResolutionState,
+    DependencyInsightStatus, DependencyNotice, DependencyUnsupportedReason, Ecosystem,
+    PackageSource, ResolutionState,
 };
 use std::collections::BTreeMap;
 
@@ -142,8 +143,10 @@ fn oversized_revision_registry_configuration_reports_unsupported_reason() {
     let dependency = row(&rows, "serde");
     assert_eq!(dependency.status, DependencyInsightStatus::Unsupported);
     assert_eq!(dependency.resolution_state, ResolutionState::UnsupportedSource);
-    let reason = dependency.unsupported_reason.as_deref().expect("unsupported reason");
-    assert!(reason.contains("repository registry configuration is invalid or exceeds bounds"));
+    assert_eq!(
+        dependency.unsupported_reason,
+        Some(DependencyUnsupportedReason::RegistryConfigurationInvalid)
+    );
 }
 
 #[test]

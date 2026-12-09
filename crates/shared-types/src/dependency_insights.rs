@@ -470,6 +470,15 @@ pub struct RejectedAdvisoryPackage {
     pub reason_code: AdvisoryRejectionCode,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DependencyUnsupportedReason {
+    RegistryNotDeclared,
+    RegistryConfigurationInvalid,
+    RegistryRedirected,
+    TransitiveVersionNotSemver,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyInsight {
@@ -477,7 +486,7 @@ pub struct DependencyInsight {
     pub declared: DeclaredConstraint,
     pub resolved: Option<ResolvedVersion>,
     pub resolution_state: ResolutionState,
-    pub unsupported_reason: Option<String>,
+    pub unsupported_reason: Option<DependencyUnsupportedReason>,
     pub failure_reason: Option<DependencyInsightFailureReason>,
     pub findings: Vec<AdvisoryFinding>,
     pub releases: ReleaseAvailability,

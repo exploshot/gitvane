@@ -14,12 +14,13 @@ pub use registry::{
 };
 
 pub const MANIFEST_NAMES: [&str; 2] = ["Cargo.toml", "package.json"];
-pub const RELATED_NAMES: [&str; 7] = [
+pub const RELATED_NAMES: [&str; 8] = [
     "Cargo.lock",
     "package-lock.json",
     "npm-shrinkwrap.json",
     "pnpm-lock.yaml",
     ".npmrc",
+    ".yarnrc.yml",
     "config",
     "config.toml",
 ];
@@ -27,6 +28,7 @@ pub const MAX_REVISION_DOCUMENTS: usize = 128;
 pub const MAX_REVISION_BYTES: usize = 32 * 1024 * 1024;
 const MAX_REVISION_DEPTH: usize = 32;
 const NPM_CONFIG: &str = ".npmrc";
+const YARN_CONFIG: &str = ".yarnrc.yml";
 const CARGO_MANIFEST: &str = "Cargo.toml";
 const CARGO_LOCK: &str = "Cargo.lock";
 const CARGO_CONFIG: [&str; 2] = [".cargo/config", ".cargo/config.toml"];
@@ -320,6 +322,10 @@ fn npm_configuration(documents: &BTreeMap<String, Vec<u8>>, path: &str) -> Resul
     for root in ancestors(path).into_iter().rev() {
         if let Some(bytes) = documents.get(&join(root, NPM_CONFIG)) {
             config.merge(bytes)?;
+        }
+        let yarn_path = join(root, YARN_CONFIG);
+        if let Some(bytes) = documents.get(&yarn_path) {
+            config.merge_yarn(&yarn_path, bytes)?;
         }
     }
     Ok(config)

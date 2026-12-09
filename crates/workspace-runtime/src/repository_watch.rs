@@ -1170,12 +1170,9 @@ fn run_events(
                     lock(&last_error)?.take()
                 };
                 event.ref_changes = match &worker.ref_changes {
-                    Some(ref_changes) => match lock_ref_changes(ref_changes) {
-                        Ok(mut changes) => changes
-                            .replace(BTreeSet::new())
-                            .map(|changes| changes.into_iter().collect()),
-                        Err(error) => return Err(error),
-                    },
+                    Some(ref_changes) => lock_ref_changes(ref_changes)?
+                        .replace(BTreeSet::new())
+                        .map(|changes| changes.into_iter().collect()),
                     None => None,
                 };
                 if terminal {

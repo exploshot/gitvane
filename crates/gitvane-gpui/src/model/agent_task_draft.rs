@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::copy;
 use shared_types::review_target::ReviewTarget;
+use shared_types::{BranchRef, RefKind};
 use workspace_runtime::agent_author::MAX_AUTHOR_TITLE_BYTES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +92,7 @@ pub struct TaskSubmission {
     pub title: String,
     pub instructions: String,
     pub review: Option<ReviewTarget>,
+    pub base_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +127,9 @@ pub struct AgentTaskDraft {
     kind: TaskKind,
     pending: bool,
     base: Option<TaskBase>,
+    branches: Vec<String>,
+    base_branch: Option<String>,
+    branch_menu: bool,
 }
 
 impl AgentTaskDraft {
@@ -138,6 +143,35 @@ impl AgentTaskDraft {
 
     pub fn clear_base(&mut self) {
         self.base = None;
+    }
+
+    pub fn set_branches(&mut self, branches: Vec<BranchRef>) {
+        let local = || branches.iter().filter(|branch| matches!(branch.kind, RefKind::LocalBranch));
+        self.base_branch = local().find(|branch| branch.is_head).map(|branch| branch.name.clone());
+        self.branches = local().map(|branch| branch.name.clone()).collect();
+    }
+
+    pub fn branches(&self) -> &[String] {
+        &self.branches
+    }
+
+    pub fn base_branch(&self) -> Option<&str> {
+        self.base_branch.as_deref()
+    }
+
+    pub fn pick_branch(&mut self, name: String) {
+        if self.branches.contains(&name) {
+            self.base_branch = Some(name);
+        }
+        self.branch_menu = false;
+    }
+
+    pub fn branch_menu(&self) -> bool {
+        self.branch_menu
+    }
+
+    pub fn set_branch_menu(&mut self, open: bool) {
+        self.branch_menu = open;
     }
 
     pub fn kind(&self) -> TaskKind {
@@ -206,6 +240,7 @@ impl AgentTaskDraft {
             title: self.trimmed(TaskField::Title),
             instructions: self.trimmed(TaskField::Instructions),
             review: self.review_target(),
+            base_branch: self.base_branch.clone(),
         })
     }
 }

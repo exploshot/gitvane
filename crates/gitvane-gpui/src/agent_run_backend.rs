@@ -15,7 +15,9 @@ use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot
 use shared_types::agent_tooling::{GitVaneTool, RunToolGrantPreview, ToolApprovalScope};
 use shared_types::flow::FlowExecution;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
-use shared_types::{AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease};
+use shared_types::{
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, BranchRef,
+};
 use tokio::runtime::Handle;
 use workspace_runtime::agent_author::{author_run_request, review_run_request};
 use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusService, steer_thread};
@@ -29,11 +31,14 @@ use workspace_runtime::agent_stats::repository_agent_run_stats;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
+use workspace_runtime::reads::ReadOperation;
 
 use crate::model::{
     RunBusSnapshot, RunToolingSnapshot, TaskSubmission, throughput_window_start_ms,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
+
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
 #[derive(Clone)]
 pub struct AgentRunBackend {
@@ -99,15 +104,33 @@ impl AgentRunBackend {
         )
     }
 
+    pub fn branches(&self, path: PathBuf) -> RuntimeFuture<Vec<BranchRef>> {
+        self.with_engine(move |engine| async move {
+            engine.session.read(path, ReadOperation::Branches {}).await?.into_branches()
+        })
+    }
+
     pub fn submit(&self, path: PathBuf, submission: TaskSubmission) -> RuntimeFuture<AgentRun> {
         self.with_engine(move |engine| async move {
             let repository = path
                 .to_str()
                 .map(str::to_owned)
                 .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
-            let head = engine.head_oid(path).await?;
+            let TaskSubmission { title, instructions, review, base_branch } = submission;
+            let head = match base_branch {
+                Some(name) => engine
+                    .session
+                    .read(
+                        path,
+                        ReadOperation::ResolveRevision {
+                            revision: format!("{LOCAL_BRANCH_PREFIX}{name}"),
+                        },
+                    )
+                    .await?
+                    .into_resolve_revision()?,
+                None => engine.head_oid(path).await?,
+            };
             let services = engine.agent_run_services()?;
-            let TaskSubmission { title, instructions, review } = submission;
             let request = match review {
                 Some(target) => {
                     review_run_request(

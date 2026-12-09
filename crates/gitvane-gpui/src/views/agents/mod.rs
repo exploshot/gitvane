@@ -563,13 +563,23 @@ impl AgentsView {
             AgentRunAction::NewTask => {
                 if !self.task_pending() {
                     self.task = Some(AgentTaskDraft::default());
+                    self.load_task_branches(cx);
                 }
             }
             AgentRunAction::EditTask(field, text) => {
                 self.update_task(|draft| draft.set(field, text))
             }
             AgentRunAction::SetTaskKind(kind) => self.update_task(|draft| draft.set_kind(kind)),
-            AgentRunAction::ClearTaskBase => self.update_task(AgentTaskDraft::clear_base),
+            AgentRunAction::ClearTaskBase => {
+                self.update_task(AgentTaskDraft::clear_base);
+                self.load_task_branches(cx);
+            }
+            AgentRunAction::SetTaskBranchMenu(open) => {
+                self.update_task(|draft| draft.set_branch_menu(open))
+            }
+            AgentRunAction::PickTaskBranch(name) => {
+                self.update_task(|draft| draft.pick_branch(name))
+            }
             AgentRunAction::SubmitTask => self.submit_task(cx),
             AgentRunAction::CloseTask => {
                 if !self.task_pending() {
@@ -583,6 +593,7 @@ impl AgentsView {
     pub fn prepare_task(&mut self, base: TaskBase, cx: &mut Context<Self>) {
         if !self.task_pending() {
             self.task.get_or_insert_with(AgentTaskDraft::default).set_base(base);
+            self.load_task_branches(cx);
         }
         cx.notify();
     }

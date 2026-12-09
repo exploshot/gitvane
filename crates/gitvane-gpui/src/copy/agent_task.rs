@@ -20,6 +20,7 @@ pub const AGENT_TASK_BRANCH_PLACEHOLDER: &str = "feature/name";
 pub const AGENT_TASK_BASE_WORKTREE_LABEL: &str = "Base worktree";
 pub const AGENT_TASK_BASE_CLEAR: &str = "Clear";
 pub const AGENT_TASK_BASE_BRANCH_DETACHED: &str = "detached HEAD";
+pub const AGENT_TASK_BASE_BRANCH_LABEL: &str = "Base branch";
 pub const AGENT_TASK_BASE_LABEL: &str = "Base commit";
 pub const AGENT_TASK_HEAD_LABEL: &str = "Head commit";
 pub const AGENT_TASK_OID_PLACEHOLDER: &str = "Full 40-character commit id";

@@ -14,7 +14,7 @@ query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!,
         baseRefOid
         headRefName
         baseRefName
-        author { login }
+        author { __typename login }
         assignees(first: $reviewerSize) {
           nodes { login }
           pageInfo { hasNextPage }
@@ -46,7 +46,7 @@ query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!,
         latestReviews(first: $reviewerSize) {
           nodes {
             state
-            author { login }
+            author { __typename login }
           }
           pageInfo { hasNextPage }
         }

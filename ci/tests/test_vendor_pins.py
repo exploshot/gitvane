@@ -63,11 +63,6 @@ class VendorPinTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'pins no crates'):
                 pins.load_pins(path)
 
-    def test_repository_pin_set_is_populated_and_vendored(self):
-        crates = pins.load_pins(pins.PINS_PATH)
-        directories = {path.name for path in pins.VENDOR_ROOT.glob('gpui-*') if path.is_dir()}
-        self.assertEqual({crate['name'] for crate in crates}, directories)
-
     def test_pristine_tree_passes(self):
         fixture = Fixture()
         count, files, findings = fixture.run()
@@ -109,6 +104,31 @@ class VendorPinTests(unittest.TestCase):
         (fixture.vendor / CRATE / 'tests/t.rs').write_bytes(removed['tests/t.rs'])
         self.assertIn('declared removed but present', '\n'.join(fixture.run()[2]))
         self.assertIn('not in the archive', '\n'.join(Fixture(declare=declare).run()[2]))
+
+    def test_unpinned_vendor_directory_fails(self):
+        fixture = Fixture()
+        (fixture.vendor / 'gpui-extra').mkdir()
+        self.assertIn('gpui-extra: vendored directory has no pin', fixture.run()[2])
+
+    def test_removed_dir_without_trailing_slash_fails(self):
+        fixture = Fixture(declare='removed_dirs = ["src"]\n')
+        self.assertIn('must end in /', '\n'.join(fixture.run()[2]))
+
+    def test_vendored_symlink_fails(self):
+        fixture = Fixture()
+        (fixture.vendor / CRATE / 'link.rs').symlink_to('Cargo.toml')
+        with self.assertRaisesRegex(ValueError, 'contains links'):
+            fixture.run()
+
+    def test_archive_symlink_fails(self):
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
+            member = tarfile.TarInfo(f'{CRATE}-{VERSION}/link.rs')
+            member.type = tarfile.SYMTYPE
+            member.linkname = 'Cargo.toml'
+            archive.addfile(member)
+        with self.assertRaisesRegex(ValueError, 'is a link'):
+            pins.archive_hashes(buffer.getvalue(), {'name': CRATE, 'version': VERSION})
 
     def test_archive_hash_mismatch_fails(self):
         fixture = Fixture()

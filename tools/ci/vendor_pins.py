@@ -1,8 +1,10 @@
 import argparse
 import hashlib
 import io
+import os
 from pathlib import Path
 import tarfile
+import tempfile
 import tomllib
 import urllib.request
 
@@ -12,6 +14,7 @@ VENDOR_ROOT = ROOT / 'vendor'
 CRATES_DOWNLOAD_URL = 'https://static.crates.io/crates'
 DOWNLOAD_TIMEOUT_SECONDS = 120
 ARCHIVE_SUFFIX = '.crate'
+VENDOR_GLOB = 'gpui-*'
 ARCHIVE_ONLY_FILES = frozenset({'Cargo.toml.orig', 'Cargo.lock'})
 
 
@@ -41,7 +44,9 @@ def archive_bytes(archive_directory, crate, fetch):
         if sha256(data) != crate['registry_sha256']:
             raise ValueError(f"{url} does not match registry_sha256 of {crate['name']}")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as partial:
+            partial.write(data)
+        os.replace(partial.name, path)
     data = path.read_bytes()
     if sha256(data) != crate['registry_sha256']:
         raise ValueError(f"{path} does not match registry_sha256 of {crate['name']}")
@@ -53,6 +58,8 @@ def archive_hashes(data, crate):
     hashes = {}
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
         for member in archive:
+            if member.issym() or member.islnk():
+                raise ValueError(f"{crate['name']} archive member {member.name} is a link")
             if not member.isfile():
                 continue
             if not member.name.startswith(prefix):
@@ -62,8 +69,12 @@ def archive_hashes(data, crate):
 
 
 def tree_hashes(tree):
+    paths = list(tree.rglob('*'))
+    links = [path for path in paths if path.is_symlink()]
+    if links:
+        raise ValueError(f'{tree} contains links: {sorted(path.as_posix() for path in links)}')
     return {path.relative_to(tree).as_posix(): sha256(path.read_bytes())
-            for path in tree.rglob('*') if path.is_file()}
+            for path in paths if path.is_file()}
 
 
 def drift(crate, archived, vendored):
@@ -74,6 +85,8 @@ def drift(crate, archived, vendored):
         findings.append(f'{name}: local_patch and patched_files must be declared together')
     removed = crate.get('removed_dirs', [])
     for prefix in removed:
+        if not prefix.endswith('/'):
+            findings.append(f'{name}: removed directory {prefix} must end in /')
         if not any(path.startswith(prefix) for path in archived):
             findings.append(f'{name}: removed directory {prefix} is not in the archive')
         findings.extend(f'{name}: {path} is declared removed but present'
@@ -96,7 +109,10 @@ def drift(crate, archived, vendored):
 
 def check(pins_path, vendor_root, archive_directory, fetch):
     crates = load_pins(pins_path)
-    findings = []
+    pinned = {crate['name'] for crate in crates}
+    findings = [f'{name}: vendored directory has no pin'
+                for name in sorted(path.name for path in vendor_root.glob(VENDOR_GLOB)
+                                   if path.is_dir() and path.name not in pinned)]
     files = 0
     for crate in crates:
         vendored = tree_hashes(vendor_root / crate['name'])

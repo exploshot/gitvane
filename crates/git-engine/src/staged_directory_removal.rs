@@ -1679,6 +1679,32 @@ fn remove_staged_directory_without_checkout_bound_with(
         sidecar: sidecar_identity,
         holder: None,
     };
+    macro_rules! discard_quarantine {
+        () => {
+            remove_empty_quarantine(
+                &parent,
+                &quarantine_directory,
+                quarantine_name,
+                &quarantine_path,
+                staged_name,
+                &identity,
+                &mut record_quarantine,
+            )
+        };
+    }
+    macro_rules! restore_staged_quarantine {
+        () => {
+            restore_staged_directory(
+                &parent,
+                staged_name,
+                &quarantine_directory,
+                quarantine_name,
+                &quarantine_path,
+                &identity,
+                &mut record_quarantine,
+            )
+        };
+    }
     if let Err(error) = record_quarantine(&quarantine_path, identity.clone()) {
         unlinkat(&quarantine_directory, QUARANTINE_STAGE_TOKEN_FILE, AtFlags::empty())
             .map_err(io::Error::from)?;
@@ -1690,15 +1716,7 @@ fn remove_staged_directory_without_checkout_bound_with(
         match renameat(&directory, sidecar, &quarantine_directory, sidecar) {
             Ok(()) => {}
             Err(Errno::NOENT | Errno::NOTDIR | Errno::ISDIR) => {
-                remove_empty_quarantine(
-                    &parent,
-                    &quarantine_directory,
-                    quarantine_name,
-                    &quarantine_path,
-                    staged_name,
-                    &identity,
-                    &mut record_quarantine,
-                )?;
+                discard_quarantine!()?;
                 return Ok(false);
             }
             Err(error) => return Err(error.into()),
@@ -1714,15 +1732,7 @@ fn remove_staged_directory_without_checkout_bound_with(
                 sidecar,
                 &quarantine_path,
             )?;
-            remove_empty_quarantine(
-                &parent,
-                &quarantine_directory,
-                quarantine_name,
-                &quarantine_path,
-                staged_name,
-                &identity,
-                &mut record_quarantine,
-            )?;
+            discard_quarantine!()?;
             return Ok(false);
         }
         if let Err(error) = remove_file(&quarantine_directory, sidecar) {
@@ -1733,42 +1743,18 @@ fn remove_staged_directory_without_checkout_bound_with(
                 sidecar,
                 &quarantine_path,
             )?;
-            remove_empty_quarantine(
-                &parent,
-                &quarantine_directory,
-                quarantine_name,
-                &quarantine_path,
-                staged_name,
-                &identity,
-                &mut record_quarantine,
-            )?;
+            discard_quarantine!()?;
             return Err(error);
         }
     }
     match renameat(&parent, staged_name, &quarantine_directory, staged_name) {
         Ok(()) => {}
         Err(Errno::NOENT | Errno::NOTDIR) => {
-            remove_empty_quarantine(
-                &parent,
-                &quarantine_directory,
-                quarantine_name,
-                &quarantine_path,
-                staged_name,
-                &identity,
-                &mut record_quarantine,
-            )?;
+            discard_quarantine!()?;
             return Ok(false);
         }
         Err(error) => {
-            remove_empty_quarantine(
-                &parent,
-                &quarantine_directory,
-                quarantine_name,
-                &quarantine_path,
-                staged_name,
-                &identity,
-                &mut record_quarantine,
-            )?;
+            discard_quarantine!()?;
             return Err(error.into());
         }
     }
@@ -1785,29 +1771,13 @@ fn remove_staged_directory_without_checkout_bound_with(
     if staged_metadata.st_dev != moved_metadata.st_dev
         || staged_metadata.st_ino != moved_metadata.st_ino
     {
-        return restore_staged_directory(
-            &parent,
-            staged_name,
-            &quarantine_directory,
-            quarantine_name,
-            &quarantine_path,
-            &identity,
-            &mut record_quarantine,
-        );
+        return restore_staged_quarantine!();
     }
     if let Some(provenance_name) = provenance_name {
         match renameat(&directory, provenance_name, &quarantine_directory, provenance_name) {
             Ok(()) => {}
             Err(Errno::NOENT | Errno::NOTDIR | Errno::ISDIR) => {
-                return restore_staged_directory(
-                    &parent,
-                    staged_name,
-                    &quarantine_directory,
-                    quarantine_name,
-                    &quarantine_path,
-                    &identity,
-                    &mut record_quarantine,
-                );
+                return restore_staged_quarantine!();
             }
             Err(error) => return Err(error.into()),
         }
@@ -1821,15 +1791,7 @@ fn remove_staged_directory_without_checkout_bound_with(
                 OsStr::new(provenance_name),
                 &quarantine_path,
             )?;
-            return restore_staged_directory(
-                &parent,
-                staged_name,
-                &quarantine_directory,
-                quarantine_name,
-                &quarantine_path,
-                &identity,
-                &mut record_quarantine,
-            );
+            return restore_staged_quarantine!();
         }
     }
     match remove_dir(&quarantine_directory, staged_name) {
@@ -1837,15 +1799,7 @@ fn remove_staged_directory_without_checkout_bound_with(
             if let Some(provenance_name) = provenance_name {
                 remove_file(&quarantine_directory, OsStr::new(provenance_name))?;
             }
-            remove_empty_quarantine(
-                &parent,
-                &quarantine_directory,
-                quarantine_name,
-                &quarantine_path,
-                staged_name,
-                &identity,
-                &mut record_quarantine,
-            )?;
+            discard_quarantine!()?;
             std::fs::File::open(parent_path)?.sync_all()?;
             Ok(true)
         }

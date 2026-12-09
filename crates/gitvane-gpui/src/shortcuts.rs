@@ -88,6 +88,11 @@ pub const REVIEW_PREVIOUS_FILE_ID: &str = "review-previous-file";
 pub const REVIEW_SHOW_FILES_ID: &str = "review-mode-files";
 pub const REVIEW_SHOW_CONSTELLATION_ID: &str = "review-mode-constellation";
 pub const REVIEW_SHORTCUT_SHEET_ID: &str = "review-shortcut-sheet";
+pub const REVIEW_NEXT_STACK_ID: &str = "review-next-stack";
+pub const REVIEW_PREVIOUS_STACK_ID: &str = "review-previous-stack";
+pub const REVIEW_TOGGLE_NODE_ID: &str = "review-toggle-node";
+pub const REVIEW_FIT_ID: &str = "review-fit";
+pub const REVIEW_TOGGLE_REVIEWED_ID: &str = "review-toggle-reviewed";
 pub const DIFF_PREVIOUS_HUNK_ID: &str = "diff-previous-hunk";
 pub const DIFF_NEXT_HUNK_ID: &str = "diff-next-hunk";
 pub const TOGGLE_BLAME_ID: &str = "toggle-blame";
@@ -341,6 +346,7 @@ static ISSUE_START_WORK_ALIASES: [Chord; 1] = [Chord::fixed(false, false, true, 
 static ISSUE_OPEN_ALIASES: [Chord; 1] = [Chord::fixed(false, false, true, "o")];
 static REVIEW_NEXT_FILE_ALIASES: [Chord; 2] = [plain("j"), plain("n")];
 static REVIEW_PREVIOUS_FILE_ALIASES: [Chord; 1] = [plain("k")];
+static REVIEW_FIT_ALIASES: [Chord; 1] = [plain("f")];
 
 pub struct ReviewFixedKey {
     pub id: &'static str,
@@ -371,16 +377,7 @@ pub const REVIEW_PREVIOUS_THREAD_KEY: ReviewFixedKey = fixed_key::<ReviewPreviou
     copy::SHORTCUT_REVIEW_PREVIOUS_THREAD_LABEL,
 );
 
-static REVIEW_FIXED_KEYS: [ReviewFixedKey; 11] = [
-    fixed_key::<ReviewNextStack>("next-stack", &["}"], copy::SHORTCUT_REVIEW_NEXT_STACK_LABEL),
-    fixed_key::<ReviewPreviousStack>(
-        "previous-stack",
-        &["{"],
-        copy::SHORTCUT_REVIEW_PREVIOUS_STACK_LABEL,
-    ),
-    fixed_key::<ReviewToggleNode>("toggle-node", &["t"], copy::SHORTCUT_REVIEW_TOGGLE_NODE_LABEL),
-    fixed_key::<ReviewFit>("fit", &["0", "f"], copy::SHORTCUT_REVIEW_FIT_LABEL),
-    fixed_key::<ReviewMarkRead>("mark-read", &["m"], copy::SHORTCUT_REVIEW_MARK_READ_LABEL),
+static REVIEW_FIXED_KEYS: [ReviewFixedKey; 6] = [
     fixed_key::<ReviewNextCheckError>(
         "next-check-error",
         &["e", "f8"],
@@ -491,6 +488,33 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
             REVIEW_SHORTCUT_SHEET_ID,
             copy::SHORTCUT_REVIEW_HELP_LABEL,
             plain("?"),
+        )
+        .outside_text(),
+        review::<ReviewNextStack>(
+            REVIEW_NEXT_STACK_ID,
+            copy::SHORTCUT_REVIEW_NEXT_STACK_LABEL,
+            plain("}"),
+        )
+        .outside_text(),
+        review::<ReviewPreviousStack>(
+            REVIEW_PREVIOUS_STACK_ID,
+            copy::SHORTCUT_REVIEW_PREVIOUS_STACK_LABEL,
+            plain("{"),
+        )
+        .outside_text(),
+        review::<ReviewToggleNode>(
+            REVIEW_TOGGLE_NODE_ID,
+            copy::SHORTCUT_REVIEW_TOGGLE_NODE_LABEL,
+            plain("t"),
+        )
+        .outside_text(),
+        review::<ReviewFit>(REVIEW_FIT_ID, copy::SHORTCUT_REVIEW_FIT_LABEL, plain("0"))
+            .aliased(&REVIEW_FIT_ALIASES)
+            .outside_text(),
+        review::<ReviewMarkRead>(
+            REVIEW_TOGGLE_REVIEWED_ID,
+            copy::SHORTCUT_REVIEW_MARK_READ_LABEL,
+            plain("m"),
         )
         .outside_text(),
         diff::<DiffPreviousHunk>(

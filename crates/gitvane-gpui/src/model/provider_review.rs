@@ -332,6 +332,7 @@ pub struct ReviewTarget {
     pub title: String,
     pub state: Option<PillView>,
     pub summary: Option<Arc<ReviewSummary>>,
+    pub stack_designation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -369,6 +370,7 @@ impl ReviewTarget {
             title: row.title.clone(),
             state: row.detail.state.as_ref().map(state_pill),
             summary: row.detail.summary.clone(),
+            stack_designation: row.detail.stack_designation.clone(),
         }
     }
 

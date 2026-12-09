@@ -605,7 +605,6 @@ fn stack_layer_row(
         .gap_2()
         .child(title)
         .children(layer.number.map(|number| meta_text(copy::pr_number(number))))
-        .children(layer.state.map(meta_text))
         .children(layer.number.is_none().then(|| meta_text(copy::REVIEW_STACK_UNBOUND)))
         .children(layer.current.then(|| meta_text(copy::REVIEW_STACK_CURRENT)));
     pressable(

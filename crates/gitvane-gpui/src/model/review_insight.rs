@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use shared_types::stack::{Stack, StackNode};
-use shared_types::{NormalizedPullRequest, ReviewAnalysisManifest, ReviewAnalysisPage};
+use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage};
 
 use super::provider_review::ReviewTarget;
 use crate::copy;
@@ -97,7 +97,6 @@ impl ReviewIntent {
 pub struct ReviewStackLayer {
     pub branch: String,
     pub title: String,
-    pub state: Option<&'static str>,
     pub number: Option<u64>,
     pub current: bool,
 }
@@ -126,7 +125,6 @@ impl ReviewStackNav {
                 .map(|node| ReviewStackLayer {
                     branch: node.branch_name.clone(),
                     title: node.branch_name.clone(),
-                    state: None,
                     number: node
                         .provider_binding
                         .as_ref()
@@ -136,29 +134,6 @@ impl ReviewStackNav {
                 })
                 .collect(),
         )
-    }
-
-    pub fn from_pull_requests(items: &[NormalizedPullRequest], number: u64) -> Option<Self> {
-        let current = items.iter().find(|item| u64::try_from(item.number) == Ok(number))?;
-        let below =
-            walk(items, current, |last, item| head(item).is_some() && head(item) == base(last));
-        let above =
-            walk(items, current, |last, item| head(item).is_some() && base(item) == head(last));
-        let layers: Vec<ReviewStackLayer> = below
-            .into_iter()
-            .rev()
-            .chain(above.into_iter().skip(1))
-            .filter_map(|item| {
-                Some(ReviewStackLayer {
-                    branch: head(item)?.to_owned(),
-                    title: item.title.clone(),
-                    state: Some(copy::REVIEW_STACK_STATE_OPEN),
-                    number: u64::try_from(item.number).ok(),
-                    current: item.number == current.number,
-                })
-            })
-            .collect();
-        (layers.len() > 1).then_some(Self::Layers(layers))
     }
 
     pub fn layers(&self) -> &[ReviewStackLayer] {
@@ -185,33 +160,10 @@ impl ReviewStackNav {
             title: layer.branch.clone(),
             state: None,
             summary: None,
+            stack_designation: None,
             ..target.clone()
         })
     }
-}
-
-fn head(item: &NormalizedPullRequest) -> Option<&str> {
-    item.display.head_branch.as_deref()
-}
-
-fn base(item: &NormalizedPullRequest) -> Option<&str> {
-    item.display.base_branch.as_deref()
-}
-
-fn walk<'a>(
-    items: &'a [NormalizedPullRequest],
-    start: &'a NormalizedPullRequest,
-    adjacent: impl Fn(&NormalizedPullRequest, &NormalizedPullRequest) -> bool,
-) -> Vec<&'a NormalizedPullRequest> {
-    let mut path = vec![start];
-    while let Some(next) = path.last().and_then(|last| {
-        items
-            .iter()
-            .find(|item| adjacent(last, item) && path.iter().all(|seen| seen.number != item.number))
-    }) {
-        path.push(next);
-    }
-    path
 }
 
 fn is_target(node: &StackNode, target: &ReviewTarget) -> bool {

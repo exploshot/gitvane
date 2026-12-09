@@ -56,7 +56,7 @@ use crate::organisms::{
     PendingEdit, RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl,
     ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
     discard_confirmation, node_canvas, review_submit_dialog, review_workspace, scrim_modal,
-    step_hunk,
+    stack_modal, step_hunk,
 };
 use crate::picker::picked_save_path;
 use crate::pull_requests::ProviderRequestMode;
@@ -68,11 +68,9 @@ use crate::views::{
     RepositoryView, dependency_card_host, dependency_token_hover, drive_hover_card,
     pull_request_command_work, spawn_ci_insights, spawn_pull_request_command,
 };
-use gitvane_core::repository_pull_requests::FIRST_PAGE;
 use providers::contract::capability::CapabilityOutcome;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
-use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
     ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
 };
@@ -159,7 +157,6 @@ pub struct ReviewView {
     analysis: Option<ReviewIntent>,
     analysis_groups: ReviewGroups,
     stack: ReviewStackNav,
-    provider_stack: ReviewStackNav,
     stack_open: bool,
     ownership: OwnershipGapsModel,
     saving_marks: bool,
@@ -235,7 +232,6 @@ impl ReviewView {
             analysis: None,
             analysis_groups: ReviewGroups::default(),
             stack: ReviewStackNav::default(),
-            provider_stack: ReviewStackNav::default(),
             stack_open: false,
             ownership: OwnershipGapsModel::default(),
             saving_marks: false,
@@ -376,7 +372,6 @@ impl ReviewView {
                             view.load_review_marks(false, cx);
                             view.load_stored_issues(generation, cx);
                             view.load_linked_repository(cx);
-                            view.load_provider_stack(cx);
                         }
                         Ok(false) => {}
                         Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
@@ -789,46 +784,6 @@ impl ReviewView {
         self.report_files_progress(job, capped, cx);
         self.model.mark_files_capped();
         self.complete_capped_files(cx);
-    }
-
-    fn stack_nav(&self) -> &ReviewStackNav {
-        if self.stack.layers().is_empty() && !self.provider_stack.layers().is_empty() {
-            &self.provider_stack
-        } else {
-            &self.stack
-        }
-    }
-
-    fn load_provider_stack(&mut self, cx: &mut Context<Self>) {
-        let Some(repository) = self.repository(copy::REVIEW_STACK_LOAD_FAILED, cx) else {
-            return;
-        };
-        let generation = self.model.generation();
-        let number = self.model.target().number;
-        let loading = self.runtime.repository_pull_requests_page(
-            repository,
-            Some(PrQueryState::Open),
-            FIRST_PAGE,
-        );
-        self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_STACK,
-            loading,
-            cx,
-            move |view, outcome, cx| {
-                if !view.model.admits(generation) {
-                    return;
-                }
-                match outcome {
-                    Ok(page) => {
-                        if let Some(stack) = ReviewStackNav::from_pull_requests(&page.items, number)
-                        {
-                            view.provider_stack = stack;
-                        }
-                    }
-                    Err(error) => view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx),
-                }
-            },
-        );
     }
 
     fn repository_unlinked(&self) -> bool {
@@ -2774,11 +2729,10 @@ impl ReviewView {
                 _ => self.toggle_reviewed(cx),
             },
             ReviewAction::StackNeighbour(delta) => {
-                let stack = self.stack_nav();
-                match stack.neighbour(delta, self.model.target()) {
+                match self.stack.neighbour(delta, self.model.target()) {
                     Some(target) => cx.emit(ReviewEvent::OpenReview(target)),
                     None => {
-                        let reason = match stack {
+                        let reason = match self.stack {
                             ReviewStackNav::Absent => copy::REVIEW_STACK_ABSENT,
                             ReviewStackNav::Unlinked => copy::REVIEW_LINK_REQUIRED,
                             _ => copy::REVIEW_STACK_NO_NEIGHBOUR,
@@ -2800,7 +2754,7 @@ impl ReviewView {
             }
             ReviewAction::OpenStackLayer(index) => {
                 self.stack_open = false;
-                if let Some(target) = self.stack_nav().sibling(index, self.model.target()) {
+                if let Some(target) = self.stack.sibling(index, self.model.target()) {
                     cx.emit(ReviewEvent::OpenReview(target));
                 }
             }
@@ -3195,7 +3149,8 @@ impl Render for ReviewView {
                 loading: self.loading,
                 overflow_open: self.overflow_open,
                 verdict_menu_open: self.verdict_menu_open,
-                stack: self.stack_nav().layers(),
+                stack: self.stack.layers(),
+                stack_designation: target.stack_designation.as_deref(),
                 issue_entries: &issue_entries,
                 tree_width: self.tree.width(),
                 side_width: self.side.width(),
@@ -3274,7 +3229,7 @@ impl Render for ReviewView {
         .children(self.range_held().then(|| Self::gesture_tracker(entity.clone())))
         .children(dialog)
         .children(install_dialog)
-        .children(self.stack_open.then(|| stack_modal(self.stack_nav().layers(), &on_action)))
+        .children(self.stack_open.then(|| stack_modal(self.stack.layers(), &on_action)))
         .children(preview_card)
         .children(dependency_card)
         .children(check_log_dialog)

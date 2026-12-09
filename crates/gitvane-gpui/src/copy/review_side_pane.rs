@@ -81,10 +81,12 @@ pub const REVIEW_GROUP_FILE_UNLOADED: &str = "Not loaded";
 pub const REVIEW_STACK_TITLE: &str = "Stack";
 pub const REVIEW_STACK_CURRENT: &str = "This review";
 pub const REVIEW_STACK_UNBOUND: &str = "No pull request";
-pub const REVIEW_STACK_STATE_OPEN: &str = "Open";
 pub const REVIEW_STACK_CLOSE: &str = "Close";
 pub fn review_stack_link(position: usize, total: usize) -> String {
     format!("Part of a stack \u{b7} {position} of {total}")
+}
+pub fn review_stack_designation(designation: &str) -> String {
+    format!("Part of stack {designation}")
 }
 pub const REVIEW_STACK_NAVIGATION_FAILED: &str = "Could not open the neighbouring review";
 pub const REVIEW_STACK_NO_NEIGHBOUR: &str = "No further layer of this stack has a pull request";

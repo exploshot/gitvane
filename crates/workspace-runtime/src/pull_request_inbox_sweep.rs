@@ -16,6 +16,7 @@ use tokio::sync::Mutex;
 
 pub const PR_INBOX_BUCKETS: [PrInboxBucket; 2] =
     [PrInboxBucket::Authored, PrInboxBucket::ReviewRequested];
+pub const PR_INBOX_RECENT_SWEEP_SECONDS: i64 = 900;
 const MISSING_POLL_SCHEDULE: &str = "inbox account poll schedule is missing";
 const POLL_DELAY_UNREPRESENTABLE: &str = "inbox account poll delay is unrepresentable";
 const INBOX_LOCK_TASK_FAILED: &str = "inbox account lock task failed";
@@ -286,6 +287,25 @@ async fn sweep_bucket<S: InboxPageSource>(
     Ok(BucketSweep { state: finish.state, changed, changed_remote_ids })
 }
 
+async fn scope_sweep_due(
+    store: &SqlStore,
+    account: &RecordId,
+    bucket: PrInboxBucket,
+    scope: PrInboxStateScope,
+    now: &(dyn Fn() -> Result<i64, Error> + Send + Sync),
+) -> Result<bool, Error> {
+    if scope == PrInboxStateScope::Open {
+        return Ok(true);
+    }
+    let state = store.pull_request_inbox_scope_state(account.clone(), bucket.into(), scope).await?;
+    let now = now()?;
+    Ok(state.is_none_or(|state| {
+        state
+            .last_complete_at
+            .is_none_or(|completed| now.saturating_sub(completed) >= PR_INBOX_RECENT_SWEEP_SECONDS)
+    }))
+}
+
 pub async fn sweep_account<S: InboxPageSource>(
     store: &SqlStore,
     account: &RecordId,
@@ -295,6 +315,9 @@ pub async fn sweep_account<S: InboxPageSource>(
     let mut sweeps = Vec::with_capacity(PR_INBOX_BUCKETS.len() * PR_INBOX_STATE_SCOPES.len());
     for scope in PR_INBOX_STATE_SCOPES {
         for bucket in PR_INBOX_BUCKETS {
+            if !scope_sweep_due(store, account, bucket, scope, now).await? {
+                continue;
+            }
             sweeps.push(sweep_bucket(store, account, source, bucket, scope, now).await?);
         }
     }

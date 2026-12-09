@@ -184,7 +184,7 @@ fn entry_key(
     state_key(provider_account_id, bucket, scope).text(pull_request_id.as_str())
 }
 
-fn find_state(
+pub(crate) fn find_state(
     snapshot: &Snapshot,
     provider_account_id: &RecordId,
     bucket: PullRequestInboxBucket,
@@ -215,7 +215,14 @@ fn worse_state(
                 Some(open)
             }
         }
-        (open, None) => open,
+        (Some(open), None) => {
+            let unswept = PullRequestInboxState {
+                status: PullRequestInboxStatus::Partial,
+                failure: None,
+                ..open.clone()
+            };
+            worse_state(Some(open), Some(unswept))
+        }
         (None, recent) => recent,
     }
 }

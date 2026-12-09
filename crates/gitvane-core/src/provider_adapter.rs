@@ -1620,7 +1620,10 @@ async fn gitlab_changed_paths(
                 && paths
                     .insert(
                         file.path,
-                        GitlabChangedFile { previous_path: file.previous_path, patch: file.patch },
+                        GitlabChangedFile {
+                            previous_path: file.previous_path,
+                            patch: file.supplied_patch,
+                        },
                     )
                     .is_some()
             {

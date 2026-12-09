@@ -244,7 +244,8 @@ fn merge_request() -> Value {
 
 fn changed_files() -> Value {
     json!([{"new_path":"src/new.rs","old_path":"src/old.rs",
-        "renamed_file":true,"new_file":false,"deleted_file":false}])
+        "renamed_file":true,"new_file":false,"deleted_file":false,
+        "diff":"@@ -5,1 +7,1 @@\n-old\n+new\n"}])
 }
 
 fn source_branch() -> Value {

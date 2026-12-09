@@ -105,6 +105,7 @@ pub struct ChangedFile {
     pub deletions: Option<u64>,
     pub binary: Option<bool>,
     pub patch: Option<String>,
+    pub supplied_patch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

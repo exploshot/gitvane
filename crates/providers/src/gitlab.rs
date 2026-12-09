@@ -285,10 +285,10 @@ fn locate_line(patch: &str, side: DiffSide, line: u64) -> Result<PatchLine> {
             return Ok(found);
         }
         if advances_old {
-            *old += 1;
+            *old = old.checked_add(1).ok_or_else(|| wire::rejected("comment patch hunk"))?;
         }
         if advances_new {
-            *new += 1;
+            *new = new.checked_add(1).ok_or_else(|| wire::rejected("comment patch hunk"))?;
         }
     }
     Err(wire::rejected("comment line"))
@@ -1743,7 +1743,7 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
     let withheld = binary
         || wire::optional_flag(value, "collapsed")? == Some(true)
         || wire::optional_flag(value, "too_large")? == Some(true);
-    let patch = supplied_patch.filter(|_| !withheld);
+    let patch = supplied_patch.clone().filter(|_| !withheld);
     let additions = patch.as_deref().map(|patch| count_hunk_lines(patch, '+'));
     let deletions = patch.as_deref().map(|patch| count_hunk_lines(patch, '-'));
     let previous_path = match kind {
@@ -1758,6 +1758,7 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
         deletions,
         binary: binary.then_some(true),
         patch,
+        supplied_patch,
     })
 }
 

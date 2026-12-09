@@ -1807,6 +1807,7 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
         deletions: Some(wire::count(value, "deletions")?),
         binary: None,
         patch,
+        supplied_patch: None,
     })
 }
 

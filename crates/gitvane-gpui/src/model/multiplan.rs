@@ -1224,7 +1224,8 @@ impl MultiplanTab {
     }
 
     pub fn arm_open_pr(&mut self) -> Result<bool> {
-        let armed = std::mem::replace(&mut self.open_pr_armed, !self.open_pr_armed);
+        let armed = self.open_pr_armed;
+        self.open_pr_armed = !armed;
         self.rebuild_approval()?;
         Ok(armed)
     }

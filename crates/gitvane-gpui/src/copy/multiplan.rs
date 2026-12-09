@@ -108,6 +108,7 @@ pub fn multiplan_matching(matching: usize, total: usize) -> String {
 }
 
 pub const MULTIPLAN_BUILD_UNAVAILABLE: &str = "Starting builds is unavailable here";
+pub const MULTIPLAN_OPEN_PR_UNAVAILABLE: &str = "Opening pull requests is unavailable here";
 pub const MULTIPLAN_PANEL_CLOSE: &str = "Close";
 pub const MULTIPLAN_PANEL_PREVIOUS: &str = "Previous";
 pub const MULTIPLAN_PANEL_NEXT: &str = "Next";

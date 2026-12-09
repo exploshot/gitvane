@@ -74,6 +74,10 @@ const INVALID_CLOCK: &str = "measurement clock went backwards or overflowed";
 const INVALID_DIGEST: &str = "invalid artifact digest";
 const INVALID_HOST_FACTS: &str = "invalid host facts";
 const SCRATCH_ROOT_ENV: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+#[cfg(target_os = "linux")]
+const FILESYSTEM_TYPE_PROGRAM: &str = "findmnt";
+#[cfg(target_os = "linux")]
+const FILESYSTEM_TYPE_ARGUMENTS: &[&str] = &["--noheadings", "--output", "FSTYPE", "--target"];
 const MISSING_MILESTONE: &str = "session service did not reach measurement milestone";
 const INVALID_RESOURCES: &str = "host resource observation failed";
 const RESOURCE_RESIDUE: &str = "host resources remain after teardown";
@@ -382,8 +386,12 @@ fn scratch_root() -> MeasurementResult<PathBuf> {
 fn scratch_filesystem() -> MeasurementResult<String> {
     let path = scratch_root()?;
     command_output(
-        "stat",
-        &["-f", "-c", "%T", path.to_str().ok_or(MeasurementError::Invalid(INVALID_HOST_FACTS))?],
+        FILESYSTEM_TYPE_PROGRAM,
+        &[
+            FILESYSTEM_TYPE_ARGUMENTS,
+            &[path.to_str().ok_or(MeasurementError::Invalid(INVALID_HOST_FACTS))?],
+        ]
+        .concat(),
     )
 }
 

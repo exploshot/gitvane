@@ -107,11 +107,37 @@
 #define CONFLICT_BUNDLE_SUFFIX ".json"
 #define CONFLICT_BUNDLE_NONCE_HEX_BYTES (PROFILE_NONCE_BYTES * 2)
 #define STAGED_CONFLICT_BUNDLE_MODE 0444
-#define BUNDLE_SNAPSHOT_DIRECTORY "/scratch"
+#define BUNDLE_SNAPSHOT_NAME "conflict-bundle"
 #define BUNDLE_SNAPSHOT_MODE 0600
 #define STAGED_BUNDLE_MISSING -1
 #define STAGED_BUNDLE_OPEN_FAILED -2
 #define STAGED_BUNDLE_MISMATCH -3
+#define BUNDLE_STEP_UNEXPECTED_FILE "unexpected open failure"
+#define BUNDLE_STEP_UNANNOUNCED "file without announcement"
+#define BUNDLE_STEP_FSTAT "fstat"
+#define BUNDLE_STEP_NOT_REGULAR "not regular or linked"
+#define BUNDLE_STEP_NEGATIVE_SIZE "negative size"
+#define BUNDLE_STEP_MODE "mode (errno is mode bits)"
+#define BUNDLE_STEP_SNAPSHOT_OPEN "snapshot open"
+#define BUNDLE_STEP_READ "read"
+#define BUNDLE_STEP_FADVISE_SOURCE "fadvise source"
+#define BUNDLE_STEP_WRITE "snapshot write"
+#define BUNDLE_STEP_FDATASYNC "fdatasync"
+#define BUNDLE_STEP_FADVISE_SNAPSHOT "fadvise snapshot"
+#define BUNDLE_STEP_CLOSE_SOURCE "close source"
+#define BUNDLE_STEP_FCHMOD "fchmod"
+#define BUNDLE_STEP_FSYNC "fsync"
+#define BUNDLE_STEP_SNAPSHOT_PATH "snapshot path"
+#define BUNDLE_STEP_CLOSE_SNAPSHOT "close snapshot"
+#define BUNDLE_STEP_BIND_SOURCE "bind source"
+#define BUNDLE_STEP_BIND_TARGET "bind target"
+#define BUNDLE_STEP_BIND "bind mount"
+#define BUNDLE_STEP_REMOUNT "read-only remount"
+#define BUNDLE_STEP_SNAPSHOT_UNLINK "snapshot unlink"
+#define CAPABILITY_STEP_SECUREBITS "securebits"
+#define CAPABILITY_STEP_NO_NEW_PRIVS "no new privileges"
+#define CAPABILITY_STEP_CAPSET "capset"
+#define CAPABILITY_STEP_AMBIENT "ambient raise"
 #define SETUP_STAGE_NAME "GITVANE_SETUP_STAGE"
 #define SETUP_STAGE_PREFIX ".gitvane-setup-"
 #define SETUP_OUTPUT_DIRECTORY "/scratch/agent-setup-output"
@@ -1327,31 +1353,65 @@ static int staged_conflict_bundle_file(const char *path)
         : errno == ENOENT ? STAGED_BUNDLE_MISSING : STAGED_BUNDLE_OPEN_FAILED;
 }
 
+static int bundle_refused(int diagnostic, const char *step, int error, int first,
+    int second)
+{
+    dprintf(diagnostic, "gitvane-service: task bundle %s errno %d\n", step, error);
+    if (first >= 0) { close(first); }
+    if (second >= 0) { close(second); }
+    return -1;
+}
+
+static void discard_snapshot(int diagnostic, const char *snapshot_path)
+{
+    if (unlink(snapshot_path) != 0) {
+        bundle_refused(diagnostic, BUNDLE_STEP_SNAPSHOT_UNLINK, errno, -1, -1);
+    }
+}
+
+static int snapshot_refused(int diagnostic, const char *step, int error,
+    const char *snapshot_path, int first, int second)
+{
+    discard_snapshot(diagnostic, snapshot_path);
+    return bundle_refused(diagnostic, step, error, first, second);
+}
+
 static int protect_staged_conflict_bundle(const struct task *task, int file,
-    const char *path, uint64_t *actual_bytes, uint8_t actual_sha256[MOUNT_SHA256_BYTES])
+    const char *path, uint64_t *actual_bytes, uint8_t actual_sha256[MOUNT_SHA256_BYTES],
+    int diagnostic)
 {
     *actual_bytes = 0;
     mount_sha256(NULL, 0, actual_sha256);
     if (file < 0) {
-        return task->bundle_present ? STAGED_BUNDLE_MISMATCH
-            : file == STAGED_BUNDLE_MISSING ? 0 : -1;
+        if (task->bundle_present) { return STAGED_BUNDLE_MISMATCH; }
+        return file == STAGED_BUNDLE_MISSING ? 0
+            : bundle_refused(diagnostic, BUNDLE_STEP_UNEXPECTED_FILE, 0, -1, -1);
     }
-    if (!task->bundle_present) { close(file); return -1; }
+    if (!task->bundle_present) {
+        return bundle_refused(diagnostic, BUNDLE_STEP_UNANNOUNCED, 0, file, -1);
+    }
     struct stat metadata;
-    int inspected = fstat(file, &metadata) == 0;
-    int valid = inspected && S_ISREG(metadata.st_mode)
-        && metadata.st_nlink == 1
-        && (metadata.st_mode & 0777) == STAGED_CONFLICT_BUNDLE_MODE;
-    if (!inspected || !S_ISREG(metadata.st_mode) || metadata.st_nlink != 1) {
-        close(file);
-        return -1;
+    if (fstat(file, &metadata) != 0) {
+        return bundle_refused(diagnostic, BUNDLE_STEP_FSTAT, errno, file, -1);
+    }
+    if (!S_ISREG(metadata.st_mode) || metadata.st_nlink != 1) {
+        return bundle_refused(diagnostic, BUNDLE_STEP_NOT_REGULAR, 0, file, -1);
     }
     if (metadata.st_size < 0) {
-        close(file); return -1;
+        return bundle_refused(diagnostic, BUNDLE_STEP_NEGATIVE_SIZE, 0, file, -1);
     }
-    int snapshot = open(BUNDLE_SNAPSHOT_DIRECTORY,
-        O_TMPFILE | O_EXCL | O_RDWR | O_CLOEXEC, BUNDLE_SNAPSHOT_MODE);
-    if (snapshot < 0) { close(file); return -1; }
+    mode_t staged_mode = metadata.st_mode & 0777;
+    char snapshot_path[SETUP_STAGE_PATH_BYTES];
+    int length = snprintf(snapshot_path, sizeof(snapshot_path),
+        SETUP_AGENT_PREFIX "%ld/" BUNDLE_SNAPSHOT_NAME, (long)getpid());
+    if (length <= 0 || (size_t)length >= sizeof(snapshot_path)) {
+        return bundle_refused(diagnostic, BUNDLE_STEP_SNAPSHOT_PATH, 0, file, -1);
+    }
+    int snapshot = open(snapshot_path,
+        O_CREAT | O_EXCL | O_NOFOLLOW | O_RDWR | O_CLOEXEC, BUNDLE_SNAPSHOT_MODE);
+    if (snapshot < 0) {
+        return bundle_refused(diagnostic, BUNDLE_STEP_SNAPSHOT_OPEN, errno, file, -1);
+    }
     struct mount_sha256_state hash;
     mount_sha256_init(&hash);
     uint8_t buffer[BUNDLE_COPY_BYTES];
@@ -1360,60 +1420,105 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
         if (read_bytes < 0 && errno == EINTR) { continue; }
         if (read_bytes < 0 || (uint64_t)read_bytes
             > UINT64_MAX - *actual_bytes) {
-            close(file); close(snapshot); return -1;
+            return snapshot_refused(diagnostic, BUNDLE_STEP_READ, errno,
+                snapshot_path, file, snapshot);
         }
         if (read_bytes == 0) { break; }
         mount_sha256_update(&hash, buffer, (size_t)read_bytes);
         *actual_bytes += (uint64_t)read_bytes;
-        if (posix_fadvise(file, 0, 0, POSIX_FADV_DONTNEED) != 0) {
-            close(file); close(snapshot); return -1;
+        int advice = posix_fadvise(file, 0, 0, POSIX_FADV_DONTNEED);
+        if (advice != 0) {
+            return snapshot_refused(diagnostic, BUNDLE_STEP_FADVISE_SOURCE, advice,
+                snapshot_path, file, snapshot);
         }
         if (*actual_bytes > task->bundle_expected_bytes) { continue; }
         size_t offset = 0;
         while (offset < (size_t)read_bytes) {
             ssize_t written = write(snapshot, buffer + offset, (size_t)read_bytes - offset);
             if (written < 0 && errno == EINTR) { continue; }
-            if (written <= 0) { close(file); close(snapshot); return -1; }
+            if (written <= 0) {
+                return snapshot_refused(diagnostic, BUNDLE_STEP_WRITE, errno,
+                    snapshot_path, file, snapshot);
+            }
             offset += (size_t)written;
         }
-        if (fdatasync(snapshot) != 0
-            || posix_fadvise(snapshot, 0, 0, POSIX_FADV_DONTNEED) != 0) {
-            close(file); close(snapshot); return -1;
+        if (fdatasync(snapshot) != 0) {
+            return snapshot_refused(diagnostic, BUNDLE_STEP_FDATASYNC, errno,
+                snapshot_path, file, snapshot);
+        }
+        advice = posix_fadvise(snapshot, 0, 0, POSIX_FADV_DONTNEED);
+        if (advice != 0) {
+            return snapshot_refused(diagnostic, BUNDLE_STEP_FADVISE_SNAPSHOT, advice,
+                snapshot_path, file, snapshot);
         }
     }
     if (close(file) != 0) {
-        close(snapshot); return -1;
+        return snapshot_refused(diagnostic, BUNDLE_STEP_CLOSE_SOURCE, errno,
+            snapshot_path, -1, snapshot);
     }
     mount_sha256_finish(&hash, actual_sha256);
     if (task->bundle_expected_bytes != *actual_bytes
         || memcmp(task->bundle_expected_sha256, actual_sha256,
             MOUNT_SHA256_BYTES) != 0) {
-        close(snapshot); return STAGED_BUNDLE_MISMATCH;
+        close(snapshot);
+        discard_snapshot(diagnostic, snapshot_path);
+        return STAGED_BUNDLE_MISMATCH;
     }
-    if (fchmod(snapshot, STAGED_CONFLICT_BUNDLE_MODE) != 0
-        || fsync(snapshot) != 0) { close(snapshot); return -1; }
-    char source[SETUP_STAGE_PATH_BYTES];
-    int length = snprintf(source, sizeof(source), "/proc/self/fd/%d", snapshot);
-    if (length <= 0 || (size_t)length >= sizeof(source)) {
-        close(snapshot); return -1;
+    if (fchmod(snapshot, STAGED_CONFLICT_BUNDLE_MODE) != 0) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_FCHMOD, errno,
+            snapshot_path, snapshot, -1);
     }
-    int readonly = open(source, O_RDONLY | O_CLOEXEC);
-    int writer_closed = close(snapshot);
-    if (readonly < 0 || writer_closed != 0) {
-        if (readonly >= 0) { close(readonly); }
-        return -1;
+    if (fsync(snapshot) != 0) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_FSYNC, errno,
+            snapshot_path, snapshot, -1);
     }
-    length = snprintf(source, sizeof(source), "/proc/self/fd/%d", readonly);
-    int mounted = valid && length > 0 && (size_t)length < sizeof(source)
-        && path != NULL
-        && mount(source, path, NULL, MS_BIND, NULL) == 0
-        && mount(NULL, path, NULL,
-            MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0;
-    int closed = close(readonly);
-    return mounted && closed == 0 ? 1 : -1;
+    if (close(snapshot) != 0) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_CLOSE_SNAPSHOT, errno,
+            snapshot_path, -1, -1);
+    }
+    if (staged_mode != STAGED_CONFLICT_BUNDLE_MODE) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_MODE, (int)staged_mode,
+            snapshot_path, -1, -1);
+    }
+    struct stat bind_source;
+    if (lstat(snapshot_path, &bind_source) != 0) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_BIND_SOURCE, errno,
+            snapshot_path, -1, -1);
+    }
+    if (!S_ISREG(bind_source.st_mode) || bind_source.st_nlink != 1) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_BIND_SOURCE, 0,
+            snapshot_path, -1, -1);
+    }
+    struct stat bind_target;
+    if (path == NULL || lstat(path, &bind_target) != 0) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_BIND_TARGET,
+            path == NULL ? 0 : errno, snapshot_path, -1, -1);
+    }
+    if (!S_ISREG(bind_target.st_mode)) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_BIND_TARGET, 0,
+            snapshot_path, -1, -1);
+    }
+    if (mount(snapshot_path, path, NULL, MS_BIND, NULL) != 0) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_BIND, errno, snapshot_path,
+            -1, -1);
+    }
+    if (mount(NULL, path, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) != 0) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_REMOUNT, errno,
+            snapshot_path, -1, -1);
+    }
+    if (unlink(snapshot_path) != 0) {
+        return bundle_refused(diagnostic, BUNDLE_STEP_SNAPSHOT_UNLINK, errno, -1, -1);
+    }
+    return 1;
 }
 
-static int drop_agent_capabilities(void)
+static int capability_refused(int diagnostic, const char *step)
+{
+    dprintf(diagnostic, "gitvane-service: task capability %s errno %d\n", step, errno);
+    return -1;
+}
+
+static int drop_agent_capabilities(int diagnostic)
 {
     struct __user_cap_header_struct header = {
         .version = _LINUX_CAPABILITY_VERSION_3, .pid = 0
@@ -1423,10 +1528,19 @@ static int drop_agent_capabilities(void)
     data[CAP_TO_INDEX(CAP_SETFCAP)].effective = CAP_TO_MASK(CAP_SETFCAP);
     data[CAP_TO_INDEX(CAP_SETFCAP)].permitted = CAP_TO_MASK(CAP_SETFCAP);
     data[CAP_TO_INDEX(CAP_SETFCAP)].inheritable = CAP_TO_MASK(CAP_SETFCAP);
-    return prctl(PR_SET_SECUREBITS, SECBIT_NOROOT | SECBIT_NOROOT_LOCKED) == 0
-        && prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0
-        && syscall(SYS_capset, &header, data) == 0
-        && prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, CAP_SETFCAP, 0, 0) == 0 ? 0 : -1;
+    if (prctl(PR_SET_SECUREBITS, SECBIT_NOROOT | SECBIT_NOROOT_LOCKED) != 0) {
+        return capability_refused(diagnostic, CAPABILITY_STEP_SECUREBITS);
+    }
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+        return capability_refused(diagnostic, CAPABILITY_STEP_NO_NEW_PRIVS);
+    }
+    if (syscall(SYS_capset, &header, data) != 0) {
+        return capability_refused(diagnostic, CAPABILITY_STEP_CAPSET);
+    }
+    if (prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, CAP_SETFCAP, 0, 0) != 0) {
+        return capability_refused(diagnostic, CAPABILITY_STEP_AMBIENT);
+    }
+    return 0;
 }
 
 static int remove_overlay_entry(int directory, const char *name)
@@ -2656,7 +2770,7 @@ static int execute(int channel, const struct task *task, int input_channel)
         uint8_t actual_bundle_sha256[MOUNT_SHA256_BYTES] = {0};
         int protected_bundle = task->agent_overlay
             ? protect_staged_conflict_bundle(task, bundle_file, bundle_path,
-                &actual_bundle_bytes, actual_bundle_sha256) : 0;
+                &actual_bundle_bytes, actual_bundle_sha256, diagnostic) : 0;
         if (protected_bundle == STAGED_BUNDLE_MISMATCH) {
             uint8_t refusal[BUNDLE_REFUSAL_BYTES];
             memcpy(refusal, BUNDLE_REFUSAL_FRAME,
@@ -2671,7 +2785,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             _exit(126);
         }
         if (protected_bundle < 0
-            || (task->agent_overlay && drop_agent_capabilities() != 0)) {
+            || (task->agent_overlay && drop_agent_capabilities(diagnostic) != 0)) {
             report_step_to(diagnostic, "agent mount isolation failed");
             if (task->agent_overlay) {
                 send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,

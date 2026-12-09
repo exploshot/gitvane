@@ -576,6 +576,11 @@ impl MicroVmSession {
     }
 
     #[cfg(feature = "test-support")]
+    pub fn console_tail_for_test(&self) -> Result<Option<Vec<u8>>> {
+        self.inner.backend.console_tail()
+    }
+
+    #[cfg(feature = "test-support")]
     pub async fn run_guest_cli_for_test(
         &self,
         command: &GuestCommandSpec,

@@ -1,5 +1,4 @@
 use crate::random_hex::random_hex;
-use serde::Serialize;
 use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::AgentRunId;
 use shared_types::agent_bus::{
@@ -37,8 +36,6 @@ pub const BUS_RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(3_600);
 pub const BUS_STARTUP_EXPIRY_BATCH: u32 = 256;
 pub const BUS_MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
 pub const BUS_MAX_ID_BYTES: usize = 256;
-pub const OVERLAP_GENERATION_CHANGED_EVENT: &str = "worktree-overlap-generation-changed";
-pub const AGENT_BUS_RECONCILE_FAILED_EVENT: &str = "agent-bus-reconcile-failed";
 pub const BUS_RECONCILE_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(250);
 pub const BUS_RECONCILE_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(8);
 const BUS_RECONCILE_RETRY_GROWTH: u32 = 2;
@@ -95,19 +92,11 @@ struct ObservedRecipient {
     receipts: Vec<StoredBusReceiptState>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OverlapGenerationChanged {
-    pub repo_path: String,
-    pub generation: String,
-}
-
 #[derive(Clone)]
 pub struct BusService {
     store: Arc<GuiBusStore>,
     clock: Arc<dyn BusClock>,
     signals: Arc<Mutex<BusSignals>>,
-    overlap_changes: Arc<watch::Sender<Option<OverlapGenerationChanged>>>,
     gui_human: Arc<Mutex<Option<BusPrincipalId>>>,
     gui_receipt_changes: watch::Sender<u64>,
     #[cfg(feature = "test-support")]
@@ -133,13 +122,11 @@ impl BusService {
     }
 
     fn clocked(store: GuiBusStore, clock: Arc<dyn BusClock>) -> Self {
-        let (overlap_changes, _) = watch::channel(None);
         let gui_receipt_changes = store.receipt_changes();
         Self {
             store: Arc::new(store),
             clock,
             signals: Arc::new(Mutex::new(BusSignals::new())),
-            overlap_changes: Arc::new(overlap_changes),
             gui_human: Arc::new(Mutex::new(None)),
             gui_receipt_changes,
             #[cfg(feature = "test-support")]
@@ -324,10 +311,6 @@ impl BusService {
         let message = self.store.sent_bus_message(human.0.clone(), outcome.message_id.0).await?;
         self.notify(&human.0)?;
         Ok(message)
-    }
-
-    pub fn publish_overlap(&self, event: OverlapGenerationChanged) {
-        self.overlap_changes.send_replace(Some(event));
     }
 
     pub async fn send(
@@ -642,6 +625,7 @@ impl BusService {
         &self,
         interval: Duration,
         mut stopped: watch::Receiver<bool>,
+        report: &BusReconcileReport,
     ) -> Result<()> {
         if interval.is_zero() {
             return Err(reject(AgentBusRejection::InvalidReference));
@@ -653,7 +637,11 @@ impl BusService {
                 return Ok(());
             }
             tokio::select! {
-                _ = ticks.tick() => { self.sweep_retention().await?; }
+                _ = ticks.tick() => {
+                    if let Err(error) = self.sweep_retention().await {
+                        report(&error);
+                    }
+                }
                 changed = stopped.changed() => {
                     changed.map_err(|_| storage_error())?;
                 }

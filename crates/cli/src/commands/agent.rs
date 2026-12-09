@@ -311,7 +311,7 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
     }
     let head = match resolve_revision(target, ENV_HEAD_COMMAND, HEAD_REVISION).await {
         Ok(head) => Some(head),
-        Err(Failure::Local(Error::RevisionNotFound { .. } | Error::Validation { .. })) => None,
+        Err(Failure::Local(Error::RevisionNotFound { .. })) => None,
         Err(failure) => return Err(failure),
     };
     let environment = environment_target(local.path(), head)?;

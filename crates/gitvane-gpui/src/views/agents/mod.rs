@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Instant, SystemTime};
@@ -124,6 +125,10 @@ impl AgentsView {
             environment: AgentEnvironmentModel::default(),
             map: AgentMapSession::default(),
         }
+    }
+
+    pub fn active_run_ids(&self) -> HashSet<AgentRunId> {
+        self.runs.active_ids()
     }
 
     pub fn run_rows(&self) -> SourceState<Vec<RunRow>> {

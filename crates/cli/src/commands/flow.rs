@@ -24,6 +24,7 @@ use crate::commands::review_local;
 use crate::reply::{Failure, Output, expect_variant};
 use crate::target::Target;
 
+const FLOW_YAML_PATH_HELP: &str = "Flow YAML regular file path; stdin and pipes are refused";
 const FLOW_LIST: &str = "flow.list";
 const FLOW_SHOW: &str = "flow.show";
 const FLOW_VALIDATE: &str = "flow.validate";
@@ -66,7 +67,7 @@ pub enum FlowCommand {
     },
     #[command(about = "Create a flow from YAML")]
     Create {
-        #[arg(help = "Flow YAML path")]
+        #[arg(help = FLOW_YAML_PATH_HELP)]
         path: PathBuf,
     },
     #[command(about = "Duplicate a saved flow")]
@@ -90,7 +91,7 @@ pub enum FlowCommand {
     },
     #[command(about = "Save a flow draft from YAML")]
     SaveDraft {
-        #[arg(help = "Flow YAML path")]
+        #[arg(help = FLOW_YAML_PATH_HELP)]
         path: PathBuf,
     },
     #[command(about = "Save a version of a flow")]
@@ -107,17 +108,17 @@ pub enum FlowCommand {
     },
     #[command(about = "Parse flow YAML")]
     Parse {
-        #[arg(help = "Flow YAML path")]
+        #[arg(help = FLOW_YAML_PATH_HELP)]
         path: PathBuf,
     },
     #[command(about = "Render flow YAML")]
     Render {
-        #[arg(help = "Flow YAML path")]
+        #[arg(help = FLOW_YAML_PATH_HELP)]
         path: PathBuf,
     },
     #[command(about = "Validate flow YAML")]
     Validate {
-        #[arg(help = "Flow YAML path")]
+        #[arg(help = FLOW_YAML_PATH_HELP)]
         path: PathBuf,
     },
     #[command(about = "Simulate a saved flow")]
@@ -129,7 +130,7 @@ pub enum FlowCommand {
     },
     #[command(about = "Import flow YAML")]
     Import {
-        #[arg(help = "Flow YAML path")]
+        #[arg(help = FLOW_YAML_PATH_HELP)]
         path: PathBuf,
     },
     #[command(about = "Export a saved flow as YAML")]

@@ -1,8 +1,10 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gitvane_core::model_providers::{ModelProviderLoginPhase, ModelProviderLoginStatus};
 use gpui::{AsyncApp, ClipboardItem, Context, Div, WeakEntity};
 use shared_errors::Error;
+use shared_types::AgentRunId;
 use shared_types::account_registry::AccountToolKind;
 use shared_types::settings_schema::SettingScope;
 
@@ -53,6 +55,7 @@ impl LoginEnd {
 pub(super) struct ModelProvidersState {
     form: ModelForm,
     generation: u64,
+    active_runs: HashSet<AgentRunId>,
     pub(super) busy: ModelBusy,
     menu: Option<String>,
 }
@@ -303,17 +306,40 @@ impl SettingsView {
                 let Some(view) = this.upgrade() else {
                     return;
                 };
-                let Some(loading) =
-                    view.update(cx, |view, _| -> Option<RuntimeFuture<Vec<ManagedRow>>> {
-                        let current = view.models.generation == generation
-                            && view.managed_page() == Some(ManagedPage::ModelProviders);
-                        let backend = view.backend.as_ref().filter(|_| current)?;
-                        Some(backend.load(ManagedPage::ModelProviders, None, SettingScope::Global))
-                    })
+                let Some(loading) = view.update(cx, |view, _| view.model_refresh_load(generation))
                 else {
                     return;
                 };
                 let outcome = loading.await;
+                view.update(cx, |view, cx| view.apply_model_refresh(generation, outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn model_refresh_load(&self, generation: u64) -> Option<RuntimeFuture<Vec<ManagedRow>>> {
+        let current = self.models.generation == generation
+            && self.managed_page() == Some(ManagedPage::ModelProviders);
+        let backend = self.backend.as_ref().filter(|_| current)?;
+        Some(backend.load(ManagedPage::ModelProviders, None, SettingScope::Global))
+    }
+
+    pub(crate) fn agent_runs_changed(
+        &mut self,
+        active: HashSet<AgentRunId>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.models.active_runs == active {
+            return;
+        }
+        self.models.active_runs = active;
+        let generation = self.models.generation;
+        let Some(loading) = self.model_refresh_load(generation) else {
+            return;
+        };
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = loading.await;
+            if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| view.apply_model_refresh(generation, outcome, cx));
             }
         })

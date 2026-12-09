@@ -158,14 +158,16 @@ fn agent_digest(
     reports: Vec<LocalAgentReviewReport>,
     record: &LocalPullRequestRecord,
 ) -> Option<AgentReviewDigest> {
-    let report =
-        reports.into_iter().find(|report| report.source_revision_oid == record.revision_oid)?;
+    let mut current =
+        reports.into_iter().filter(|report| report.source_revision_oid == record.revision_oid);
+    let LocalAgentReviewReport { api_audit, dependency_audit, suggestions: newest, .. } =
+        current.next()?;
     Some(AgentReviewDigest {
-        api_audit: report.api_audit,
-        dependency_audit: report.dependency_audit,
-        suggestions: report
-            .suggestions
+        api_audit,
+        dependency_audit,
+        suggestions: newest
             .into_iter()
+            .chain(current.flat_map(|report| report.suggestions))
             .filter(|suggestion| {
                 matches!(suggestion.state, LocalAgentSuggestionState::Pending)
                     && suggestion.source_revision_oid == record.revision_oid

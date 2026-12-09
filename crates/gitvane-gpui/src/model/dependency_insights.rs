@@ -80,7 +80,6 @@ pub struct DependencyBannerView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BannerSurface {
     History,
-    WorkingTree,
     LocalReview,
     PullRequest,
 }
@@ -89,7 +88,6 @@ impl BannerSurface {
     pub fn tag(self) -> (&'static str, &'static str) {
         match self {
             Self::History => (copy::DEPENDENCY_HISTORY_TAG, copy::DEPENDENCY_HISTORY_HINT),
-            Self::WorkingTree => (copy::DEPENDENCY_WORKING_TAG, copy::DEPENDENCY_WORKING_HINT),
             Self::LocalReview => (copy::DEPENDENCY_REVIEW_TAG, copy::DEPENDENCY_REVIEW_HINT),
             Self::PullRequest => (copy::DEPENDENCY_PR_TAG, copy::DEPENDENCY_PR_HINT),
         }

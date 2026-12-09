@@ -671,8 +671,4 @@ impl WorkingTreeModel {
     pub fn selected_group(&self) -> Option<WorkingGroup> {
         self.selected.as_ref().map(|(group, _)| *group)
     }
-
-    pub fn selected_path(&self) -> Option<&str> {
-        self.selected.as_ref().map(|(_, path)| path.as_str())
-    }
 }

@@ -27,7 +27,8 @@ pub fn dependency_banner(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let palette = theme::palette();
-    let scan = view.online.then(|| {
+    let (tag, hint) = view.surface.tag();
+    let scan = (view.online && view.surface.scannable()).then(|| {
         icon_button(
             DEPENDENCY_BANNER_SCAN_ID,
             IconName::ScanSearch,
@@ -51,12 +52,7 @@ pub fn dependency_banner(
         .child(
             div().min_w_0().truncate().child(muted_text(SharedString::from(view.summary.clone()))),
         )
-        .child(
-            div()
-                .id(DEPENDENCY_BANNER_TAG_ID)
-                .hint(copy::DEPENDENCY_HISTORY_HINT)
-                .child(badge(copy::DEPENDENCY_HISTORY_TAG, BadgeTone::Neutral)),
-        )
+        .child(div().id(DEPENDENCY_BANNER_TAG_ID).hint(hint).child(badge(tag, BadgeTone::Neutral)))
         .child(
             div()
                 .ml_auto()

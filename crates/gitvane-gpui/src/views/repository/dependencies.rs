@@ -15,7 +15,8 @@ use crate::jobs::{BackgroundJobs, JobOutcome, settle};
 use crate::messages::MessageCentre;
 use crate::messages::MessageSeverity;
 use crate::model::{
-    DependencyAction, DependencyConfigDialog, DependencyInsightsModel, DependencySettled, epoch_day,
+    BannerSurface, DependencyAction, DependencyConfigDialog, DependencyInsightsModel,
+    DependencySettled, epoch_day,
 };
 use crate::molecules::{DetailsAction, dependency_banner};
 use crate::organisms::{
@@ -25,7 +26,7 @@ use crate::runtime::{CorpusRefreshEvent, DependencyDetailRequest, RuntimeFuture}
 use crate::theme;
 
 use super::operations::push_note;
-use super::{DiffSlot, RepositoryEvent, RepositoryView};
+use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::views::{dependency_card_host, dependency_token_hover};
 
 impl RepositoryView {
@@ -41,6 +42,21 @@ impl RepositoryView {
         &mut self.dependencies[slot as usize]
     }
 
+    fn showing_working_diff(&self) -> bool {
+        self.diff.subject() == Some(copy::WORKING_DIFF_SUBJECT)
+    }
+
+    pub(super) fn scope_working_dependencies(&mut self) {
+        let head = match &self.state {
+            RepositoryState::Ready(data) => data.head_oid(&self.path),
+            _ => None,
+        };
+        match head {
+            Some(head) => self.dependencies_mut(DiffSlot::History).set_commit(&head, &[]),
+            None => self.dependencies_mut(DiffSlot::History).clear(),
+        }
+    }
+
     fn dependency_path(&self) -> Option<&str> {
         self.dependency_path_in(self.shown_slot())
     }
@@ -49,6 +65,7 @@ impl RepositoryView {
         match slot {
             DiffSlot::Review => self.review_diff.new_path(self.local_review.selected_file()?),
             DiffSlot::History if self.comparing() => self.diff.new_path(self.compare_file?),
+            DiffSlot::History if self.showing_working_diff() => self.shown().selected_path(),
             DiffSlot::History => self.detail.selected_path(),
         }
     }
@@ -131,8 +148,13 @@ impl RepositoryView {
 
     pub(super) fn dependency_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
         let slot = self.shown_slot();
-        let path = self.dependency_path().filter(|_| slot == DiffSlot::History)?;
-        let view = self.dependencies_in(slot).banner_view(path)?;
+        let path = self.dependency_path()?;
+        let surface = match slot {
+            DiffSlot::Review => BannerSurface::LocalReview,
+            DiffSlot::History if self.showing_working_diff() => BannerSurface::WorkingTree,
+            DiffSlot::History => BannerSurface::History,
+        };
+        let view = self.dependencies_in(slot).banner_view(path, surface)?;
         Some(dependency_banner(&view, &self.dependency_handler(cx)))
     }
 

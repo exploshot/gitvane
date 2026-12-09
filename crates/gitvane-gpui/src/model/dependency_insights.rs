@@ -74,6 +74,30 @@ pub struct DependencyBannerView {
     pub status: DependencyStatus,
     pub summary: String,
     pub online: bool,
+    pub surface: BannerSurface,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BannerSurface {
+    History,
+    WorkingTree,
+    LocalReview,
+    PullRequest,
+}
+
+impl BannerSurface {
+    pub fn tag(self) -> (&'static str, &'static str) {
+        match self {
+            Self::History => (copy::DEPENDENCY_HISTORY_TAG, copy::DEPENDENCY_HISTORY_HINT),
+            Self::WorkingTree => (copy::DEPENDENCY_WORKING_TAG, copy::DEPENDENCY_WORKING_HINT),
+            Self::LocalReview => (copy::DEPENDENCY_REVIEW_TAG, copy::DEPENDENCY_REVIEW_HINT),
+            Self::PullRequest => (copy::DEPENDENCY_PR_TAG, copy::DEPENDENCY_PR_HINT),
+        }
+    }
+
+    pub fn scannable(self) -> bool {
+        self != Self::PullRequest
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -804,11 +828,11 @@ impl DependencyInsightsModel {
         Some(lines)
     }
 
-    pub fn banner_view(&self, path: &str) -> Option<DependencyBannerView> {
+    pub fn banner_view(&self, path: &str, surface: BannerSurface) -> Option<DependencyBannerView> {
         let summary = self.summary.as_ref()?;
         let file = summary.files.iter().find(|file| file.path == path)?;
         let (status, line) = file_state(file);
-        Some(DependencyBannerView { status, summary: line, online: summary.online })
+        Some(DependencyBannerView { status, summary: line, online: summary.online, surface })
     }
 
     pub fn changed_rows(&self) -> Vec<DependencyRowView> {

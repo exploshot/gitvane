@@ -217,7 +217,7 @@ pub use dependency_facets::{
     PackageId, PolicyExpiry, RelationFacet, StatusFacet,
 };
 pub use dependency_insights::{
-    DependencyAction, DependencyBannerView, DependencyColumn, DependencyCompareLoad,
+    BannerSurface, DependencyAction, DependencyBannerView, DependencyColumn, DependencyCompareLoad,
     DependencyCompareOutcome, DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView,
     DependencyFindingView, DependencyGroupView, DependencyInsightsModel, DependencyInventoryBody,
     DependencyInventoryLoad, DependencyInventoryRowView, DependencyInventoryView,

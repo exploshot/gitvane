@@ -15,7 +15,8 @@ import rust_test_runner
 
 
 SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
-WORKSPACE_ARGS = ('--locked', '--workspace', '--exclude', 'ngg', '--no-fail-fast')
+EXCLUDED_PACKAGE = 'ngg'
+WORKSPACE_ARGS = ('--locked', '--workspace', '--exclude', EXCLUDED_PACKAGE, '--no-fail-fast')
 LEASE_ARGS = ('--locked', '-p', 'workspace-runtime', '--features',
               'lease-test-support', '--test', 'workspace_runtime_integration',
               '--no-fail-fast')
@@ -56,6 +57,12 @@ def package_metadata():
     document = json.loads(capture(['cargo', 'metadata', '--locked', '--no-deps',
                                    '--format-version', '1']))
     return {package['id']: package for package in document['packages']}
+
+
+def declared_test_targets(packages):
+    return sum('test' in target['kind']
+               for package in packages.values() if package['name'] != EXCLUDED_PACKAGE
+               for target in package['targets'])
 
 
 def test_names(executable, cwd):
@@ -268,6 +275,9 @@ def prepare(path, mode, root_tests=(), package=None, target=None):
         raise ValueError(f'cargo test --no-run exited {status}')
     if not built:
         raise ValueError('Cargo compiled no test binaries')
+    if mode == 'workspace' and len(built) < declared_test_targets(packages):
+        raise ValueError(f'{mode}: built {len(built)} test binaries; '
+                         f'Cargo declares {declared_test_targets(packages)} test targets')
     binaries = []
     for binary in built.values():
         discovered = dict(binary)

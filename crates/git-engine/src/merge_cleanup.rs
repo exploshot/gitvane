@@ -3391,7 +3391,12 @@ fn cleanup_branch_inner(
                 &candidate.branch_name,
                 crate::branch_hygiene::BranchHygieneLimits::standard(),
             )?;
-            if base_unchanged && &classified != verdict.as_ref() {
+            let classification_kept = if base_unchanged {
+                &classified == verdict.as_ref()
+            } else {
+                std::mem::discriminant(&classified) == std::mem::discriminant(verdict.as_ref())
+            };
+            if !classification_kept {
                 return Err(refused(&candidate.branch_name, CLASSIFICATION_CHANGED));
             }
             if !matches!(

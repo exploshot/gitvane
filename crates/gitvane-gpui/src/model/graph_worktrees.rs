@@ -86,6 +86,10 @@ fn other_worktrees<'a>(
     listing.iter().filter(move |tree| Path::new(&tree.path) != repository)
 }
 
+pub fn current_worktree<'a>(repository: &Path, listing: &'a [Worktree]) -> Option<&'a Worktree> {
+    listing.iter().find(|tree| Path::new(&tree.path) == repository)
+}
+
 fn is_listed_unavailable(tree: &Worktree) -> bool {
     !tree.prunable
         && tree
@@ -116,7 +120,7 @@ pub fn worktree_rows(
         };
         Some(WorktreeRowView::of(&tree.path, readout, false, Some(tree)))
     });
-    let listed = listing.iter().find(|tree| Path::new(&tree.path) == repository);
+    let listed = current_worktree(repository, listing);
     let current = current.and_then(|counts| {
         repository
             .to_str()

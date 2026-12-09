@@ -4,7 +4,6 @@ use std::sync::Arc;
 use clap::{Args, Subcommand};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::write_provider_review_comment_impl;
-use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::provider::{
     ProviderCommentKind, ProviderDeleteCommentRequest, ProviderDismissReviewRequest,
@@ -53,6 +52,9 @@ const CLASSIFIER_HELP: &str = "Reason for minimizing";
 const REVIEW_ID_HELP: &str = "Provider review node id";
 const ACTION_HELP: &str = "Verdict to submit the pending review with";
 const MESSAGE_HELP: &str = "Reason shown with the dismissal";
+const ACTION_COMMENT: &str = "comment";
+const ACTION_APPROVE: &str = "approve";
+const ACTION_REQUEST_CHANGES: &str = "request-changes";
 const DEFAULT_KIND: &str = "review-thread-comment";
 const REPLY_NAMES: ActionNames =
     ActionNames { command: "review.provider.reply", preview: "review.provider.reply-preview" };
@@ -367,22 +369,6 @@ impl From<ClassifierArg> for ProviderMinimizeClassifier {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", tag = "verb", content = "request")]
-enum CommentWriteRequest {
-    Reply(ProviderReplyRequest),
-    Resolve(ProviderResolveThreadRequest),
-    Edit(ProviderEditCommentRequest),
-    Delete(ProviderDeleteCommentRequest),
-    React(ProviderReactRequest),
-    Minimize(ProviderMinimizeRequest),
-    NewThread(ProviderNewThreadRequest),
-    IssueComment(ProviderIssueCommentRequest),
-    StartPending(ProviderStartPendingRequest),
-    SubmitPending(ProviderSubmitPendingRequest),
-    DismissReview(ProviderDismissReviewRequest),
-}
-
 fn anchor_text(anchor: &ProviderThreadAnchor) -> String {
     match anchor {
         ProviderThreadAnchor::File => "file".to_owned(),
@@ -393,140 +379,91 @@ fn anchor_text(anchor: &ProviderThreadAnchor) -> String {
     }
 }
 
-impl CommentWriteRequest {
-    fn repository(&self) -> &ProviderRepository {
-        match self {
-            Self::Reply(request) => &request.repository,
-            Self::Resolve(request) => &request.repository,
-            Self::Edit(request) => &request.repository,
-            Self::Delete(request) => &request.repository,
-            Self::React(request) => &request.repository,
-            Self::Minimize(request) => &request.repository,
-            Self::NewThread(request) => &request.repository,
-            Self::IssueComment(request) => &request.repository,
-            Self::StartPending(request) => &request.repository,
-            Self::SubmitPending(request) => &request.repository,
-            Self::DismissReview(request) => &request.repository,
-        }
-    }
-
-    fn number(&self) -> u64 {
-        match self {
-            Self::Reply(request) => request.number,
-            Self::Resolve(request) => request.number,
-            Self::Edit(request) => request.number,
-            Self::Delete(request) => request.number,
-            Self::React(request) => request.number,
-            Self::Minimize(request) => request.number,
-            Self::NewThread(request) => request.number,
-            Self::IssueComment(request) => request.number,
-            Self::StartPending(request) => request.number,
-            Self::SubmitPending(request) => request.number,
-            Self::DismissReview(request) => request.number,
-        }
-    }
-
-    fn names(&self) -> ActionNames {
-        match self {
-            Self::Reply(_) => REPLY_NAMES,
-            Self::Resolve(request) if request.resolved => RESOLVE_NAMES,
-            Self::Resolve(_) => UNRESOLVE_NAMES,
-            Self::Edit(_) => EDIT_NAMES,
-            Self::Delete(_) => DELETE_NAMES,
-            Self::React(_) => REACT_NAMES,
-            Self::Minimize(_) => MINIMIZE_NAMES,
-            Self::NewThread(_) => THREAD_NAMES,
-            Self::IssueComment(_) => CONVERSATION_NAMES,
-            Self::StartPending(_) => PENDING_START_NAMES,
-            Self::SubmitPending(_) => PENDING_SUBMIT_NAMES,
-            Self::DismissReview(_) => DISMISS_NAMES,
-        }
-    }
-
-    fn target(&self) -> Option<&str> {
-        match self {
-            Self::Reply(request) => Some(&request.thread_id),
-            Self::Resolve(request) => Some(&request.thread_id),
-            Self::Edit(request) => Some(&request.comment_id),
-            Self::Delete(request) => Some(&request.comment_id),
-            Self::React(request) => Some(&request.comment_id),
-            Self::Minimize(request) => Some(&request.comment_id),
-            Self::NewThread(request) => Some(&request.path),
-            Self::SubmitPending(request) => Some(&request.review_id),
-            Self::DismissReview(request) => Some(&request.review_id),
-            Self::IssueComment(_) | Self::StartPending(_) => None,
-        }
-    }
-
-    fn body(&self) -> Option<&str> {
-        match self {
-            Self::Reply(request) => Some(&request.body),
-            Self::Edit(request) => Some(&request.body),
-            Self::NewThread(request) => Some(&request.body),
-            Self::IssueComment(request) => Some(&request.body),
-            Self::StartPending(request) => Some(&request.body),
-            Self::SubmitPending(request) => Some(&request.body),
-            Self::DismissReview(request) => Some(&request.message),
-            Self::Resolve(_) | Self::Delete(_) | Self::React(_) | Self::Minimize(_) => None,
-        }
-    }
-
-    fn into_write(self) -> ProviderCommentWrite {
-        match self {
-            Self::Reply(request) => ProviderCommentWrite::Reply(request),
-            Self::Resolve(request) => ProviderCommentWrite::Resolve(request),
-            Self::Edit(request) => ProviderCommentWrite::Edit(request),
-            Self::Delete(request) => ProviderCommentWrite::Delete(request),
-            Self::React(request) => ProviderCommentWrite::React(request),
-            Self::Minimize(request) => ProviderCommentWrite::Minimize(request),
-            Self::NewThread(request) => ProviderCommentWrite::NewThread(request),
-            Self::IssueComment(request) => ProviderCommentWrite::IssueComment(request),
-            Self::StartPending(request) => ProviderCommentWrite::StartPending(request),
-            Self::SubmitPending(request) => ProviderCommentWrite::SubmitPending(request),
-            Self::DismissReview(request) => ProviderCommentWrite::DismissReview(request),
-        }
-    }
-
-    fn preview_text(&self, token: &str) -> String {
-        let mut text = format!("{}\t#{}", self.names().command, self.number());
-        if let Some(target) = self.target() {
-            text.push('\t');
-            text.push_str(&views::sanitize(target));
-        }
-        text.push('\n');
-        match self {
-            Self::NewThread(request) => text.push_str(&format!(
-                "head\t{}\n{}\n",
-                views::sanitize(&request.expected_head),
-                anchor_text(&request.anchor)
-            )),
-            Self::StartPending(request) => {
-                text.push_str(&format!("head\t{}\n", views::sanitize(&request.expected_head)));
-            }
-            Self::SubmitPending(request) => text.push_str(&format!(
-                "head\t{}\naction\t{:?}\n",
-                views::sanitize(&request.expected_head),
-                request.action
-            )),
-            _ => {}
-        }
-        if let Some(body) = self.body() {
-            text.push_str(&views::sanitize(body));
-            text.push('\n');
-        }
-        text.push_str(&format!("confirm\t{token}\n"));
-        text
+fn action_names(write: &ProviderCommentWrite) -> ActionNames {
+    match write {
+        ProviderCommentWrite::Reply(_) => REPLY_NAMES,
+        ProviderCommentWrite::Resolve(request) if request.resolved => RESOLVE_NAMES,
+        ProviderCommentWrite::Resolve(_) => UNRESOLVE_NAMES,
+        ProviderCommentWrite::Edit(_) => EDIT_NAMES,
+        ProviderCommentWrite::Delete(_) => DELETE_NAMES,
+        ProviderCommentWrite::React(_) => REACT_NAMES,
+        ProviderCommentWrite::Minimize(_) => MINIMIZE_NAMES,
+        ProviderCommentWrite::NewThread(_) => THREAD_NAMES,
+        ProviderCommentWrite::IssueComment(_) => CONVERSATION_NAMES,
+        ProviderCommentWrite::StartPending(_) => PENDING_START_NAMES,
+        ProviderCommentWrite::SubmitPending(_) => PENDING_SUBMIT_NAMES,
+        ProviderCommentWrite::DismissReview(_) => DISMISS_NAMES,
     }
 }
 
-fn optional_body(body: Option<String>) -> Result<String, Failure> {
-    match body {
-        None => Ok(String::new()),
-        Some(body) if body.len() > COMMENT_BODY_MAX_BYTES => {
-            Err(Error::Validation { reason: COMMENT_BODY_TOO_LARGE.to_owned() }.into())
-        }
-        Some(body) => Ok(body),
+fn write_body(write: &ProviderCommentWrite) -> Option<&str> {
+    match write {
+        ProviderCommentWrite::Reply(request) => Some(&request.body),
+        ProviderCommentWrite::Edit(request) => Some(&request.body),
+        ProviderCommentWrite::NewThread(request) => Some(&request.body),
+        ProviderCommentWrite::IssueComment(request) => Some(&request.body),
+        ProviderCommentWrite::StartPending(request) => request.body.as_deref(),
+        ProviderCommentWrite::SubmitPending(request) => request.body.as_deref(),
+        ProviderCommentWrite::DismissReview(request) => Some(&request.message),
+        ProviderCommentWrite::Resolve(_)
+        | ProviderCommentWrite::Delete(_)
+        | ProviderCommentWrite::React(_)
+        | ProviderCommentWrite::Minimize(_) => None,
     }
+}
+
+fn review_action_label(action: ProviderReviewAction) -> &'static str {
+    match action {
+        ProviderReviewAction::Comment => ACTION_COMMENT,
+        ProviderReviewAction::Approve => ACTION_APPROVE,
+        ProviderReviewAction::RequestChanges => ACTION_REQUEST_CHANGES,
+    }
+}
+
+fn preview_text(write: &ProviderCommentWrite, token: &str) -> String {
+    let mut text = format!("{}\t#{}", action_names(write).command, write.number());
+    let target = match write {
+        ProviderCommentWrite::NewThread(request) => Some(request.path.as_str()),
+        other => other.target(),
+    };
+    if let Some(target) = target {
+        text.push('\t');
+        text.push_str(&views::sanitize(target));
+    }
+    text.push('\n');
+    match write {
+        ProviderCommentWrite::NewThread(request) => text.push_str(&format!(
+            "head\t{}\n{}\n",
+            views::sanitize(&request.expected_head),
+            anchor_text(&request.anchor)
+        )),
+        ProviderCommentWrite::StartPending(request) => {
+            text.push_str(&format!("head\t{}\n", views::sanitize(&request.expected_head)));
+        }
+        ProviderCommentWrite::SubmitPending(request) => text.push_str(&format!(
+            "head\t{}\naction\t{}\n",
+            views::sanitize(&request.expected_head),
+            review_action_label(request.action)
+        )),
+        _ => {}
+    }
+    if let Some(body) = write_body(write) {
+        text.push_str(&views::sanitize(body));
+        text.push('\n');
+    }
+    text.push_str(&format!("confirm\t{token}\n"));
+    text
+}
+
+fn bounded_body(body: String) -> Result<String, Failure> {
+    if body.len() > COMMENT_BODY_MAX_BYTES {
+        return Err(Error::Validation { reason: COMMENT_BODY_TOO_LARGE.to_owned() }.into());
+    }
+    Ok(body)
+}
+
+fn optional_body(body: Option<String>) -> Result<Option<String>, Failure> {
+    body.map(bounded_body).transpose()
 }
 
 fn comment_body(args: CommentBodyArgs) -> Result<String, Failure> {
@@ -540,10 +477,7 @@ fn comment_body(args: CommentBodyArgs) -> Result<String, Failure> {
     if body.trim().is_empty() {
         return Err(Error::Validation { reason: COMMENT_BODY_EMPTY.to_owned() }.into());
     }
-    if body.len() > COMMENT_BODY_MAX_BYTES {
-        return Err(Error::Validation { reason: COMMENT_BODY_TOO_LARGE.to_owned() }.into());
-    }
-    Ok(body)
+    bounded_body(body)
 }
 
 fn repository(target: &ReviewTargetArgs) -> Result<ProviderRepository, Error> {
@@ -551,7 +485,7 @@ fn repository(target: &ReviewTargetArgs) -> Result<ProviderRepository, Error> {
 }
 
 impl CommentWriteCommand {
-    fn into_request(self) -> Result<(CommentWriteRequest, Option<String>), Failure> {
+    fn into_request(self) -> Result<(ProviderCommentWrite, Option<String>), Failure> {
         match self {
             Self::Reply { target, thread_id, root_comment_id, expected_head, body, confirm } => {
                 let request = ProviderReplyRequest {
@@ -562,7 +496,7 @@ impl CommentWriteCommand {
                     body: comment_body(body)?,
                     expected_head,
                 };
-                Ok((CommentWriteRequest::Reply(request), confirm))
+                Ok((ProviderCommentWrite::Reply(request), confirm))
             }
             Self::Resolve { target, thread_id, confirm } => {
                 Ok((resolve_request(&target, thread_id, true)?, confirm))
@@ -578,7 +512,7 @@ impl CommentWriteCommand {
                     comment_id,
                     body: comment_body(body)?,
                 };
-                Ok((CommentWriteRequest::Edit(request), confirm))
+                Ok((ProviderCommentWrite::Edit(request), confirm))
             }
             Self::Delete { target, kind, comment_id, confirm } => {
                 let request = ProviderDeleteCommentRequest {
@@ -587,7 +521,7 @@ impl CommentWriteCommand {
                     kind: kind.into(),
                     comment_id,
                 };
-                Ok((CommentWriteRequest::Delete(request), confirm))
+                Ok((ProviderCommentWrite::Delete(request), confirm))
             }
             Self::React { target, comment, content, remove, confirm } => {
                 let request = ProviderReactRequest {
@@ -598,7 +532,7 @@ impl CommentWriteCommand {
                     content: content.into(),
                     add: !remove,
                 };
-                Ok((CommentWriteRequest::React(request), confirm))
+                Ok((ProviderCommentWrite::React(request), confirm))
             }
             Self::Thread {
                 target,
@@ -636,7 +570,7 @@ impl CommentWriteCommand {
                     anchor,
                     body: comment_body(body)?,
                 };
-                Ok((CommentWriteRequest::NewThread(request), confirm))
+                Ok((ProviderCommentWrite::NewThread(request), confirm))
             }
             Self::Conversation { target, body, confirm } => {
                 let request = ProviderIssueCommentRequest {
@@ -644,7 +578,7 @@ impl CommentWriteCommand {
                     number: target.number,
                     body: comment_body(body)?,
                 };
-                Ok((CommentWriteRequest::IssueComment(request), confirm))
+                Ok((ProviderCommentWrite::IssueComment(request), confirm))
             }
             Self::PendingStart { target, expected_head, body, confirm } => {
                 let request = ProviderStartPendingRequest {
@@ -653,7 +587,7 @@ impl CommentWriteCommand {
                     expected_head,
                     body: optional_body(body)?,
                 };
-                Ok((CommentWriteRequest::StartPending(request), confirm))
+                Ok((ProviderCommentWrite::StartPending(request), confirm))
             }
             Self::PendingSubmit { target, review_id, expected_head, action, body, confirm } => {
                 let request = ProviderSubmitPendingRequest {
@@ -664,7 +598,7 @@ impl CommentWriteCommand {
                     action: action.into(),
                     body: optional_body(body)?,
                 };
-                Ok((CommentWriteRequest::SubmitPending(request), confirm))
+                Ok((ProviderCommentWrite::SubmitPending(request), confirm))
             }
             Self::Dismiss { target, review_id, message, confirm } => {
                 let request = ProviderDismissReviewRequest {
@@ -673,7 +607,7 @@ impl CommentWriteCommand {
                     review_id,
                     message,
                 };
-                Ok((CommentWriteRequest::DismissReview(request), confirm))
+                Ok((ProviderCommentWrite::DismissReview(request), confirm))
             }
             Self::Minimize { target, comment, classifier, confirm } => {
                 let request = ProviderMinimizeRequest {
@@ -683,7 +617,7 @@ impl CommentWriteCommand {
                     comment_id: comment.comment_id,
                     change: ProviderMinimizeChange::Minimize { classifier: classifier.into() },
                 };
-                Ok((CommentWriteRequest::Minimize(request), confirm))
+                Ok((ProviderCommentWrite::Minimize(request), confirm))
             }
         }
     }
@@ -693,8 +627,8 @@ fn resolve_request(
     target: &ReviewTargetArgs,
     thread_id: String,
     resolved: bool,
-) -> Result<CommentWriteRequest, Error> {
-    Ok(CommentWriteRequest::Resolve(ProviderResolveThreadRequest {
+) -> Result<ProviderCommentWrite, Error> {
+    Ok(ProviderCommentWrite::Resolve(ProviderResolveThreadRequest {
         repository: repository(target)?,
         number: target.number,
         thread_id,
@@ -711,12 +645,12 @@ pub async fn run(
     cached: store::ProviderRepositoryRecord,
 ) -> Result<Output, Failure> {
     let (request, confirm) = command.into_request()?;
-    let names = request.names();
+    let names = action_names(&request);
     let expected_link =
         linked_write_link(sql, local, linked, &cached, request.repository()).await?;
     let Some(token) = confirm else {
         let confirmation_token = confirmation_token(&request)?;
-        let text = request.preview_text(&confirmation_token);
+        let text = preview_text(&request, &confirmation_token);
         let preview = ProviderWritePreview { request, confirmation_token };
         return Output::new(names.preview, &preview, text);
     };
@@ -726,9 +660,7 @@ pub async fn run(
         local,
         expected_link,
         cached,
-        move || async move {
-            write_provider_review_comment_impl(service.as_ref(), request.into_write()).await
-        },
+        move || async move { write_provider_review_comment_impl(service.as_ref(), request).await },
     )
     .await?;
     submission_output(names.command, receipt)

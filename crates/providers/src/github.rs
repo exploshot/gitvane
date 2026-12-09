@@ -38,6 +38,7 @@ use crate::{transport::is_cloud_github_api, wire};
 pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
 pub const NEXT_UNVERIFIED_GHES_VERSION: [u32; 2] = [3, 22];
 pub(crate) const REVIEW_HEAD_CHANGED: &str = "review head changed";
+const REVIEW_NODE_ID_FIELD: &str = "review node id";
 const NO_MIN_PROBE_INTERVAL_SECONDS: i64 = 0;
 const INBOX_MIN_PROBE_INTERVAL_SECONDS: i64 = 300;
 const INVALID_GHES_ORIGINS: &str =
@@ -1830,7 +1831,7 @@ pub fn parse_review(value: &Value) -> Result<ReviewSummary> {
     Ok(ReviewSummary {
         id: wire::count(value, "id")?.to_string(),
         node_id: wire::optional_text(value, "node_id")?
-            .map(|raw| crate::github_mutations::node_id(&raw, "review node id"))
+            .map(|raw| crate::github_mutations::node_id(&raw, REVIEW_NODE_ID_FIELD))
             .transpose()?,
         author: login_or_ghost(value, "user")?,
         verdict,

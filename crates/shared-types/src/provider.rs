@@ -470,6 +470,7 @@ pub struct ProviderReviewComment {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderPendingReview {
     pub review_id: String,
+    pub commit_oid: String,
     pub body: String,
 }
 
@@ -587,7 +588,7 @@ pub struct ProviderStartPendingRequest {
     pub repository: ProviderRepository,
     pub number: u64,
     pub expected_head: String,
-    pub body: String,
+    pub body: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -607,7 +608,7 @@ pub struct ProviderSubmitPendingRequest {
     pub review_id: String,
     pub expected_head: String,
     pub action: ProviderReviewAction,
-    pub body: String,
+    pub body: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

@@ -184,8 +184,19 @@ fn review_receipt(
     if accepts(state) { Ok(node) } else { Err(wire::rejected(REVIEW_STATE_FIELD)) }
 }
 
-fn optional_review_body(raw: &str) -> Result<Option<String>> {
-    if raw.trim().is_empty() { Ok(None) } else { comment_body(raw, BODY_FIELD).map(Some) }
+macro_rules! review_receipt_of {
+    ($data:expr, $payload:ident, $review_id:expr, $accepts:expr) => {{
+        let review = $data
+            .$payload
+            .as_ref()
+            .and_then(|payload| payload.pull_request_review.as_ref())
+            .map(|review| (review.id.as_str(), review.state));
+        review_receipt(review, $review_id, $accepts)
+    }};
+}
+
+fn optional_review_body(raw: Option<&str>) -> Result<Option<String>> {
+    raw.map(|raw| comment_body(raw, BODY_FIELD)).transpose()
 }
 
 fn reaction_receipt(
@@ -227,6 +238,21 @@ impl GithubAdapter {
         Ok((id, change.head_oid))
     }
 
+    async fn pinned_pull_request_node(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+    ) -> Result<String> {
+        let (id, head_oid) = self.pull_request_node(repository, number).await?;
+        if head_oid == expected_head {
+            Ok(id)
+        } else {
+            Err(Error::Validation { reason: REVIEW_HEAD_CHANGED.to_owned() }
+                .with_dispatch_phase(DispatchPhase::PreSend))
+        }
+    }
+
     pub async fn create_review_thread(
         &self,
         repository: &RepositoryIdentity,
@@ -266,11 +292,8 @@ impl GithubAdapter {
                 )
             }
         };
-        let (pull_request_id, head_oid) = self.pull_request_node(repository, number).await?;
-        if head_oid != expected_head {
-            return Err(Error::Validation { reason: REVIEW_HEAD_CHANGED.to_owned() }
-                .with_dispatch_phase(DispatchPhase::PreSend));
-        }
+        let pull_request_id =
+            self.pinned_pull_request_node(repository, number, &expected_head).await?;
         let variables = add_pull_request_review_thread::Variables {
             pull_request_id,
             path,
@@ -297,25 +320,18 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         number: u64,
         expected_head: &str,
-        body: &str,
+        body: Option<&str>,
     ) -> Result<WriteOutcome<MutatedNode>> {
         let expected_head = wire::commit_oid(expected_head, EXPECTED_HEAD_FIELD)
             .map_err(|_| invalid_input(EXPECTED_HEAD_FIELD))?;
         let body = optional_review_body(body)?;
-        let (pull_request_id, head_oid) = self.pull_request_node(repository, number).await?;
-        if head_oid != expected_head {
-            return Err(Error::Validation { reason: REVIEW_HEAD_CHANGED.to_owned() }
-                .with_dispatch_phase(DispatchPhase::PreSend));
-        }
+        let pull_request_id =
+            self.pinned_pull_request_node(repository, number, &expected_head).await?;
         let variables =
             add_pull_request_review::Variables { pull_request_id, commit_oid: expected_head, body };
         self.write_mutation::<AddPullRequestReview, _>(variables, |data| {
-            let review = data
-                .add_pull_request_review
-                .as_ref()
-                .and_then(|payload| payload.pull_request_review.as_ref())
-                .map(|review| (review.id.as_str(), review.state));
-            review_receipt(review, None, |state| state == PullRequestReviewState::Pending)
+            review_receipt_of!(data, add_pull_request_review, None, |state| state
+                == PullRequestReviewState::Pending)
         })
         .await
     }
@@ -327,29 +343,19 @@ impl GithubAdapter {
         expected_head: &str,
         review_id: &str,
         verdict: ReviewVerdict,
-        body: &str,
+        body: Option<&str>,
     ) -> Result<WriteOutcome<MutatedNode>> {
         let expected_head = wire::commit_oid(expected_head, EXPECTED_HEAD_FIELD)
             .map_err(|_| invalid_input(EXPECTED_HEAD_FIELD))?;
         let review_id = node_id(review_id, REVIEW_ID_FIELD)?;
         let event = review_event(verdict)?;
         let body = optional_review_body(body)?;
-        let (_, head_oid) = self.pull_request_node(repository, number).await?;
-        if head_oid != expected_head {
-            return Err(Error::Validation { reason: REVIEW_HEAD_CHANGED.to_owned() }
-                .with_dispatch_phase(DispatchPhase::PreSend));
-        }
+        self.pinned_pull_request_node(repository, number, &expected_head).await?;
         let variables =
             submit_pull_request_review::Variables { review_id: review_id.clone(), event, body };
         self.write_mutation::<SubmitPullRequestReview, _>(variables, |data| {
-            let review = data
-                .submit_pull_request_review
-                .as_ref()
-                .and_then(|payload| payload.pull_request_review.as_ref())
-                .map(|review| (review.id.as_str(), review.state));
-            review_receipt(review, Some(&review_id), |state| {
-                state != PullRequestReviewState::Pending
-            })
+            review_receipt_of!(data, submit_pull_request_review, Some(&review_id), |state| state
+                != PullRequestReviewState::Pending)
         })
         .await
     }
@@ -361,14 +367,8 @@ impl GithubAdapter {
         let review_id = node_id(review_id, REVIEW_ID_FIELD)?;
         let variables = delete_pull_request_review::Variables { review_id: review_id.clone() };
         self.write_mutation::<DeletePullRequestReview, _>(variables, |data| {
-            let review = data
-                .delete_pull_request_review
-                .as_ref()
-                .and_then(|payload| payload.pull_request_review.as_ref())
-                .map(|review| (review.id.as_str(), review.state));
-            review_receipt(review, Some(&review_id), |state| {
-                state == PullRequestReviewState::Pending
-            })
+            review_receipt_of!(data, delete_pull_request_review, Some(&review_id), |state| state
+                == PullRequestReviewState::Pending)
         })
         .await
     }
@@ -384,14 +384,8 @@ impl GithubAdapter {
             message: comment_body(message, BODY_FIELD)?,
         };
         self.write_mutation::<DismissPullRequestReview, _>(variables, |data| {
-            let review = data
-                .dismiss_pull_request_review
-                .as_ref()
-                .and_then(|payload| payload.pull_request_review.as_ref())
-                .map(|review| (review.id.as_str(), review.state));
-            review_receipt(review, Some(&review_id), |state| {
-                state == PullRequestReviewState::Dismissed
-            })
+            review_receipt_of!(data, dismiss_pull_request_review, Some(&review_id), |state| state
+                == PullRequestReviewState::Dismissed)
         })
         .await
     }
@@ -407,12 +401,7 @@ impl GithubAdapter {
             body: comment_body(body, BODY_FIELD)?,
         };
         self.write_mutation::<UpdatePullRequestReview, _>(variables, |data| {
-            let review = data
-                .update_pull_request_review
-                .as_ref()
-                .and_then(|payload| payload.pull_request_review.as_ref())
-                .map(|review| (review.id.as_str(), review.state));
-            review_receipt(review, Some(&review_id), |_| true)
+            review_receipt_of!(data, update_pull_request_review, Some(&review_id), |_| true)
         })
         .await
     }

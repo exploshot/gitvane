@@ -29,6 +29,7 @@ const THREADS_SUBJECT: &str = "review threads";
 const THREAD_COMMENTS_SUBJECT: &str = "review thread comments";
 const CONVERSATION_PAGES_SUBJECT: &str = "conversation pages";
 const THREAD_NODE_FIELD: &str = "thread";
+const PENDING_REVIEW_FIELD: &str = "pending review";
 
 fn truncated(subject: &str, retrieved: usize) -> Error {
     Error::Provider {
@@ -62,14 +63,13 @@ impl GithubAdapter {
             self.collect_pages(&reviews_path, parse_review),
             self.collect_pages(&issue_path, parse_issue_comment),
         )?;
-        let (pending, submitted): (Vec<_>, Vec<_>) =
+        let (pending, reviews): (Vec<_>, Vec<_>) =
             reviews.into_iter().partition(|review| review.verdict == ReviewVerdict::Pending);
         let mut pending = pending.into_iter();
         let pending_review = pending.next();
         if pending.next().is_some() {
             return Err(wire::rejected(PENDING_REVIEW_FIELD));
         }
-        let reviews = submitted.into_iter().filter(|review| !review.body.is_empty()).collect();
         Ok(GithubConversation { threads, reviews, pending_review, issue_comments })
     }
 

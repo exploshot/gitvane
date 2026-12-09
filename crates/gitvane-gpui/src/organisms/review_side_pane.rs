@@ -67,6 +67,7 @@ pub struct ReviewSide<'a> {
     pub threads_status: ReviewThreadsStatus,
     pub pending_review: Option<&'a ProviderPendingReview>,
     pub confirming_pending_delete: bool,
+    pub pending_busy: bool,
     pub checks: &'a [ReviewCheck],
     pub check_runs: &'a [CheckRun],
     pub now_seconds: i64,
@@ -217,6 +218,7 @@ const PENDING_REVIEW_SUBMITS: [(ProviderReviewAction, &str, &str, ButtonKind); 3
 fn provider_pending_card(
     pending: &ProviderPendingReview,
     confirming_delete: bool,
+    busy: bool,
     on_action: &ReviewHandler,
 ) -> AnyElement {
     let body = if pending.body.trim().is_empty() {
@@ -230,7 +232,7 @@ fn provider_pending_card(
             *kind,
             *id,
             *label,
-            action_click(on_action, ReviewAction::SubmitProviderPending(*action)),
+            press_if(!busy, action_click(on_action, ReviewAction::SubmitProviderPending(*action))),
         )
     });
     let danger = if confirming_delete {
@@ -244,13 +246,16 @@ fn provider_pending_card(
                 ButtonKind::Danger,
                 REVIEW_PROVIDER_PENDING_CONFIRM_ID,
                 copy::PENDING_REVIEW_DELETE,
-                action_click(on_action, ReviewAction::ConfirmDeleteProviderPending),
+                press_if(
+                    !busy,
+                    action_click(on_action, ReviewAction::ConfirmDeleteProviderPending),
+                ),
             ))
             .child(button(
                 ButtonKind::Secondary,
                 REVIEW_PROVIDER_PENDING_CANCEL_ID,
                 copy::THREAD_CANCEL,
-                action_click(on_action, ReviewAction::CancelDeleteProviderPending),
+                press_if(!busy, action_click(on_action, ReviewAction::CancelDeleteProviderPending)),
             ))
     } else {
         div()
@@ -260,13 +265,13 @@ fn provider_pending_card(
                 ButtonKind::Secondary,
                 REVIEW_PROVIDER_PENDING_EDIT_ID,
                 copy::PENDING_REVIEW_EDIT,
-                action_click(on_action, ReviewAction::EditProviderPending),
+                press_if(!busy, action_click(on_action, ReviewAction::EditProviderPending)),
             ))
             .child(button(
                 ButtonKind::Danger,
                 REVIEW_PROVIDER_PENDING_DELETE_ID,
                 copy::PENDING_REVIEW_DELETE,
-                action_click(on_action, ReviewAction::AskDeleteProviderPending),
+                press_if(!busy, action_click(on_action, ReviewAction::AskDeleteProviderPending)),
             ))
     };
     side_card()
@@ -280,9 +285,14 @@ fn provider_pending_card(
 }
 
 fn threads_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
-    let pending = props
-        .pending_review
-        .map(|pending| provider_pending_card(pending, props.confirming_pending_delete, on_action));
+    let pending = props.pending_review.map(|pending| {
+        provider_pending_card(
+            pending,
+            props.confirming_pending_delete,
+            props.pending_busy,
+            on_action,
+        )
+    });
     pending.into_iter().chain(thread_list_rows(props, on_action)).collect()
 }
 

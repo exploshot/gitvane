@@ -119,6 +119,7 @@ pub struct ReviewThreadComment {
     pub minimized: Option<ProviderMinimizedReason>,
     pub permissions: Option<ProviderCommentPermissions>,
     pub review_state: Option<ProviderReviewState>,
+    pub viewer_can_dismiss: bool,
 }
 
 impl ReviewThreadComment {
@@ -143,6 +144,7 @@ impl ReviewThreadComment {
     pub fn can_dismiss(&self) -> bool {
         self.kind == Some(ProviderCommentKind::ReviewSummary)
             && self.node_id.is_some()
+            && self.viewer_can_dismiss
             && matches!(
                 self.review_state,
                 Some(ProviderReviewState::Approved | ProviderReviewState::ChangesRequested)
@@ -753,7 +755,7 @@ impl ProviderReviewModel {
                     review_id: pending.review_id.clone(),
                     expected_head: head.ok_or_else(thread_write_unavailable)?,
                     action: *action,
-                    body: pending.body.clone(),
+                    body: Some(pending.body.clone()).filter(|body| !body.trim().is_empty()),
                 }))
             }
             ThreadWrite::DeletePending => {
@@ -1246,7 +1248,8 @@ impl ProviderReviewModel {
         let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) else {
             return Ok(Vec::new());
         };
-        let (threads, refusals) = thread_rows(&page.items, &request.head_oid);
+        let (threads, refusals) =
+            thread_rows(&page.items, &request.head_oid, self.target.can_write == Some(true));
         self.pending_review = page.pending_review;
         self.set_threads(threads, ReviewThreadsStatus::Loaded)?;
         Ok(refusals)
@@ -1585,6 +1588,7 @@ struct ThreadGroup<'a> {
 fn thread_comment(
     comment: &ProviderReviewComment,
     original: Option<&[String]>,
+    viewer_can_dismiss: bool,
 ) -> ReviewThreadComment {
     ReviewThreadComment {
         node_id: comment.node_id.clone(),
@@ -1599,6 +1603,7 @@ fn thread_comment(
         minimized: comment.minimized.clone(),
         permissions: comment.permissions,
         review_state: comment.review_state,
+        viewer_can_dismiss,
     }
 }
 
@@ -1628,6 +1633,7 @@ fn refuse<T>(
 fn thread_rows(
     comments: &[ProviderReviewComment],
     head_oid: &str,
+    viewer_can_dismiss: bool,
 ) -> (Vec<Arc<ReviewThread>>, Vec<ThreadRefusal>) {
     let mut refusals = Vec::new();
     let mut groups: Vec<ThreadGroup<'_>> = Vec::new();
@@ -1699,7 +1705,7 @@ fn thread_rows(
             raw_original,
             comments: std::iter::once(head)
                 .chain(group.replies.iter().copied())
-                .map(|comment| thread_comment(comment, original.as_deref()))
+                .map(|comment| thread_comment(comment, original.as_deref(), viewer_can_dismiss))
                 .collect(),
         });
     }

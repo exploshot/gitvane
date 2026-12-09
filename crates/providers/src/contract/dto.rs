@@ -155,6 +155,18 @@ pub enum ReviewVerdict {
     Dismissed,
 }
 
+impl From<ReviewVerdict> for shared_types::provider::ProviderReviewState {
+    fn from(verdict: ReviewVerdict) -> Self {
+        match verdict {
+            ReviewVerdict::Approved => Self::Approved,
+            ReviewVerdict::ChangesRequested => Self::ChangesRequested,
+            ReviewVerdict::Commented => Self::Commented,
+            ReviewVerdict::Pending => Self::Pending,
+            ReviewVerdict::Dismissed => Self::Dismissed,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewSummary {
     pub id: String,

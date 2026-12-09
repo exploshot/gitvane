@@ -8,7 +8,7 @@ use shared_types::provider::{
 };
 
 use crate::contract::{
-    dto::{CommentAnchor, DiffSide, ReviewComment},
+    dto::{CommentAnchor, DiffSide, ReviewComment, ReviewVerdict},
     sync::FullDatabaseId,
     time::Timestamp,
 };
@@ -403,12 +403,13 @@ fn rest_association(raw: &str) -> Result<ProviderAuthorAssociation> {
 
 fn review_state(state: PullRequestReviewState) -> ProviderReviewState {
     match state {
-        PullRequestReviewState::Pending => ProviderReviewState::Pending,
-        PullRequestReviewState::Commented => ProviderReviewState::Commented,
-        PullRequestReviewState::Approved => ProviderReviewState::Approved,
-        PullRequestReviewState::ChangesRequested => ProviderReviewState::ChangesRequested,
-        PullRequestReviewState::Dismissed => ProviderReviewState::Dismissed,
+        PullRequestReviewState::Pending => ReviewVerdict::Pending,
+        PullRequestReviewState::Commented => ReviewVerdict::Commented,
+        PullRequestReviewState::Approved => ReviewVerdict::Approved,
+        PullRequestReviewState::ChangesRequested => ReviewVerdict::ChangesRequested,
+        PullRequestReviewState::Dismissed => ReviewVerdict::Dismissed,
     }
+    .into()
 }
 
 fn reaction(content: ReactionContent) -> ProviderReaction {

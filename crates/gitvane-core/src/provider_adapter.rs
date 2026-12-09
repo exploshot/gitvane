@@ -44,8 +44,8 @@ use shared_types::provider::{
     ProviderNewThreadRequest, ProviderPendingReview, ProviderProfile, ProviderPullRequestAction,
     ProviderPullRequestActionReceipt, ProviderReactRequest, ProviderReaction, ProviderReplyRequest,
     ProviderRepository, ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
-    ProviderReviewReceipt, ProviderReviewState, ProviderStartPendingRequest,
-    ProviderSubmitPendingRequest, ProviderTokenKind,
+    ProviderReviewReceipt, ProviderStartPendingRequest, ProviderSubmitPendingRequest,
+    ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -63,6 +63,10 @@ const GITHUB_CONVERSATION_SINGLE_PAGE: &str =
     "GitHub conversations load as one page; no further page exists";
 const GITHUB_REVIEW_SUMMARY_UNDATED: &str = "GitHub review summary has no submission time";
 const GITHUB_PENDING_REVIEW_UNIDENTIFIED: &str = "GitHub pending review has no node id";
+const GITHUB_PENDING_REVIEW_UNPINNED: &str = "GitHub pending review has no commit";
+const GITHUB_REVIEW_SUMMARY_UNIDENTIFIED: &str = "GitHub review has no node id";
+const PENDING_REVIEW_HEAD_MISMATCH: &str =
+    "The pending review was started on another head. Refresh before submitting.";
 const REVIEW_SUMMARY_THREAD_PREFIX: &str = "review-summary:";
 const ISSUE_COMMENT_THREAD_PREFIX: &str = "issue-comment:";
 const GITHUB_REVIEW_SCOPE: &str = "repo";
@@ -592,8 +596,8 @@ impl Adapter {
                         reason: GITHUB_CONVERSATION_SINGLE_PAGE.to_owned(),
                     });
                 }
-                let conversation = adapter.conversation(repository, number).await?;
-                let pending_review = conversation.pending_review.clone().map(pending_review_dto);
+                let mut conversation = adapter.conversation(repository, number).await?;
+                let pending_review = conversation.pending_review.take().map(pending_review_dto);
                 Ok(ProviderCommentPage {
                     items: conversation_dtos(conversation)?,
                     pending_review: pending_review.transpose()?,
@@ -783,6 +787,17 @@ fn conversation_dtos(
         }
     }
     for review in conversation.reviews {
+        if review.body.is_empty()
+            && !matches!(
+                review.verdict,
+                domain::ReviewVerdict::Approved | domain::ReviewVerdict::ChangesRequested
+            )
+        {
+            continue;
+        }
+        let node_id = review.node_id.ok_or_else(|| Error::Validation {
+            reason: GITHUB_REVIEW_SUMMARY_UNIDENTIFIED.to_owned(),
+        })?;
         let thread_id = format!("{REVIEW_SUMMARY_THREAD_PREFIX}{}", review.id);
         let created_at = review.submitted_at.ok_or_else(|| Error::Validation {
             reason: GITHUB_REVIEW_SUMMARY_UNDATED.to_owned(),
@@ -796,10 +811,10 @@ fn conversation_dtos(
         };
         let mut item = comment_dto(summary, Some(thread_id), None);
         item.head_oid = review.commit_oid;
-        item.kind = review.node_id.is_some().then_some(ProviderCommentKind::ReviewSummary);
-        item.review_state = Some(review_state(review.verdict));
-        item.review_id = review.node_id.clone();
-        item.node_id = review.node_id;
+        item.kind = Some(ProviderCommentKind::ReviewSummary);
+        item.review_state = Some(review.verdict.into());
+        item.review_id = Some(node_id.clone());
+        item.node_id = Some(node_id);
         items.push(item);
     }
     for comment in conversation.issue_comments {
@@ -1142,8 +1157,11 @@ enum TargetScope {
     Comment,
     PendingReview,
     SubmittedReview,
+    AnyReview,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", tag = "verb", content = "request")]
 pub enum ProviderCommentWrite {
     Reply(ProviderReplyRequest),
     Resolve(ProviderResolveThreadRequest),
@@ -1175,7 +1193,7 @@ impl ProviderCommentWrite {
         }
     }
 
-    fn number(&self) -> u64 {
+    pub fn number(&self) -> u64 {
         match self {
             Self::Reply(request) => request.number,
             Self::Resolve(request) => request.number,
@@ -1191,7 +1209,7 @@ impl ProviderCommentWrite {
         }
     }
 
-    fn target(&self) -> Option<&str> {
+    pub fn target(&self) -> Option<&str> {
         match self {
             Self::Reply(request) => Some(&request.thread_id),
             Self::Resolve(request) => Some(&request.thread_id),
@@ -1211,8 +1229,8 @@ impl ProviderCommentWrite {
             Self::Edit(ProviderEditCommentRequest {
                 kind: ProviderCommentKind::ReviewSummary,
                 ..
-            })
-            | Self::Delete(ProviderDeleteCommentRequest {
+            }) => TargetScope::AnyReview,
+            Self::Delete(ProviderDeleteCommentRequest {
                 kind: ProviderCommentKind::ReviewSummary,
                 ..
             })
@@ -1268,14 +1286,9 @@ pub async fn write_review_comment(
         _ => {}
     }
     let repository = repository_identity(adapter.scope(), write.repository())?;
-    let pinned_head = match &write {
-        ProviderCommentWrite::Reply(request) => Some(&request.expected_head),
-        ProviderCommentWrite::SubmitPending(request) => Some(&request.expected_head),
-        _ => None,
-    };
-    if let Some(expected_head) = pinned_head {
-        let current = adapter.request(&repository, write.number()).await?;
-        if current.head_oid != *expected_head {
+    if let ProviderCommentWrite::Reply(request) = &write {
+        let current = adapter.request(&repository, request.number).await?;
+        if current.head_oid != request.expected_head {
             return Err(invalid(REVIEW_HEAD_CHANGED));
         }
     }
@@ -1283,6 +1296,15 @@ pub async fn write_review_comment(
         let conversation = github.conversation(&repository, write.number()).await?;
         if !conversation_contains(&conversation, target, write.target_scope()) {
             return Err(invalid(COMMENT_NOT_IN_PULL_REQUEST));
+        }
+        if let ProviderCommentWrite::SubmitPending(request) = &write {
+            let pending_commit = conversation
+                .pending_review
+                .as_ref()
+                .and_then(|review| review.commit_oid.as_deref());
+            if pending_commit != Some(request.expected_head.as_str()) {
+                return Err(invalid(PENDING_REVIEW_HEAD_MISMATCH));
+            }
         }
     }
     let outcome = match write {
@@ -1317,7 +1339,7 @@ pub async fn write_review_comment(
                     &repository,
                     request.number,
                     &request.expected_head,
-                    &request.body,
+                    request.body.as_deref(),
                 )
                 .await?
         }
@@ -1329,7 +1351,7 @@ pub async fn write_review_comment(
                     &request.expected_head,
                     &request.review_id,
                     review_verdict(request.action),
-                    &request.body,
+                    request.body.as_deref(),
                 )
                 .await?
         }
@@ -1386,10 +1408,19 @@ fn conversation_contains(conversation: &GithubConversation, id: &str, scope: Tar
             .pending_review
             .as_ref()
             .is_some_and(|review| review.node_id.as_deref() == Some(id)),
-        TargetScope::SubmittedReview => {
-            conversation.reviews.iter().any(|review| review.node_id.as_deref() == Some(id))
+        TargetScope::SubmittedReview => submitted_review_contains(conversation, id),
+        TargetScope::AnyReview => {
+            submitted_review_contains(conversation, id)
+                || conversation
+                    .pending_review
+                    .as_ref()
+                    .is_some_and(|review| review.node_id.as_deref() == Some(id))
         }
     }
+}
+
+fn submitted_review_contains(conversation: &GithubConversation, id: &str) -> bool {
+    conversation.reviews.iter().any(|review| review.node_id.as_deref() == Some(id))
 }
 
 pub fn review_verdict(action: ProviderReviewAction) -> domain::ReviewVerdict {
@@ -1400,21 +1431,14 @@ pub fn review_verdict(action: ProviderReviewAction) -> domain::ReviewVerdict {
     }
 }
 
-fn review_state(verdict: domain::ReviewVerdict) -> ProviderReviewState {
-    match verdict {
-        domain::ReviewVerdict::Approved => ProviderReviewState::Approved,
-        domain::ReviewVerdict::ChangesRequested => ProviderReviewState::ChangesRequested,
-        domain::ReviewVerdict::Commented => ProviderReviewState::Commented,
-        domain::ReviewVerdict::Pending => ProviderReviewState::Pending,
-        domain::ReviewVerdict::Dismissed => ProviderReviewState::Dismissed,
-    }
-}
-
 fn pending_review_dto(review: domain::ReviewSummary) -> Result<ProviderPendingReview, Error> {
     let review_id = review.node_id.ok_or_else(|| Error::Validation {
         reason: GITHUB_PENDING_REVIEW_UNIDENTIFIED.to_owned(),
     })?;
-    Ok(ProviderPendingReview { review_id, body: review.body })
+    let commit_oid = review
+        .commit_oid
+        .ok_or_else(|| Error::Validation { reason: GITHUB_PENDING_REVIEW_UNPINNED.to_owned() })?;
+    Ok(ProviderPendingReview { review_id, commit_oid, body: review.body })
 }
 
 fn reaction_content(reaction: ProviderReaction) -> ReactionContent {

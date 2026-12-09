@@ -1,6 +1,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
+use gitvane_core::multiplan_pull_request::{BranchPullRequest, LinkedBranchRepository};
+use serde::{Deserialize, Serialize};
 use shared_errors::{Error, MultiplanRejection};
 use shared_types::multiplan::{
     MultiplanAgentQuestionsRequest, MultiplanAnswerRequest, MultiplanAskRequest,
@@ -12,11 +14,25 @@ use workspace_runtime::multiplan;
 use workspace_runtime::multiplan_actions;
 use workspace_runtime::multiplan_questions::{self, LOCAL_DECISION_ACTOR};
 
+use crate::commands::pr_action::{CONFIRM_HELP, DEFAULT_REMOTE_NAME};
+use crate::commands::pr_create::created_pull_request_output;
+use crate::commands::review_provider::{
+    ProviderWritePreview, confirmation_token, require_confirmation,
+};
+use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
+use crate::views;
 
 const APPROVE_COMMAND: &str = "multiplan.approve";
 const APPROVE_HELP: &str = "Approve one multiplan PR for its current content";
+const OPEN_PR_COMMAND: &str = "multiplan.open-pr";
+const OPEN_PR_PREVIEW_COMMAND: &str = "multiplan.open-pr-preview";
+const OPEN_PR_ABOUT: &str = "Open a provider pull request from a planned local branch";
+const OPEN_PR_BASE_HELP: &str = "Branch to merge into; defaults to the provider default branch";
+const OPEN_PR_BODY_HELP: &str = "Pull request description";
+const OPEN_PR_DRAFT_HELP: &str = "Open the pull request as a draft";
+const OPEN_PR_REMOTE_HELP: &str = "Git remote that holds the branch";
 const READ_COMMAND: &str = "multiplan.read";
 const READ_HELP: &str = "Mark one multiplan PR read for its current content";
 const READ_SUCCESS_LABEL: &str = "Read";
@@ -84,6 +100,20 @@ const QUESTION_SUGGESTION_HELP: &str = "Accept or dismiss an agent suggestion";
 const ACCEPT_SUGGESTION_HELP: &str = "Accept the suggested question";
 const DISMISS_SUGGESTION_HELP: &str = "Dismiss the suggested question";
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct OpenPullRequestBinding {
+    multiplan_id: String,
+    pr_key: String,
+    revision: i64,
+    content_hash: String,
+    head_branch: String,
+    base_branch: Option<String>,
+    body: String,
+    draft: bool,
+    remote_name: String,
+}
+
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum MultiplanCommand {
     #[command(about = CREATE_ABOUT)]
@@ -141,6 +171,29 @@ pub enum MultiplanCommand {
         revision: i64,
         #[arg(long, help = PR_CONTENT_HASH_HELP)]
         content_hash: String,
+    },
+    #[command(name = "open-pr", about = OPEN_PR_ABOUT)]
+    OpenPr {
+        #[arg(help = MULTIPLAN_ID_HELP)]
+        multiplan_id: String,
+        #[arg(help = PR_KEY_HELP)]
+        pr_key: String,
+        #[arg(long, help = REVISION_HELP)]
+        revision: i64,
+        #[arg(long, help = PR_CONTENT_HASH_HELP)]
+        content_hash: String,
+        #[arg(long, value_parser = crate::parse_text, help = OPEN_PR_BASE_HELP)]
+        base: Option<String>,
+        #[arg(long, default_value = "", help = OPEN_PR_BODY_HELP)]
+        body: String,
+        #[arg(long, help = OPEN_PR_DRAFT_HELP)]
+        draft: bool,
+        #[arg(long, value_parser = crate::parse_text, default_value = DEFAULT_REMOTE_NAME, help = OPEN_PR_REMOTE_HELP)]
+        remote_name: String,
+        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+        confirm: Option<String>,
+        #[command(flatten)]
+        token: TokenArgs,
     },
     #[command(about = GOAL_ABOUT)]
     Goal {
@@ -432,6 +485,65 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                     analysis.snapshot.multiplan.revision
                 ),
             )
+        }
+        MultiplanCommand::OpenPr {
+            multiplan_id,
+            pr_key,
+            revision,
+            content_hash,
+            base,
+            body,
+            draft,
+            remote_name,
+            confirm,
+            token,
+        } => {
+            let target = multiplan_actions::open_pull_request_target(
+                &store,
+                &multiplan_id,
+                &pr_key,
+                revision,
+                &content_hash,
+            )
+            .await?;
+            let binding = OpenPullRequestBinding {
+                multiplan_id,
+                pr_key,
+                revision,
+                content_hash,
+                head_branch: target.head_branch.clone(),
+                base_branch: base.clone(),
+                body: body.clone(),
+                draft,
+                remote_name: remote_name.clone(),
+            };
+            let Some(confirmation) = confirm else {
+                let token = confirmation_token(&binding)?;
+                let text = format!(
+                    "{}\t{}\nconfirm\t{token}\n",
+                    views::sanitize(&target.head_branch),
+                    views::sanitize(&target.title),
+                );
+                let preview = ProviderWritePreview { request: binding, confirmation_token: token };
+                return Output::new(OPEN_PR_PREVIEW_COMMAND, &preview, text);
+            };
+            require_confirmation(&confirmation, &binding)?;
+            let repository = LinkedBranchRepository::resolve(
+                &store,
+                std::path::Path::new(&target.repository_path),
+            )
+            .await?;
+            let token = token.provider_token(repository.profile())?;
+            let request = BranchPullRequest {
+                head_branch: target.head_branch,
+                base_branch: base,
+                title: target.title,
+                body,
+                draft,
+                remote_name: &remote_name,
+            };
+            let created = repository.create_pull_request(&store, token, request).await?;
+            created_pull_request_output(OPEN_PR_COMMAND, created)
         }
         MultiplanCommand::Goal { multiplan_id, text, revision } => {
             let Some(text) = text else {

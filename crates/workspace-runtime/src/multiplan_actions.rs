@@ -2,15 +2,17 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, MultiplanRejection, Result};
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanAnswerRequest, MultiplanBuildWindow, MultiplanPr,
-    MultiplanQuestionTransitionRequest, MultiplanRankedPr, MultiplanReadMark, MultiplanSnapshot,
-    MultiplanSuggestionResolution, MultiplanSuggestionResolutionRequest,
+    MultiplanPrSource, MultiplanPrStatus, MultiplanQuestionTransitionRequest, MultiplanRankedPr,
+    MultiplanReadMark, MultiplanRepositoryState, MultiplanSnapshot, MultiplanSuggestionResolution,
+    MultiplanSuggestionResolutionRequest,
 };
+use shared_types::review_target::valid_branch_name;
 use store::SqlStore;
 
-use crate::multiplan::{load_and_analyse_multiplan, now_ms};
+use crate::multiplan::{load_and_analyse_multiplan, now_ms, repository_path};
 use crate::multiplan_imports::current_analysis;
 use crate::multiplan_questions::{
-    LOCAL_DECISION_ACTOR, answer_question, reopen_question, resolve_suggestion,
+    LOCAL_DECISION_ACTOR, answer_question, reopen_question, resolve_pr_key, resolve_suggestion,
 };
 
 pub enum QuestionCommand {
@@ -23,6 +25,14 @@ pub enum QuestionCommand {
 pub const NEXT_LIMIT: usize = 5;
 const ID_RANDOM_BYTES: usize = 16;
 const INITIAL_REVISION: i64 = 1;
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenPullRequestTarget {
+    pub repository_path: String,
+    pub head_branch: String,
+    pub title: String,
+}
 
 fn refused(reason: MultiplanRejection) -> Error {
     Error::Multiplan { reason }
@@ -271,4 +281,36 @@ pub async fn window_set(
     let mut snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
     snapshot.build_window = Some(window);
     commit(store, snapshot, expected_revision, now_ms)
+}
+
+pub async fn open_pull_request_target(
+    store: &SqlStore,
+    multiplan_id: &str,
+    pr_key: &str,
+    expected_revision: i64,
+    expected_content_hash: &str,
+) -> Result<OpenPullRequestTarget> {
+    let pr_id = resolve_pr_key(store, multiplan_id, pr_key)?;
+    let snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
+    let pr = checked_pr(&snapshot, &pr_id, expected_revision, expected_content_hash)?;
+    if pr.status == MultiplanPrStatus::Merged {
+        return Err(refused(MultiplanRejection::AlreadyMerged));
+    }
+    if pr.repository_state != MultiplanRepositoryState::Available {
+        return Err(refused(MultiplanRejection::RepositoryUnavailable));
+    }
+    let head_branch = match &pr.source {
+        MultiplanPrSource::Local { branch_ref } => branch_ref
+            .strip_prefix(LOCAL_BRANCH_PREFIX)
+            .filter(|name| valid_branch_name(name))
+            .ok_or_else(|| refused(MultiplanRejection::InvalidState))?,
+        MultiplanPrSource::Provider { .. } => {
+            return Err(refused(MultiplanRejection::InvalidState));
+        }
+    };
+    Ok(OpenPullRequestTarget {
+        repository_path: repository_path(store, &pr.repository_id).await?,
+        head_branch: head_branch.to_owned(),
+        title: pr.title.clone(),
+    })
 }

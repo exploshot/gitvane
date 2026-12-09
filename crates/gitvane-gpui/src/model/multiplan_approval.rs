@@ -1,3 +1,4 @@
+use gitvane_core::cli_provider::CreatedPullRequest;
 use shared_errors::Result;
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::multiplan::{
@@ -50,6 +51,7 @@ pub struct MultiplanApprovalView {
     pub reason: Option<String>,
     pub can_approve: bool,
     pub can_start: bool,
+    pub can_open_pr: bool,
     pub can_refresh: bool,
 }
 
@@ -172,10 +174,20 @@ impl MultiplanApprovalView {
                                 | MultiplanPrStatus::ReadyMerge
                         )
                 }),
+            can_open_pr: can_build
+                && selection.is_some_and(|(pr, _)| !matches!(pr.status, MultiplanPrStatus::Merged)),
             can_refresh: !busy,
             reason,
             target,
         })
+    }
+}
+
+pub fn ensure_pull_request_created(created: &CreatedPullRequest) -> Result<()> {
+    if created.confirmed {
+        Ok(())
+    } else {
+        Err(invalid(created.detail.as_deref().unwrap_or(copy::MULTIPLAN_OPEN_PR_FAILED)))
     }
 }
 

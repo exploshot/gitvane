@@ -189,6 +189,13 @@ pub async fn run(
         move || async move { linked.create_pull_request(&sql, &connection, &request).await }
     })
     .await?;
+    created_pull_request_output(CREATE_COMMAND, created)
+}
+
+pub(crate) fn created_pull_request_output(
+    command: &'static str,
+    created: gitvane_core::cli_provider::CreatedPullRequest,
+) -> Result<Output, Failure> {
     let confirmed = created.confirmed;
     let mut text = match (&created.number, &created.web_url) {
         (Some(number), Some(url)) => format!("#{number}\t{}\n", views::sanitize(url)),
@@ -197,6 +204,6 @@ pub async fn run(
     for line in created.detail.iter().chain(created.sync_error.iter()) {
         text.push_str(&format!("{}\n", views::sanitize(line)));
     }
-    let output = Output::new(CREATE_COMMAND, &created, text)?;
+    let output = Output::new(command, &created, text)?;
     if confirmed { Ok(output) } else { Ok(output.with_exit_class(ErrorClass::Conflict)) }
 }

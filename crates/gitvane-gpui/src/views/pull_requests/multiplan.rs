@@ -11,6 +11,7 @@ use crate::messages::{MessageKey, MessageKind};
 use crate::model::{
     AskAction, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover,
     MultiplanSection, QuestionAction, available_stacks, ensure_build_started,
+    ensure_pull_request_created,
 };
 use crate::organisms::{CanvasAction, pan_zoom_action};
 use crate::pull_requests::{
@@ -479,6 +480,29 @@ impl PullRequestPanel {
             copy::MULTIPLAN_START_FAILED,
             async move {
                 ensure_build_started(&starting.await?)?;
+                reloading.await
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn open_multiplan_pull_request(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.multiplan.approval().and_then(|view| view.target.clone()) else {
+            return;
+        };
+        let runtime = self.runtime.clone();
+        let opening = runtime.open_multiplan_pull_request(
+            target.multiplan_id.clone(),
+            target.pr_key,
+            target.revision,
+            target.content_hash,
+        );
+        let reloading = runtime.multiplan_analysis(target.multiplan_id);
+        self.run_multiplan_action(
+            copy::JOB_OPENING_MULTIPLAN_PR,
+            copy::MULTIPLAN_OPEN_PR_FAILED,
+            async move {
+                ensure_pull_request_created(&opening.await?)?;
                 reloading.await
             },
             cx,

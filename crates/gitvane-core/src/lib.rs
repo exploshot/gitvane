@@ -24,6 +24,7 @@ pub mod issue_references;
 pub mod issue_trackers;
 pub mod live_jobs;
 pub mod model_providers;
+pub mod multiplan_pull_request;
 pub mod oauth;
 pub mod pr_fact_refresh;
 pub mod provider_account_state;

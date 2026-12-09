@@ -407,10 +407,16 @@ fn the_gui_opener_measures_the_existing_cache_after_the_schema_writes() {
     let (database, created) = store::open_gui_cache_store_report(root.path()).expect("first open");
     assert_eq!(created, store::CacheCompaction::NotAttempted);
     drop(database);
+    let bytes_after_schema =
+        std::fs::metadata(cache_file_path(root.path())).expect("cache file metadata").len();
 
     let (database, reopened) =
         store::open_gui_cache_store_report(root.path()).expect("reopen created cache");
-    assert!(measured_file_bytes(&reopened) > 0, "the measured size must follow the schema writes");
+    assert_eq!(
+        measured_file_bytes(&reopened),
+        bytes_after_schema,
+        "the measured size must equal the file after the schema writes"
+    );
     drop(database);
 }
 

@@ -1,5 +1,7 @@
 use shared_errors::Error;
-use shared_types::provider::{ProviderMinimizedReason, ProviderReviewComment};
+use shared_types::provider::{
+    ProviderMinimizedReason, ProviderReviewComment, ProviderReviewThread,
+};
 
 use crate::commands::review_provider_comment::{ClassifierArg, ReactionArg, value_name};
 use crate::views::sanitize;
@@ -20,16 +22,16 @@ const COMMENT_INDENT: &str = "  ";
 
 pub fn lines(comments: &[ProviderReviewComment]) -> Result<Vec<String>, Error> {
     let mut out = Vec::new();
-    for thread in comments.chunk_by(|a, b| a.thread_id.is_some() && a.thread_id == b.thread_id) {
-        out.push(thread_header(&thread[0]));
-        for comment in thread {
+    for thread in ProviderReviewThread::group(comments) {
+        out.push(thread_header(&thread));
+        for comment in &thread.comments {
             comment_lines(comment, &mut out)?;
         }
     }
     Ok(out)
 }
 
-fn thread_header(first: &ProviderReviewComment) -> String {
+fn thread_header(first: &ProviderReviewThread) -> String {
     let mut fields = vec![match (&first.path, first.line) {
         (Some(path), Some(line)) => format!("{}{PATH_LINE_SEPARATOR}{line}", sanitize(path)),
         (Some(path), None) => sanitize(path),

@@ -468,6 +468,35 @@ pub struct ProviderReviewComment {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProviderReviewThread {
+    pub thread_id: Option<String>,
+    pub resolved: Option<bool>,
+    pub outdated: Option<bool>,
+    pub path: Option<String>,
+    pub line: Option<u64>,
+    pub side: Option<crate::DiffSide>,
+    pub comments: Vec<ProviderReviewComment>,
+}
+
+impl ProviderReviewThread {
+    pub fn group(comments: &[ProviderReviewComment]) -> Vec<Self> {
+        comments
+            .chunk_by(|a, b| a.thread_id.is_some() && a.thread_id == b.thread_id)
+            .map(|run| Self {
+                thread_id: run[0].thread_id.clone(),
+                resolved: run[0].resolved,
+                outdated: run[0].outdated,
+                path: run[0].path.clone(),
+                line: run[0].line,
+                side: run[0].side,
+                comments: run.to_vec(),
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProviderPendingReview {
     pub review_id: String,
     pub commit_oid: String,

@@ -615,7 +615,6 @@ impl RepositoryWatchService {
                 watch_tree(&mut watcher, &worker_relevance, path.clone(), &mut walked)?;
         }
         let worker_stop = Arc::clone(&stop);
-        let exit_stop = Arc::clone(&stop);
         let exited = Arc::new(AtomicBool::new(false));
         let worker_exited = Arc::clone(&exited);
         let state = Arc::downgrade(&self.state);
@@ -645,14 +644,14 @@ impl RepositoryWatchService {
             .spawn(move || {
                 let result = run_events(
                     receiver,
-                    worker_stop,
+                    Arc::clone(&worker_stop),
                     topology_changed,
                     last_error,
                     Arc::clone(&emit),
                     event_template,
                     worker_context,
                 );
-                let exit_detail = (!exit_stop.load(Ordering::Acquire)).then(|| {
+                let exit_detail = (!worker_stop.load(Ordering::Acquire)).then(|| {
                     result
                         .as_ref()
                         .err()
@@ -679,14 +678,12 @@ impl RepositoryWatchService {
                     }
                 }
                 let exit_event = RepositoryWatchEvent { error: exit_detail, ..exit_event };
-                match report_exit {
-                    Some(report) => report(exit_event),
-                    None if exit_event.error.is_some() => {
-                        if let Err(error) = emit(exit_event) {
-                            eprintln!("repository watcher exit not delivered: {error}");
-                        }
-                    }
-                    None => {}
+                if let Some(report) = report_exit {
+                    report(exit_event);
+                } else if exit_event.error.is_some()
+                    && let Err(error) = emit(exit_event)
+                {
+                    eprintln!("repository watcher exit not delivered: {error}");
                 }
                 result
             })
@@ -1177,11 +1174,6 @@ fn run_events(
                         Ok(mut changes) => changes
                             .replace(BTreeSet::new())
                             .map(|changes| changes.into_iter().collect()),
-                        Err(error) if terminal => {
-                            event.ref_changes = None;
-                            emit(event.clone())?;
-                            return Err(error);
-                        }
                         Err(error) => return Err(error),
                     },
                     None => None,

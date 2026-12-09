@@ -49,11 +49,7 @@ impl Entry {
         .with_exit_report({
             let fanned = Arc::clone(&fan);
             move |event| {
-                let mut fan = fanned.blocking_lock();
-                if event.error.is_none() {
-                    fan.sinks.clear();
-                }
-                fan.deliver(&event, true);
+                fanned.blocking_lock().deliver(&event, true);
             }
         });
         Arc::new(Self { service, fan, holders: AtomicUsize::default(), started: Mutex::default() })

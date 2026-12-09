@@ -41,10 +41,37 @@ impl RestoreRefName<'_> {
 
 pub fn list_stack_restore_point_refs(repo_path: &str) -> Result<Vec<StackRestorePointRefs>, Error> {
     let repository = open_repository(repo_path)?;
-    let glob = format!("{STACK_RESTACK_RESTORE_REF_PREFIX}*");
-    let references = repository.references_glob(&glob).map_err(|err| git_err(OPERATION, err))?;
-    let mut grouped: BTreeMap<String, StackRestorePointRefs> = BTreeMap::new();
-    for reference in references {
+    let mut grouped = BTreeMap::new();
+    group_restore_point_refs(
+        &repository,
+        &format!("{STACK_RESTACK_RESTORE_REF_PREFIX}*"),
+        &mut grouped,
+    )?;
+    Ok(grouped.into_values().collect())
+}
+
+pub fn list_stack_restore_point_refs_for_operations(
+    repo_path: &str,
+    operation_ids: &[String],
+) -> Result<Vec<StackRestorePointRefs>, Error> {
+    let repository = open_repository(repo_path)?;
+    let mut grouped = BTreeMap::new();
+    for operation_id in operation_ids {
+        group_restore_point_refs(
+            &repository,
+            &format!("{STACK_RESTACK_RESTORE_REF_PREFIX}{operation_id}/*"),
+            &mut grouped,
+        )?;
+    }
+    Ok(grouped.into_values().collect())
+}
+
+fn group_restore_point_refs(
+    repository: &Repository,
+    glob: &str,
+    grouped: &mut BTreeMap<String, StackRestorePointRefs>,
+) -> Result<(), Error> {
+    for reference in repository.references_glob(glob).map_err(|err| git_err(OPERATION, err))? {
         let reference = reference.map_err(|err| git_err(OPERATION, err))?;
         let Some(parsed) = restore_ref_name(reference.name_bytes()) else {
             continue;
@@ -67,46 +94,7 @@ pub fn list_stack_restore_point_refs(repo_path: &str) -> Result<Vec<StackRestore
             }
         }
     }
-    Ok(grouped.into_values().collect())
-}
-
-pub fn list_stack_restore_point_refs_for_operations(
-    repo_path: &str,
-    operation_ids: &[String],
-) -> Result<Vec<StackRestorePointRefs>, Error> {
-    let repository = open_repository(repo_path)?;
-    let mut grouped = BTreeMap::new();
-    for operation_id in operation_ids {
-        let glob = format!("{STACK_RESTACK_RESTORE_REF_PREFIX}{operation_id}/*");
-        let references =
-            repository.references_glob(&glob).map_err(|err| git_err(OPERATION, err))?;
-        for reference in references {
-            let reference = reference.map_err(|err| git_err(OPERATION, err))?;
-            let Some(parsed) = restore_ref_name(reference.name_bytes()) else {
-                continue;
-            };
-            let parsed_operation_id = parsed.operation_id().to_string();
-            let group = grouped.entry(parsed_operation_id.clone()).or_insert_with(|| {
-                StackRestorePointRefs {
-                    operation_id: parsed_operation_id,
-                    branches: Vec::new(),
-                    invalid_ref: false,
-                }
-            });
-            match (parsed, reference.target()) {
-                (RestoreRefName::Valid { branch_name, .. }, Some(target)) => {
-                    group.branches.push(StackRestorePointBranch {
-                        branch_name: branch_name.to_string(),
-                        target_oid: target.to_string(),
-                    });
-                }
-                (RestoreRefName::Valid { .. }, None) | (RestoreRefName::Invalid { .. }, _) => {
-                    group.invalid_ref = true;
-                }
-            }
-        }
-    }
-    Ok(grouped.into_values().collect())
+    Ok(())
 }
 
 fn restore_ref_name(name: &[u8]) -> Option<RestoreRefName<'_>> {

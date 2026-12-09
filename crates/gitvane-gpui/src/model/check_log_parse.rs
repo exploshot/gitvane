@@ -364,7 +364,9 @@ impl ParsedCheckLog {
         let mut parsed = Self::default();
         let mut current: Option<usize> = None;
         for line in source {
-            let (timestamp, body) = split_timestamp(line.text.trim_start_matches(BYTE_ORDER_MARK));
+            let text = line.text.as_str();
+            let (timestamp, body) =
+                split_timestamp(text.strip_prefix(BYTE_ORDER_MARK).map_or(text, |rest| rest));
             let (marker, body) = split_marker(body);
             let tone = match marker {
                 Some(Marker::Toned(tone)) => Some(tone),

@@ -600,6 +600,8 @@ fn push_subtree_publishes_split_history_of_the_prefix_only() {
         &destination_directory.path().to_string_lossy(),
         "split-target",
         None,
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         &no_checkpoint,
     )
     .unwrap();
@@ -655,6 +657,8 @@ fn push_subtree_after_pull_keeps_local_edits_under_the_prefix() {
         &destination_directory.path().to_string_lossy(),
         "split-target",
         None,
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         &no_checkpoint,
     )
     .unwrap();
@@ -696,6 +700,8 @@ fn assert_forged_split_refused(main: &Fixture, forged_split: Oid) {
         &destination_directory.path().to_string_lossy(),
         "split-target",
         None,
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         &no_checkpoint,
     )
     .unwrap_err();
@@ -754,6 +760,8 @@ fn push_subtree_refuses_a_split_trailer_whose_history_reaches_the_mainline() {
         &destination_directory.path().to_string_lossy(),
         "split-target",
         None,
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         &no_checkpoint,
     )
     .unwrap_err();
@@ -784,6 +792,8 @@ fn push_subtree_refuses_a_split_trailer_naming_another_subtrees_upstream() {
         &destination_directory.path().to_string_lossy(),
         "split-target",
         None,
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         &no_checkpoint,
     )
     .unwrap_err();
@@ -832,6 +842,8 @@ fn assert_upstream_added_on_ref_is_protected(add_ref: &str) {
         &destination_directory.path().to_string_lossy(),
         "split-target",
         None,
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         &no_checkpoint,
     )
     .unwrap_err();
@@ -878,6 +890,8 @@ fn push_subtree_ignores_a_lightweight_tag_that_names_a_tree() {
         &destination_directory.path().to_string_lossy(),
         "split-target",
         None,
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         &no_checkpoint,
     )
     .unwrap();
@@ -916,6 +930,8 @@ fn push_subtree_ignores_a_malformed_split_trailer_for_a_foreign_prefix() {
         &destination_directory.path().to_string_lossy(),
         "split-target",
         None,
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         &no_checkpoint,
     )
     .unwrap();
@@ -954,6 +970,8 @@ fn push_subtree_succeeds_when_the_mainline_below_the_add_exceeds_the_walk_cap() 
         &destination_directory.path().to_string_lossy(),
         "split-target",
         None,
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         &no_checkpoint,
     )
     .unwrap();
@@ -985,6 +1003,8 @@ fn push_subtree_after_squash_pull_keeps_local_edits_under_the_prefix() {
         &destination_directory.path().to_string_lossy(),
         "split-target",
         None,
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         &no_checkpoint,
     )
     .unwrap();
@@ -1031,6 +1051,8 @@ fn push_subtree_history_walk_observes_the_checkpoint_before_publishing() {
         &destination_directory.path().to_string_lossy(),
         "split-target",
         None,
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         &exhausted_after_limit,
     )
     .unwrap_err();
@@ -1055,6 +1077,8 @@ fn push_subtree_without_the_prefix_is_refused() {
         &destination_directory.path().to_string_lossy(),
         "split-target",
         None,
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
         &no_checkpoint,
     )
     .unwrap_err();

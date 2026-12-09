@@ -1615,6 +1615,8 @@ fn dispatch_mutation(
             &request.remote_url,
             &request.git_ref,
             request.configured_remote.as_ref(),
+            &git_engine::MissingCredentialSource,
+            environment,
             checkpoint,
         )
         .map(MutationResult::PushSubtree),

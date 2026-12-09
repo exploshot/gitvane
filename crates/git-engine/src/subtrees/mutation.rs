@@ -19,8 +19,9 @@ use shared_types::{
 };
 
 use crate::conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths};
+use crate::credentials::CredentialSource;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
-use crate::remotes::classify_remote_url;
+use crate::remotes::{DetachedPush, classify_remote_url, push_commit_to_url};
 use crate::repository::{git_err, open_repository};
 use crate::scan_checkpoint::{SCAN_TIME_BUDGET, with_deadline};
 use crate::submodules::gitmodules::sanitized_url;
@@ -271,6 +272,8 @@ pub fn push_subtree_with_remote(
     remote_url: &str,
     git_ref: &str,
     configured_remote: Option<&ConfiguredSubtreeRemote>,
+    credentials: &dyn CredentialSource,
+    environment: crate::GitEnvironmentPolicy,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<SubtreePushOutcome, Error> {
     let bounded = with_deadline(checkpoint, SCAN_TIME_BUDGET, PUSH_TIMED_OUT_REASON);
@@ -284,18 +287,39 @@ pub fn push_subtree_with_remote(
     require_prefix_present(PUSH_OPERATION, prefix, &head_tree, &prefix_path)?;
     let url = validated_remote_url(PUSH_OPERATION, prefix, &repo, remote_url, configured_remote)?;
     let destination = push_destination(PUSH_OPERATION, prefix, git_ref)?;
-    if !matches!(
-        sanitized_url(&url.fetch_url)
-            .map_err(|_| refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlRejected))?
-            .scheme,
-        SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative
-    ) {
-        return Err(refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlUnsupportedForm));
-    }
+    let scheme = sanitized_url(&url.fetch_url)
+        .map_err(|_| refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlRejected))?
+        .scheme;
+    let networked = match scheme {
+        SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative => false,
+        SubmoduleUrlScheme::Https | SubmoduleUrlScheme::Ssh | SubmoduleUrlScheme::ScpLike => true,
+        SubmoduleUrlScheme::Http | SubmoduleUrlScheme::Git => {
+            return Err(refused(
+                PUSH_OPERATION,
+                prefix,
+                SubtreeMutationRefusal::UrlUnsupportedForm,
+            ));
+        }
+    };
     let (split, skipped) =
         split_prefix_history(PUSH_OPERATION, prefix, &repo, &head, &prefix_path, checkpoint)?;
     checkpoint()?;
-    push_split_ref(PUSH_OPERATION, &repo, &url.fetch_url, &format!("{split}:{destination}"))?;
+    if networked {
+        push_commit_to_url(
+            &repo,
+            DetachedPush {
+                repo_path,
+                url: &url.fetch_url,
+                oid: split,
+                destination_ref: &destination,
+                environment,
+            },
+            credentials,
+            &|_| checkpoint(),
+        )?;
+    } else {
+        push_split_ref(PUSH_OPERATION, &repo, &url.fetch_url, &format!("{split}:{destination}"))?;
+    }
     checkpoint()?;
     Ok(SubtreePushOutcome { split_commit: split.to_string(), skipped })
 }

@@ -8,8 +8,8 @@ use shared_types::provider::ProviderJobLog;
 use crate::copy;
 use crate::model::times::local_label;
 use crate::model::{
-    CheckLogGroup, CheckLogLine, CheckLogLineKind, FindState, ParsedCheckLog, RowHeights, TextFlow,
-    char_count, group_thousands, next_hit,
+    CheckLogLine, CheckLogLineKind, FindState, ParsedCheckLog, RowHeights, TextFlow, char_count,
+    group_thousands, next_hit,
 };
 use crate::theme;
 
@@ -131,10 +131,6 @@ impl CheckLog {
     pub fn visible_line(&self, position: usize) -> Option<(usize, &CheckLogLine)> {
         let row = *self.visible.get(position)?;
         self.parsed.lines().get(row).map(|line| (row, line))
-    }
-
-    pub fn groups(&self) -> &[CheckLogGroup] {
-        self.parsed.groups()
     }
 
     pub fn group_collapsed(&self, group: usize) -> bool {

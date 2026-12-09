@@ -9,6 +9,7 @@ import lane_targets
 
 PASSED_RESULT = re.compile(r'^test result: ok\. (\d+) passed', re.MULTILINE)
 MINIMUM_PASSED_TESTS = 1
+SERIAL_THREADS = '--test-threads=1'
 SNAPSHOT = Path(__file__).with_name('cargo_test_targets.py')
 LIB_TARGET = lane_targets.LIB_TARGET
 
@@ -50,7 +51,8 @@ def run(package, target, root_skips=()):
     ordinary = [*command, '--', *skips] if skips else command
     failed = False
     passed = 0
-    for invocation in (ordinary, *[[*command, '--', name, '--exact'] for name in pinned]):
+    serial = [*command, '--', SERIAL_THREADS, '--exact', *pinned] if pinned else None
+    for invocation in filter(None, (ordinary, serial)):
         completed = subprocess.run(invocation, check=False, stdout=subprocess.PIPE, text=True)
         sys.stdout.write(completed.stdout)
         failed |= completed.returncode != 0

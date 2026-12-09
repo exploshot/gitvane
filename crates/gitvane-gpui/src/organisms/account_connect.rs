@@ -35,7 +35,7 @@ fn field_row(
         text_input(
             account_field_id(field.label()),
             form.text(field),
-            field.placeholder(),
+            field_placeholder(form, field),
             edit_action(on_action, move |text| AccountAction::Edit(field, text)),
         )
         .multiline_when(field.multiline(), theme::TRUSTED_ROOT_MIN_HEIGHT_PX)
@@ -44,6 +44,14 @@ fn field_row(
         .readonly(field == AccountField::BaseUrl && form.editing().is_some())
         .on_enter_action(on_action, enter_action(field)),
     )
+}
+
+fn field_placeholder(form: &AccountForm, field: AccountField) -> &'static str {
+    if form.editing().is_some() && field.keeps_stored_when_empty() {
+        copy::ACCOUNT_KEEP_STORED_PLACEHOLDER
+    } else {
+        field.placeholder()
+    }
 }
 
 fn enter_action(field: AccountField) -> AccountAction {

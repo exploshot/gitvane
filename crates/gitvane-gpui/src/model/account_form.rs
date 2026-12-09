@@ -92,7 +92,7 @@ pub struct TrackerRequest {
     pub source: TrackerSource,
     pub base_url: String,
     pub email: Option<String>,
-    pub token: String,
+    pub token: Option<String>,
     pub label: Option<String>,
     pub connection_id: Option<String>,
 }
@@ -143,8 +143,13 @@ impl AccountField {
     const YOUTRACK: [Self; 3] = [Self::Label, Self::BaseUrl, Self::Token];
     const JIRA: [Self; 4] = [Self::Label, Self::BaseUrl, Self::Email, Self::Token];
 
-    fn required(self) -> bool {
+    fn required(self, editing: bool) -> bool {
         !matches!(self, Self::Proxy | Self::TrustedRoot | Self::Label | Self::Prefixes)
+            && !(editing && self.keeps_stored_when_empty())
+    }
+
+    pub fn keeps_stored_when_empty(self) -> bool {
+        matches!(self, Self::Token | Self::Email)
     }
 
     pub fn label(self) -> &'static str {
@@ -414,11 +419,9 @@ impl AccountForm {
     }
 
     pub fn missing(&self) -> Option<AccountField> {
-        self.kind
-            .fields()
-            .iter()
-            .copied()
-            .find(|field| field.required() && self.text(*field).trim().is_empty())
+        self.kind.fields().iter().copied().find(|field| {
+            field.required(self.editing.is_some()) && self.text(*field).trim().is_empty()
+        })
     }
 
     pub fn request(&self) -> Result<AccountRequest, AccountField> {
@@ -444,7 +447,7 @@ impl AccountForm {
                 source,
                 base_url: self.base_url.trim().to_owned(),
                 email: optional(&self.email),
-                token: self.token.trim().to_owned(),
+                token: optional(&self.token),
                 label: optional(&self.label),
                 connection_id: self.editing.clone(),
             }),

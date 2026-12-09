@@ -40,6 +40,7 @@ pub const ACCOUNT_SCOPE_READ_ONLY: &str = "Read only";
 pub const ACCOUNT_API_ORIGIN_PLACEHOLDER: &str = "https://api.example.com";
 pub const ACCOUNT_WEB_ORIGIN_PLACEHOLDER: &str = "https://example.com";
 pub const ACCOUNT_TOKEN_PLACEHOLDER: &str = "Paste your access token";
+pub const ACCOUNT_KEEP_STORED_PLACEHOLDER: &str = "Leave empty to keep the stored value";
 pub const ACCOUNT_PROXY_PLACEHOLDER: &str = "Optional proxy URL";
 pub const ACCOUNT_TRUSTED_ROOT_PLACEHOLDER: &str = "Optional PEM certificate";
 pub const ACCOUNT_SIGN_IN_GROUP: &str = "settings-account-sign-in";

@@ -1144,17 +1144,22 @@ pub async fn connect_impl(
     connection: TrackerConnection,
     access_token: String,
 ) -> Result<TrackerPersistence, Error> {
+    connect_with_token(service, connection, ApiToken::new(&access_token)?).await
+}
+
+async fn connect_with_token(
+    service: &TrackerService,
+    connection: TrackerConnection,
+    token: ApiToken,
+) -> Result<TrackerPersistence, Error> {
     if connection.source != TrackerSource::YouTrack {
         return Err(invalid("Jira Cloud requires an account email"));
     }
     let canonical = ValidatedTrackerConnection::new(&connection)?.connection().clone();
     store::validate_tracker_connection(&canonical)?;
     previous_connection_at_origin(service, &canonical).await?;
-    let token = ApiToken::new(&access_token)?;
-    let client = service.http.client(
-        ValidatedTrackerConnection::new(&canonical)?,
-        ApiToken::from_secret(access_token.into_bytes())?,
-    )?;
+    let client =
+        service.http.client(ValidatedTrackerConnection::new(&canonical)?, token.clone())?;
     client.verify_account().await?;
     let _edit = service.edits.lock().await;
     let lock = service.store.provider_refresh_lock();
@@ -1190,16 +1195,24 @@ pub async fn connect_jira_impl(
     email: String,
     access_token: String,
 ) -> Result<TrackerPersistence, Error> {
+    let credential = JiraCredential::new(&email, ApiToken::new(&access_token)?)?;
+    connect_jira_with_credential(service, connection, credential).await
+}
+
+async fn connect_jira_with_credential(
+    service: &TrackerService,
+    connection: TrackerConnection,
+    credential: JiraCredential,
+) -> Result<TrackerPersistence, Error> {
     if connection.source != TrackerSource::Jira {
         return Err(invalid("connection is not Jira Cloud"));
     }
     let canonical = ValidatedTrackerConnection::new(&connection)?.connection().clone();
     store::validate_tracker_connection(&canonical)?;
     previous_connection_at_origin(service, &canonical).await?;
-    let credential = JiraCredential::new(&email, ApiToken::new(&access_token)?)?;
     let client = JiraClient::new(
         ValidatedTrackerConnection::new(&canonical)?,
-        JiraCredential::new(&email, ApiToken::from_secret(access_token.into_bytes())?)?,
+        JiraCredential::new(credential.email(), credential.token().clone())?,
     )?;
     client.verify_account().await?;
     let _edit = service.edits.lock().await;
@@ -1229,6 +1242,42 @@ pub async fn connect_jira_impl(
             )
         },
     )
+}
+
+pub async fn update_connection_impl(
+    service: &TrackerService,
+    connection: TrackerConnection,
+    email: Option<String>,
+    token: Option<String>,
+) -> Result<TrackerPersistence, Error> {
+    let validated = ValidatedTrackerConnection::new(&connection)?;
+    match connection.source {
+        TrackerSource::YouTrack => {
+            let token = match token {
+                Some(token) => ApiToken::new(&token)?,
+                None => service
+                    .credentials
+                    .load(&validated)?
+                    .ok_or_else(|| invalid(CONNECTION_NOT_CONFIGURED))?,
+            };
+            connect_with_token(service, connection, token).await
+        }
+        TrackerSource::Jira => {
+            let stored = service.jira_credentials.load(&validated)?;
+            let email = match (email, &stored) {
+                (Some(email), _) => email,
+                (None, Some(stored)) => stored.email().to_owned(),
+                (None, None) => return Err(invalid(CONNECTION_NOT_CONFIGURED)),
+            };
+            let token = match (token, stored) {
+                (Some(token), _) => ApiToken::new(&token)?,
+                (None, Some(stored)) => stored.token().clone(),
+                (None, None) => return Err(invalid(CONNECTION_NOT_CONFIGURED)),
+            };
+            connect_jira_with_credential(service, connection, JiraCredential::new(&email, token)?)
+                .await
+        }
+    }
 }
 
 pub async fn disconnect_impl(

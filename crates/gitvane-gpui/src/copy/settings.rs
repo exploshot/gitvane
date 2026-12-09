@@ -1,5 +1,7 @@
 use shared_types::settings_id::{SettingChoice, SettingId};
-use shared_types::settings_schema::{NumberUnit, SettingCategory, SettingGroup, SettingScope};
+use shared_types::settings_schema::{
+    CountUnit, NumberUnit, SettingCategory, SettingGroup, SettingScope,
+};
 use shared_types::{Ecosystem, SourcedSigningValue};
 use workspace_runtime::settings_document::NumberBounds;
 use workspace_runtime::signing_rows::SigningKey;
@@ -118,103 +120,68 @@ pub const APPEARANCE_PREVIEW_TEXT: &str =
     "The quick brown fox jumps over the lazy dog. Changes show here before they are saved.";
 pub const APPEARANCE_PREVIEW_ACTION: &str = "Primary action";
 
-pub const fn setting_label(id: SettingId) -> &'static str {
-    match id {
-        SettingId::RestoreSessionOnLaunch => "Restore session",
-        SettingId::Density => "Row density",
-        SettingId::Theme => "Theme",
-        SettingId::Accent => "Accent",
-        SettingId::FontSizePx => "Font size",
-        SettingId::ScalePercent => "Interface scale",
-        SettingId::ContentWidth => "Content width",
-        SettingId::GraphHoverLineage => "Graph hover highlight",
-        SettingId::DiffLayout => "Diff layout",
-        SettingId::ReviewOrder => "Review order",
-        SettingId::OfflineOnly => "Offline only",
-        SettingId::EnabledEcosystems => "Ecosystems",
-        SettingId::OnlineScanEnabled => "Online scan",
-        SettingId::SyncCadenceHours => "Sync cadence",
-        SettingId::CorpusBudgetBytes => "Corpus budget",
-        SettingId::DefaultIntegration => "Default integration",
-        SettingId::ShowIntegrationChoiceMenu => "Show choice menu",
-        SettingId::GraphPageSize => "Graph page size",
-        SettingId::GraphNodeLimit => "Graph node limit",
-        SettingId::RefreshIntervalMs => "Refresh interval",
-        SettingId::ReconciliationIntervalMs => "Reconciliation interval",
-        SettingId::KeyboardBindings => "Shortcuts",
-        SettingId::ReviewerCli => "Reviewer CLI",
-        SettingId::FeatureCli => "Feature CLI",
-        SettingId::ConflictCli => "Conflict CLI",
-        SettingId::CodexModel => "Codex model",
-        SettingId::ClaudeCodeModel => "Claude Code model",
-        SettingId::MaxConcurrentAgents => "Concurrent agents",
-        SettingId::IsolationBackend => "Isolation backend",
-        SettingId::NetworkPolicy => "Network policy",
-        SettingId::MicrovmScratchRoot => "Scratch root",
-        SettingId::CpuCount => "vCPUs",
-        SettingId::MemoryBytes => "Memory",
-        SettingId::RuntimeSeconds => "Runtime limit",
-        SettingId::OutputBytes => "Output limit",
-        SettingId::WorktreeParentTemplate => "Parent directory",
-        SettingId::WorktreeBranchPrefix => "Branch prefix",
-        SettingId::PruneStaleOnOpen => "Prune on open",
-        SettingId::StructuralMerge => "Structural merge",
-        SettingId::OsSandboxAgents => "OS sandbox",
-        SettingId::PullRequestsAutomaticSync => "Automatic sync",
-        SettingId::FetchPrune => "Prune on fetch",
-        SettingId::FetchTags => "Fetch tags",
-    }
+pub struct SettingCopy {
+    pub label: &'static str,
+    pub description: &'static str,
+    pub section: &'static str,
+    pub keywords: &'static str,
 }
 
-pub const fn setting_description(id: SettingId) -> &'static str {
+const fn setting(
+    label: &'static str,
+    description: &'static str,
+    section: &'static str,
+    keywords: &'static str,
+) -> SettingCopy {
+    SettingCopy { label, description, section, keywords }
+}
+
+#[rustfmt::skip]
+pub const fn setting_copy(id: SettingId) -> SettingCopy {
     match id {
-        SettingId::RestoreSessionOnLaunch => "Reopen the previous tabs on launch.",
-        SettingId::Density => "Compact shows more rows, spacious is easier to hit.",
-        SettingId::Theme => "Light, dark or follow the system.",
-        SettingId::Accent => "Accent colour of the interface.",
-        SettingId::FontSizePx => "Base interface font size.",
-        SettingId::ScalePercent => "Zoom of the whole interface.",
-        SettingId::ContentWidth => "Fluid or readable page width.",
-        SettingId::GraphHoverLineage => {
-            "Which commits stay bright while hovering a commit in the graph."
-        }
-        SettingId::DiffLayout => "Unified or split diff.",
-        SettingId::ReviewOrder => "Rules that order files in a review.",
-        SettingId::OfflineOnly => "Never contact advisory sources.",
-        SettingId::EnabledEcosystems => "Package ecosystems to scan.",
-        SettingId::OnlineScanEnabled => "Query advisory sources online.",
-        SettingId::SyncCadenceHours => "Hours between advisory syncs.",
-        SettingId::CorpusBudgetBytes => "Disk budget of the advisory corpus.",
-        SettingId::DefaultIntegration => "Operation used to integrate a branch.",
-        SettingId::ShowIntegrationChoiceMenu => "Offer the other integration operations.",
-        SettingId::GraphPageSize => "Commits loaded per graph page.",
-        SettingId::GraphNodeLimit => "Commits kept in a graph snapshot.",
-        SettingId::RefreshIntervalMs => "Delay between status refreshes.",
-        SettingId::ReconciliationIntervalMs => "Delay between full reconciliations.",
-        SettingId::KeyboardBindings => "Chord bound to each shortcut id.",
-        SettingId::ReviewerCli => "Agent CLI for review runs.",
-        SettingId::FeatureCli => "Agent CLI for feature runs.",
-        SettingId::ConflictCli => "Agent CLI for conflict runs.",
-        SettingId::CodexModel => "Model used by the Codex CLI.",
-        SettingId::ClaudeCodeModel => "Model used by the Claude Code CLI.",
-        SettingId::MaxConcurrentAgents => "Agent runs executing at once.",
-        SettingId::IsolationBackend => "Sandbox that isolates agent runs.",
-        SettingId::NetworkPolicy => "Network access of agent runs.",
-        SettingId::MicrovmScratchRoot => {
-            "Directory on an external disk for micro VM scratch space."
-        }
-        SettingId::CpuCount => "Virtual CPUs per agent run.",
-        SettingId::MemoryBytes => "Memory per agent run.",
-        SettingId::RuntimeSeconds => "Wall-clock limit per agent run.",
-        SettingId::OutputBytes => "Output kept per agent run.",
-        SettingId::WorktreeParentTemplate => "Where new worktrees are created.",
-        SettingId::WorktreeBranchPrefix => "Prefix of new worktree branches.",
-        SettingId::PruneStaleOnOpen => "Prune stale worktrees on open.",
-        SettingId::StructuralMerge => "Resolve merges structurally.",
-        SettingId::OsSandboxAgents => "Run agents in an OS sandbox.",
-        SettingId::PullRequestsAutomaticSync => "Sync pull requests in the background.",
-        SettingId::FetchPrune => "Prune deleted remote branches.",
-        SettingId::FetchTags => "Fetch tags with every fetch.",
+        SettingId::RestoreSessionOnLaunch => setting("Restore session", "Reopen the previous tabs on launch.", "Startup", "tabs startup reopen"),
+        SettingId::Density => setting("Row density", "Compact shows more rows, spacious is easier to hit.", "Layout", ""),
+        SettingId::Theme => setting("Theme", "Light, dark or follow the system.", "Colour", "dark light mode colour scheme"),
+        SettingId::Accent => setting("Accent", "Accent colour of the interface.", "Colour", "color highlight"),
+        SettingId::FontSizePx => setting("Font size", "Base interface font size.", "Text", "text size type"),
+        SettingId::ScalePercent => setting("Interface scale", "Zoom of the whole interface.", "Text", "zoom dpi"),
+        SettingId::ContentWidth => setting("Content width", "Fluid or readable page width.", "Layout", ""),
+        SettingId::GraphHoverLineage => setting("Graph hover highlight", "Which commits stay bright while hovering a commit in the graph.", "Layout", "history lineage dim"),
+        SettingId::DiffLayout => setting("Diff layout", "Unified or split diff.", "Diff", "split unified side by side"),
+        SettingId::ReviewOrder => setting("Review order", "Rules that order files in a review.", "Ordering", ""),
+        SettingId::OfflineOnly => setting("Offline only", "Never contact advisory sources.", "Scanning", ""),
+        SettingId::EnabledEcosystems => setting("Ecosystems", "Package ecosystems to scan.", "Scanning", ""),
+        SettingId::OnlineScanEnabled => setting("Online scan", "Query advisory sources online.", "Scanning", ""),
+        SettingId::SyncCadenceHours => setting("Sync cadence", "Hours between advisory syncs.", "Advisory data", ""),
+        SettingId::CorpusBudgetBytes => setting("Corpus budget", "Disk budget of the advisory corpus.", "Advisory data", ""),
+        SettingId::DefaultIntegration => setting("Default integration", "Operation used to integrate a branch.", "Branch integration", ""),
+        SettingId::ShowIntegrationChoiceMenu => setting("Show choice menu", "Offer the other integration operations.", "Branch integration", ""),
+        SettingId::GraphPageSize => setting("Graph page size", "Commits loaded per graph page.", "Graph", ""),
+        SettingId::GraphNodeLimit => setting("Graph node limit", "Commits kept in a graph snapshot.", "Graph", ""),
+        SettingId::RefreshIntervalMs => setting("Refresh interval", "Delay between status refreshes.", "Refresh", ""),
+        SettingId::ReconciliationIntervalMs => setting("Reconciliation interval", "Delay between full reconciliations.", "Refresh", ""),
+        SettingId::KeyboardBindings => setting("Shortcuts", "Chord bound to each shortcut id.", "Shortcuts", "hotkeys keybindings chords"),
+        SettingId::ReviewerCli => setting("Reviewer CLI", "Agent CLI for review runs.", "Agent CLIs", ""),
+        SettingId::FeatureCli => setting("Feature CLI", "Agent CLI for feature runs.", "Agent CLIs", ""),
+        SettingId::ConflictCli => setting("Conflict CLI", "Agent CLI for conflict runs.", "Agent CLIs", ""),
+        SettingId::CodexModel => setting("Codex model", "Model used by the Codex CLI.", "Models", ""),
+        SettingId::ClaudeCodeModel => setting("Claude Code model", "Model used by the Claude Code CLI.", "Models", ""),
+        SettingId::MaxConcurrentAgents => setting("Concurrent agents", "Agent runs executing at once.", "Limits", "parallel workers"),
+        SettingId::IsolationBackend => setting("Isolation backend", "Sandbox that isolates agent runs.", "Isolation", ""),
+        SettingId::NetworkPolicy => setting("Network policy", "Network access of agent runs.", "Isolation", ""),
+        SettingId::MicrovmScratchRoot => setting("Scratch root", "Directory on an external disk for micro VM scratch space.", "Isolation", "disk path folder directory external"),
+        SettingId::CpuCount => setting("vCPUs", "Virtual CPUs per agent run.", "Resource limits", "cores processors"),
+        SettingId::MemoryBytes => setting("Memory", "Memory per agent run.", "Resource limits", "ram"),
+        SettingId::RuntimeSeconds => setting("Runtime limit", "Wall-clock limit per agent run.", "Resource limits", ""),
+        SettingId::OutputBytes => setting("Output limit", "Output kept per agent run.", "Resource limits", ""),
+        SettingId::WorktreeParentTemplate => setting("Parent directory", "Where new worktrees are created.", "Creation", "folder path directory"),
+        SettingId::WorktreeBranchPrefix => setting("Branch prefix", "Prefix of new worktree branches.", "Creation", ""),
+        SettingId::PruneStaleOnOpen => setting("Prune on open", "Prune stale worktrees on open.", "Maintenance", ""),
+        SettingId::StructuralMerge => setting("Structural merge", "Resolve merges structurally.", "Merging", ""),
+        SettingId::OsSandboxAgents => setting("OS sandbox", "Run agents in an OS sandbox.", "Isolation", ""),
+        SettingId::PullRequestsAutomaticSync => setting("Automatic sync", "Sync pull requests in the background.", "Synchronisation", ""),
+        SettingId::FetchPrune => setting("Prune on fetch", "Prune deleted remote branches.", "Fetch", "delete remote branches"),
+        SettingId::FetchTags => setting("Fetch tags", "Fetch tags with every fetch.", "Fetch", ""),
     }
 }
 
@@ -390,14 +357,51 @@ pub fn effect_session_tabs(session: SavedSession) -> String {
     }
 }
 
+pub const fn count_label(unit: CountUnit) -> &'static str {
+    match unit {
+        CountUnit::Pixels => "px",
+        CountUnit::Percent => "%",
+        CountUnit::Commits => "commits",
+        CountUnit::Agents => "agents",
+        CountUnit::Vcpus => "vCPUs",
+    }
+}
+
 pub fn number_value(unit: NumberUnit, value: u64) -> String {
     let singular = match unit {
-        NumberUnit::Count(label) if value == SINGULAR_COUNT => label.strip_suffix(PLURAL_SUFFIX),
+        NumberUnit::Count(count) if value == SINGULAR_COUNT => {
+            count_label(count).strip_suffix(PLURAL_SUFFIX)
+        }
         _ => None,
     };
-    match singular {
-        Some(singular) => format!("{value} {singular}"),
-        None => unit.format(value),
+    match (unit, singular) {
+        (NumberUnit::Count(_), Some(singular)) => format!("{value} {singular}"),
+        (NumberUnit::Count(count), None) => {
+            format!("{} {}", unit.format(value), count_label(count))
+        }
+        (NumberUnit::Duration(_) | NumberUnit::Bytes, _) => unit.format(value),
+    }
+}
+
+fn without_suffix<'a>(text: &'a str, suffix: &str) -> Option<&'a str> {
+    let split = text.len().checked_sub(suffix.len())?;
+    let tail = text.get(split..)?;
+    text.get(..split).filter(|_| tail.eq_ignore_ascii_case(suffix))
+}
+
+pub fn number_digits(unit: NumberUnit, text: &str) -> &str {
+    let text = text.trim();
+    let NumberUnit::Count(count) = unit else {
+        return text;
+    };
+    let label = count_label(count);
+    let stripped = [Some(label), label.strip_suffix(PLURAL_SUFFIX)]
+        .into_iter()
+        .flatten()
+        .find_map(|suffix| without_suffix(text, suffix));
+    match stripped {
+        Some(digits) => digits.trim_end(),
+        None => text,
     }
 }
 
@@ -414,40 +418,17 @@ pub fn effect_accounts(count: usize) -> String {
     super::plural(count, "account", "accounts")
 }
 
-pub const fn effect_choice(choice: SettingChoice) -> Option<&'static str> {
-    match choice {
-        SettingChoice::Comfortable => Some("Rows, lists and panels use the standard spacing."),
-        SettingChoice::Compact => {
-            Some("Rows, lists and panels are tighter, so more fit on screen.")
-        }
-        SettingChoice::Spacious => Some("Rows, lists and panels have extra room around them."),
-        SettingChoice::System => Some("The interface follows the operating system appearance."),
-        SettingChoice::Light => Some("The interface always uses the light theme."),
-        SettingChoice::Dark => Some("The interface always uses the dark theme."),
-        SettingChoice::Violet
-        | SettingChoice::Blue
-        | SettingChoice::Teal
-        | SettingChoice::Rose
-        | SettingChoice::Amber
-        | SettingChoice::Fluid
-        | SettingChoice::Readable
-        | SettingChoice::Ancestors
-        | SettingChoice::Descendants
-        | SettingChoice::Both
-        | SettingChoice::Unified
-        | SettingChoice::Split
-        | SettingChoice::FastForwardOrMerge
-        | SettingChoice::Merge
-        | SettingChoice::Rebase
-        | SettingChoice::Codex
-        | SettingChoice::ClaudeCode
-        | SettingChoice::MicroVm
-        | SettingChoice::Off
-        | SettingChoice::Allowlist
-        | SettingChoice::OpenPgp
-        | SettingChoice::Ssh
-        | SettingChoice::X509 => None,
-    }
+const EFFECT_CHOICES: [(SettingChoice, &str); 6] = [
+    (SettingChoice::Comfortable, "Rows, lists and panels use the standard spacing."),
+    (SettingChoice::Compact, "Rows, lists and panels are tighter, so more fit on screen."),
+    (SettingChoice::Spacious, "Rows, lists and panels have extra room around them."),
+    (SettingChoice::System, "The interface follows the operating system appearance."),
+    (SettingChoice::Light, "The interface always uses the light theme."),
+    (SettingChoice::Dark, "The interface always uses the dark theme."),
+];
+
+pub fn effect_choice(choice: SettingChoice) -> Option<&'static str> {
+    EFFECT_CHOICES.iter().find(|(candidate, _)| *candidate == choice).map(|(_, text)| *text)
 }
 
 pub fn overridden_settings(count: usize) -> String {

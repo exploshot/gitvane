@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, MouseButton, Window, div, px};
 use shared_types::AgentSettingsStatus;
-use shared_types::settings_id::SettingChoice;
+use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{SettingDescriptor, SettingScope};
 use workspace_runtime::settings_document::{
     NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
@@ -21,7 +21,7 @@ use crate::element_ids::{
     SETTING_CONTROL_SLIDER, SETTING_CONTROL_TEXT, setting_control_id, setting_reset_id,
     setting_row_selector,
 };
-use crate::model::{ACCENT_KEY, cli_gate, setting_enabled};
+use crate::model::{cli_gate, setting_enabled};
 use crate::molecules::{
     SettingRowMeta, ShortcutHandler, derivation_editor, ecosystem_editor, setting_row_frame,
     settings_group, shortcut_editor,
@@ -79,11 +79,12 @@ fn typed_click(
     }
 }
 
-fn accent_color(key: &str, option: SettingChoice) -> Option<u32> {
-    (key == ACCENT_KEY).then(|| theme::accent_swatch(option.value())).flatten()
+fn accent_color(id: Option<SettingId>, option: SettingChoice) -> Option<u32> {
+    (id == Some(SettingId::Accent)).then(|| theme::accent_swatch(option.value())).flatten()
 }
 
 fn choice_control(
+    id: Option<SettingId>,
     key: &'static str,
     options: &'static [SettingChoice],
     current: SettingChoice,
@@ -99,10 +100,10 @@ fn choice_control(
     let choices =
         div().flex().whitespace_nowrap().gap_2().children(options.iter().copied().map(|option| {
             let label = copy::choice_label(option);
-            let gate = cli_gate(key, option, status);
+            let gate = cli_gate(id, option, status);
             let selected = option.value() == shown;
             let id = setting_control_id(key, option.value());
-            match accent_color(key, option) {
+            match accent_color(id, option) {
                 Some(color) => pressable(
                     color_swatch(color, selected),
                     id,
@@ -131,7 +132,7 @@ fn choice_control(
                 .into_any_element(),
             }
         }));
-    choices.when(key == ACCENT_KEY, pending_edit)
+    choices.when(id == Some(SettingId::Accent), pending_edit)
 }
 
 fn editable_field(
@@ -173,7 +174,7 @@ fn number_control(
     host: SettingRowHost,
 ) -> Div {
     let shown = match editing {
-        Some(buffer) => bounds.parse(buffer).ok(),
+        Some(buffer) => bounds.parse(copy::number_digits(bounds.unit, buffer)).ok(),
         None => Some(value),
     };
     let widest = [bounds.min, bounds.max, value]
@@ -183,7 +184,7 @@ fn number_control(
     let field_width = (widest as f32 * theme::SETTINGS_NUMBER_CHAR_PX + theme::SPACE_32_PX)
         .clamp(theme::SETTINGS_NUMBER_FIELD_MIN_WIDTH_PX, theme::SETTINGS_CONTROL_WIDTH_PX);
     let step_click = |up| {
-        let text = shown.map(|from| bounds.unit.format(bounds.stepped(from, up)));
+        let text = shown.map(|from| copy::number_value(bounds.unit, bounds.stepped(from, up)));
         typed_click(&handlers.typed, key, text)
     };
     let slider = shown.filter(|_| enabled).map(|current| {
@@ -197,7 +198,9 @@ fn number_control(
                 step: bounds.step as f32,
             },
             current as f32,
-            Some(Rc::new(move |chosen, cx| typed(key, unit.format(chosen as u64), cx))),
+            Some(Rc::new(move |chosen, cx| {
+                typed(key, copy::number_value(unit, chosen as u64), cx)
+            })),
             host.window,
             host.cx,
         );
@@ -241,8 +244,12 @@ fn number_control(
     )
 }
 
-fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div {
-    let (value, label, slug, on) = match SettingDescriptor::repository_toggle_default(key) {
+fn unset_toggle_control(
+    id: Option<SettingId>,
+    key: &'static str,
+    handlers: &SettingRowHandlers,
+) -> Div {
+    let (value, label, slug, on) = match id.and_then(SettingDescriptor::repository_toggle_default) {
         Some(on) => {
             (copy::default_toggle(on), copy::SETTINGS_OVERRIDE, SETTING_CONTROL_OVERRIDE, on)
         }
@@ -266,6 +273,7 @@ fn add_rule_button(key: &'static str, handlers: &SettingRowHandlers) -> AnyEleme
 }
 
 fn control(
+    id: Option<SettingId>,
     key: &'static str,
     display: &SettingDisplay,
     state: SettingRowState,
@@ -273,20 +281,27 @@ fn control(
     host: SettingRowHost,
 ) -> Div {
     let editing = state.editing;
-    let enabled = setting_enabled(key, state.agent_status);
+    let enabled = setting_enabled(id, state.agent_status);
     match display {
         SettingDisplay::Toggle(on) => div().child(toggle(
             setting_control_id(key, SETTING_CONTROL_ENABLE),
             *on,
             press(set_click(&handlers.edit, key, SettingValue::Toggle(!on))),
         )),
-        SettingDisplay::UnsetToggle => unset_toggle_control(key, handlers),
+        SettingDisplay::UnsetToggle => unset_toggle_control(id, key, handlers),
         SettingDisplay::Choice { options: [only], current } if only == current => {
             div().child(muted_text(copy::choice_label(*only)))
         }
-        SettingDisplay::Choice { options, current } => {
-            choice_control(key, options, *current, editing, state.agent_status, enabled, handlers)
-        }
+        SettingDisplay::Choice { options, current } => choice_control(
+            id,
+            key,
+            options,
+            *current,
+            editing,
+            state.agent_status,
+            enabled,
+            handlers,
+        ),
         SettingDisplay::Number { value, bounds } => {
             number_control(key, *value, *bounds, editing, enabled, handlers, host)
         }
@@ -335,7 +350,7 @@ pub fn setting_row(
 ) -> Div {
     let key = row.descriptor.id.key();
     let id = row.descriptor.id;
-    let (label, description) = (copy::setting_label(id), copy::setting_description(id));
+    let text = copy::setting_copy(id);
     let reset = row.modified.then(|| {
         icon_button(
             setting_reset_id(key),
@@ -349,16 +364,16 @@ pub fn setting_row(
     setting_row_frame(
         setting_row_selector(key),
         SettingRowMeta {
-            label: label.into(),
+            label: text.label.into(),
             help: match row.display {
                 SettingDisplay::Bindings(_) => copy::SETTINGS_SHORTCUT_HINT.into(),
-                _ => description.into(),
+                _ => text.description.into(),
             },
             tag: origin_tag(row, scope),
             modified: row.modified,
             stacked: is_wide(&row.display),
         },
-        control(key, &row.display, state, handlers, host).into_any_element(),
+        control(Some(id), key, &row.display, state, handlers, host).into_any_element(),
         reset,
     )
 }
@@ -370,10 +385,11 @@ pub fn setting_sections(
 ) -> Vec<AnyElement> {
     let caption = |row: &SettingRow| {
         let descriptor = row.descriptor;
+        let section = copy::setting_copy(descriptor.id).section;
         if searching {
-            copy::search_caption(descriptor.category, descriptor.section)
+            copy::search_caption(descriptor.category, section)
         } else {
-            descriptor.section.to_owned()
+            section.to_owned()
         }
     };
     let mut captions: Vec<String> = Vec::new();
@@ -413,7 +429,7 @@ pub fn signing_row(
             modified: false,
             stacked: is_wide(&row.display),
         },
-        control(key, &row.display, state, handlers, host).into_any_element(),
+        control(None, key, &row.display, state, handlers, host).into_any_element(),
         None,
     )
 }

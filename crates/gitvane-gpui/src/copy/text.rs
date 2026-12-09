@@ -24,10 +24,6 @@ pub fn model_disabled_running(running: usize) -> String {
     )
 }
 
-pub fn settings_path_code(path: impl std::fmt::Display, code: &str) -> String {
-    format!("{path}:{code}")
-}
-
 pub fn settings_invalid_detail(
     path: impl std::fmt::Display,
     line: Option<u32>,

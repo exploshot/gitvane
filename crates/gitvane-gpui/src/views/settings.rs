@@ -553,7 +553,7 @@ impl SettingsView {
     ) {
         self.set_target(RepositoryTarget::Unresolved, cx);
         let code = match repository {
-            Some(path) => copy::settings_path_code(path.display(), error.code()),
+            Some(path) => format!("{}:{}", path.display(), error.code()),
             None => error.code().to_owned(),
         };
         report_to(
@@ -945,7 +945,9 @@ impl SettingsView {
     fn begin(&mut self, key: &'static str, cx: &mut Context<Self>) {
         let current = match self.model.display(key) {
             Some(SettingDisplay::Text(text)) => Ok(text.clone()),
-            Some(SettingDisplay::Number { value, bounds }) => Ok(bounds.unit.format(*value)),
+            Some(SettingDisplay::Number { value, bounds }) => {
+                Ok(copy::number_value(bounds.unit, *value))
+            }
             Some(SettingDisplay::Derivations(_) | SettingDisplay::UnsetText) => Ok(String::new()),
             Some(_) => Err(SettingsEditRejection::ValueKindMismatch),
             None => Err(SettingsEditRejection::StoredValueMissing),
@@ -986,29 +988,31 @@ impl SettingsView {
             return;
         };
         match display {
-            SettingDisplay::Number { value, bounds } => match bounds.parse(&text) {
-                Ok(parsed) if parsed == value => self.revert_preview(cx),
-                Ok(parsed) => {
-                    self.previewing = false;
-                    self.apply_edit(
-                        SettingEdit {
-                            key,
-                            change: SettingChange::Set(SettingValue::Number(parsed)),
-                        },
-                        cx,
-                    )
+            SettingDisplay::Number { value, bounds } => {
+                match bounds.parse(copy::number_digits(bounds.unit, &text)) {
+                    Ok(parsed) if parsed == value => self.revert_preview(cx),
+                    Ok(parsed) => {
+                        self.previewing = false;
+                        self.apply_edit(
+                            SettingEdit {
+                                key,
+                                change: SettingChange::Set(SettingValue::Number(parsed)),
+                            },
+                            cx,
+                        )
+                    }
+                    Err(reason) => {
+                        self.revert_preview(cx);
+                        self.report(
+                            MessageKind::SettingsFailed,
+                            Some(key.to_owned()),
+                            copy::SETTINGS_NUMBER_REJECTED,
+                            copy::labelled(&Error::SettingsEdit { key, reason }.to_string(), &text),
+                            cx,
+                        )
+                    }
                 }
-                Err(reason) => {
-                    self.revert_preview(cx);
-                    self.report(
-                        MessageKind::SettingsFailed,
-                        Some(key.to_owned()),
-                        copy::SETTINGS_NUMBER_REJECTED,
-                        copy::labelled(&Error::SettingsEdit { key, reason }.to_string(), &text),
-                        cx,
-                    )
-                }
-            },
+            }
             SettingDisplay::Choice { current, .. } if current.value() == text => {
                 self.revert_preview(cx)
             }

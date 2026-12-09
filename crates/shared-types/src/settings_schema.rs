@@ -88,8 +88,17 @@ impl DurationUnit {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CountUnit {
+    Pixels,
+    Percent,
+    Commits,
+    Agents,
+    Vcpus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NumberUnit {
-    Count(&'static str),
+    Count(CountUnit),
     Duration(DurationUnit),
     Bytes,
 }
@@ -120,7 +129,7 @@ pub fn group_digits(value: u64) -> String {
 impl NumberUnit {
     pub fn format(self, value: u64) -> String {
         match self {
-            Self::Count(label) => format!("{} {label}", group_digits(value)).trim_end().to_owned(),
+            Self::Count(_) => group_digits(value),
             Self::Bytes => {
                 match BYTE_SUFFIXES
                     .iter()
@@ -146,8 +155,8 @@ impl NumberUnit {
         let number = canonical_number(&text[..text.len() - suffix.len()])?;
         let suffix = suffix.trim();
         match self {
-            Self::Count(label) => {
-                if suffix.is_empty() || suffix.eq_ignore_ascii_case(label) {
+            Self::Count(_) => {
+                if suffix.is_empty() {
                     Ok(number)
                 } else {
                     Err(SettingsEditRejection::NumberUnitMismatch)
@@ -214,24 +223,13 @@ fn canonical_number(text: &str) -> Result<u64, SettingsEditRejection> {
 pub struct SettingDescriptor {
     pub id: SettingId,
     pub category: SettingCategory,
-    pub section: &'static str,
-    pub keywords: &'static str,
     pub kind: SettingKind,
     pub scope: SettingScope,
 }
 
 impl SettingDescriptor {
-    const fn global(
-        id: SettingId,
-        category: SettingCategory,
-        section: &'static str,
-        kind: SettingKind,
-    ) -> Self {
-        Self { id, category, section, keywords: "", kind, scope: SettingScope::Global }
-    }
-
-    const fn keywords(self, keywords: &'static str) -> Self {
-        Self { keywords, ..self }
+    const fn global(id: SettingId, category: SettingCategory, kind: SettingKind) -> Self {
+        Self { id, category, kind, scope: SettingScope::Global }
     }
 
     const fn repository_toggle(self, default: bool) -> Self {
@@ -270,8 +268,8 @@ const MILLISECONDS: NumberUnit = NumberUnit::Duration(DurationUnit::Milliseconds
 const SECONDS: NumberUnit = NumberUnit::Duration(DurationUnit::Seconds);
 const HOURS: NumberUnit = NumberUnit::Duration(DurationUnit::Hours);
 
-const fn count(label: &'static str) -> NumberUnit {
-    NumberUnit::Count(label)
+const fn count(unit: CountUnit) -> NumberUnit {
+    NumberUnit::Count(unit)
 }
 
 pub const STRUCTURAL_MERGE_DEFAULT: bool = true;
@@ -292,47 +290,47 @@ const CLI_OPTIONS: &[SettingChoice] = &[Codex, ClaudeCode];
 
 #[rustfmt::skip]
 pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
-    SettingDescriptor::global(SettingId::RestoreSessionOnLaunch, General, "Startup", Toggle).keywords("tabs startup reopen"),
-    SettingDescriptor::global(SettingId::Density, Appearance, "Layout", choice(&[Compact, Comfortable, Spacious])),
-    SettingDescriptor::global(SettingId::Theme, Appearance, "Colour", choice(&[System, Light, Dark])).keywords("dark light mode colour scheme"),
-    SettingDescriptor::global(SettingId::Accent, Appearance, "Colour", choice(&[Violet, Blue, Teal, Rose, Amber])).keywords("color highlight"),
-    SettingDescriptor::global(SettingId::FontSizePx, Appearance, "Text", number(MIN_UI_FONT_SIZE_PX as u64, MAX_UI_FONT_SIZE_PX as u64, 1, count("px"))).keywords("text size type"),
-    SettingDescriptor::global(SettingId::ScalePercent, Appearance, "Text", number(MIN_INTERFACE_SCALE_PERCENT as u64, MAX_INTERFACE_SCALE_PERCENT as u64, INTERFACE_SCALE_STEP_PERCENT as u64, count("%"))).keywords("zoom dpi"),
-    SettingDescriptor::global(SettingId::ContentWidth, Appearance, "Layout", choice(&[Fluid, Readable])),
-    SettingDescriptor::global(SettingId::GraphHoverLineage, Appearance, "Layout", choice(&[Ancestors, Descendants, Both])).keywords("history lineage dim"),
-    SettingDescriptor::global(SettingId::DiffLayout, Review, "Diff", choice(&[Unified, Split])).keywords("split unified side by side"),
-    SettingDescriptor::global(SettingId::ReviewOrder, Review, "Ordering", ReviewOrder),
-    SettingDescriptor::global(SettingId::OfflineOnly, Dependencies, "Scanning", Toggle),
-    SettingDescriptor::global(SettingId::EnabledEcosystems, Dependencies, "Scanning", Ecosystems),
-    SettingDescriptor::global(SettingId::OnlineScanEnabled, Dependencies, "Scanning", Toggle),
-    SettingDescriptor::global(SettingId::SyncCadenceHours, Dependencies, "Advisory data", number(MIN_ADVISORY_SYNC_CADENCE_HOURS as u64, MAX_ADVISORY_SYNC_CADENCE_HOURS as u64, 1, HOURS)),
-    SettingDescriptor::global(SettingId::CorpusBudgetBytes, Dependencies, "Advisory data", number(MIN_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_CORPUS_BYTES, CORPUS_BUDGET_STEP_BYTES, NumberUnit::Bytes)),
-    SettingDescriptor::global(SettingId::DefaultIntegration, Git, "Branch integration", choice(&[FastForwardOrMerge, Merge, Rebase])),
-    SettingDescriptor::global(SettingId::ShowIntegrationChoiceMenu, Git, "Branch integration", Toggle),
-    SettingDescriptor::global(SettingId::GraphPageSize, Performance, "Graph", number(MIN_GRAPH_PAGE_SIZE as u64, MAX_GRAPH_PAGE_SIZE as u64, GRAPH_PAGE_SIZE_STEP, count("commits"))),
-    SettingDescriptor::global(SettingId::GraphNodeLimit, Performance, "Graph", number(MIN_GRAPH_NODE_LIMIT as u64, MAX_GRAPH_NODE_LIMIT as u64, GRAPH_NODE_LIMIT_STEP, count("commits"))),
-    SettingDescriptor::global(SettingId::RefreshIntervalMs, Performance, "Refresh", number(MIN_REFRESH_INTERVAL_MS as u64, MAX_REFRESH_INTERVAL_MS as u64, REFRESH_INTERVAL_STEP_MS, MILLISECONDS)),
-    SettingDescriptor::global(SettingId::ReconciliationIntervalMs, Performance, "Refresh", number(MIN_RECONCILIATION_INTERVAL_MS as u64, MAX_RECONCILIATION_INTERVAL_MS as u64, RECONCILIATION_INTERVAL_STEP_MS, MILLISECONDS)),
-    SettingDescriptor::global(SettingId::KeyboardBindings, Keyboard, "Shortcuts", Bindings).keywords("hotkeys keybindings chords"),
-    SettingDescriptor::global(SettingId::ReviewerCli, Agents, "Agent CLIs", choice(CLI_OPTIONS)),
-    SettingDescriptor::global(SettingId::FeatureCli, Agents, "Agent CLIs", choice(CLI_OPTIONS)),
-    SettingDescriptor::global(SettingId::ConflictCli, Agents, "Agent CLIs", choice(CLI_OPTIONS)),
-    SettingDescriptor::global(SettingId::CodexModel, Agents, "Models", Text),
-    SettingDescriptor::global(SettingId::ClaudeCodeModel, Agents, "Models", Text),
-    SettingDescriptor::global(SettingId::MaxConcurrentAgents, Agents, "Limits", number(MIN_CONCURRENT_AGENTS as u64, MAX_CONCURRENT_AGENTS as u64, 1, count("agents"))).keywords("parallel workers"),
-    SettingDescriptor::global(SettingId::IsolationBackend, Sandboxing, "Isolation", choice(&[MicroVm])),
-    SettingDescriptor::global(SettingId::NetworkPolicy, Sandboxing, "Isolation", choice(&[Off, Allowlist])),
-    SettingDescriptor::global(SettingId::MicrovmScratchRoot, Sandboxing, "Isolation", Text).keywords("disk path folder directory external"),
-    SettingDescriptor::global(SettingId::CpuCount, Sandboxing, "Resource limits", number(MIN_AGENT_VCPUS as u64, MAX_AGENT_VCPUS as u64, 1, count("vCPUs"))).keywords("cores processors"),
-    SettingDescriptor::global(SettingId::MemoryBytes, Sandboxing, "Resource limits", number(MIN_AGENT_MEMORY_BYTES, MAX_AGENT_MEMORY_BYTES, AGENT_MEMORY_STEP_BYTES, NumberUnit::Bytes)).keywords("ram"),
-    SettingDescriptor::global(SettingId::RuntimeSeconds, Sandboxing, "Resource limits", number(MIN_AGENT_RUNTIME_SECONDS, MAX_AGENT_RUNTIME_SECONDS, AGENT_RUNTIME_STEP_SECONDS, SECONDS)),
-    SettingDescriptor::global(SettingId::OutputBytes, Sandboxing, "Resource limits", number(MIN_AGENT_OUTPUT_BYTES, MAX_AGENT_OUTPUT_BYTES, AGENT_OUTPUT_STEP_BYTES, NumberUnit::Bytes)),
-    SettingDescriptor::global(SettingId::WorktreeParentTemplate, Worktrees, "Creation", Text).keywords("folder path directory"),
-    SettingDescriptor::global(SettingId::WorktreeBranchPrefix, Worktrees, "Creation", Text),
-    SettingDescriptor::global(SettingId::PruneStaleOnOpen, Worktrees, "Maintenance", Toggle),
-    SettingDescriptor::global(SettingId::StructuralMerge, Git, "Merging", Toggle).repository_toggle(STRUCTURAL_MERGE_DEFAULT),
-    SettingDescriptor::global(SettingId::OsSandboxAgents, Sandboxing, "Isolation", Toggle).repository_toggle(OS_SANDBOX_AGENTS_DEFAULT),
-    SettingDescriptor::global(SettingId::PullRequestsAutomaticSync, PullRequests, "Synchronisation", Toggle).repository_toggle(PULL_REQUESTS_AUTOMATIC_SYNC_DEFAULT),
-    SettingDescriptor::global(SettingId::FetchPrune, Git, "Fetch", Toggle).repository_toggle(FETCH_PRUNE_DEFAULT).keywords("delete remote branches"),
-    SettingDescriptor::global(SettingId::FetchTags, Git, "Fetch", Toggle).repository_toggle(FETCH_TAGS_DEFAULT),
+    SettingDescriptor::global(SettingId::RestoreSessionOnLaunch, General, Toggle),
+    SettingDescriptor::global(SettingId::Density, Appearance, choice(&[Compact, Comfortable, Spacious])),
+    SettingDescriptor::global(SettingId::Theme, Appearance, choice(&[System, Light, Dark])),
+    SettingDescriptor::global(SettingId::Accent, Appearance, choice(&[Violet, Blue, Teal, Rose, Amber])),
+    SettingDescriptor::global(SettingId::FontSizePx, Appearance, number(MIN_UI_FONT_SIZE_PX as u64, MAX_UI_FONT_SIZE_PX as u64, 1, count(CountUnit::Pixels))),
+    SettingDescriptor::global(SettingId::ScalePercent, Appearance, number(MIN_INTERFACE_SCALE_PERCENT as u64, MAX_INTERFACE_SCALE_PERCENT as u64, INTERFACE_SCALE_STEP_PERCENT as u64, count(CountUnit::Percent))),
+    SettingDescriptor::global(SettingId::ContentWidth, Appearance, choice(&[Fluid, Readable])),
+    SettingDescriptor::global(SettingId::GraphHoverLineage, Appearance, choice(&[Ancestors, Descendants, Both])),
+    SettingDescriptor::global(SettingId::DiffLayout, Review, choice(&[Unified, Split])),
+    SettingDescriptor::global(SettingId::ReviewOrder, Review, ReviewOrder),
+    SettingDescriptor::global(SettingId::OfflineOnly, Dependencies, Toggle),
+    SettingDescriptor::global(SettingId::EnabledEcosystems, Dependencies, Ecosystems),
+    SettingDescriptor::global(SettingId::OnlineScanEnabled, Dependencies, Toggle),
+    SettingDescriptor::global(SettingId::SyncCadenceHours, Dependencies, number(MIN_ADVISORY_SYNC_CADENCE_HOURS as u64, MAX_ADVISORY_SYNC_CADENCE_HOURS as u64, 1, HOURS)),
+    SettingDescriptor::global(SettingId::CorpusBudgetBytes, Dependencies, number(MIN_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_CORPUS_BYTES, CORPUS_BUDGET_STEP_BYTES, NumberUnit::Bytes)),
+    SettingDescriptor::global(SettingId::DefaultIntegration, Git, choice(&[FastForwardOrMerge, Merge, Rebase])),
+    SettingDescriptor::global(SettingId::ShowIntegrationChoiceMenu, Git, Toggle),
+    SettingDescriptor::global(SettingId::GraphPageSize, Performance, number(MIN_GRAPH_PAGE_SIZE as u64, MAX_GRAPH_PAGE_SIZE as u64, GRAPH_PAGE_SIZE_STEP, count(CountUnit::Commits))),
+    SettingDescriptor::global(SettingId::GraphNodeLimit, Performance, number(MIN_GRAPH_NODE_LIMIT as u64, MAX_GRAPH_NODE_LIMIT as u64, GRAPH_NODE_LIMIT_STEP, count(CountUnit::Commits))),
+    SettingDescriptor::global(SettingId::RefreshIntervalMs, Performance, number(MIN_REFRESH_INTERVAL_MS as u64, MAX_REFRESH_INTERVAL_MS as u64, REFRESH_INTERVAL_STEP_MS, MILLISECONDS)),
+    SettingDescriptor::global(SettingId::ReconciliationIntervalMs, Performance, number(MIN_RECONCILIATION_INTERVAL_MS as u64, MAX_RECONCILIATION_INTERVAL_MS as u64, RECONCILIATION_INTERVAL_STEP_MS, MILLISECONDS)),
+    SettingDescriptor::global(SettingId::KeyboardBindings, Keyboard, Bindings),
+    SettingDescriptor::global(SettingId::ReviewerCli, Agents, choice(CLI_OPTIONS)),
+    SettingDescriptor::global(SettingId::FeatureCli, Agents, choice(CLI_OPTIONS)),
+    SettingDescriptor::global(SettingId::ConflictCli, Agents, choice(CLI_OPTIONS)),
+    SettingDescriptor::global(SettingId::CodexModel, Agents, Text),
+    SettingDescriptor::global(SettingId::ClaudeCodeModel, Agents, Text),
+    SettingDescriptor::global(SettingId::MaxConcurrentAgents, Agents, number(MIN_CONCURRENT_AGENTS as u64, MAX_CONCURRENT_AGENTS as u64, 1, count(CountUnit::Agents))),
+    SettingDescriptor::global(SettingId::IsolationBackend, Sandboxing, choice(&[MicroVm])),
+    SettingDescriptor::global(SettingId::NetworkPolicy, Sandboxing, choice(&[Off, Allowlist])),
+    SettingDescriptor::global(SettingId::MicrovmScratchRoot, Sandboxing, Text),
+    SettingDescriptor::global(SettingId::CpuCount, Sandboxing, number(MIN_AGENT_VCPUS as u64, MAX_AGENT_VCPUS as u64, 1, count(CountUnit::Vcpus))),
+    SettingDescriptor::global(SettingId::MemoryBytes, Sandboxing, number(MIN_AGENT_MEMORY_BYTES, MAX_AGENT_MEMORY_BYTES, AGENT_MEMORY_STEP_BYTES, NumberUnit::Bytes)),
+    SettingDescriptor::global(SettingId::RuntimeSeconds, Sandboxing, number(MIN_AGENT_RUNTIME_SECONDS, MAX_AGENT_RUNTIME_SECONDS, AGENT_RUNTIME_STEP_SECONDS, SECONDS)),
+    SettingDescriptor::global(SettingId::OutputBytes, Sandboxing, number(MIN_AGENT_OUTPUT_BYTES, MAX_AGENT_OUTPUT_BYTES, AGENT_OUTPUT_STEP_BYTES, NumberUnit::Bytes)),
+    SettingDescriptor::global(SettingId::WorktreeParentTemplate, Worktrees, Text),
+    SettingDescriptor::global(SettingId::WorktreeBranchPrefix, Worktrees, Text),
+    SettingDescriptor::global(SettingId::PruneStaleOnOpen, Worktrees, Toggle),
+    SettingDescriptor::global(SettingId::StructuralMerge, Git, Toggle).repository_toggle(STRUCTURAL_MERGE_DEFAULT),
+    SettingDescriptor::global(SettingId::OsSandboxAgents, Sandboxing, Toggle).repository_toggle(OS_SANDBOX_AGENTS_DEFAULT),
+    SettingDescriptor::global(SettingId::PullRequestsAutomaticSync, PullRequests, Toggle).repository_toggle(PULL_REQUESTS_AUTOMATIC_SYNC_DEFAULT),
+    SettingDescriptor::global(SettingId::FetchPrune, Git, Toggle).repository_toggle(FETCH_PRUNE_DEFAULT),
+    SettingDescriptor::global(SettingId::FetchTags, Git, Toggle).repository_toggle(FETCH_TAGS_DEFAULT),
 ];

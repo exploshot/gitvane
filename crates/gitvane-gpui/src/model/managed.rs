@@ -10,7 +10,7 @@ use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountCredentialReference, AccountToolKind};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::{ProviderKind, ProviderTokenKind};
-use shared_types::settings_id::SettingChoice;
+use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{AGENT_CLI_KEYS, SettingScope};
 use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{
@@ -841,8 +841,12 @@ fn cli_installed(status: &AgentSettingsStatus, option: SettingChoice) -> Option<
     }
 }
 
-pub fn cli_gate(key: &str, option: SettingChoice, status: Option<&AgentSettingsStatus>) -> CliGate {
-    if !AGENT_CLI_KEYS.iter().any(|id| id.key() == key) {
+pub fn cli_gate(
+    id: Option<SettingId>,
+    option: SettingChoice,
+    status: Option<&AgentSettingsStatus>,
+) -> CliGate {
+    if !id.is_some_and(|id| AGENT_CLI_KEYS.contains(&id)) {
         return CliGate { enabled: true, status: None };
     }
     let installed = status.and_then(|status| cli_installed(status, option));

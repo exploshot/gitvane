@@ -1,6 +1,6 @@
 use shared_errors::SettingsEditRejection;
 use shared_types::settings_schema::{
-    DurationUnit, NumberUnit, SETTING_DESCRIPTORS, SettingKind, group_digits,
+    CountUnit, DurationUnit, NumberUnit, SETTING_DESCRIPTORS, SettingKind, group_digits,
 };
 
 const COARSE_RANGE: u64 = 1_000;
@@ -65,7 +65,7 @@ fn every_numeric_bound_round_trips_through_its_formatted_text() {
 fn counts_use_digit_grouping() {
     let node_limit = numeric().into_iter().find(|number| number.key == NODE_LIMIT_KEY);
     let node_limit = node_limit.expect("node limit descriptor");
-    assert_eq!(node_limit.unit.format(node_limit.max), "200,000 commits");
+    assert_eq!(node_limit.unit.format(node_limit.max), "200,000");
     assert_eq!(group_digits(0), "0");
     assert_eq!(group_digits(999), "999");
     assert_eq!(group_digits(1_000), "1,000");
@@ -102,11 +102,10 @@ fn duration_text_converts_to_the_native_unit_or_is_rejected() {
 }
 
 #[test]
-fn count_text_accepts_grouping_and_its_own_label_only() {
-    let unit = NumberUnit::Count("commits");
+fn count_text_accepts_grouping_and_no_label() {
+    let unit = NumberUnit::Count(CountUnit::Commits);
     assert_eq!(unit.parse("50,000"), Ok(50_000));
-    assert_eq!(unit.parse("50000 commits"), Ok(50_000));
-    assert_eq!(unit.parse("50000 COMMITS"), Ok(50_000));
+    assert_eq!(unit.parse("50000 commits"), Err(SettingsEditRejection::NumberUnitMismatch));
     assert_eq!(unit.parse("50000 bytes"), Err(SettingsEditRejection::NumberUnitMismatch));
     assert_eq!(unit.parse("fifty"), Err(SettingsEditRejection::NumberNotParsable));
     assert_eq!(unit.parse("18446744073709551616"), Err(SettingsEditRejection::NumberOutOfRange));
@@ -114,7 +113,7 @@ fn count_text_accepts_grouping_and_its_own_label_only() {
 
 #[test]
 fn only_canonical_digit_grouping_is_parsed() {
-    let unit = NumberUnit::Count("commits");
+    let unit = NumberUnit::Count(CountUnit::Commits);
     for text in ["1,,0", ",5", "1,00", "1,", "1,0000", "1234,567", "1,000,00", ", 5"] {
         assert_eq!(unit.parse(text), Err(SettingsEditRejection::NumberNotParsable), "{text}");
     }

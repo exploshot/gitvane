@@ -18,9 +18,8 @@ use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
 use gitvane_gpui::model::{
-    ACCENT_KEY, AccountAction, AccountMenu, EffectInputs, FONT_SIZE_KEY, ManagedPage, ManagedState,
-    RepositoryTarget, SCALE_PERCENT_KEY, SettingsDestination, SettingsModel, SettingsState,
-    ShellNavigation, ShellPage, live_effect,
+    AccountAction, AccountMenu, EffectInputs, ManagedPage, ManagedState, RepositoryTarget,
+    SettingsDestination, SettingsModel, SettingsState, ShellNavigation, ShellPage, live_effect,
 };
 use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowHost, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
@@ -32,7 +31,7 @@ use gpui::{Context, TestAppContext, VisualTestContext, Window};
 use shared_errors::Error;
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
-use shared_types::settings_id::SettingChoice;
+use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{
     SETTING_DESCRIPTORS, SettingCategory, SettingKind, SettingScope,
 };
@@ -52,7 +51,9 @@ const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
 const OS_SANDBOX_KEY: &str = "osSandboxAgentsEnabled";
 const FETCH_PRUNE_KEY: &str = "git.fetch.prune";
 const DENSITY_KEY: &str = "appearance.density";
-const RESTORE_SESSION_KEY: &str = "general.restoreSessionOnLaunch";
+const RESTORE_SESSION_KEY: &str = SettingId::RestoreSessionOnLaunch.key();
+const FONT_SIZE_KEY: &str = SettingId::FontSizePx.key();
+const SCALE_PERCENT_KEY: &str = SettingId::ScalePercent.key();
 const PREVIEWED_FONT_SIZE: u8 = 17;
 
 const CLEAR_FIELD: &str = "backspace backspace backspace backspace backspace backspace";
@@ -151,11 +152,11 @@ fn search_narrows_categories_and_rows_over_label_key_and_description() {
         let descriptor = row.descriptor;
         assert!(
             [
-                copy::setting_label(descriptor.id),
+                copy::setting_copy(descriptor.id).label,
                 descriptor.id.key(),
-                copy::setting_description(descriptor.id),
-                descriptor.keywords,
-                descriptor.section,
+                copy::setting_copy(descriptor.id).description,
+                copy::setting_copy(descriptor.id).keywords,
+                copy::setting_copy(descriptor.id).section,
                 copy::category_label(descriptor.category),
             ]
             .iter()
@@ -474,11 +475,11 @@ fn cached_matches_follow_scope_and_query_changes() {
             .filter(|descriptor| {
                 descriptor.scope == scope
                     && [
-                        copy::setting_label(descriptor.id),
+                        copy::setting_copy(descriptor.id).label,
                         descriptor.id.key(),
-                        copy::setting_description(descriptor.id),
-                        descriptor.keywords,
-                        descriptor.section,
+                        copy::setting_copy(descriptor.id).description,
+                        copy::setting_copy(descriptor.id).keywords,
+                        copy::setting_copy(descriptor.id).section,
                         copy::category_label(descriptor.category),
                     ]
                     .iter()
@@ -896,7 +897,9 @@ fn live_effect_names_the_current_density() {
     };
     let label = copy::choice_label(*current);
     assert!(
-        cards[0].lines.contains(&copy::labelled(copy::setting_label(density.descriptor.id), label))
+        cards[0]
+            .lines
+            .contains(&copy::labelled(copy::setting_copy(density.descriptor.id).label, label))
     );
 }
 
@@ -1081,7 +1084,7 @@ fn number_bounds(model: &SettingsModel, key: &str) -> NumberBounds {
 fn accent_options() -> &'static [SettingChoice] {
     SETTING_DESCRIPTORS
         .iter()
-        .find_map(|descriptor| match (descriptor.id.key() == ACCENT_KEY, &descriptor.kind) {
+        .find_map(|descriptor| match (descriptor.id == SettingId::Accent, &descriptor.kind) {
             (true, SettingKind::Choice { options }) => Some(*options),
             _ => None,
         })

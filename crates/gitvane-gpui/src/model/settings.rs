@@ -16,13 +16,10 @@ use shared_types::settings_schema::{
 use workspace_runtime::settings_document::{Origin, SettingDisplay, SettingRow, SettingsDocument};
 use workspace_runtime::signing_rows::SigningRow;
 
-pub const ACCENT_KEY: &str = SettingId::Accent.key();
-pub const FONT_SIZE_KEY: &str = SettingId::FontSizePx.key();
-pub const SCALE_PERCENT_KEY: &str = SettingId::ScalePercent.key();
 const SEARCH_FIELD_SEPARATOR: &str = "\n";
 
-pub fn setting_enabled(key: &str, status: Option<&AgentSettingsStatus>) -> bool {
-    !MICRO_VM_ONLY_KEYS.iter().any(|id| id.key() == key)
+pub fn setting_enabled(id: Option<SettingId>, status: Option<&AgentSettingsStatus>) -> bool {
+    !id.is_some_and(|id| MICRO_VM_ONLY_KEYS.contains(&id))
         || status.is_some_and(|status| status.effective_backend == Some(IsolationClass::MicroVm))
 }
 
@@ -153,12 +150,13 @@ fn search_text() -> &'static [String] {
         SETTING_DESCRIPTORS
             .iter()
             .map(|descriptor| {
+                let text = copy::setting_copy(descriptor.id);
                 [
-                    copy::setting_label(descriptor.id),
+                    text.label,
                     descriptor.id.key(),
-                    copy::setting_description(descriptor.id),
-                    descriptor.keywords,
-                    descriptor.section,
+                    text.description,
+                    text.keywords,
+                    text.section,
                     copy::category_label(descriptor.category),
                 ]
                 .join(SEARCH_FIELD_SEPARATOR)
@@ -264,22 +262,26 @@ impl SettingsModel {
         text: &str,
     ) -> Result<Option<AppearanceDraft>> {
         let reject = |reason| Error::SettingsEdit { key, reason };
+        let id = SETTING_DESCRIPTORS
+            .iter()
+            .find(|descriptor| descriptor.id.key() == key)
+            .map(|descriptor| descriptor.id);
         let bounds = match self.display(key) {
             Some(SettingDisplay::Number { bounds, .. }) => bounds,
-            Some(SettingDisplay::Choice { .. }) if key == ACCENT_KEY => {
+            Some(SettingDisplay::Choice { .. }) if id == Some(SettingId::Accent) => {
                 return theme::accent_named(text)
                     .map(|accent| Some(AppearanceDraft::Accent(accent)))
                     .ok_or_else(|| reject(SettingsEditRejection::ValueKindMismatch));
             }
             _ => return Ok(None),
         };
-        let value = bounds.parse(text).map_err(reject)?;
+        let value = bounds.parse(copy::number_digits(bounds.unit, text)).map_err(reject)?;
         let out_of_range = |_| reject(SettingsEditRejection::StoredNumberInvalid);
-        match key {
-            FONT_SIZE_KEY => u8::try_from(value)
+        match id {
+            Some(SettingId::FontSizePx) => u8::try_from(value)
                 .map(|px| Some(AppearanceDraft::FontSize(px)))
                 .map_err(out_of_range),
-            SCALE_PERCENT_KEY => u16::try_from(value)
+            Some(SettingId::ScalePercent) => u16::try_from(value)
                 .map(|percent| Some(AppearanceDraft::ScalePercent(percent)))
                 .map_err(out_of_range),
             _ => Ok(None),
@@ -364,9 +366,7 @@ impl SettingsModel {
                     .rows(self.scope)
                     .filter(|row| {
                         category.is_none_or(|category| row.descriptor.category == category)
-                            && matching
-                                .iter()
-                                .any(|descriptor| descriptor.id.key() == row.descriptor.id.key())
+                            && matching.iter().any(|descriptor| descriptor.id == row.descriptor.id)
                     })
                     .collect(),
                 SettingsState::Unavailable => Vec::new(),

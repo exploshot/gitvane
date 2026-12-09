@@ -1,3 +1,4 @@
+use gitvane_gpui::copy;
 use shared_errors::SettingsEditRejection;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingKind, SettingScope};
 use shared_types::{AppSettings, RepositorySettings};
@@ -74,6 +75,6 @@ fn the_node_limit_is_typed_in_one_step_and_formatted_with_grouping() {
         .find(|(key, _, _)| *key == NODE_LIMIT_KEY)
         .expect("node limit row");
     assert_eq!(bounds.parse("50,000"), Ok(50_000));
-    assert_eq!(bounds.parse("50000 commits"), Ok(50_000));
-    assert_eq!(bounds.unit.format(value), "200,000 commits");
+    assert_eq!(bounds.parse(copy::number_digits(bounds.unit, "50000 commits")), Ok(50_000));
+    assert_eq!(copy::number_value(bounds.unit, value), "200,000 commits");
 }

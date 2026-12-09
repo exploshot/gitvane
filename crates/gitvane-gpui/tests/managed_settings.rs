@@ -39,7 +39,7 @@ use shared_types::provider::{
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::{RemoteDeploymentConsentGrant, RemoteDeploymentConsentList};
-use shared_types::settings_id::SettingChoice;
+use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{AGENT_CLI_KEYS, SETTING_DESCRIPTORS, SettingCategory};
 use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{
@@ -507,8 +507,9 @@ fn no_secret_value_is_reachable_from_managed_rows_or_the_settings_file() {
     let offenders: Vec<&str> = SETTING_DESCRIPTORS
         .iter()
         .filter(|descriptor| {
-            let text = format!("{} {}", descriptor.id.key(), copy::setting_label(descriptor.id))
-                .to_lowercase();
+            let text =
+                format!("{} {}", descriptor.id.key(), copy::setting_copy(descriptor.id).label)
+                    .to_lowercase();
             SECRET_WORDS.iter().any(|word| text.contains(word))
         })
         .map(|descriptor| descriptor.id.key())
@@ -883,13 +884,13 @@ fn agent_status(codex: Option<bool>, claude: Option<bool>, guest: bool) -> Agent
 
 #[test]
 fn only_an_installed_agent_cli_is_enabled() {
-    let agents_keys: Vec<&str> = SETTING_DESCRIPTORS
+    let agents_ids: Vec<SettingId> = SETTING_DESCRIPTORS
         .iter()
         .filter(|descriptor| descriptor.category == SettingCategory::Agents)
-        .map(|descriptor| descriptor.id.key())
+        .map(|descriptor| descriptor.id)
         .collect();
-    assert!(AGENT_CLI_KEYS.iter().all(|id| agents_keys.contains(&id.key())));
-    for key in AGENT_CLI_KEYS.map(|id| id.key()) {
+    assert!(AGENT_CLI_KEYS.iter().all(|id| agents_ids.contains(id)));
+    for key in AGENT_CLI_KEYS.map(Some) {
         let host = agent_status(Some(true), Some(false), false);
         let installed = cli_gate(key, SettingChoice::Codex, Some(&host));
         assert!(installed.enabled);
@@ -911,14 +912,12 @@ fn only_an_installed_agent_cli_is_enabled() {
         let unloaded = cli_gate(key, SettingChoice::Codex, None);
         assert!(!unloaded.enabled && unloaded.status.is_none());
     }
-    let unrelated: Vec<&str> = agents_keys
-        .into_iter()
-        .filter(|key| !AGENT_CLI_KEYS.iter().any(|id| id.key() == *key))
-        .collect();
+    let unrelated: Vec<SettingId> =
+        agents_ids.into_iter().filter(|id| !AGENT_CLI_KEYS.contains(id)).collect();
     assert!(!unrelated.is_empty());
-    for key in unrelated {
+    for id in unrelated {
         let gate =
-            cli_gate(key, SettingChoice::Codex, Some(&agent_status(Some(false), None, false)));
+            cli_gate(Some(id), SettingChoice::Codex, Some(&agent_status(Some(false), None, false)));
         assert!(gate.enabled && gate.status.is_none());
     }
 }

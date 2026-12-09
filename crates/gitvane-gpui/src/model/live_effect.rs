@@ -15,7 +15,6 @@ use crate::model::{
     ManagedDetail, ManagedPage, ManagedRow, ManagedState, SettingsModel, SettingsState,
 };
 
-const RESTORE_SESSION_KEY: &str = SettingId::RestoreSessionOnLaunch.key();
 const STORAGE_ROW_TITLES: [&str; 4] = [
     copy::STORAGE_GRAPH_ROWS,
     copy::STORAGE_VIEW_ROWS,
@@ -110,12 +109,12 @@ fn category_lines(model: &SettingsModel, category: SettingCategory) -> Result<Ve
         .filter(|row| !is_blank(&row.display))
         .map(|row| {
             let key = row.descriptor.id.key();
-            let label = copy::setting_label(row.descriptor.id);
+            let label = copy::setting_copy(row.descriptor.id).label;
             display_text(key, &row.display).map(|text| match row.display {
                 SettingDisplay::Number {
                     bounds: NumberBounds { unit: NumberUnit::Count(unit), .. },
                     ..
-                } if unit == label => text,
+                } if copy::count_label(unit) == label => text,
                 _ => copy::labelled(label, &text),
             })
         })
@@ -145,7 +144,7 @@ fn worktree_lines(model: &SettingsModel) -> Result<Vec<String>> {
         if let Some((_, fallback)) =
             WORKTREE_FALLBACKS.iter().find(|(id, _)| *id == row.descriptor.id)
         {
-            let label = copy::setting_label(row.descriptor.id);
+            let label = copy::setting_copy(row.descriptor.id).label;
             lines.push(copy::labelled(label, fallback));
         }
     }
@@ -153,14 +152,15 @@ fn worktree_lines(model: &SettingsModel) -> Result<Vec<String>> {
 }
 
 fn session_effect(inputs: &EffectInputs<'_>) -> Result<Option<String>> {
-    let restore = inputs.model.display(RESTORE_SESSION_KEY).ok_or(missing(RESTORE_SESSION_KEY))?;
+    let key = SettingId::RestoreSessionOnLaunch.key();
+    let restore = inputs.model.display(key).ok_or(missing(key))?;
     match (restore, inputs.saved_tabs) {
         (SettingDisplay::Toggle(false), _) => Ok(Some(copy::EFFECT_SESSION_OFF.to_owned())),
         (SettingDisplay::Toggle(true), Some(session)) => {
             Ok(Some(copy::effect_session_tabs(session)))
         }
         (SettingDisplay::Toggle(true), None) => Ok(None),
-        _ => Err(mismatch(RESTORE_SESSION_KEY)),
+        _ => Err(mismatch(key)),
     }
 }
 

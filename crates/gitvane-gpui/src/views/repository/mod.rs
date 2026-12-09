@@ -4481,7 +4481,7 @@ impl RepositoryView {
             .children(dependency_card)
             .children(blame_card);
         match self.source.path() {
-            Some(path) if history && self.source.open_editor() => {
+            Some(path) if history && self.source.phase() != SourcePhase::Closed => {
                 let on_save = Self::view_action(&entity, Self::save_source);
                 let on_cancel = Self::view_action(&entity, Self::cancel_source);
                 let on_reload = Self::view_action(&entity, Self::open_source);

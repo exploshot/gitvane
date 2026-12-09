@@ -4,7 +4,7 @@ use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::settings_id::SettingId;
-use shared_types::settings_schema::{NumberUnit, SettingCategory, SettingScope};
+use shared_types::settings_schema::{CountUnit, NumberUnit, SettingCategory, SettingScope};
 use workspace_runtime::settings_document::{NumberBounds, SettingDisplay};
 use workspace_runtime::signing_rows::SigningKey;
 
@@ -76,7 +76,7 @@ fn row_text(rows: &[ManagedRow], id: &'static str) -> Result<String> {
 }
 
 fn row_line(rows: &[ManagedRow], id: &'static str) -> Result<String> {
-    row_text(rows, id).map(|text| copy::labelled(id, &text))
+    row_text(rows, id).map(|text| copy::labelled(id, text))
 }
 
 fn mismatch(key: &'static str) -> Error {
@@ -108,14 +108,13 @@ fn category_lines(model: &SettingsModel, category: SettingCategory) -> Result<Ve
         .scope_rows(category)
         .filter(|row| !is_blank(&row.display))
         .map(|row| {
-            let key = row.descriptor.id.key();
             let label = copy::setting_copy(row.descriptor.id).label;
-            display_text(key, &row.display).map(|text| match row.display {
+            display_text(row.descriptor.id.key(), &row.display).map(|text| match row.display {
                 SettingDisplay::Number {
-                    bounds: NumberBounds { unit: NumberUnit::Count(unit), .. },
+                    bounds: NumberBounds { unit: NumberUnit::Count(CountUnit::Vcpus), .. },
                     ..
-                } if copy::count_label(unit) == label => text,
-                _ => copy::labelled(label, &text),
+                } => text,
+                _ => copy::labelled(label, text),
             })
         })
         .collect()
@@ -175,7 +174,7 @@ fn signing_lines(model: &SettingsModel) -> Result<Vec<String>> {
                     reason: SettingsEditRejection::StoredValueMissing,
                 })?;
             display_text(config_key, &row.display)
-                .map(|text| copy::labelled(copy::signing_label(key), &text))
+                .map(|text| copy::labelled(copy::signing_label(key), text))
         })
         .collect()
 }
@@ -185,7 +184,7 @@ fn sandbox_lines(inputs: &EffectInputs<'_>) -> Result<Vec<String>> {
     if let Some(status) = inputs.agent_status {
         let backend =
             copy::agent_backend_detail(status.effective_backend, status.fallback_reason.as_ref());
-        lines.push(copy::labelled(copy::EFFECT_BACKEND, &backend));
+        lines.push(copy::labelled(copy::EFFECT_BACKEND, backend));
         if status.effective_backend == Some(IsolationClass::OsSandbox) {
             lines.push(copy::labelled(copy::EFFECT_NETWORK, copy::EFFECT_NETWORK_OFF));
         }
@@ -273,7 +272,7 @@ fn page_cards(
                 row_text(rows, MODEL_CAPACITY_ID)?,
                 copy::labelled(
                     copy::MODEL_COOLING_CAPACITY,
-                    &row_text(rows, MODEL_COOLING_CAPACITY_ID)?,
+                    row_text(rows, MODEL_COOLING_CAPACITY_ID)?,
                 ),
             ],
         }]),

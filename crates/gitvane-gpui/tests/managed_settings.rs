@@ -69,7 +69,6 @@ const STORAGE_TITLES: [&str; 5] = [
 const HOME_VARIABLE: &str = "HOME";
 const CHILD_TEST: &str = "every_managed_page_loads_child";
 const SIGNING_CHILD_TEST: &str = "signing_edits_child";
-const SSH_FORMAT: &str = "ssh";
 const LOCAL_KEY: &str = "local-signing-key";
 const LOCAL_LEVEL: &str = "local";
 const INVALID_PROGRAM: &str = "../escape";
@@ -828,7 +827,7 @@ fn signing_edits_child(cx: &mut TestAppContext) {
     assert!(rows.iter().all(|row| row.effective.is_none()));
     fixture.view.update(window_cx, |view, cx| {
         view.apply_edit(
-            signing_edit(SigningKey::Format, SettingValue::Choice(SSH_FORMAT.to_owned())),
+            signing_edit(SigningKey::Format, SettingValue::Choice(SettingChoice::Ssh)),
             cx,
         )
     });

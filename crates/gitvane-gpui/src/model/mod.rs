@@ -469,7 +469,7 @@ pub use saved_pull_requests::{
 pub use selection_check::{CheckEffect, SELECTION_RECHECK_LIMIT, SelectionChecks};
 pub use settings::{
     RepositoryTarget, SettingsDestination, SettingsModel, SettingsPage, SettingsState,
-    ShellNavigation, ShellPage, category_group, page_group, setting_enabled,
+    ShellNavigation, ShellPage, appearance_draft, category_group, page_group, setting_enabled,
 };
 pub use shell_chrome::{
     ChromeAction, HostLookupReports, RemoteHealth, RemoteHealthBoard, ShellHistory, TabStatus,

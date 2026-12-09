@@ -26,7 +26,7 @@ const DERIVATIONS_POINTER: &str = "/global/derivations";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingValue {
     Toggle(bool),
-    Choice(String),
+    Choice(SettingChoice),
     Number(u64),
     Text(String),
     Bindings(BTreeMap<String, String>),
@@ -286,7 +286,11 @@ fn written_value(
         (SettingKind::Toggle | SettingKind::RepositoryToggle { .. }, SettingValue::Toggle(on)) => {
             Ok(Value::Bool(on))
         }
-        (SettingKind::Choice { .. }, SettingValue::Choice(choice)) => Ok(Value::String(choice)),
+        (SettingKind::Choice { options }, SettingValue::Choice(choice))
+            if options.contains(&choice) =>
+        {
+            Ok(Value::String(choice.value().to_owned()))
+        }
         (SettingKind::Number { .. }, SettingValue::Number(number)) => Ok(Value::from(number)),
         (SettingKind::Text, SettingValue::Text(text)) if text.is_empty() && existing.is_null() => {
             Ok(Value::Null)

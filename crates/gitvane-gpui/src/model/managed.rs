@@ -807,40 +807,6 @@ pub struct CliGate {
     pub status: Option<&'static str>,
 }
 
-fn cli_installed(status: &AgentSettingsStatus, option: SettingChoice) -> Option<bool> {
-    match option {
-        SettingChoice::Codex => status.codex_installed,
-        SettingChoice::ClaudeCode => status.claude_code_installed,
-        SettingChoice::Compact
-        | SettingChoice::Comfortable
-        | SettingChoice::Spacious
-        | SettingChoice::System
-        | SettingChoice::Light
-        | SettingChoice::Dark
-        | SettingChoice::Violet
-        | SettingChoice::Blue
-        | SettingChoice::Teal
-        | SettingChoice::Rose
-        | SettingChoice::Amber
-        | SettingChoice::Fluid
-        | SettingChoice::Readable
-        | SettingChoice::Ancestors
-        | SettingChoice::Descendants
-        | SettingChoice::Both
-        | SettingChoice::Unified
-        | SettingChoice::Split
-        | SettingChoice::FastForwardOrMerge
-        | SettingChoice::Merge
-        | SettingChoice::Rebase
-        | SettingChoice::MicroVm
-        | SettingChoice::Off
-        | SettingChoice::Allowlist
-        | SettingChoice::OpenPgp
-        | SettingChoice::Ssh
-        | SettingChoice::X509 => None,
-    }
-}
-
 pub fn cli_gate(
     id: Option<SettingId>,
     option: SettingChoice,
@@ -849,7 +815,11 @@ pub fn cli_gate(
     if !id.is_some_and(|id| AGENT_CLI_KEYS.contains(&id)) {
         return CliGate { enabled: true, status: None };
     }
-    let installed = status.and_then(|status| cli_installed(status, option));
+    let installed = status.and_then(|status| match option {
+        SettingChoice::Codex => status.codex_installed,
+        SettingChoice::ClaudeCode => status.claude_code_installed,
+        _ => None,
+    });
     let guest =
         status.is_some_and(|status| status.effective_backend == Some(IsolationClass::MicroVm));
     let label = match (installed, guest) {

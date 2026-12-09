@@ -23,6 +23,28 @@ pub fn setting_enabled(id: Option<SettingId>, status: Option<&AgentSettingsStatu
         || status.is_some_and(|status| status.effective_backend == Some(IsolationClass::MicroVm))
 }
 
+pub fn appearance_draft(row: &SettingRow, text: &str) -> Result<Option<AppearanceDraft>> {
+    let key = row.descriptor.id.key();
+    let reject = |reason| Error::SettingsEdit { key, reason };
+    let out_of_range = |_| reject(SettingsEditRejection::StoredNumberInvalid);
+    match (row.descriptor.id, &row.display) {
+        (SettingId::Accent, SettingDisplay::Choice { .. }) => theme::accent_named(text)
+            .map(|accent| Some(AppearanceDraft::Accent(accent)))
+            .ok_or_else(|| reject(SettingsEditRejection::ValueKindMismatch)),
+        (SettingId::FontSizePx, SettingDisplay::Number { bounds, .. }) => {
+            let value = copy::parse_number(*bounds, text).map_err(reject)?;
+            u8::try_from(value).map(|px| Some(AppearanceDraft::FontSize(px))).map_err(out_of_range)
+        }
+        (SettingId::ScalePercent, SettingDisplay::Number { bounds, .. }) => {
+            let value = copy::parse_number(*bounds, text).map_err(reject)?;
+            u16::try_from(value)
+                .map(|percent| Some(AppearanceDraft::ScalePercent(percent)))
+                .map_err(out_of_range)
+        }
+        _ => Ok(None),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellPage {
     Dashboard,
@@ -253,38 +275,6 @@ impl SettingsModel {
         match signing {
             Some(row) => Some(&row.display),
             None => self.row(key).map(|row| &row.display),
-        }
-    }
-
-    pub fn appearance_draft(
-        &self,
-        key: &'static str,
-        text: &str,
-    ) -> Result<Option<AppearanceDraft>> {
-        let reject = |reason| Error::SettingsEdit { key, reason };
-        let id = SETTING_DESCRIPTORS
-            .iter()
-            .find(|descriptor| descriptor.id.key() == key)
-            .map(|descriptor| descriptor.id);
-        let bounds = match self.display(key) {
-            Some(SettingDisplay::Number { bounds, .. }) => bounds,
-            Some(SettingDisplay::Choice { .. }) if id == Some(SettingId::Accent) => {
-                return theme::accent_named(text)
-                    .map(|accent| Some(AppearanceDraft::Accent(accent)))
-                    .ok_or_else(|| reject(SettingsEditRejection::ValueKindMismatch));
-            }
-            _ => return Ok(None),
-        };
-        let value = bounds.parse(copy::number_digits(bounds.unit, text)).map_err(reject)?;
-        let out_of_range = |_| reject(SettingsEditRejection::StoredNumberInvalid);
-        match id {
-            Some(SettingId::FontSizePx) => u8::try_from(value)
-                .map(|px| Some(AppearanceDraft::FontSize(px)))
-                .map_err(out_of_range),
-            Some(SettingId::ScalePercent) => u16::try_from(value)
-                .map(|percent| Some(AppearanceDraft::ScalePercent(percent)))
-                .map_err(out_of_range),
-            _ => Ok(None),
         }
     }
 

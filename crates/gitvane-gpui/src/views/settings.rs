@@ -45,7 +45,7 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
     ModelBusy, RepositoryTarget, SavedSession, SettingsDestination, SettingsModel, SettingsPage,
-    SettingsState, agent_status_rows, category_group, live_effect, page_group,
+    SettingsState, agent_status_rows, appearance_draft, category_group, live_effect, page_group,
 };
 use crate::molecules::{
     ShortcutCommand, ShortcutHandler, appearance_preview, empty_state, managed_row, muted_row,
@@ -923,8 +923,10 @@ impl SettingsView {
     }
 
     fn preview_editing(&mut self, cx: &mut Context<Self>) {
-        let draft = match &self.editing {
-            Some((key, buffer)) => self.model.appearance_draft(key, buffer),
+        let editing =
+            self.editing.as_ref().and_then(|(key, buffer)| Some((self.model.row(key)?, buffer)));
+        let draft = match editing {
+            Some((row, buffer)) => appearance_draft(row, buffer),
             None => Ok(None),
         };
         match draft {
@@ -988,40 +990,47 @@ impl SettingsView {
             return;
         };
         match display {
-            SettingDisplay::Number { value, bounds } => {
-                match bounds.parse(copy::number_digits(bounds.unit, &text)) {
-                    Ok(parsed) if parsed == value => self.revert_preview(cx),
-                    Ok(parsed) => {
+            SettingDisplay::Number { value, bounds } => match copy::parse_number(bounds, &text) {
+                Ok(parsed) if parsed == value => self.revert_preview(cx),
+                Ok(parsed) => {
+                    self.previewing = false;
+                    self.apply_edit(
+                        SettingEdit {
+                            key,
+                            change: SettingChange::Set(SettingValue::Number(parsed)),
+                        },
+                        cx,
+                    )
+                }
+                Err(reason) => {
+                    self.revert_preview(cx);
+                    self.report(
+                        MessageKind::SettingsFailed,
+                        Some(key.to_owned()),
+                        copy::SETTINGS_NUMBER_REJECTED,
+                        copy::labelled(Error::SettingsEdit { key, reason }, text),
+                        cx,
+                    )
+                }
+            },
+            SettingDisplay::Choice { options, current } => {
+                match options.iter().copied().find(|option| option.value() == text) {
+                    Some(choice) if choice == current => self.revert_preview(cx),
+                    Some(choice) => {
                         self.previewing = false;
                         self.apply_edit(
                             SettingEdit {
                                 key,
-                                change: SettingChange::Set(SettingValue::Number(parsed)),
+                                change: SettingChange::Set(SettingValue::Choice(choice)),
                             },
                             cx,
                         )
                     }
-                    Err(reason) => {
+                    None => {
                         self.revert_preview(cx);
-                        self.report(
-                            MessageKind::SettingsFailed,
-                            Some(key.to_owned()),
-                            copy::SETTINGS_NUMBER_REJECTED,
-                            copy::labelled(&Error::SettingsEdit { key, reason }.to_string(), &text),
-                            cx,
-                        )
+                        self.reject(key, SettingsEditRejection::ValueKindMismatch, cx)
                     }
                 }
-            }
-            SettingDisplay::Choice { current, .. } if current.value() == text => {
-                self.revert_preview(cx)
-            }
-            SettingDisplay::Choice { .. } => {
-                self.previewing = false;
-                self.apply_edit(
-                    SettingEdit { key, change: SettingChange::Set(SettingValue::Choice(text)) },
-                    cx,
-                )
             }
             SettingDisplay::Derivations(_) if text.trim().is_empty() => {}
             SettingDisplay::Derivations(_) => match parse_derivation(&text) {
@@ -1033,7 +1042,7 @@ impl SettingsView {
                     MessageKind::SettingsFailed,
                     Some(key.to_owned()),
                     copy::SETTINGS_RULE_REJECTED,
-                    copy::labelled(Error::SettingsEdit { key, reason }, &text),
+                    copy::labelled(Error::SettingsEdit { key, reason }, text),
                     cx,
                 ),
             },

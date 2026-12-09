@@ -121,7 +121,8 @@ pub fn save(key: SigningKey, value: SettingValue) -> Result<()> {
     let written = match value {
         SettingValue::Toggle(true) => TRUE.to_owned(),
         SettingValue::Toggle(false) => FALSE.to_owned(),
-        SettingValue::Choice(text) | SettingValue::Text(text) => text,
+        SettingValue::Choice(choice) => choice.value().to_owned(),
+        SettingValue::Text(text) => text,
         SettingValue::Number(_)
         | SettingValue::Bindings(_)
         | SettingValue::Ecosystems(_)

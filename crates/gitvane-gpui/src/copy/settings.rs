@@ -1,3 +1,4 @@
+use shared_errors::SettingsEditRejection;
 use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{
     CountUnit, NumberUnit, SettingCategory, SettingGroup, SettingScope,
@@ -79,46 +80,6 @@ pub const SETTINGS_DANGER_WARNING: &str =
 pub const SETTINGS_DANGER_CONFIRM: &str = "Reset overrides";
 pub const SETTINGS_DANGER_KEY: &str = "settings-reset-all";
 pub const JOB_SAVING_SETTING: &str = "Saving setting";
-pub const SIGNING_LOAD_FAILED: &str = "Commit signing settings could not be loaded";
-pub const SIGNING_LOAD_GROUP: &str = "settings-signing-load";
-pub const JOB_LOADING_SIGNING: &str = "Reading commit signing settings";
-pub const SIGNING_EFFECTIVE_GROUP: &str = "Active repository";
-pub const SIGNING_NO_REPOSITORY: &str = "Open a repository to inspect effective values.";
-pub const SIGNING_DEFAULT_SOURCE: &str = "default";
-pub const SETTINGS_LIVE_EFFECT: &str = "Live effect";
-pub const SETTINGS_LIVE_EFFECT_FAILED: &str = "The live effect could not be shown";
-pub const EFFECT_ENABLED: &str = "Enabled";
-pub const EFFECT_DISABLED: &str = "Disabled";
-pub const EFFECT_SIGNING: &str = "Commit signing";
-pub const EFFECT_SHORTCUTS: &str = "Available shortcuts";
-pub const EFFECT_KEYBOARD: &str = "Shortcuts are listed on the Keyboard page.";
-pub const EFFECT_BACKEND: &str = "Isolation in use";
-pub const EFFECT_NETWORK: &str = "Network";
-pub const EFFECT_NETWORK_OFF: &str = "Off";
-pub const EFFECT_ENGINE_SCOPE: &str =
-    "Fetch and push apply to this repository and its current branch.";
-pub const EFFECT_ENGINE_NO_REPOSITORY: &str =
-    "No repository is open, so remote operations are unavailable.";
-pub const EFFECT_BRANCH_LOADING: &str = "Loading branches\u{2026}";
-pub const EFFECT_SESSION_NONE: &str = "No tabs will be restored on the next launch.";
-pub const EFFECT_SESSION_OFF: &str =
-    "The next launch will start without reopening the saved workspace.";
-pub const EFFECT_STORE_RECORDS: &str = "Cache records";
-pub const EFFECT_STORE_SNAPSHOT: &str = "Counts reflect the latest read of the cache database.";
-pub const EFFECT_DISK: &str = "Disk usage unavailable";
-pub const EFFECT_DISK_REASON: &str = "The store reports record counts, not disk usage in bytes.";
-pub const EFFECT_APPLICATION: &str = "This installation";
-pub const EFFECT_ACCOUNTS: &str = "Connected accounts";
-pub const EFFECT_WORKTREE_PARENT_DEFAULT: &str = "Beside the repository folder";
-pub const EFFECT_WORKTREE_PREFIX_NONE: &str = "None, new branches keep the name you give them";
-pub const SETTINGS_SESSION_READ_FAILED: &str = "Could not read the saved session for Settings";
-pub const SETTINGS_SESSION_READ_GROUP: &str = "settings-session-read";
-const PLURAL_SUFFIX: char = 's';
-const SINGULAR_COUNT: u64 = 1;
-pub const APPEARANCE_PREVIEW_TITLE: &str = "Preview";
-pub const APPEARANCE_PREVIEW_TEXT: &str =
-    "The quick brown fox jumps over the lazy dog. Changes show here before they are saved.";
-pub const APPEARANCE_PREVIEW_ACTION: &str = "Primary action";
 
 pub struct SettingCopy {
     pub label: &'static str,
@@ -314,6 +275,13 @@ pub fn page_description(page: ManagedPage) -> &'static str {
     }
 }
 
+pub const SIGNING_LOAD_FAILED: &str = "Commit signing settings could not be loaded";
+pub const SIGNING_LOAD_GROUP: &str = "settings-signing-load";
+pub const JOB_LOADING_SIGNING: &str = "Reading commit signing settings";
+pub const SIGNING_EFFECTIVE_GROUP: &str = "Active repository";
+pub const SIGNING_NO_REPOSITORY: &str = "Open a repository to inspect effective values.";
+pub const SIGNING_DEFAULT_SOURCE: &str = "default";
+
 pub fn signing_label(key: SigningKey) -> &'static str {
     match key {
         SigningKey::Format => "Signature format",
@@ -348,6 +316,35 @@ pub fn signing_effective(key: SigningKey, effective: &SourcedSigningValue) -> St
     format!("{}: {value} ({source})", signing_label(key))
 }
 
+pub const SETTINGS_LIVE_EFFECT: &str = "Live effect";
+pub const SETTINGS_LIVE_EFFECT_FAILED: &str = "The live effect could not be shown";
+pub const EFFECT_ENABLED: &str = "Enabled";
+pub const EFFECT_DISABLED: &str = "Disabled";
+pub const EFFECT_SIGNING: &str = "Commit signing";
+pub const EFFECT_SHORTCUTS: &str = "Available shortcuts";
+pub const EFFECT_KEYBOARD: &str = "Shortcuts are listed on the Keyboard page.";
+pub const EFFECT_BACKEND: &str = "Isolation in use";
+pub const EFFECT_NETWORK: &str = "Network";
+pub const EFFECT_NETWORK_OFF: &str = "Off";
+pub const EFFECT_ENGINE_SCOPE: &str =
+    "Fetch and push apply to this repository and its current branch.";
+pub const EFFECT_ENGINE_NO_REPOSITORY: &str =
+    "No repository is open, so remote operations are unavailable.";
+pub const EFFECT_BRANCH_LOADING: &str = "Loading branches\u{2026}";
+pub const EFFECT_SESSION_NONE: &str = "No tabs will be restored on the next launch.";
+pub const EFFECT_SESSION_OFF: &str =
+    "The next launch will start without reopening the saved workspace.";
+pub const EFFECT_STORE_RECORDS: &str = "Cache records";
+pub const EFFECT_STORE_SNAPSHOT: &str = "Counts reflect the latest read of the cache database.";
+pub const EFFECT_DISK: &str = "Disk usage unavailable";
+pub const EFFECT_DISK_REASON: &str = "The store reports record counts, not disk usage in bytes.";
+pub const EFFECT_APPLICATION: &str = "This installation";
+pub const EFFECT_ACCOUNTS: &str = "Connected accounts";
+pub const EFFECT_WORKTREE_PARENT_DEFAULT: &str = "Beside the repository folder";
+pub const EFFECT_WORKTREE_PREFIX_NONE: &str = "None, new branches keep the name you give them";
+pub const SETTINGS_SESSION_READ_FAILED: &str = "Could not read the saved session for Settings";
+pub const SETTINGS_SESSION_READ_GROUP: &str = "settings-session-read";
+
 pub fn effect_session_tabs(session: SavedSession) -> String {
     match session {
         SavedSession::Absent | SavedSession::Tabs(0) => EFFECT_SESSION_NONE.to_owned(),
@@ -357,7 +354,10 @@ pub fn effect_session_tabs(session: SavedSession) -> String {
     }
 }
 
-pub const fn count_label(unit: CountUnit) -> &'static str {
+const PLURAL_SUFFIX: char = 's';
+const SINGULAR_COUNT: u64 = 1;
+
+const fn unit_label(unit: CountUnit) -> &'static str {
     match unit {
         CountUnit::Pixels => "px",
         CountUnit::Percent => "%",
@@ -370,14 +370,14 @@ pub const fn count_label(unit: CountUnit) -> &'static str {
 pub fn number_value(unit: NumberUnit, value: u64) -> String {
     let singular = match unit {
         NumberUnit::Count(count) if value == SINGULAR_COUNT => {
-            count_label(count).strip_suffix(PLURAL_SUFFIX)
+            unit_label(count).strip_suffix(PLURAL_SUFFIX)
         }
         _ => None,
     };
     match (unit, singular) {
         (NumberUnit::Count(_), Some(singular)) => format!("{value} {singular}"),
         (NumberUnit::Count(count), None) => {
-            format!("{} {}", unit.format(value), count_label(count))
+            format!("{} {}", unit.format(value), unit_label(count))
         }
         (NumberUnit::Duration(_) | NumberUnit::Bytes, _) => unit.format(value),
     }
@@ -389,12 +389,16 @@ fn without_suffix<'a>(text: &'a str, suffix: &str) -> Option<&'a str> {
     text.get(..split).filter(|_| tail.eq_ignore_ascii_case(suffix))
 }
 
-pub fn number_digits(unit: NumberUnit, text: &str) -> &str {
+pub fn parse_number(bounds: NumberBounds, text: &str) -> Result<u64, SettingsEditRejection> {
+    bounds.parse(number_digits(bounds.unit, text))
+}
+
+fn number_digits(unit: NumberUnit, text: &str) -> &str {
     let text = text.trim();
     let NumberUnit::Count(count) = unit else {
         return text;
     };
-    let label = count_label(count);
+    let label = unit_label(count);
     let stripped = [Some(label), label.strip_suffix(PLURAL_SUFFIX)]
         .into_iter()
         .flatten()
@@ -430,6 +434,10 @@ const EFFECT_CHOICES: [(SettingChoice, &str); 6] = [
 pub fn effect_choice(choice: SettingChoice) -> Option<&'static str> {
     EFFECT_CHOICES.iter().find(|(candidate, _)| *candidate == choice).map(|(_, text)| *text)
 }
+pub const APPEARANCE_PREVIEW_TITLE: &str = "Preview";
+pub const APPEARANCE_PREVIEW_TEXT: &str =
+    "The quick brown fox jumps over the lazy dog. Changes show here before they are saved.";
+pub const APPEARANCE_PREVIEW_ACTION: &str = "Primary action";
 
 pub fn overridden_settings(count: usize) -> String {
     match count {

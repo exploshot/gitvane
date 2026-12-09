@@ -1,4 +1,5 @@
 use shared_errors::{Error, SettingsEditRejection};
+use shared_types::settings_id::SettingChoice;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingKind, SettingScope};
 use shared_types::{
     AppSettings, Ecosystem, RepositorySettings, ReviewDerivationRule, ReviewRelationKind,
@@ -21,7 +22,6 @@ const FETCH_CHORD: &str = "Mod+KeyF";
 const RESERVED_CHORD: &str = if cfg!(target_os = "macos") { "Mod+KeyQ" } else { "Alt+F4" };
 const INVALID_CHORD: &str = "Shift+Mod+KeyF";
 const UNKNOWN_SHORTCUT: &str = "no-such-shortcut";
-const COMPACT: &str = "compact";
 const UNKNOWN_KEY: &str = "no.such.setting";
 
 fn effective() -> EffectiveSettings {
@@ -147,7 +147,7 @@ fn mismatched_value_kind_unknown_key_and_wrong_scope_are_typed_refusals() {
             SettingScope::Repository,
             SettingEdit {
                 key: DENSITY_KEY,
-                change: SettingChange::Set(SettingValue::Choice(COMPACT.to_owned())),
+                change: SettingChange::Set(SettingValue::Choice(SettingChoice::Compact)),
             },
         )
         .expect_err("wrong scope");
@@ -172,7 +172,7 @@ fn global_choice_edit_produces_a_boxed_app_write() {
             SettingScope::Global,
             SettingEdit {
                 key: DENSITY_KEY,
-                change: SettingChange::Set(SettingValue::Choice(COMPACT.to_owned())),
+                change: SettingChange::Set(SettingValue::Choice(SettingChoice::Compact)),
             },
         )
         .expect("edit");

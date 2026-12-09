@@ -19,7 +19,8 @@ use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
 use gitvane_gpui::model::{
     AccountAction, AccountMenu, EffectInputs, ManagedPage, ManagedState, RepositoryTarget,
-    SettingsDestination, SettingsModel, SettingsState, ShellNavigation, ShellPage, live_effect,
+    SettingsDestination, SettingsModel, SettingsState, ShellNavigation, ShellPage,
+    appearance_draft, live_effect,
 };
 use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowHost, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
@@ -1100,8 +1101,8 @@ fn appearance_drafts_cover_font_and_scale_only_and_only_in_range() {
     for bounds in [font, scale] {
         assert!(bounds.max > bounds.min);
     }
-    let draft = |key: &'static str, bounds: NumberBounds, value: u64| {
-        model.appearance_draft(key, &bounds.unit.format(value))
+    let draft = |key: &str, bounds: NumberBounds, value: u64| {
+        appearance_draft(model.row(key).expect("number row"), &bounds.unit.format(value))
     };
     assert_eq!(
         draft(FONT_SIZE_KEY, font, PREVIEWED_FONT_SIZE.into()).expect("font draft"),
@@ -1114,7 +1115,11 @@ fn appearance_drafts_cover_font_and_scale_only_and_only_in_range() {
         u16::try_from(scale.max).ok().map(AppearanceDraft::ScalePercent)
     );
     assert!(draft(SCALE_PERCENT_KEY, scale, scale.max + 1).is_err());
-    assert_eq!(model.appearance_draft(DENSITY_KEY, "compact").expect("choice row"), None);
+    let density = model.row(DENSITY_KEY).expect("density row");
+    assert_eq!(
+        appearance_draft(density, SettingChoice::Compact.value()).expect("choice row"),
+        None
+    );
 }
 
 #[test]

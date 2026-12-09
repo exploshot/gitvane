@@ -88,25 +88,24 @@ fn choice_control(
     key: &'static str,
     options: &'static [SettingChoice],
     current: SettingChoice,
-    editing: Option<&str>,
-    status: Option<&AgentSettingsStatus>,
-    enabled: bool,
+    state: SettingRowState,
     handlers: &SettingRowHandlers,
 ) -> Div {
-    let shown = match editing {
+    let enabled = setting_enabled(id, state.agent_status);
+    let shown = match state.editing {
         Some(buffer) => buffer,
         None => current.value(),
     };
     let choices =
         div().flex().whitespace_nowrap().gap_2().children(options.iter().copied().map(|option| {
             let label = copy::choice_label(option);
-            let gate = cli_gate(id, option, status);
+            let gate = cli_gate(id, option, state.agent_status);
             let selected = option.value() == shown;
-            let id = setting_control_id(key, option.value());
+            let control_id = setting_control_id(key, option.value());
             match accent_color(id, option) {
                 Some(color) => pressable(
                     color_swatch(color, selected),
-                    id,
+                    control_id,
                     press_if(
                         enabled,
                         typed_click(&handlers.typed, key, Some(option.value().to_owned())),
@@ -119,14 +118,10 @@ fn choice_control(
                         div().type_primary().child(copy::agent_cli_option(label, gate.status)),
                         selected,
                     ),
-                    id,
+                    control_id,
                     press_if(
                         gate.enabled && enabled,
-                        set_click(
-                            &handlers.edit,
-                            key,
-                            SettingValue::Choice(option.value().to_owned()),
-                        ),
+                        set_click(&handlers.edit, key, SettingValue::Choice(option)),
                     ),
                 )
                 .into_any_element(),
@@ -174,7 +169,7 @@ fn number_control(
     host: SettingRowHost,
 ) -> Div {
     let shown = match editing {
-        Some(buffer) => bounds.parse(copy::number_digits(bounds.unit, buffer)).ok(),
+        Some(buffer) => copy::parse_number(bounds, buffer).ok(),
         None => Some(value),
     };
     let widest = [bounds.min, bounds.max, value]
@@ -281,7 +276,6 @@ fn control(
     host: SettingRowHost,
 ) -> Div {
     let editing = state.editing;
-    let enabled = setting_enabled(id, state.agent_status);
     match display {
         SettingDisplay::Toggle(on) => div().child(toggle(
             setting_control_id(key, SETTING_CONTROL_ENABLE),
@@ -292,19 +286,18 @@ fn control(
         SettingDisplay::Choice { options: [only], current } if only == current => {
             div().child(muted_text(copy::choice_label(*only)))
         }
-        SettingDisplay::Choice { options, current } => choice_control(
-            id,
-            key,
-            options,
-            *current,
-            editing,
-            state.agent_status,
-            enabled,
-            handlers,
-        ),
-        SettingDisplay::Number { value, bounds } => {
-            number_control(key, *value, *bounds, editing, enabled, handlers, host)
+        SettingDisplay::Choice { options, current } => {
+            choice_control(id, key, options, *current, state, handlers)
         }
+        SettingDisplay::Number { value, bounds } => number_control(
+            key,
+            *value,
+            *bounds,
+            editing,
+            setting_enabled(id, state.agent_status),
+            handlers,
+            host,
+        ),
         SettingDisplay::Text(current) => editable_field(key, current, editing, true, handlers),
         SettingDisplay::UnsetText => {
             editable_field(key, "", editing, true, handlers).child(muted_text(copy::VALUE_UNSET))

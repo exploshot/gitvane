@@ -379,9 +379,12 @@ async fn granted_recent_is_pending_while_its_restoration_is_blocked() {
     let entered = Mutex::new(entered);
     let restored = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&restored);
+    let started_count = Arc::new(AtomicUsize::new(0));
+    let started_counted = Arc::clone(&started_count);
     let session = restoring_session(
         root.path(),
         Arc::new(move |store, scope, identity, canonical| {
+            started_counted.fetch_add(1, Ordering::SeqCst);
             entered.lock().expect("entered").send(()).expect("started");
             gate.lock().expect("gate").recv().expect("release");
             counted.fetch_add(1, Ordering::SeqCst);
@@ -398,6 +401,7 @@ async fn granted_recent_is_pending_while_its_restoration_is_blocked() {
     let interim = rows_present_and_idle(&session, granted).await;
 
     assert!(interim.rows.iter().all(|row| row.state.phase() == RowPhase::Loading));
+    assert!(started_count.load(Ordering::SeqCst) >= 1);
     assert_eq!(restored.load(Ordering::SeqCst), 0);
     assert!(!restoring.is_finished());
 

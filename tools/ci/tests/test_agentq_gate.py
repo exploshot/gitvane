@@ -45,9 +45,15 @@ class AgentqGateTests(unittest.TestCase):
                    if line.endswith(': not found')}
         self.assertGreaterEqual(len(records), 1)
         message = self.lane_stderr(text, 1)
-        self.assertIn('engine cache: Dagger engine b56d9e4a1707', message)
+        self.assertIn('on Dagger engine b56d9e4a1707', message)
         for record in records:
             self.assertIn(record, message)
+
+    def test_silence_timeout_while_classifying_propagates(self):
+        timeout = gate.GateSilenceTimeout('Gate silence bound expired during preflight')
+        with mock.patch.object(gate, 'probe_command', side_effect=timeout), \
+                self.assertRaises(gate.GateSilenceTimeout):
+            self.lane_stderr(FIXTURE.read_text(), 1)
 
     def test_green_lane_prints_no_engine_cache_message(self):
         self.assertEqual(self.lane_stderr(FIXTURE.read_text(), 0), '')

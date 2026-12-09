@@ -28,6 +28,7 @@ CONDITIONAL = re.compile(r'^(?:ifeq|ifneq|ifdef|ifndef)\b')
 INCLUDE = re.compile(r'^(?:include|-include|sinclude)\s+(.+)$')
 SIMPLE_INCLUDE = re.compile(r'^[A-Za-z0-9_./-]+$')
 GATED_INDIRECT_TARGETS = frozenset({
+    'engine-cache-prune',
     'install-cli',
 })
 

@@ -16,7 +16,6 @@ pub const MAX_REVIEW_LOCATOR_SEGMENT_BYTES: usize = 255;
 pub const MAX_REVIEW_LOGIN_BYTES: usize = 255;
 const MIN_REVIEW_LOCATOR_DEPTH: usize = 2;
 const GITHUB_LOCATOR_DEPTH: usize = 2;
-const HTTPS_PORT: u16 = 443;
 const GITHUB_TOKEN_USERNAME: &str = "x-access-token";
 const GITLAB_OAUTH_USERNAME: &str = "oauth2";
 const GIT_SUFFIX: &str = ".git";
@@ -51,20 +50,26 @@ impl ReviewRepositoryIdentity {
             return Err(refused(ReviewRepositoryRejection::IdentityMismatch));
         }
         let origin = connected.instance().web_origin();
-        if origin.host() != cached.host || origin.port() != HTTPS_PORT {
+        if origin.host() != cached.host {
             return Err(refused(ReviewRepositoryRejection::OriginMismatch));
         }
         let mut url = Url::parse(&origin.canonical())
             .map_err(|_| refused(ReviewRepositoryRejection::OriginMismatch))?;
-        if url.path() != "/" {
-            return Err(refused(ReviewRepositoryRejection::OriginMismatch));
-        }
+        let prefix: Vec<String> = url
+            .path_segments()
+            .ok_or_else(|| refused(ReviewRepositoryRejection::OriginMismatch))?
+            .filter(|segment| !segment.is_empty())
+            .map(str::to_owned)
+            .collect();
         let segments = validated_segments(&cached.full_path, connected.instance().kind())?;
         {
             let mut path = url
                 .path_segments_mut()
                 .map_err(|_| refused(ReviewRepositoryRejection::InvalidLocator))?;
             path.clear();
+            for segment in &prefix {
+                path.push(segment);
+            }
             for segment in &segments {
                 path.push(segment);
             }
@@ -161,10 +166,7 @@ impl ReviewRepositoryCredentialSource {
         if account != &self.scope {
             return Err(refused(ReviewRepositoryRejection::IdentityMismatch));
         }
-        if remote != &self.remote
-            || remote.scheme() != RemoteScheme::Https
-            || remote.port() != HTTPS_PORT
-        {
+        if remote != &self.remote || remote.scheme() != RemoteScheme::Https {
             return Err(refused(ReviewRepositoryRejection::OriginMismatch));
         }
         if intent != RemoteIntent::Fetch

@@ -15,7 +15,7 @@ use crate::element_ids::{
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
-fn detail(label: &str, value: String) -> Div {
+fn detail_row(label: &str, value: Div) -> Div {
     let selector = consent_detail_selector(label);
     div()
         .debug_selector(move || selector)
@@ -28,7 +28,11 @@ fn detail(label: &str, value: String) -> Div {
                 .w(px(theme::CONSENT_LABEL_WIDTH_PX))
                 .child(muted_text(SharedString::from(format!("{label}:")))),
         )
-        .child(div().flex_1().min_w_0().type_primary().child(SharedString::from(value)))
+        .child(value)
+}
+
+fn detail(label: &str, value: String) -> Div {
+    detail_row(label, div().flex_1().min_w_0().type_primary().child(SharedString::from(value)))
 }
 
 fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
@@ -77,36 +81,25 @@ fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
 
 fn digest_detail(id: (&'static str, usize), sha256: &str) -> Div {
     let digest = sha256.to_owned();
-    let selector = consent_detail_selector(copy::CONSENT_DIGEST);
-    div()
-        .debug_selector(move || selector)
-        .flex()
-        .gap_2()
-        .items_start()
-        .child(
-            div()
-                .flex_none()
-                .w(px(theme::CONSENT_LABEL_WIDTH_PX))
-                .child(muted_text(SharedString::from(format!("{}:", copy::CONSENT_DIGEST)))),
+    detail_row(
+        copy::CONSENT_DIGEST,
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .type_primary()
+            .child(SharedString::from(sha256.to_owned())),
+    )
+    .child(
+        text_action(
+            id,
+            copy::CONSENT_COPY_DIGEST,
+            press(move |_, _, cx: &mut App| {
+                cx.write_to_clipboard(ClipboardItem::new_string(digest.clone()))
+            }),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .type_primary()
-                .child(SharedString::from(sha256.to_owned())),
-        )
-        .child(
-            text_action(
-                id,
-                copy::CONSENT_COPY_DIGEST,
-                press(move |_, _, cx: &mut App| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(digest.clone()))
-                }),
-            )
-            .flex_none(),
-        )
+        .flex_none(),
+    )
 }
 
 pub fn consent_dialog(

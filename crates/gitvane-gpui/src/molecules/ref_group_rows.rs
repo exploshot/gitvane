@@ -83,30 +83,21 @@ impl BranchDropWiring {
 }
 
 pub fn remote_fetch_button(remote: &str, on_fetch: Option<ClickHandler>) -> Stateful<Div> {
-    let selector = remote_fetch_selector(remote);
-    pressable(
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(theme::CONTROL_H_SM_PX))
-            .rounded(px(theme::RADIUS_SM_PX))
-            .child(icon_sized(IconName::Download, IconSize::Nav, theme::palette().text_secondary)),
+    row_button(
+        remote_fetch_selector(remote),
         remote_fetch_id(remote),
+        IconName::Download,
+        copy::sidebar_fetch_remote(remote),
         on_fetch,
     )
-    .debug_selector(move || selector)
-    .hint(copy::sidebar_fetch_remote(remote))
-    .hover(|hover| hover.bg(rgb(theme::palette().wash_hover)))
 }
 
 fn row_button(
     selector: String,
     id: SharedString,
     icon: IconName,
-    tooltip: &'static str,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    tooltip: impl Into<SharedString>,
+    on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     pressable(
         div()
@@ -118,7 +109,7 @@ fn row_button(
             .rounded(px(theme::RADIUS_SM_PX))
             .child(icon_sized(icon, IconSize::Nav, theme::palette().text_secondary)),
         id,
-        press(on_click),
+        on_click,
     )
     .debug_selector(move || selector)
     .hint(tooltip)
@@ -134,7 +125,7 @@ pub fn subtree_pull_button(
         subtree_pull_id(row),
         IconName::Download,
         copy::SUBTREE_PULL,
-        on_pull,
+        press(on_pull),
     )
 }
 
@@ -153,7 +144,7 @@ pub fn stash_row_button(
         stash_row_button_id(action, row),
         icon,
         action.label(),
-        on_click,
+        press(on_click),
     )
 }
 
@@ -196,7 +187,7 @@ pub fn stash_drop_confirm(
             stash_drop_decision_id(confirmed, row),
             icon,
             tooltip,
-            move |_, _, cx| decide(confirmed, cx),
+            press(move |_, _, cx| decide(confirmed, cx)),
         )
     };
     div()

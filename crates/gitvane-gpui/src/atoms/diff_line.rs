@@ -228,7 +228,7 @@ pub fn diff_line(
     text: SharedString,
     emphasis: &Emphasis,
 ) -> Div {
-    diff_line_row(numbers, origin, selected, text, emphasis, None, LineFlow::default())
+    decorated_diff_line(numbers, origin, selected, text, emphasis, None, LineFlow::default())
 }
 
 pub fn scrolling_diff_line(
@@ -237,7 +237,7 @@ pub fn scrolling_diff_line(
     text: SharedString,
     emphasis: &Emphasis,
 ) -> Div {
-    diff_line_row(
+    decorated_diff_line(
         numbers,
         origin,
         false,
@@ -249,18 +249,6 @@ pub fn scrolling_diff_line(
 }
 
 pub fn decorated_diff_line(
-    numbers: &[Option<u32>],
-    origin: Option<DiffLineOrigin>,
-    selected: bool,
-    text: SharedString,
-    emphasis: &Emphasis,
-    decoration: Option<LineDecoration>,
-    flow: LineFlow,
-) -> Div {
-    diff_line_row(numbers, origin, selected, text, emphasis, decoration, flow)
-}
-
-fn diff_line_row(
     numbers: &[Option<u32>],
     origin: Option<DiffLineOrigin>,
     selected: bool,

@@ -1,3 +1,4 @@
+use shared_errors::{Error, Result};
 use shared_types::provider::ProviderReviewAction;
 use shared_types::review_draft_ipc::ReviewDraftVerdictDto;
 
@@ -130,12 +131,18 @@ impl ReviewForm {
         }
     }
 
-    pub fn begin_submit(&mut self) -> Option<String> {
-        if self.verdict.is_none() || self.submitting || self.block().is_some() {
-            return None;
+    pub fn begin_submit(&mut self) -> Result<String> {
+        if self.verdict.is_none() {
+            return Err(refused(copy::REVIEW_VERDICT_REQUIRED));
+        }
+        if self.submitting {
+            return Err(refused(copy::REVIEW_SUBMIT_IN_PROGRESS));
+        }
+        if let Some(reason) = self.block() {
+            return Err(refused(reason));
         }
         self.submitting = true;
-        Some(self.body.clone())
+        Ok(self.body.clone())
     }
 
     pub fn finish_submit(&mut self, confirmed: bool) {
@@ -145,4 +152,8 @@ impl ReviewForm {
             self.body.clear();
         }
     }
+}
+
+pub(crate) fn refused(reason: &'static str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
 }

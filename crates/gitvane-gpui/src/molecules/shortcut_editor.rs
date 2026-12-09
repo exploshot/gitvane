@@ -6,7 +6,10 @@ use crate::atoms::{
     press, press_if, text_action,
 };
 use crate::copy;
-use crate::element_ids::setting_control_id;
+use crate::element_ids::{
+    SETTING_CONTROL_SHORTCUT_CLEAR, SETTING_CONTROL_SHORTCUT_RECORD,
+    SETTING_CONTROL_SHORTCUT_RESET, SETTING_CONTROL_SHORTCUT_RESET_ALL, setting_control_id,
+};
 use crate::molecules::label_actions_row;
 use crate::shortcuts::{Platform, Rebinding, ShortcutEntry, ShortcutRegistry};
 use gpui_base::v_flex;
@@ -24,13 +27,14 @@ pub type ShortcutHandler = ActionHandler<ShortcutCommand>;
 
 fn action(
     entry: &ShortcutEntry,
+    slug: &str,
     glyph: IconName,
     label: &'static str,
     command: ShortcutCommand,
     handler: &ShortcutHandler,
 ) -> AnyElement {
     icon_button(
-        setting_control_id(entry.id, label),
+        setting_control_id(entry.id, slug),
         glyph,
         label,
         IconButtonKind::Compact,
@@ -60,6 +64,7 @@ fn shortcut_row(
             Some(binding(entry, recording == Some(entry.id), platform)),
             Some(action(
                 entry,
+                SETTING_CONTROL_SHORTCUT_RECORD,
                 IconName::Keyboard,
                 copy::SETTINGS_SHORTCUT_RECORD,
                 ShortcutCommand::Record(entry.id),
@@ -67,6 +72,7 @@ fn shortcut_row(
             )),
             Some(action(
                 entry,
+                SETTING_CONTROL_SHORTCUT_RESET,
                 IconName::Undo2,
                 copy::SETTINGS_DEFAULT,
                 ShortcutCommand::Rebind(entry.id, Rebinding::Reset),
@@ -74,6 +80,7 @@ fn shortcut_row(
             )),
             Some(action(
                 entry,
+                SETTING_CONTROL_SHORTCUT_CLEAR,
                 IconName::X,
                 copy::SETTINGS_SHORTCUT_CLEAR,
                 ShortcutCommand::Rebind(entry.id, Rebinding::Clear),
@@ -100,7 +107,7 @@ pub fn shortcut_editor(
                 .map(|entry| shortcut_row(entry, recording, registry.platform(), handler)),
         )
         .child(text_action(
-            setting_control_id(SHORTCUT_RESET_ALL_SCOPE, copy::SETTINGS_SHORTCUT_RESET_ALL),
+            setting_control_id(SHORTCUT_RESET_ALL_SCOPE, SETTING_CONTROL_SHORTCUT_RESET_ALL),
             copy::SETTINGS_SHORTCUT_RESET_ALL,
             press_if(any_changed, action_click(handler, ShortcutCommand::ResetAll)),
         ))

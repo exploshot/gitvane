@@ -1219,6 +1219,12 @@ pub const SETTING_CONTROL_SLIDER: &str = "slider";
 pub const SETTING_CONTROL_ENABLE: &str = "enable";
 pub const SETTING_CONTROL_OVERRIDE: &str = "override";
 pub const SETTING_CONTROL_RULE_ADD: &str = "add-rule";
+pub const SETTING_CONTROL_DECREASE: &str = "decrease";
+pub const SETTING_CONTROL_INCREASE: &str = "increase";
+pub const SETTING_CONTROL_SHORTCUT_RECORD: &str = "shortcut-record";
+pub const SETTING_CONTROL_SHORTCUT_RESET: &str = "shortcut-reset";
+pub const SETTING_CONTROL_SHORTCUT_CLEAR: &str = "shortcut-clear";
+pub const SETTING_CONTROL_SHORTCUT_RESET_ALL: &str = "shortcut-reset-all";
 const SETTING_RESET_PREFIX: &str = "setting-reset-";
 
 pub fn settings_category_id(slug: &str) -> SharedString {

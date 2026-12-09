@@ -39,7 +39,7 @@ use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
 use crate::model::rebase::short_oid;
 use crate::model::release::natural;
-use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
+use crate::model::review_actions::{ReviewForm, ReviewVerdict, refused, verdict_block};
 use crate::model::review_drafts::line_in;
 use crate::model::review_timeline::{
     TimelineEntry, ci_finished_entry, timeline_entries, timeline_rows,
@@ -1034,14 +1034,15 @@ impl ProviderReviewModel {
         }
     }
 
-    pub fn begin_submit(&mut self, repository: ProviderRepository) -> Option<ProviderReviewSubmit> {
-        let verdict = self.form.verdict()?;
-        if self.verdict_block(verdict).is_some() {
-            return None;
+    pub fn begin_submit(&mut self, repository: ProviderRepository) -> Result<ProviderReviewSubmit> {
+        let verdict = self.form.verdict().ok_or(refused(copy::REVIEW_VERDICT_REQUIRED))?;
+        if let Some(reason) = self.verdict_block(verdict) {
+            return Err(refused(reason));
         }
-        let expected_head = self.request.as_ref()?.head_oid.clone();
+        let expected_head =
+            self.request.as_ref().ok_or(refused(copy::REVIEW_VERDICT_LOADING))?.head_oid.clone();
         let body = self.form.begin_submit()?;
-        Some(ProviderReviewSubmit {
+        Ok(ProviderReviewSubmit {
             repository,
             number: self.target.number,
             expected_head,

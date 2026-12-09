@@ -86,7 +86,7 @@ pub fn search_history(
         let mut diff = repo
             .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)
             .map_err(|error| git_err(OPERATION, error))?;
-        if diff.deltas().filter(|delta| within_path(&delta, path.as_deref())).count() > MAX_DELTAS {
+        if diff.deltas().filter(|delta| within_path(delta, path.as_deref())).count() > MAX_DELTAS {
             truncated = true;
             continue;
         }

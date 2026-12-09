@@ -190,10 +190,19 @@ fn facets_sections<'a>(
     view: &'a DependencyInventoryView,
     on_action: &'a ActionHandler<DependencyAction>,
 ) -> impl Iterator<Item = Div> + 'a {
-    view.facets.iter().filter(|group| !group.rows.is_empty()).map(move |group| {
+    view.facets.iter().map(move |group| {
         section(
             group.group.title(),
-            group.rows.iter().map(|row| dependency_facet_row(row, on_action)),
+            group
+                .rows
+                .iter()
+                .map(|row| dependency_facet_row(row, on_action).into_any_element())
+                .chain(
+                    group
+                        .rows
+                        .is_empty()
+                        .then(|| muted_text(copy::DEPENDENCY_FACET_NONE).into_any_element()),
+                ),
         )
     })
 }

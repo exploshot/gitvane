@@ -33,6 +33,7 @@ pub const DEPENDENCY_FACET_UPDATE_MAJOR: &str = "Major";
 pub const DEPENDENCY_CHIP_DIRECT_ONLY: &str = "Direct only";
 pub const DEPENDENCY_CHIP_MAJOR_ONLY: &str = "Major only";
 pub const DEPENDENCY_CLEAR_FILTERS: &str = "Clear filters";
+pub const DEPENDENCY_FACET_NONE: &str = "None";
 pub const DEPENDENCY_POLICIES_NONE: &str = "No active policies.";
 pub const DEPENDENCY_POLICY_NEVER: &str = "no expiry";
 pub const DEPENDENCY_POLICY_EXPIRED: &str = "expired";

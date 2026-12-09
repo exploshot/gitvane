@@ -140,6 +140,9 @@ struct ProcessRecording {
     recorders: ProcessRecorders,
 }
 
+#[cfg(target_os = "macos")]
+const MACOS_BOOT_SESSION_UUID_CAPACITY: usize = 64;
+
 fn process_boot_id() -> WorkerResult<String> {
     #[cfg(target_os = "linux")]
     {
@@ -153,21 +156,27 @@ fn process_boot_id() -> WorkerResult<String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let mut boot = unsafe { std::mem::zeroed::<libc::timeval>() };
-        let mut length = std::mem::size_of::<libc::timeval>();
+        let mut buffer = [0u8; MACOS_BOOT_SESSION_UUID_CAPACITY];
+        let mut length = buffer.len();
         let result = unsafe {
             libc::sysctlbyname(
-                c"kern.boottime".as_ptr(),
-                (&mut boot as *mut libc::timeval).cast(),
+                c"kern.bootsessionuuid".as_ptr(),
+                buffer.as_mut_ptr().cast(),
                 &mut length,
                 std::ptr::null_mut(),
                 0,
             )
         };
-        if result != 0 || length != std::mem::size_of::<libc::timeval>() {
+        if result != 0 {
             return Err(fault(WORKER_PROCESS_WAIT_OPERATION, std::io::Error::last_os_error()));
         }
-        Ok(format!("{}:{}", boot.tv_sec, boot.tv_usec))
+        let value = std::str::from_utf8(&buffer[..length])
+            .map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?
+            .trim_end_matches('\0');
+        if value.is_empty() {
+            return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
+        }
+        Ok(value.to_owned())
     }
 }
 

@@ -140,10 +140,11 @@ fn task_panel(
         .child(muted_text(copy::AGENT_TASK_NOTE))
         .children(draft.blocker().map(muted_text))
         .child(dialog_actions(
-            secondary_button(
+            button(
+                ButtonKind::Secondary,
                 AGENT_TASK_CANCEL_ID,
                 copy::CANCEL,
-                action_click(on_action, AgentRunAction::CloseTask),
+                press_if(!draft.is_pending(), action_click(on_action, AgentRunAction::CloseTask)),
             ),
             button(
                 ButtonKind::Primary,

@@ -23,10 +23,11 @@ pub(crate) async fn request(
     operation: LiveOperation,
 ) -> Result<(LiveResult, Option<String>), Failure> {
     let runtime = runtime_directory(global)?;
-    let client = open_host_client(&runtime).await.map_err(|failure| match failure {
-        Failure::Local(error) => transport_failure(error, LiveTarget::DaemonSession),
-        other => other,
-    })?;
+    let client =
+        open_host_client(&runtime, forwarded(global)).await.map_err(|failure| match failure {
+            Failure::Local(error) => transport_failure(error, LiveTarget::DaemonSession),
+            other => other,
+        })?;
     exchange(client, operation, LiveTarget::DaemonSession).await
 }
 
@@ -51,10 +52,13 @@ pub(crate) struct ControllerSession {
 impl ControllerSession {
     pub(crate) async fn open(global: &GlobalArgs) -> Result<Self, Failure> {
         let runtime = runtime_directory(global)?;
-        let client = open_host_client(&runtime).await.map_err(|failure| match failure {
-            Failure::Local(error) => transport_failure(error, LiveTarget::HostController),
-            other => other,
-        })?;
+        let client =
+            open_host_client(&runtime, forwarded(global)).await.map_err(
+                |failure| match failure {
+                    Failure::Local(error) => transport_failure(error, LiveTarget::HostController),
+                    other => other,
+                },
+            )?;
         Ok(Self { client })
     }
 
@@ -117,6 +121,10 @@ fn session_unavailable(target: LiveTarget) -> Failure {
 
 fn runtime_directory(global: &GlobalArgs) -> Result<PathBuf, Failure> {
     controller_runtime(global).ok_or_else(controller_unavailable)
+}
+
+fn forwarded(global: &GlobalArgs) -> bool {
+    global.daemon.is_none() && global.remote.is_some()
 }
 
 fn controller_runtime(global: &GlobalArgs) -> Option<PathBuf> {

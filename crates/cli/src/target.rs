@@ -1864,7 +1864,7 @@ impl Remote {
     }
 
     async fn open(runtime: &Path, label: &str) -> Result<Self, Failure> {
-        let client = open_host_client(runtime).await?;
+        let client = open_host_client(runtime, true).await?;
         let mut matches = client
             .repository_grants()
             .repositories
@@ -1991,10 +1991,10 @@ fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {
 }
 
 // see NGG-2188
-const HOST_CONNECT_ATTEMPTS: u32 = 5;
-const HOST_CONNECT_RETRY_DELAY: Duration = Duration::from_secs(2);
+const HOST_CONNECT_ATTEMPTS: u32 = 4;
+const HOST_CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
 
-pub(crate) async fn open_host_client(runtime: &Path) -> Result<Client, Failure> {
+pub(crate) async fn open_host_client(runtime: &Path, forwarded: bool) -> Result<Client, Failure> {
     match std::fs::symlink_metadata(runtime) {
         Ok(_) => {}
         Err(error) if error.kind() == ErrorKind::NotFound => return Err(daemon_error()),
@@ -2010,7 +2010,10 @@ pub(crate) async fn open_host_client(runtime: &Path) -> Result<Client, Failure> 
                 if !daemon_socket_absent(&socket, &error)? {
                     return Err(daemon_io(SOCKET_CONNECT_OPERATION, &socket, error));
                 }
-                if attempt >= HOST_CONNECT_ATTEMPTS {
+                if !forwarded
+                    || error.kind() != ErrorKind::NotFound
+                    || attempt >= HOST_CONNECT_ATTEMPTS
+                {
                     return Err(daemon_error());
                 }
                 attempt += 1;

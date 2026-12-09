@@ -1,11 +1,14 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, CommitCause,
-    Error, FlowRejection, HistoryIndexRetry, MultiplanRejection, RebaseCause, RemoteCloneRefusal,
-    SettingsEditRejection, TransportCause,
+    Error, FlowRejection, HistoryIndexRetry, MultiplanRejection, RateLimitKind, RebaseCause,
+    RemoteCloneRefusal, SettingsEditRejection, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
 pub const PROVIDER_FAILURE_CODE: &str = "provider";
+pub const RATE_LIMITED_CODE: &str = "rate_limited";
+pub const SECONDARY_RATE_LIMITED_CODE: &str = "secondary_rate_limited";
+pub const BACKGROUND_RESERVE_CODE: &str = "background_reserve_rate_limited";
 pub const PROVIDER_NOT_FOUND_CODE: &str = "provider_not_found";
 pub const PROVIDER_NOT_FOUND_STATUS: u16 = 404;
 pub const PEER_DATABASE_NEWER_CODE: &str = "peer_database_newer";
@@ -407,7 +410,9 @@ define_error_codes! {
     Error::RevisionNotCommit { .. } => "revision_not_commit", InvalidInput,
     Error::HunkIdInvalid => "hunk_id_invalid", InvalidInput,
     Error::HunkIdStale { .. } => "hunk_id_stale", Conflict,
-    Error::RateLimited { .. } => "rate_limited", Transport,
+    Error::RateLimited { kind: RateLimitKind::Primary, .. } => RATE_LIMITED_CODE, Transport,
+    Error::RateLimited { kind: RateLimitKind::Secondary, .. } => SECONDARY_RATE_LIMITED_CODE, Transport,
+    Error::RateLimited { kind: RateLimitKind::BackgroundReserve, .. } => BACKGROUND_RESERVE_CODE, Transport,
     Error::YouTrackRateLimited { .. } => "youtrack_rate_limited", Transport,
     Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. } => PROVIDER_NOT_FOUND_CODE, NotFound,
     Error::ProviderResponse { .. } => PROVIDER_RESPONSE_FAILURE_CODE, Transport,

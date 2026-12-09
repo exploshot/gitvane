@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use reqwest::{StatusCode, header::HeaderMap};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, RateLimitKind, Result};
 
 use crate::{
     contract::{identity::AccountScope, time::Timestamp},
@@ -164,6 +164,7 @@ pub fn cool_off_seconds(
 struct RateLimitState {
     remaining: Option<u64>,
     limited_until: Option<Timestamp>,
+    limited_kind: RateLimitKind,
     reserve_until: Option<i64>,
     header_faults: Vec<RateLimitHeaderFault>,
 }
@@ -172,6 +173,7 @@ struct RateLimitObservation {
     remaining: Option<u64>,
     reserve_until: Option<i64>,
     limited: bool,
+    kind: RateLimitKind,
     cool_off: u64,
     header_faults: Vec<RateLimitHeaderFault>,
 }
@@ -188,7 +190,7 @@ impl RateLimitState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RateLimitStatus {
     Available { remaining: Option<u64> },
-    Limited { until: Timestamp, retry_in_seconds: u64, clamped: bool },
+    Limited { until: Timestamp, retry_in_seconds: u64, clamped: bool, kind: RateLimitKind },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,9 +304,11 @@ impl RateLimitLedger {
             &mut header_faults,
         );
         let exhausted = remaining == Some(EXHAUSTED_BUDGET);
-        let limited = status == StatusCode::TOO_MANY_REQUESTS
-            || (status == StatusCode::FORBIDDEN && exhausted)
-            || is_secondary_rate_limit(status, headers);
+        let secondary = is_secondary_rate_limit(status, headers);
+        let kind = if secondary { RateLimitKind::Secondary } else { RateLimitKind::Primary };
+        let limited = secondary
+            || status == StatusCode::TOO_MANY_REQUESTS
+            || (status == StatusCode::FORBIDDEN && exhausted);
         let cool_off = if limited {
             cool_off_seconds(headers, now, &mut header_faults)?
         } else {
@@ -320,7 +324,14 @@ impl RateLimitLedger {
         };
         self.record(
             key,
-            RateLimitObservation { remaining, reserve_until, limited, cool_off, header_faults },
+            RateLimitObservation {
+                remaining,
+                reserve_until,
+                limited,
+                kind,
+                cool_off,
+                header_faults,
+            },
             now,
         )
     }
@@ -351,6 +362,7 @@ impl RateLimitLedger {
                 remaining,
                 reserve_until: None,
                 limited: true,
+                kind: RateLimitKind::Secondary,
                 cool_off,
                 header_faults,
             },
@@ -364,28 +376,36 @@ impl RateLimitLedger {
         observation: RateLimitObservation,
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
-        let RateLimitObservation { remaining, reserve_until, limited, cool_off, header_faults } =
-            observation;
+        let RateLimitObservation {
+            remaining,
+            reserve_until,
+            limited,
+            kind,
+            cool_off,
+            header_faults,
+        } = observation;
         let mut accounts = self.locked()?;
-        let in_force = accounts
-            .get(key)
+        let retained_state = accounts.get(key);
+        let retained_kind = retained_state.map_or(kind, |state| state.limited_kind);
+        let in_force = retained_state
             .and_then(|state| state.limited_until.clone())
             .filter(|until| until.epoch_seconds() > now.epoch_seconds());
-        let limited_until = match (limited, in_force) {
-            (false, retained) => retained,
-            (true, None) => Some(now.plus_seconds(cool_off)?),
+        let (limited_until, limited_kind) = match (limited, in_force) {
+            (false, retained) => (retained, retained_kind),
+            (true, None) => (Some(now.plus_seconds(cool_off)?), kind),
             (true, Some(retained)) => {
                 let advised = now.plus_seconds(cool_off)?;
-                Some(if retained.epoch_seconds() >= advised.epoch_seconds() {
-                    retained
+                if retained.epoch_seconds() >= advised.epoch_seconds() {
+                    (Some(retained), retained_kind)
                 } else {
-                    advised
-                })
+                    (Some(advised), kind)
+                }
             }
         };
         let state = RateLimitState {
             remaining,
             limited_until: limited_until.clone(),
+            limited_kind,
             reserve_until,
             header_faults: header_faults.clone(),
         };
@@ -393,7 +413,10 @@ impl RateLimitLedger {
             return Err(Error::Validation { reason: FULL_LEDGER.to_owned() });
         }
         drop(accounts);
-        Ok(RateLimitVerdict { status: status_for(limited_until, remaining, now), header_faults })
+        Ok(RateLimitVerdict {
+            status: status_for(limited_until, remaining, limited_kind, now),
+            header_faults,
+        })
     }
 
     pub fn verdict(&self, scope: &AccountScope, now: &Timestamp) -> Result<RateLimitVerdict> {
@@ -433,7 +456,7 @@ impl RateLimitLedger {
         let in_force =
             state.limited_until.clone().filter(|until| until.epoch_seconds() > now.epoch_seconds());
         Ok(RateLimitVerdict {
-            status: status_for(in_force, state.remaining, now),
+            status: status_for(in_force, state.remaining, state.limited_kind, now),
             header_faults: state.header_faults.clone(),
         })
     }
@@ -442,6 +465,7 @@ impl RateLimitLedger {
 fn status_for(
     limited_until: Option<Timestamp>,
     remaining: Option<u64>,
+    kind: RateLimitKind,
     now: &Timestamp,
 ) -> RateLimitStatus {
     match limited_until {
@@ -449,7 +473,7 @@ fn status_for(
             let raw_seconds = until.seconds_since_epoch().saturating_sub(now.seconds_since_epoch());
             let retry_in_seconds = raw_seconds.min(MAX_RETRY_AFTER_SECONDS);
             let clamped = raw_seconds > MAX_RETRY_AFTER_SECONDS;
-            RateLimitStatus::Limited { until, retry_in_seconds, clamped }
+            RateLimitStatus::Limited { until, retry_in_seconds, clamped, kind }
         }
         None => RateLimitStatus::Available { remaining },
     }

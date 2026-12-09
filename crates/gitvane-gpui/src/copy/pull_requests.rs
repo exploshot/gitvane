@@ -9,6 +9,10 @@ pub const PR_SYNC_FAILED: &str = "Could not sync pull requests";
 pub const PR_SYNC_ACCOUNT_UNKNOWN: &str = "A connected provider account";
 pub const PR_SYNC_REASON_RATE_LIMITED: &str =
     "the provider rate limited the request and it will be retried";
+pub const PR_SYNC_REASON_SECONDARY_RATE_LIMITED: &str =
+    "the provider throttled bursts of requests and it will be retried";
+pub const PR_SYNC_REASON_BACKGROUND_RESERVE: &str =
+    "background syncing is paused to keep request budget for your own actions";
 pub const PR_SYNC_REASON_CREDENTIAL: &str =
     "the sign-in expired or lacks the needed scope; sign in again in Settings";
 pub const PR_SYNC_REASON_NOT_FOUND: &str = "the repository was not found on the provider";

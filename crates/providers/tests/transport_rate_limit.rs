@@ -10,7 +10,7 @@ use providers::transport::rate_limit::{
 };
 use reqwest::StatusCode;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use shared_errors::Error;
+use shared_errors::{Error, RateLimitKind};
 
 const NOW_SECONDS: i64 = 1_700_000_000;
 const RETRY_AFTER_DATE: &str = "Tue, 14 Nov 2023 22:15:20 GMT";
@@ -256,6 +256,7 @@ fn a_malformed_reset_on_a_rate_limited_response_still_applies_the_default_cool_o
                 until: at(MIN_RATE_LIMIT_COOLOFF_SECONDS as i64),
                 retry_in_seconds: MIN_RATE_LIMIT_COOLOFF_SECONDS,
                 clamped: false,
+                kind: RateLimitKind::Primary,
             },
             header_faults: vec![RateLimitHeaderFault::Reset],
         }
@@ -313,6 +314,7 @@ fn a_rate_limited_response_records_a_bounded_cool_off() {
                 until: at(120),
                 retry_in_seconds: 120,
                 clamped: false,
+                kind: RateLimitKind::Primary,
             },
             header_faults: Vec::new(),
         },
@@ -360,6 +362,7 @@ fn a_successful_response_cannot_clear_an_in_force_cool_off() {
                 until: at(200),
                 retry_in_seconds: 190,
                 clamped: false,
+                kind: RateLimitKind::Primary,
             },
             header_faults: Vec::new(),
         },
@@ -394,7 +397,12 @@ fn a_later_rate_limit_cannot_shorten_an_in_force_cool_off() {
         .unwrap();
     assert_eq!(
         shortened.status,
-        RateLimitStatus::Limited { until: at(300), retry_in_seconds: 290, clamped: false }
+        RateLimitStatus::Limited {
+            until: at(300),
+            retry_in_seconds: 290,
+            clamped: false,
+            kind: RateLimitKind::Primary
+        }
     );
 }
 
@@ -448,6 +456,7 @@ fn a_forbidden_response_only_rate_limits_when_the_budget_is_exhausted() {
             until: now().plus_seconds(MIN_RATE_LIMIT_COOLOFF_SECONDS).unwrap(),
             retry_in_seconds: MIN_RATE_LIMIT_COOLOFF_SECONDS,
             clamped: false,
+            kind: RateLimitKind::Primary,
         }
     );
 }

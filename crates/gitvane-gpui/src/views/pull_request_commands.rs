@@ -43,7 +43,7 @@ pub fn spawn_pull_request_command<V: 'static>(
     let failure_summary = command.failure_summary();
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
         let outcome = track(&jobs, &messages, job_label, work, cx).await;
-        let succeeded = matches!(outcome, Ok(PullRequestCommandOutcome::Done));
+        let delivered = outcome.is_ok();
         messages.update(cx, |messages, cx| match outcome {
             Ok(PullRequestCommandOutcome::Done) => {}
             Ok(PullRequestCommandOutcome::Uncertain(detail)) => messages.push_severity(
@@ -57,7 +57,7 @@ pub fn spawn_pull_request_command<V: 'static>(
         });
         if let Some(view) = this.upgrade() {
             view.update(cx, |view, cx| {
-                settled(view, succeeded, cx);
+                settled(view, delivered, cx);
                 cx.notify();
             });
         }

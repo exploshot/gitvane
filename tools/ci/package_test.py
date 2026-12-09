@@ -11,11 +11,10 @@ PASSED_RESULT = re.compile(r'^test result: ok\. (\d+) passed', re.MULTILINE)
 MINIMUM_PASSED_TESTS = 1
 SERIAL_THREADS = '--test-threads=1'
 SNAPSHOT = Path(__file__).with_name('cargo_test_targets.py')
-LIB_TARGET = lane_targets.LIB_TARGET
 
 
 def test_command(package, target):
-    selector = ['--lib'] if target == LIB_TARGET else ['--test', target]
+    selector = ['--lib'] if target == lane_targets.LIB_TARGET else ['--test', target]
     return [sys.executable, str(SNAPSHOT), 'test', '--locked', '-p', package, *selector]
 
 

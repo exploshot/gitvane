@@ -1829,6 +1829,9 @@ pub fn parse_review(value: &Value) -> Result<ReviewSummary> {
     };
     Ok(ReviewSummary {
         id: wire::count(value, "id")?.to_string(),
+        node_id: wire::optional_text(value, "node_id")?
+            .map(|raw| crate::github_mutations::node_id(&raw, "review node id"))
+            .transpose()?,
         author: login_or_ghost(value, "user")?,
         verdict,
         body: wire::prose(value, "body")?,

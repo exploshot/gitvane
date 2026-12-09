@@ -7,10 +7,12 @@ use gitvane_core::provider_commands::write_provider_review_comment_impl;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::provider::{
-    ProviderCommentKind, ProviderDeleteCommentRequest, ProviderEditCommentRequest,
-    ProviderIssueCommentRequest, ProviderMinimizeChange, ProviderMinimizeClassifier,
-    ProviderMinimizeRequest, ProviderNewThreadRequest, ProviderReactRequest, ProviderReaction,
-    ProviderReplyRequest, ProviderRepository, ProviderResolveThreadRequest, ProviderThreadAnchor,
+    ProviderCommentKind, ProviderDeleteCommentRequest, ProviderDismissReviewRequest,
+    ProviderEditCommentRequest, ProviderIssueCommentRequest, ProviderMinimizeChange,
+    ProviderMinimizeClassifier, ProviderMinimizeRequest, ProviderNewThreadRequest,
+    ProviderReactRequest, ProviderReaction, ProviderReplyRequest, ProviderRepository,
+    ProviderResolveThreadRequest, ProviderReviewAction, ProviderStartPendingRequest,
+    ProviderSubmitPendingRequest, ProviderThreadAnchor,
 };
 
 use super::git::read_text_file;
@@ -48,6 +50,10 @@ const SIDE_HELP: &str = "Diff side the lines belong to";
 const REACTION_HELP: &str = "Reaction to change";
 const REMOVE_HELP: &str = "Remove the reaction instead of adding it";
 const CLASSIFIER_HELP: &str = "Reason for minimizing";
+const REVIEW_ID_HELP: &str = "Provider review node id";
+const ACTION_HELP: &str = "Verdict to submit the pending review with";
+const MESSAGE_HELP: &str = "Reason shown with the dismissal";
+const DEFAULT_KIND: &str = "review-thread-comment";
 const REPLY_NAMES: ActionNames =
     ActionNames { command: "review.provider.reply", preview: "review.provider.reply-preview" };
 const RESOLVE_NAMES: ActionNames =
@@ -68,6 +74,16 @@ const CONVERSATION_NAMES: ActionNames = ActionNames {
     command: "review.provider.conversation",
     preview: "review.provider.conversation-preview",
 };
+const PENDING_START_NAMES: ActionNames = ActionNames {
+    command: "review.provider.pending-start",
+    preview: "review.provider.pending-start-preview",
+};
+const PENDING_SUBMIT_NAMES: ActionNames = ActionNames {
+    command: "review.provider.pending-submit",
+    preview: "review.provider.pending-submit-preview",
+};
+const DISMISS_NAMES: ActionNames =
+    ActionNames { command: "review.provider.dismiss", preview: "review.provider.dismiss-preview" };
 const MINIMIZE_NAMES: ActionNames = ActionNames {
     command: "review.provider.minimize",
     preview: "review.provider.minimize-preview",
@@ -133,10 +149,12 @@ pub enum CommentWriteCommand {
         #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
         confirm: Option<String>,
     },
-    #[command(about = "Edit a review comment")]
+    #[command(about = "Edit a review comment or the body of the pending review")]
     Edit {
         #[command(flatten)]
         target: ReviewTargetArgs,
+        #[arg(long, value_enum, default_value = DEFAULT_KIND, help = KIND_HELP)]
+        kind: CommentKindArg,
         #[arg(long, value_parser = crate::parse_text, help = COMMENT_ID_HELP)]
         comment_id: String,
         #[command(flatten)]
@@ -144,10 +162,12 @@ pub enum CommentWriteCommand {
         #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
         confirm: Option<String>,
     },
-    #[command(about = "Delete a review comment")]
+    #[command(about = "Delete a review comment or the pending review")]
     Delete {
         #[command(flatten)]
         target: ReviewTargetArgs,
+        #[arg(long, value_enum, default_value = DEFAULT_KIND, help = KIND_HELP)]
+        kind: CommentKindArg,
         #[arg(long, value_parser = crate::parse_text, help = COMMENT_ID_HELP)]
         comment_id: String,
         #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
@@ -196,6 +216,43 @@ pub enum CommentWriteCommand {
         #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
         confirm: Option<String>,
     },
+    #[command(about = "Start a pending review pinned to the pull request head")]
+    PendingStart {
+        #[command(flatten)]
+        target: ReviewTargetArgs,
+        #[arg(long, value_parser = crate::parse_text, help = EXPECTED_HEAD_HELP)]
+        expected_head: String,
+        #[arg(long, value_parser = crate::parse_text, help = BODY_HELP)]
+        body: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+        confirm: Option<String>,
+    },
+    #[command(about = "Submit the pending review")]
+    PendingSubmit {
+        #[command(flatten)]
+        target: ReviewTargetArgs,
+        #[arg(long, value_parser = crate::parse_text, help = REVIEW_ID_HELP)]
+        review_id: String,
+        #[arg(long, value_parser = crate::parse_text, help = EXPECTED_HEAD_HELP)]
+        expected_head: String,
+        #[arg(long, value_enum, help = ACTION_HELP)]
+        action: ReviewActionArg,
+        #[arg(long, value_parser = crate::parse_text, help = BODY_HELP)]
+        body: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+        confirm: Option<String>,
+    },
+    #[command(about = "Dismiss a submitted review")]
+    Dismiss {
+        #[command(flatten)]
+        target: ReviewTargetArgs,
+        #[arg(long, value_parser = crate::parse_text, help = REVIEW_ID_HELP)]
+        review_id: String,
+        #[arg(long, value_parser = crate::parse_text, help = MESSAGE_HELP)]
+        message: String,
+        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+        confirm: Option<String>,
+    },
     #[command(about = "Minimize a review comment")]
     Minimize {
         #[command(flatten)]
@@ -222,6 +279,23 @@ impl From<CommentKindArg> for ProviderCommentKind {
             CommentKindArg::ReviewThreadComment => Self::ReviewThreadComment,
             CommentKindArg::ReviewSummary => Self::ReviewSummary,
             CommentKindArg::IssueComment => Self::IssueComment,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ReviewActionArg {
+    Comment,
+    Approve,
+    RequestChanges,
+}
+
+impl From<ReviewActionArg> for ProviderReviewAction {
+    fn from(value: ReviewActionArg) -> Self {
+        match value {
+            ReviewActionArg::Comment => Self::Comment,
+            ReviewActionArg::Approve => Self::Approve,
+            ReviewActionArg::RequestChanges => Self::RequestChanges,
         }
     }
 }
@@ -304,6 +378,9 @@ enum CommentWriteRequest {
     Minimize(ProviderMinimizeRequest),
     NewThread(ProviderNewThreadRequest),
     IssueComment(ProviderIssueCommentRequest),
+    StartPending(ProviderStartPendingRequest),
+    SubmitPending(ProviderSubmitPendingRequest),
+    DismissReview(ProviderDismissReviewRequest),
 }
 
 fn anchor_text(anchor: &ProviderThreadAnchor) -> String {
@@ -327,6 +404,9 @@ impl CommentWriteRequest {
             Self::Minimize(request) => &request.repository,
             Self::NewThread(request) => &request.repository,
             Self::IssueComment(request) => &request.repository,
+            Self::StartPending(request) => &request.repository,
+            Self::SubmitPending(request) => &request.repository,
+            Self::DismissReview(request) => &request.repository,
         }
     }
 
@@ -340,6 +420,9 @@ impl CommentWriteRequest {
             Self::Minimize(request) => request.number,
             Self::NewThread(request) => request.number,
             Self::IssueComment(request) => request.number,
+            Self::StartPending(request) => request.number,
+            Self::SubmitPending(request) => request.number,
+            Self::DismissReview(request) => request.number,
         }
     }
 
@@ -354,6 +437,9 @@ impl CommentWriteRequest {
             Self::Minimize(_) => MINIMIZE_NAMES,
             Self::NewThread(_) => THREAD_NAMES,
             Self::IssueComment(_) => CONVERSATION_NAMES,
+            Self::StartPending(_) => PENDING_START_NAMES,
+            Self::SubmitPending(_) => PENDING_SUBMIT_NAMES,
+            Self::DismissReview(_) => DISMISS_NAMES,
         }
     }
 
@@ -366,7 +452,9 @@ impl CommentWriteRequest {
             Self::React(request) => Some(&request.comment_id),
             Self::Minimize(request) => Some(&request.comment_id),
             Self::NewThread(request) => Some(&request.path),
-            Self::IssueComment(_) => None,
+            Self::SubmitPending(request) => Some(&request.review_id),
+            Self::DismissReview(request) => Some(&request.review_id),
+            Self::IssueComment(_) | Self::StartPending(_) => None,
         }
     }
 
@@ -376,6 +464,9 @@ impl CommentWriteRequest {
             Self::Edit(request) => Some(&request.body),
             Self::NewThread(request) => Some(&request.body),
             Self::IssueComment(request) => Some(&request.body),
+            Self::StartPending(request) => Some(&request.body),
+            Self::SubmitPending(request) => Some(&request.body),
+            Self::DismissReview(request) => Some(&request.message),
             Self::Resolve(_) | Self::Delete(_) | Self::React(_) | Self::Minimize(_) => None,
         }
     }
@@ -390,6 +481,9 @@ impl CommentWriteRequest {
             Self::Minimize(request) => ProviderCommentWrite::Minimize(request),
             Self::NewThread(request) => ProviderCommentWrite::NewThread(request),
             Self::IssueComment(request) => ProviderCommentWrite::IssueComment(request),
+            Self::StartPending(request) => ProviderCommentWrite::StartPending(request),
+            Self::SubmitPending(request) => ProviderCommentWrite::SubmitPending(request),
+            Self::DismissReview(request) => ProviderCommentWrite::DismissReview(request),
         }
     }
 
@@ -400,12 +494,21 @@ impl CommentWriteRequest {
             text.push_str(&views::sanitize(target));
         }
         text.push('\n');
-        if let Self::NewThread(request) = self {
-            text.push_str(&format!(
+        match self {
+            Self::NewThread(request) => text.push_str(&format!(
                 "head\t{}\n{}\n",
                 views::sanitize(&request.expected_head),
                 anchor_text(&request.anchor)
-            ));
+            )),
+            Self::StartPending(request) => {
+                text.push_str(&format!("head\t{}\n", views::sanitize(&request.expected_head)));
+            }
+            Self::SubmitPending(request) => text.push_str(&format!(
+                "head\t{}\naction\t{:?}\n",
+                views::sanitize(&request.expected_head),
+                request.action
+            )),
+            _ => {}
         }
         if let Some(body) = self.body() {
             text.push_str(&views::sanitize(body));
@@ -413,6 +516,16 @@ impl CommentWriteRequest {
         }
         text.push_str(&format!("confirm\t{token}\n"));
         text
+    }
+}
+
+fn optional_body(body: Option<String>) -> Result<String, Failure> {
+    match body {
+        None => Ok(String::new()),
+        Some(body) if body.len() > COMMENT_BODY_MAX_BYTES => {
+            Err(Error::Validation { reason: COMMENT_BODY_TOO_LARGE.to_owned() }.into())
+        }
+        Some(body) => Ok(body),
     }
 }
 
@@ -457,21 +570,21 @@ impl CommentWriteCommand {
             Self::Unresolve { target, thread_id, confirm } => {
                 Ok((resolve_request(&target, thread_id, false)?, confirm))
             }
-            Self::Edit { target, comment_id, body, confirm } => {
+            Self::Edit { target, kind, comment_id, body, confirm } => {
                 let request = ProviderEditCommentRequest {
                     repository: repository(&target)?,
                     number: target.number,
-                    kind: ProviderCommentKind::ReviewThreadComment,
+                    kind: kind.into(),
                     comment_id,
                     body: comment_body(body)?,
                 };
                 Ok((CommentWriteRequest::Edit(request), confirm))
             }
-            Self::Delete { target, comment_id, confirm } => {
+            Self::Delete { target, kind, comment_id, confirm } => {
                 let request = ProviderDeleteCommentRequest {
                     repository: repository(&target)?,
                     number: target.number,
-                    kind: ProviderCommentKind::ReviewThreadComment,
+                    kind: kind.into(),
                     comment_id,
                 };
                 Ok((CommentWriteRequest::Delete(request), confirm))
@@ -532,6 +645,35 @@ impl CommentWriteCommand {
                     body: comment_body(body)?,
                 };
                 Ok((CommentWriteRequest::IssueComment(request), confirm))
+            }
+            Self::PendingStart { target, expected_head, body, confirm } => {
+                let request = ProviderStartPendingRequest {
+                    repository: repository(&target)?,
+                    number: target.number,
+                    expected_head,
+                    body: optional_body(body)?,
+                };
+                Ok((CommentWriteRequest::StartPending(request), confirm))
+            }
+            Self::PendingSubmit { target, review_id, expected_head, action, body, confirm } => {
+                let request = ProviderSubmitPendingRequest {
+                    repository: repository(&target)?,
+                    number: target.number,
+                    review_id,
+                    expected_head,
+                    action: action.into(),
+                    body: optional_body(body)?,
+                };
+                Ok((CommentWriteRequest::SubmitPending(request), confirm))
+            }
+            Self::Dismiss { target, review_id, message, confirm } => {
+                let request = ProviderDismissReviewRequest {
+                    repository: repository(&target)?,
+                    number: target.number,
+                    review_id,
+                    message,
+                };
+                Ok((CommentWriteRequest::DismissReview(request), confirm))
             }
             Self::Minimize { target, comment, classifier, confirm } => {
                 let request = ProviderMinimizeRequest {

@@ -38,12 +38,14 @@ use shared_errors::Error;
 use shared_types::provider::{
     ProviderAccount, ProviderActor, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
     ProviderCheckPage, ProviderCommentKind, ProviderCommentPage, ProviderCompatibility,
-    ProviderDeleteCommentRequest, ProviderEditCommentRequest, ProviderFilePage, ProviderIssue,
-    ProviderIssueCommentRequest, ProviderKind, ProviderMinimizeChange, ProviderMinimizeClassifier,
-    ProviderMinimizeRequest, ProviderNewThreadRequest, ProviderProfile, ProviderPullRequestAction,
+    ProviderDeleteCommentRequest, ProviderDismissReviewRequest, ProviderEditCommentRequest,
+    ProviderFilePage, ProviderIssue, ProviderIssueCommentRequest, ProviderKind,
+    ProviderMinimizeChange, ProviderMinimizeClassifier, ProviderMinimizeRequest,
+    ProviderNewThreadRequest, ProviderPendingReview, ProviderProfile, ProviderPullRequestAction,
     ProviderPullRequestActionReceipt, ProviderReactRequest, ProviderReaction, ProviderReplyRequest,
-    ProviderRepository, ProviderResolveThreadRequest, ProviderReviewComment, ProviderReviewReceipt,
-    ProviderTokenKind,
+    ProviderRepository, ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
+    ProviderReviewReceipt, ProviderReviewState, ProviderStartPendingRequest,
+    ProviderSubmitPendingRequest, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -60,6 +62,7 @@ use crate::review_drafts::ConnectedAccountIdentity;
 const GITHUB_CONVERSATION_SINGLE_PAGE: &str =
     "GitHub conversations load as one page; no further page exists";
 const GITHUB_REVIEW_SUMMARY_UNDATED: &str = "GitHub review summary has no submission time";
+const GITHUB_PENDING_REVIEW_UNIDENTIFIED: &str = "GitHub pending review has no node id";
 const REVIEW_SUMMARY_THREAD_PREFIX: &str = "review-summary:";
 const ISSUE_COMMENT_THREAD_PREFIX: &str = "issue-comment:";
 const GITHUB_REVIEW_SCOPE: &str = "repo";
@@ -590,8 +593,10 @@ impl Adapter {
                     });
                 }
                 let conversation = adapter.conversation(repository, number).await?;
+                let pending_review = conversation.pending_review.clone().map(pending_review_dto);
                 Ok(ProviderCommentPage {
                     items: conversation_dtos(conversation)?,
+                    pending_review: pending_review.transpose()?,
                     next_cursor: None,
                 })
             }
@@ -607,7 +612,11 @@ impl Adapter {
                         ));
                     }
                 }
-                Ok(ProviderCommentPage { items, next_cursor: page.next.map(|url| url.to_string()) })
+                Ok(ProviderCommentPage {
+                    items,
+                    pending_review: None,
+                    next_cursor: page.next.map(|url| url.to_string()),
+                })
             }
         }
     }
@@ -787,6 +796,10 @@ fn conversation_dtos(
         };
         let mut item = comment_dto(summary, Some(thread_id), None);
         item.head_oid = review.commit_oid;
+        item.kind = review.node_id.is_some().then_some(ProviderCommentKind::ReviewSummary);
+        item.review_state = Some(review_state(review.verdict));
+        item.review_id = review.node_id.clone();
+        item.node_id = review.node_id;
         items.push(item);
     }
     for comment in conversation.issue_comments {
@@ -1124,6 +1137,13 @@ pub async fn pull_request_action(
     Ok(action_receipt(outcome, action_confirmed_detail(action)))
 }
 
+enum TargetScope {
+    Thread,
+    Comment,
+    PendingReview,
+    SubmittedReview,
+}
+
 pub enum ProviderCommentWrite {
     Reply(ProviderReplyRequest),
     Resolve(ProviderResolveThreadRequest),
@@ -1133,6 +1153,9 @@ pub enum ProviderCommentWrite {
     Minimize(ProviderMinimizeRequest),
     NewThread(ProviderNewThreadRequest),
     IssueComment(ProviderIssueCommentRequest),
+    StartPending(ProviderStartPendingRequest),
+    SubmitPending(ProviderSubmitPendingRequest),
+    DismissReview(ProviderDismissReviewRequest),
 }
 
 impl ProviderCommentWrite {
@@ -1146,6 +1169,9 @@ impl ProviderCommentWrite {
             Self::Minimize(request) => &request.repository,
             Self::NewThread(request) => &request.repository,
             Self::IssueComment(request) => &request.repository,
+            Self::StartPending(request) => &request.repository,
+            Self::SubmitPending(request) => &request.repository,
+            Self::DismissReview(request) => &request.repository,
         }
     }
 
@@ -1159,6 +1185,9 @@ impl ProviderCommentWrite {
             Self::Minimize(request) => request.number,
             Self::NewThread(request) => request.number,
             Self::IssueComment(request) => request.number,
+            Self::StartPending(request) => request.number,
+            Self::SubmitPending(request) => request.number,
+            Self::DismissReview(request) => request.number,
         }
     }
 
@@ -1170,12 +1199,27 @@ impl ProviderCommentWrite {
             Self::Delete(request) => Some(&request.comment_id),
             Self::React(request) => Some(&request.comment_id),
             Self::Minimize(request) => Some(&request.comment_id),
-            Self::NewThread(_) | Self::IssueComment(_) => None,
+            Self::SubmitPending(request) => Some(&request.review_id),
+            Self::DismissReview(request) => Some(&request.review_id),
+            Self::NewThread(_) | Self::IssueComment(_) | Self::StartPending(_) => None,
         }
     }
 
-    fn targets_thread(&self) -> bool {
-        matches!(self, Self::Reply(_) | Self::Resolve(_))
+    fn target_scope(&self) -> TargetScope {
+        match self {
+            Self::Reply(_) | Self::Resolve(_) => TargetScope::Thread,
+            Self::Edit(ProviderEditCommentRequest {
+                kind: ProviderCommentKind::ReviewSummary,
+                ..
+            })
+            | Self::Delete(ProviderDeleteCommentRequest {
+                kind: ProviderCommentKind::ReviewSummary,
+                ..
+            })
+            | Self::SubmitPending(_) => TargetScope::PendingReview,
+            Self::DismissReview(_) => TargetScope::SubmittedReview,
+            _ => TargetScope::Comment,
+        }
     }
 
     fn capability(&self) -> Capability {
@@ -1188,6 +1232,9 @@ impl ProviderCommentWrite {
             Self::Minimize(_) => Capability::ReviewCommentMinimize,
             Self::NewThread(_) => Capability::ReviewThreadCreate,
             Self::IssueComment(_) => Capability::IssueCommentCreate,
+            Self::StartPending(_) => Capability::ReviewPendingCreate,
+            Self::SubmitPending(_) => Capability::ReviewPendingSubmit,
+            Self::DismissReview(_) => Capability::ReviewDismiss,
         }
     }
 }
@@ -1207,7 +1254,10 @@ pub async fn write_review_comment(
     match &write {
         ProviderCommentWrite::Edit(ProviderEditCommentRequest { kind, .. })
         | ProviderCommentWrite::Delete(ProviderDeleteCommentRequest { kind, .. })
-            if *kind != ProviderCommentKind::ReviewThreadComment =>
+            if !matches!(
+                kind,
+                ProviderCommentKind::ReviewThreadComment | ProviderCommentKind::ReviewSummary
+            ) =>
         {
             return Err(invalid(REVIEW_COMMENT_KIND_UNSUPPORTED));
         }
@@ -1218,15 +1268,20 @@ pub async fn write_review_comment(
         _ => {}
     }
     let repository = repository_identity(adapter.scope(), write.repository())?;
-    if let ProviderCommentWrite::Reply(reply) = &write {
-        let current = adapter.request(&repository, reply.number).await?;
-        if current.number != reply.number || current.head_oid != reply.expected_head {
+    let pinned_head = match &write {
+        ProviderCommentWrite::Reply(request) => Some(&request.expected_head),
+        ProviderCommentWrite::SubmitPending(request) => Some(&request.expected_head),
+        _ => None,
+    };
+    if let Some(expected_head) = pinned_head {
+        let current = adapter.request(&repository, write.number()).await?;
+        if current.head_oid != *expected_head {
             return Err(invalid(REVIEW_HEAD_CHANGED));
         }
     }
     if let Some(target) = write.target() {
         let conversation = github.conversation(&repository, write.number()).await?;
-        if !conversation_contains(&conversation, target, write.targets_thread()) {
+        if !conversation_contains(&conversation, target, write.target_scope()) {
             return Err(invalid(COMMENT_NOT_IN_PULL_REQUEST));
         }
     }
@@ -1240,11 +1295,46 @@ pub async fn write_review_comment(
         ProviderCommentWrite::Resolve(request) => {
             github.unresolve_review_thread(&request.thread_id).await?
         }
+        ProviderCommentWrite::Edit(request)
+            if request.kind == ProviderCommentKind::ReviewSummary =>
+        {
+            github.update_review_body(&request.comment_id, &request.body).await?
+        }
         ProviderCommentWrite::Edit(request) => {
             github.edit_review_comment(&request.comment_id, &request.body).await?
         }
+        ProviderCommentWrite::Delete(request)
+            if request.kind == ProviderCommentKind::ReviewSummary =>
+        {
+            github.delete_pending_review(&request.comment_id).await?
+        }
         ProviderCommentWrite::Delete(request) => {
             github.delete_review_comment(&request.comment_id).await?
+        }
+        ProviderCommentWrite::StartPending(request) => {
+            github
+                .create_pending_review(
+                    &repository,
+                    request.number,
+                    &request.expected_head,
+                    &request.body,
+                )
+                .await?
+        }
+        ProviderCommentWrite::SubmitPending(request) => {
+            github
+                .submit_pending_review(
+                    &repository,
+                    request.number,
+                    &request.expected_head,
+                    &request.review_id,
+                    review_verdict(request.action),
+                    &request.body,
+                )
+                .await?
+        }
+        ProviderCommentWrite::DismissReview(request) => {
+            github.dismiss_review(&request.review_id, &request.message).await?
         }
         ProviderCommentWrite::React(request) => {
             let content = reaction_content(request.content);
@@ -1283,16 +1373,48 @@ pub async fn write_review_comment(
     Ok(receipt(outcome, CONFIRMED_COMMENT_DETAIL, |node| node.id))
 }
 
-fn conversation_contains(conversation: &GithubConversation, id: &str, thread: bool) -> bool {
-    if thread {
-        return conversation.threads.iter().any(|candidate| candidate.id == id);
+fn conversation_contains(conversation: &GithubConversation, id: &str, scope: TargetScope) -> bool {
+    match scope {
+        TargetScope::Thread => conversation.threads.iter().any(|candidate| candidate.id == id),
+        TargetScope::Comment => conversation
+            .threads
+            .iter()
+            .flat_map(|candidate| &candidate.comments)
+            .chain(&conversation.issue_comments)
+            .any(|comment| comment.detail.node_id.as_deref() == Some(id)),
+        TargetScope::PendingReview => conversation
+            .pending_review
+            .as_ref()
+            .is_some_and(|review| review.node_id.as_deref() == Some(id)),
+        TargetScope::SubmittedReview => {
+            conversation.reviews.iter().any(|review| review.node_id.as_deref() == Some(id))
+        }
     }
-    conversation
-        .threads
-        .iter()
-        .flat_map(|candidate| &candidate.comments)
-        .chain(&conversation.issue_comments)
-        .any(|comment| comment.detail.node_id.as_deref() == Some(id))
+}
+
+pub fn review_verdict(action: ProviderReviewAction) -> domain::ReviewVerdict {
+    match action {
+        ProviderReviewAction::Comment => domain::ReviewVerdict::Commented,
+        ProviderReviewAction::Approve => domain::ReviewVerdict::Approved,
+        ProviderReviewAction::RequestChanges => domain::ReviewVerdict::ChangesRequested,
+    }
+}
+
+fn review_state(verdict: domain::ReviewVerdict) -> ProviderReviewState {
+    match verdict {
+        domain::ReviewVerdict::Approved => ProviderReviewState::Approved,
+        domain::ReviewVerdict::ChangesRequested => ProviderReviewState::ChangesRequested,
+        domain::ReviewVerdict::Commented => ProviderReviewState::Commented,
+        domain::ReviewVerdict::Pending => ProviderReviewState::Pending,
+        domain::ReviewVerdict::Dismissed => ProviderReviewState::Dismissed,
+    }
+}
+
+fn pending_review_dto(review: domain::ReviewSummary) -> Result<ProviderPendingReview, Error> {
+    let review_id = review.node_id.ok_or_else(|| Error::Validation {
+        reason: GITHUB_PENDING_REVIEW_UNIDENTIFIED.to_owned(),
+    })?;
+    Ok(ProviderPendingReview { review_id, body: review.body })
 }
 
 fn reaction_content(reaction: ProviderReaction) -> ReactionContent {

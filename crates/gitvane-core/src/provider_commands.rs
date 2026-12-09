@@ -13,7 +13,7 @@ use shared_errors::Error;
 use shared_types::provider::*;
 use shared_types::{MappedProviderRepository, StaleRemoteUrl};
 
-use crate::provider_adapter::ProviderCommentWrite;
+use crate::provider_adapter::{ProviderCommentWrite, review_verdict};
 
 pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
 const PROFILE_IDENTITY_CHANGED: &str = "Provider profile identity changed";
@@ -1045,7 +1045,11 @@ pub async fn get_provider_review_overview_impl(
     Ok(ProviderReviewDetail {
         request: request_dto(request),
         files,
-        comments: ProviderCommentPage { items: Vec::new(), next_cursor: None },
+        comments: ProviderCommentPage {
+            items: Vec::new(),
+            pending_review: None,
+            next_cursor: None,
+        },
         checks,
         statuses,
         actions,
@@ -1105,11 +1109,7 @@ pub async fn submit_provider_review_impl(
     source: &impl ProviderCommandSource,
     request: ProviderReviewSubmit,
 ) -> Result<ProviderReviewReceipt, Error> {
-    let verdict = match request.action {
-        ProviderReviewAction::Comment => domain::ReviewVerdict::Commented,
-        ProviderReviewAction::Approve => domain::ReviewVerdict::Approved,
-        ProviderReviewAction::RequestChanges => domain::ReviewVerdict::ChangesRequested,
-    };
+    let verdict = review_verdict(request.action);
     let (_, repository) = resolve_current_provider_repository(source, &request.repository).await?;
     source
         .submit_review(repository, request.number, request.expected_head, verdict, request.body)

@@ -158,6 +158,7 @@ pub enum ReviewVerdict {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewSummary {
     pub id: String,
+    pub node_id: Option<String>,
     pub author: String,
     pub verdict: ReviewVerdict,
     pub body: String,

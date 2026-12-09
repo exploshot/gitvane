@@ -470,7 +470,7 @@ pub struct ProviderReviewComment {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderPendingReview {
     pub review_id: String,
-    pub comments: Vec<ProviderReviewComment>,
+    pub body: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -583,6 +583,15 @@ pub struct ProviderIssueCommentRequest {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderStartPendingRequest {
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub expected_head: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderDismissReviewRequest {
     pub repository: ProviderRepository,
     pub number: u64,
@@ -605,6 +614,7 @@ pub struct ProviderSubmitPendingRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCommentPage {
     pub items: Vec<ProviderReviewComment>,
+    pub pending_review: Option<ProviderPendingReview>,
     pub next_cursor: Option<String>,
 }
 

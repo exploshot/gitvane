@@ -6,12 +6,15 @@ use crate::contract::dto::{ReviewVerdict, WriteOutcome};
 use crate::contract::identity::RepositoryIdentity;
 use crate::github::{GithubAdapter, REVIEW_HEAD_CHANGED, map_write};
 use crate::github_graphql::{
-    AddComment, AddPullRequestReviewThread, AddPullRequestReviewThreadReply, AddReaction,
-    DeletePullRequestReviewComment, MarkPullRequestReadyForReview, MinimizeComment, RemoveReaction,
-    ResolveReviewThread, UnresolveReviewThread, UpdatePullRequestReviewComment, add_comment,
+    AddComment, AddPullRequestReview, AddPullRequestReviewThread, AddPullRequestReviewThreadReply,
+    AddReaction, DeletePullRequestReview, DeletePullRequestReviewComment, DismissPullRequestReview,
+    MarkPullRequestReadyForReview, MinimizeComment, RemoveReaction, ResolveReviewThread,
+    SubmitPullRequestReview, UnresolveReviewThread, UpdatePullRequestReview,
+    UpdatePullRequestReviewComment, add_comment, add_pull_request_review,
     add_pull_request_review_thread, add_pull_request_review_thread_reply, add_reaction,
-    delete_pull_request_review_comment, mark_pull_request_ready_for_review, minimize_comment,
-    remove_reaction, resolve_review_thread, unresolve_review_thread,
+    delete_pull_request_review, delete_pull_request_review_comment, dismiss_pull_request_review,
+    mark_pull_request_ready_for_review, minimize_comment, remove_reaction, resolve_review_thread,
+    submit_pull_request_review, unresolve_review_thread, update_pull_request_review,
     update_pull_request_review_comment,
 };
 use crate::github_review_comment::{ThreadDiffSide, ThreadSubjectType};
@@ -38,6 +41,8 @@ const NODE_ID_KEY: &str = "node_id";
 const THREAD_CONTAINER: &str = "thread";
 const COMMENT_EDGE_CONTAINER: &str = "commentEdge";
 const REVIEW_VERDICT_FIELD: &str = "review verdict";
+const REVIEW_CONTAINER: &str = "pullRequestReview";
+const REVIEW_STATE_FIELD: &str = "pullRequestReview state";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -169,6 +174,20 @@ fn thread_resolution(
     if is_resolved == resolved { Ok(node) } else { Err(wire::rejected("isResolved")) }
 }
 
+fn review_receipt(
+    review: Option<(&str, PullRequestReviewState)>,
+    review_id: Option<&str>,
+    accepts: impl FnOnce(PullRequestReviewState) -> bool,
+) -> Result<MutatedNode> {
+    let (id, state) = review.ok_or_else(|| wire::rejected(REVIEW_CONTAINER))?;
+    let node = confirmed_node(REVIEW_CONTAINER, Some(id), review_id)?;
+    if accepts(state) { Ok(node) } else { Err(wire::rejected(REVIEW_STATE_FIELD)) }
+}
+
+fn optional_review_body(raw: &str) -> Result<Option<String>> {
+    if raw.trim().is_empty() { Ok(None) } else { comment_body(raw, BODY_FIELD).map(Some) }
+}
+
 fn reaction_receipt(
     reaction: Option<(&str, ReactionContent)>,
     subject: Option<&str>,
@@ -269,6 +288,131 @@ impl GithubAdapter {
                 .and_then(|payload| payload.thread.as_ref())
                 .map(|thread| thread.id.as_str());
             confirmed_node(THREAD_CONTAINER, id, None)
+        })
+        .await
+    }
+
+    pub async fn create_pending_review(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        body: &str,
+    ) -> Result<WriteOutcome<MutatedNode>> {
+        let expected_head = wire::commit_oid(expected_head, EXPECTED_HEAD_FIELD)
+            .map_err(|_| invalid_input(EXPECTED_HEAD_FIELD))?;
+        let body = optional_review_body(body)?;
+        let (pull_request_id, head_oid) = self.pull_request_node(repository, number).await?;
+        if head_oid != expected_head {
+            return Err(Error::Validation { reason: REVIEW_HEAD_CHANGED.to_owned() }
+                .with_dispatch_phase(DispatchPhase::PreSend));
+        }
+        let variables =
+            add_pull_request_review::Variables { pull_request_id, commit_oid: expected_head, body };
+        self.write_mutation::<AddPullRequestReview, _>(variables, |data| {
+            let review = data
+                .add_pull_request_review
+                .as_ref()
+                .and_then(|payload| payload.pull_request_review.as_ref())
+                .map(|review| (review.id.as_str(), review.state));
+            review_receipt(review, None, |state| state == PullRequestReviewState::Pending)
+        })
+        .await
+    }
+
+    pub async fn submit_pending_review(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        review_id: &str,
+        verdict: ReviewVerdict,
+        body: &str,
+    ) -> Result<WriteOutcome<MutatedNode>> {
+        let expected_head = wire::commit_oid(expected_head, EXPECTED_HEAD_FIELD)
+            .map_err(|_| invalid_input(EXPECTED_HEAD_FIELD))?;
+        let review_id = node_id(review_id, REVIEW_ID_FIELD)?;
+        let event = review_event(verdict)?;
+        let body = optional_review_body(body)?;
+        let (_, head_oid) = self.pull_request_node(repository, number).await?;
+        if head_oid != expected_head {
+            return Err(Error::Validation { reason: REVIEW_HEAD_CHANGED.to_owned() }
+                .with_dispatch_phase(DispatchPhase::PreSend));
+        }
+        let variables =
+            submit_pull_request_review::Variables { review_id: review_id.clone(), event, body };
+        self.write_mutation::<SubmitPullRequestReview, _>(variables, |data| {
+            let review = data
+                .submit_pull_request_review
+                .as_ref()
+                .and_then(|payload| payload.pull_request_review.as_ref())
+                .map(|review| (review.id.as_str(), review.state));
+            review_receipt(review, Some(&review_id), |state| {
+                state != PullRequestReviewState::Pending
+            })
+        })
+        .await
+    }
+
+    pub async fn delete_pending_review(
+        &self,
+        review_id: &str,
+    ) -> Result<WriteOutcome<MutatedNode>> {
+        let review_id = node_id(review_id, REVIEW_ID_FIELD)?;
+        let variables = delete_pull_request_review::Variables { review_id: review_id.clone() };
+        self.write_mutation::<DeletePullRequestReview, _>(variables, |data| {
+            let review = data
+                .delete_pull_request_review
+                .as_ref()
+                .and_then(|payload| payload.pull_request_review.as_ref())
+                .map(|review| (review.id.as_str(), review.state));
+            review_receipt(review, Some(&review_id), |state| {
+                state == PullRequestReviewState::Pending
+            })
+        })
+        .await
+    }
+
+    pub async fn dismiss_review(
+        &self,
+        review_id: &str,
+        message: &str,
+    ) -> Result<WriteOutcome<MutatedNode>> {
+        let review_id = node_id(review_id, REVIEW_ID_FIELD)?;
+        let variables = dismiss_pull_request_review::Variables {
+            review_id: review_id.clone(),
+            message: comment_body(message, BODY_FIELD)?,
+        };
+        self.write_mutation::<DismissPullRequestReview, _>(variables, |data| {
+            let review = data
+                .dismiss_pull_request_review
+                .as_ref()
+                .and_then(|payload| payload.pull_request_review.as_ref())
+                .map(|review| (review.id.as_str(), review.state));
+            review_receipt(review, Some(&review_id), |state| {
+                state == PullRequestReviewState::Dismissed
+            })
+        })
+        .await
+    }
+
+    pub async fn update_review_body(
+        &self,
+        review_id: &str,
+        body: &str,
+    ) -> Result<WriteOutcome<MutatedNode>> {
+        let review_id = node_id(review_id, REVIEW_ID_FIELD)?;
+        let variables = update_pull_request_review::Variables {
+            review_id: review_id.clone(),
+            body: comment_body(body, BODY_FIELD)?,
+        };
+        self.write_mutation::<UpdatePullRequestReview, _>(variables, |data| {
+            let review = data
+                .update_pull_request_review
+                .as_ref()
+                .and_then(|payload| payload.pull_request_review.as_ref())
+                .map(|review| (review.id.as_str(), review.state));
+            review_receipt(review, Some(&review_id), |_| true)
         })
         .await
     }

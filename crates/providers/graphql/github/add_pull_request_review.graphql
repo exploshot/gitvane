@@ -1,0 +1,5 @@
+mutation AddPullRequestReview($pullRequestId: ID!, $commitOid: GitObjectID!, $body: String) {
+  addPullRequestReview(input: { pullRequestId: $pullRequestId, commitOID: $commitOid, body: $body }) {
+    pullRequestReview { id state }
+  }
+}

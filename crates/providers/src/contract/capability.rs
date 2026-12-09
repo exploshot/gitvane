@@ -31,9 +31,12 @@ pub enum Capability {
     ReviewCommentMinimize,
     ReviewThreadCreate,
     IssueCommentCreate,
+    ReviewPendingCreate,
+    ReviewPendingSubmit,
+    ReviewDismiss,
 }
 
-pub const GITHUB_REVIEW_COMMENT_CAPABILITIES: [Capability; 8] = [
+pub const GITHUB_REVIEW_COMMENT_CAPABILITIES: [Capability; 11] = [
     Capability::ReviewCommentReply,
     Capability::ReviewThreadResolve,
     Capability::ReviewCommentReaction,
@@ -42,6 +45,9 @@ pub const GITHUB_REVIEW_COMMENT_CAPABILITIES: [Capability; 8] = [
     Capability::ReviewCommentMinimize,
     Capability::ReviewThreadCreate,
     Capability::IssueCommentCreate,
+    Capability::ReviewPendingCreate,
+    Capability::ReviewPendingSubmit,
+    Capability::ReviewDismiss,
 ];
 
 const LABEL_REVIEW_COMMENT_REPLY: &str = "review comment reply";
@@ -52,6 +58,9 @@ const LABEL_REVIEW_COMMENT_DELETE: &str = "review comment deletion";
 const LABEL_REVIEW_COMMENT_MINIMIZE: &str = "review comment minimization";
 const LABEL_REVIEW_THREAD_CREATE: &str = "review thread creation";
 const LABEL_ISSUE_COMMENT_CREATE: &str = "conversation comment creation";
+const LABEL_REVIEW_PENDING_CREATE: &str = "pending review creation";
+const LABEL_REVIEW_PENDING_SUBMIT: &str = "pending review submission";
+const LABEL_REVIEW_DISMISS: &str = "review dismissal";
 const LABEL_PROVIDER_WIRE_CAPABILITY: &str = "provider capability";
 
 impl Capability {
@@ -91,7 +100,10 @@ impl Capability {
             | Self::ReviewCommentDelete
             | Self::ReviewCommentMinimize
             | Self::ReviewThreadCreate
-            | Self::IssueCommentCreate => None,
+            | Self::IssueCommentCreate
+            | Self::ReviewPendingCreate
+            | Self::ReviewPendingSubmit
+            | Self::ReviewDismiss => None,
         }
     }
 
@@ -105,6 +117,9 @@ impl Capability {
             Self::ReviewCommentMinimize => LABEL_REVIEW_COMMENT_MINIMIZE,
             Self::ReviewThreadCreate => LABEL_REVIEW_THREAD_CREATE,
             Self::IssueCommentCreate => LABEL_ISSUE_COMMENT_CREATE,
+            Self::ReviewPendingCreate => LABEL_REVIEW_PENDING_CREATE,
+            Self::ReviewPendingSubmit => LABEL_REVIEW_PENDING_SUBMIT,
+            Self::ReviewDismiss => LABEL_REVIEW_DISMISS,
             Self::RepositoryDiscovery
             | Self::ChangeRequestList
             | Self::ChangeRequestSync

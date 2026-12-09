@@ -41,6 +41,7 @@ fn truncated(subject: &str, retrieved: usize) -> Error {
 pub struct GithubConversation {
     pub threads: Vec<GithubReviewThread>,
     pub reviews: Vec<ReviewSummary>,
+    pub pending_review: Option<ReviewSummary>,
     pub issue_comments: Vec<GithubReviewComment>,
 }
 
@@ -61,11 +62,15 @@ impl GithubAdapter {
             self.collect_pages(&reviews_path, parse_review),
             self.collect_pages(&issue_path, parse_issue_comment),
         )?;
-        let reviews = reviews
-            .into_iter()
-            .filter(|review| review.verdict != ReviewVerdict::Pending && !review.body.is_empty())
-            .collect();
-        Ok(GithubConversation { threads, reviews, issue_comments })
+        let (pending, submitted): (Vec<_>, Vec<_>) =
+            reviews.into_iter().partition(|review| review.verdict == ReviewVerdict::Pending);
+        let mut pending = pending.into_iter();
+        let pending_review = pending.next();
+        if pending.next().is_some() {
+            return Err(wire::rejected(PENDING_REVIEW_FIELD));
+        }
+        let reviews = submitted.into_iter().filter(|review| !review.body.is_empty()).collect();
+        Ok(GithubConversation { threads, reviews, pending_review, issue_comments })
     }
 
     async fn graphql_review_threads(

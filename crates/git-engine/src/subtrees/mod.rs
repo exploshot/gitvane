@@ -4,7 +4,7 @@ mod trailers;
 
 pub use mutation::{
     SubtreeSource, add_subtree, add_subtree_with_remote, pull_subtree, pull_subtree_with_remote,
-    push_subtree_with_remote, subtree_source,
+    push_subtree_with_remote, subtree_push_credential_identity, subtree_source,
 };
 
 use git2::{ErrorCode, Oid, Sort};

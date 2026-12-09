@@ -212,7 +212,7 @@ impl PullRequestPanel {
     }
 
     fn move_view(&mut self, id: &str, direction: ViewMove, cx: &mut Context<Self>) {
-        let Some(account) = self.account_for_view(cx) else {
+        let Some(account) = self.account_for_view(Some(id), cx) else {
             return;
         };
         match self.saved.moved_order(id, direction) {
@@ -254,8 +254,8 @@ impl PullRequestPanel {
         }
     }
 
-    fn account_for_view(&self, cx: &mut Context<Self>) -> Option<String> {
-        let account = self.saved.account_id().map(str::to_owned);
+    fn account_for_view(&self, id: Option<&str>, cx: &mut Context<Self>) -> Option<String> {
+        let account = self.saved.account_for_view(id).map(str::to_owned);
         if account.is_none() {
             let missing = Error::Validation { reason: copy::SAVED_NO_ACCOUNT_FOR_SAVE.to_owned() };
             self.report_error(copy::SAVED_INVALID, &missing, cx);
@@ -289,7 +289,7 @@ impl PullRequestPanel {
         let deleting = match kind {
             SavedKind::Filter => self.runtime.delete_filter(id),
             SavedKind::View => {
-                let Some(account) = self.account_for_view(cx) else {
+                let Some(account) = self.account_for_view(Some(&id), cx) else {
                     return;
                 };
                 self.runtime.delete_view(account, id)
@@ -305,7 +305,8 @@ impl PullRequestPanel {
     }
 
     fn save_view(&mut self, cx: &mut Context<Self>) {
-        let Some(account) = self.account_for_view(cx) else {
+        let editing = self.saved.editing_view_id().map(str::to_owned);
+        let Some(account) = self.account_for_view(editing.as_deref(), cx) else {
             return;
         };
         match self.saved.view_input() {
@@ -327,7 +328,8 @@ impl PullRequestPanel {
     }
 
     fn preview_view(&mut self, cx: &mut Context<Self>) {
-        let Some(account) = self.account_for_view(cx) else {
+        let editing = self.saved.editing_view_id().map(str::to_owned);
+        let Some(account) = self.account_for_view(editing.as_deref(), cx) else {
             return;
         };
         match self.saved.editor_required().and_then(|editor| editor.query()) {

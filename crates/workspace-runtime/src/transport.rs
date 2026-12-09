@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, JobId,
-    PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest,
+    PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest, SubtreePushOutcome,
+    SubtreePushRequest,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,6 +26,7 @@ pub enum TransportOperation {
     PullAbortingConflicts { request: PullRequest },
     Push { request: PushRequest },
     PushRefspec { request: shared_types::PushRefspecRequest },
+    PushSubtree { request: SubtreePushRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
     RemoteTip { remote_name: String, branch_name: String },
 }
@@ -36,6 +38,7 @@ pub enum TransportResult {
     Pull(PullOutcome),
     Push(PushOutcome),
     PushRefspec(PushOutcome),
+    PushSubtree(SubtreePushOutcome),
     DeleteRemoteBranch(DeleteRemoteBranchOutcome),
     RemoteTip(String),
 }
@@ -53,6 +56,7 @@ impl TransportOperation {
             Self::PullAbortingConflicts { .. } => "pull_branch",
             Self::Push { .. } => "push_branch",
             Self::PushRefspec { .. } => "push_refspec",
+            Self::PushSubtree { .. } => "push_subtree",
             Self::DeleteRemoteBranch { .. } => "delete_remote_branch",
             Self::RemoteTip { .. } => "remote_tip",
         }
@@ -66,6 +70,7 @@ impl TransportResult {
         into_delete_remote_branch => DeleteRemoteBranch: DeleteRemoteBranchOutcome,
         into_push_branch => Push: PushOutcome,
         into_push_refspec => PushRefspec: PushOutcome,
+        into_push_subtree => PushSubtree: SubtreePushOutcome,
         into_remote_tip => RemoteTip: String,
     );
     pub fn matches(&self, operation: &TransportOperation) -> bool {
@@ -77,6 +82,7 @@ impl TransportResult {
                 | (Self::Pull(_), TransportOperation::PullAbortingConflicts { .. })
                 | (Self::Push(_), TransportOperation::Push { .. })
                 | (Self::PushRefspec(_), TransportOperation::PushRefspec { .. })
+                | (Self::PushSubtree(_), TransportOperation::PushSubtree { .. })
                 | (Self::DeleteRemoteBranch(_), TransportOperation::DeleteRemoteBranch { .. })
                 | (Self::RemoteTip(_), TransportOperation::RemoteTip { .. })
         )
@@ -300,6 +306,14 @@ fn dispatch_transport(
             environment,
         )
         .map(TransportResult::PushRefspec),
+        TransportOperation::PushSubtree { request } => git_engine::push_subtree_with_remote(
+            path,
+            &request,
+            credentials,
+            environment,
+            authority,
+        )
+        .map(TransportResult::PushSubtree),
         TransportOperation::Pull { request }
         | TransportOperation::PullAbortingConflicts { request } => {
             let failure = std::cell::RefCell::new(None);

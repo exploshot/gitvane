@@ -359,6 +359,19 @@ pub struct ManagementPlan {
 }
 
 #[derive(Debug, Clone)]
+pub struct SubtreePushPlan {
+    pub request: SubtreePushRequest,
+    pub job: &'static str,
+    pub failure: &'static str,
+}
+
+#[derive(Debug, Clone)]
+pub enum SubtreeSubmission {
+    Mutate(ManagementPlan),
+    Push(SubtreePushPlan),
+}
+
+#[derive(Debug, Clone)]
 pub struct ManagementBatch {
     pub operations: Vec<MutationOperation>,
     pub skip_labels: Vec<String>,
@@ -1391,13 +1404,15 @@ impl ManagementModel {
         Ok(true)
     }
 
-    pub fn submit_subtree(&self) -> Result<ManagementPlan, ManagementRefusal> {
+    pub fn submit_subtree(&self) -> Result<SubtreeSubmission, ManagementRefusal> {
         match self.subtree_draft.as_ref() {
             Some(SubtreeDraft::Existing { mode, prefix }) => {
                 let index = self.subtree_index(prefix)?;
                 match mode {
-                    SubtreeMode::Pull => self.subtree_pull_plan(index),
-                    SubtreeMode::Push => self.subtree_push_plan(index),
+                    SubtreeMode::Pull => {
+                        self.subtree_pull_plan(index).map(SubtreeSubmission::Mutate)
+                    }
+                    SubtreeMode::Push => self.subtree_push_plan(index).map(SubtreeSubmission::Push),
                 }
             }
             Some(SubtreeDraft::Add) | None => Err(ManagementRefusal::SubtreeIndex),
@@ -1412,19 +1427,17 @@ impl ManagementModel {
             .ok_or(ManagementRefusal::SubtreeIndex)
     }
 
-    pub fn subtree_push_plan(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {
+    pub fn subtree_push_plan(&self, index: usize) -> Result<SubtreePushPlan, ManagementRefusal> {
         let target = self.subtree_target(index)?;
         if !target.drafted || self.drafts[TERTIARY_FIELD].trim().is_empty() {
             return Err(ManagementRefusal::PushBranchRequired);
         }
-        Ok(ManagementPlan {
-            operation: MutationOperation::PushSubtree {
-                request: SubtreePushRequest {
-                    prefix: target.prefix,
-                    remote_url: target.remote_url,
-                    git_ref: target.git_ref,
-                    configured_remote: None,
-                },
+        Ok(SubtreePushPlan {
+            request: SubtreePushRequest {
+                prefix: target.prefix,
+                remote_url: target.remote_url,
+                git_ref: target.git_ref,
+                configured_remote: None,
             },
             job: copy::JOB_PUSHING_SUBTREE,
             failure: copy::SUBTREE_PUSH_FAILED,

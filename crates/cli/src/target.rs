@@ -1522,6 +1522,13 @@ impl Local {
             TransportOperation::UpdateSubmodule { submodule_path } => {
                 git_engine::submodule_credential_identity(path, submodule_path)?
             }
+            TransportOperation::PushSubtree { request } => {
+                git_engine::subtree_push_credential_identity(
+                    path,
+                    &request.prefix,
+                    &request.remote_url,
+                )?
+            }
             _ => None,
         };
         let Some(remote) = remote else {
@@ -1585,6 +1592,18 @@ impl Local {
             }
             TransportOperation::PushRefspec { request } => {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
+            }
+            TransportOperation::PushSubtree { request } => {
+                return match git_engine::subtree_push_credential_identity(
+                    path,
+                    &request.prefix,
+                    &request.remote_url,
+                )? {
+                    Some(remote) => {
+                        Ok(Some(Arc::new(token.source(remote, git_engine::RemoteIntent::Push)?)))
+                    }
+                    None => Ok(None),
+                };
             }
             TransportOperation::DeleteRemoteBranch { request } => {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)

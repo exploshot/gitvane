@@ -1416,6 +1416,87 @@ fn push_named_branch_with_checkpoint(
     })
 }
 
+pub(crate) struct DetachedPush<'a> {
+    pub(crate) repo_path: &'a str,
+    pub(crate) url: &'a str,
+    pub(crate) oid: Oid,
+    pub(crate) destination_ref: &'a str,
+    pub(crate) environment: crate::GitEnvironmentPolicy,
+}
+
+pub(crate) fn push_commit_to_url(
+    repo: &Repository,
+    push: DetachedPush<'_>,
+    source: &dyn CredentialSource,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let DetachedPush { repo_path, url, oid, destination_ref, environment } = push;
+    let branch_name = destination_ref
+        .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
+        .ok_or_else(|| Error::Validation { reason: INVALID_BRANCH_NAME.to_owned() })?;
+    let oid_text = oid.to_string();
+    if ssh_transport::is_ssh(url)? {
+        ssh_transport::push(
+            repo,
+            ssh_transport::TransportTarget { repo_path, url, environment },
+            url,
+            PushTarget {
+                remote_name: url,
+                source_branch: &oid_text,
+                destination_branch: branch_name,
+                force: false,
+                expected_oid: None,
+                allow_non_branch_source: true,
+                no_verify: true,
+            },
+            ssh_transport::PushRefs {
+                local_oid: oid,
+                source_ref: &oid_text,
+                destination_ref,
+                is_tag: false,
+            },
+            checkpoint,
+            source,
+        )?;
+        return Ok(());
+    }
+    let (mut remote, session, advertised_oid) =
+        advertise(repo, url, destination_ref, RemoteIntent::Push, source)?;
+    if let Some(remote_oid) = advertised_oid
+        && !is_fast_forward(repo, oid, remote_oid)?
+    {
+        return Err(Error::PushNonFastForward {
+            remote_name: url.to_owned(),
+            branch_name: branch_name.to_owned(),
+            remote_oid: Some(remote_oid.to_string()),
+            local_oid: oid_text,
+        });
+    }
+    checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
+    let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
+    let push_result = {
+        let mut callbacks = session.callbacks(RemoteIntent::Push);
+        callbacks.push_update_reference(|ref_name, status| {
+            if let Some(status) = status {
+                record_push_status(&rejections, &session.url, ref_name, status);
+            }
+            Ok(())
+        });
+        let mut options = PushOptions::new();
+        options.remote_callbacks(callbacks);
+        options.follow_redirects(RemoteRedirect::None);
+        remote.push(&[format!("{oid_text}:{destination_ref}")], Some(&mut options))
+    };
+    push_result.map_err(|err| session.error(OP_PUSH, err))?;
+    source.authenticated();
+    let rejected = bounded_push_rejections(rejections.take());
+    if rejected.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::PushRejected { remote_name: url.to_owned(), rejections: rejected })
+    }
+}
+
 fn update_pushed_tracking_refs(
     repo: &Repository,
     remote_name: &str,

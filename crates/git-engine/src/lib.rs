@@ -363,7 +363,8 @@ pub use submodules::{
 };
 pub use subtrees::{
     SubtreeSource, add_subtree, add_subtree_with_remote, list_subtrees, pull_subtree,
-    pull_subtree_with_remote, push_subtree_with_remote, subtree_source,
+    pull_subtree_with_remote, push_subtree_with_remote, subtree_push_credential_identity,
+    subtree_source,
 };
 pub use tags::{create_tag, delete_tag, list_tags};
 pub use tree_search::{

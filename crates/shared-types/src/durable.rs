@@ -221,6 +221,11 @@ const KEYBOARD_SHORTCUT_IDS: &[&str] = &[
     "review-next-file",
     "review-previous-file",
     "review-shortcut-sheet",
+    "review-next-stack",
+    "review-previous-stack",
+    "review-toggle-node",
+    "review-fit",
+    "review-toggle-reviewed",
     "issues-start-work",
     "issues-open-in-provider",
 ];
@@ -291,6 +296,8 @@ const NAMED_KEYBOARD_KEYS: &[(&str, &str)] = &[
     ("Minus", "-"),
     ("BracketLeft", "["),
     ("BracketRight", "]"),
+    ("BraceLeft", "{"),
+    ("BraceRight", "}"),
     ("Add", "+"),
     ("Subtract", "-"),
 ];

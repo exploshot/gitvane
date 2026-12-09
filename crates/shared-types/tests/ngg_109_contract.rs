@@ -413,6 +413,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         original_path: "old.txt".into(),
         original_line: 2,
         author: "Ada".into(),
+        author_email: "ada@example.test".into(),
         timestamp: 1,
         offset_minutes: 60,
         summary: "rename".into(),
@@ -424,6 +425,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         blame_line.clone(),
         [
             "author",
+            "authorEmail",
             "content",
             "number",
             "offsetMinutes",

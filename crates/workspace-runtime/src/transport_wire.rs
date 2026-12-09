@@ -1,7 +1,9 @@
 use super::TransportOperation;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use shared_errors::Error;
-use shared_types::{DeleteRemoteBranchRequest, FetchRequest, PullRequest, PushRequest};
+use shared_types::{
+    DeleteRemoteBranchRequest, FetchRequest, PullRequest, PushRequest, SubtreePushRequest,
+};
 
 const OID_HEX_BYTES: usize = 40;
 const MAX_NAME_BYTES: usize = 255;
@@ -18,6 +20,7 @@ enum WireOperation {
     PullAbortingConflicts { request: PullRequest },
     Push { request: PushRequest },
     PushRefspec { request: shared_types::PushRefspecRequest },
+    PushSubtree { request: SubtreePushRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
     RemoteTip { remote_name: String, branch_name: String },
 }
@@ -60,6 +63,11 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
                     oid.len() == OID_HEX_BYTES && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
                 })
         }
+        TransportOperation::PushSubtree { request } => {
+            text_valid(&request.prefix, MAX_REFSPEC_BYTES)
+                && text_valid(&request.remote_url, MAX_REFSPEC_BYTES)
+                && text_valid(&request.git_ref, MAX_NAME_BYTES)
+        }
     };
     if !valid {
         return Err(Error::Validation { reason: INVALID_REQUEST.to_owned() });
@@ -81,6 +89,9 @@ impl From<&TransportOperation> for WireOperation {
             TransportOperation::Push { request } => Self::Push { request: request.clone() },
             TransportOperation::PushRefspec { request } => {
                 Self::PushRefspec { request: request.clone() }
+            }
+            TransportOperation::PushSubtree { request } => {
+                Self::PushSubtree { request: request.clone() }
             }
             TransportOperation::DeleteRemoteBranch { request } => {
                 Self::DeleteRemoteBranch { request: request.clone() }
@@ -113,6 +124,7 @@ impl<'de> Deserialize<'de> for TransportOperation {
             }
             WireOperation::Push { request } => Self::Push { request },
             WireOperation::PushRefspec { request } => Self::PushRefspec { request },
+            WireOperation::PushSubtree { request } => Self::PushSubtree { request },
             WireOperation::DeleteRemoteBranch { request } => Self::DeleteRemoteBranch { request },
             WireOperation::RemoteTip { remote_name, branch_name } => {
                 Self::RemoteTip { remote_name, branch_name }

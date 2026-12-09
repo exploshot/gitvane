@@ -5,8 +5,10 @@ use shared_types::{
     CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport, CiInsightsUnavailableReason,
 };
 
+use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::jobs::JobOutcome;
+use crate::model::pull_requests::ci_tone;
 use crate::model::short_oid;
 use crate::model::times::local_label;
 
@@ -17,6 +19,7 @@ const SECONDS_PER_MINUTE: u64 = 60;
 pub struct CiRunPoint {
     pub completed: Option<String>,
     pub duration: String,
+    pub tone: BadgeTone,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +81,7 @@ fn run_point(point: &CiDurationPoint) -> CiRunPoint {
     CiRunPoint {
         completed: DateTime::from_timestamp(point.completed_at_seconds, 0).map(local_label),
         duration: ci_seconds(point.duration_seconds),
+        tone: point.conclusion.as_deref().map_or(BadgeTone::Neutral, ci_tone),
     }
 }
 
@@ -111,30 +115,44 @@ struct SlowPair<'a> {
     previous: Option<u64>,
 }
 
-fn longest_on<'a>(check: &'a CiCheckTrend, head: &'a str) -> Option<&'a CiDurationPoint> {
+fn head_seconds(check: &CiCheckTrend, head: &str) -> Option<u64> {
     check
-        .duration_trend
+        .head_durations
         .iter()
-        .filter(|point| point.head_oid == head)
-        .max_by_key(|point| point.duration_seconds)
+        .find(|duration| duration.head_oid == head)
+        .map(|duration| duration.duration_seconds)
 }
 
-fn slow_pair<'a>(
+fn slow_pairs<'a>(
     check: &'a CiCheckTrend,
     current: &'a str,
     previous: Option<&'a str>,
-) -> Option<SlowPair<'a>> {
-    let current_run = longest_on(check, current);
-    let previous_run = previous.and_then(|head| longest_on(check, head));
-    let shown = current_run.or(previous_run)?;
-    Some(SlowPair {
-        name: &check.name,
-        shown_seconds: shown.duration_seconds,
-        shown_head: &shown.head_oid,
-        shown_attempt: shown.attempt,
-        current: current_run.map(|run| run.duration_seconds),
-        previous: previous_run.map(|run| run.duration_seconds),
-    })
+) -> Vec<SlowPair<'a>> {
+    let previous_seconds = previous.and_then(|head| head_seconds(check, head));
+    let pairs: Vec<SlowPair> = check
+        .duration_trend
+        .iter()
+        .filter(|point| point.head_oid == current)
+        .map(|point| SlowPair {
+            name: &check.name,
+            shown_seconds: point.duration_seconds,
+            shown_head: current,
+            shown_attempt: point.attempt,
+            current: Some(point.duration_seconds),
+            previous: previous_seconds,
+        })
+        .collect();
+    match (pairs.is_empty(), previous.zip(previous_seconds)) {
+        (true, Some((head, seconds))) => vec![SlowPair {
+            name: &check.name,
+            shown_seconds: seconds,
+            shown_head: head,
+            shown_attempt: None,
+            current: None,
+            previous: Some(seconds),
+        }],
+        _ => pairs,
+    }
 }
 
 fn axis_tick(seconds: u64) -> String {
@@ -151,8 +169,10 @@ fn slow_section(
     previous: Option<&str>,
 ) -> (Vec<CiSlowRow>, Vec<String>) {
     let mut pairs: Vec<SlowPair> =
-        checks.iter().filter_map(|check| slow_pair(check, current, previous)).collect();
-    pairs.sort_by_key(|pair| (Reverse(pair.current.max(pair.previous)), pair.name));
+        checks.iter().flat_map(|check| slow_pairs(check, current, previous)).collect();
+    pairs.sort_by_key(|pair| {
+        (Reverse(pair.current.max(pair.previous)), pair.name, pair.shown_attempt)
+    });
     let longest =
         pairs.iter().flat_map(|pair| [pair.current, pair.previous]).flatten().fold(1, u64::max);
     let peak = longest.div_ceil(AXIS_STEPS) * AXIS_STEPS;

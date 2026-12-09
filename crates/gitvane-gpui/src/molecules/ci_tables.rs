@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, relative, rgb};
 
-use crate::atoms::{caps_title, meta_text, mono_text, muted_text};
+use crate::atoms::{caps_title, meta_text, mono_text, muted_text, status_dot};
 use crate::copy;
 use crate::element_ids::{CI_CHECK_SELECTOR, CI_SLOW_SELECTOR};
 use crate::model::{CiCard, CiCheckRow, CiRunPoint, CiSlowRow};
@@ -26,6 +26,7 @@ fn run_row(run: &CiRunPoint) -> Div {
         .flex()
         .items_center()
         .gap_2()
+        .child(status_dot(run.tone.color()).flex_none())
         .child(div().flex_1().min_w_0().children(run.completed.clone().map(meta_text)))
         .child(duration_cell(run.duration.clone()))
 }

@@ -70,19 +70,16 @@ impl SelectionChecks {
                 self.rechecks = 0;
                 CheckEffect::Clear
             }
-            Err(Error::Validation { .. } | Error::HistoryIndexRetry { .. })
-                if self.rechecks < SELECTION_RECHECK_LIMIT =>
+            Err(error)
+                if self.rechecks < SELECTION_RECHECK_LIMIT
+                    && (is_superseded(&error)
+                        || matches!(
+                            error,
+                            Error::Validation { .. } | Error::HistoryIndexRetry { .. }
+                        )) =>
             {
                 self.rechecks += 1;
                 CheckEffect::Recheck
-            }
-            Err(error) if is_superseded(&error) => {
-                if self.rechecks < SELECTION_RECHECK_LIMIT {
-                    self.rechecks += 1;
-                    CheckEffect::Recheck
-                } else {
-                    CheckEffect::Stale
-                }
             }
             Err(error) => CheckEffect::Report(error.to_string()),
         }

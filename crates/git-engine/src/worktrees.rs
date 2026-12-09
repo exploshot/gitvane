@@ -4182,11 +4182,9 @@ fn staged_checkout_gitlink_matches(gitlink_path: &Path, admin: &Path) -> Result<
     if !metadata.is_file() {
         return Ok(false);
     }
-    let Some(file) = present(std::fs::File::open(gitlink_path))? else {
+    let Some(bytes) = read_link_bytes(gitlink_path, PRUNE_OPERATION)? else {
         return Ok(false);
     };
-    let mut bytes = Vec::new();
-    file.take((MAX_WORKTREE_LINK_BYTES + 1) as u64).read_to_end(&mut bytes).map_err(prune_error)?;
     if bytes.len() > MAX_WORKTREE_LINK_BYTES {
         return Ok(false);
     }

@@ -528,7 +528,6 @@ pub async fn agent_settings_status(
     store: &SqlStore,
     data_dir: &Path,
 ) -> Result<AgentSettingsStatus> {
-    store::require_global_settings_available(store)?;
     let preference = operational_settings::app_settings(store)?.sandboxing.isolation_backend;
     agent_settings_status_with_guest_status(preference, data_dir, |directory| async move {
         guest_layer_status(&directory).await

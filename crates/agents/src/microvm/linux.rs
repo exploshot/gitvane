@@ -1705,25 +1705,11 @@ impl LinuxDriver {
         let mut ignored_exit = None;
         reap(virtiofsd, ResidueKind::VirtioFsProcess, &mut ignored_exit, &mut residue);
         if state.vm.is_none() && state.virtiofsd.is_none() {
-            let pid_lock = self.pid_lock_path();
-            if remove_virtio_pid_lock(&pid_lock).is_err() {
-                residue.push(TeardownResidue {
-                    kind: ResidueKind::VirtioFsProcess,
-                    identifier: pid_lock.display().to_string(),
-                });
-            }
-            for path in [&self.paths.api, &self.paths.vsock, &self.paths.virtiofs] {
-                match std::fs::symlink_metadata(path) {
-                    Ok(metadata) if metadata.file_type().is_socket() => {
-                        if std::fs::remove_file(path).is_err() {
-                            residue.push(socket_residue(path));
-                        }
-                    }
-                    Ok(_) => residue.push(socket_residue(path)),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(_) => residue.push(socket_residue(path)),
-                }
-            }
+            remove_runtime_sockets(
+                &self.pid_lock_path(),
+                [&self.paths.api, &self.paths.vsock, &self.paths.virtiofs],
+                &mut residue,
+            );
             let _ = std::fs::remove_dir(self.directory.join(SNAPSHOT_SHARE));
             let _ = std::fs::remove_dir_all(self.directory.join(RESTORE_DIRECTORY));
             if std::fs::remove_dir(&self.directory).is_err() {
@@ -2346,25 +2332,11 @@ pub fn recover_session(session: &MicroVmSessionId, identity: &str) -> Result<Vec
     {
         return Ok(vec![socket_residue(path)]);
     }
-    let pid_lock = virtio_pid_lock_path(path);
-    if remove_virtio_pid_lock(&pid_lock).is_err() {
-        residue.push(TeardownResidue {
-            kind: ResidueKind::VirtioFsProcess,
-            identifier: pid_lock.display().to_string(),
-        });
-    }
-    for socket in [&proof.api_socket, &proof.vsock_socket, &proof.virtiofs_socket] {
-        match std::fs::symlink_metadata(socket) {
-            Ok(metadata) if metadata.file_type().is_socket() => {
-                if std::fs::remove_file(socket).is_err() {
-                    residue.push(socket_residue(socket));
-                }
-            }
-            Ok(_) => residue.push(socket_residue(socket)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => residue.push(socket_residue(socket)),
-        }
-    }
+    remove_runtime_sockets(
+        &virtio_pid_lock_path(path),
+        [&proof.api_socket, &proof.vsock_socket, &proof.virtiofs_socket],
+        &mut residue,
+    );
     if residue.is_empty() && std::fs::remove_dir(path).is_err() {
         residue.push(socket_residue(path));
     }
@@ -2379,6 +2351,31 @@ fn map_exit(status: ExitStatus) -> GuestExit {
         GuestExit::Signal { signal }
     } else {
         GuestExit::Lost
+    }
+}
+
+fn remove_runtime_sockets(
+    pid_lock: &Path,
+    sockets: [&PathBuf; 3],
+    residue: &mut Vec<TeardownResidue>,
+) {
+    if remove_virtio_pid_lock(pid_lock).is_err() {
+        residue.push(TeardownResidue {
+            kind: ResidueKind::VirtioFsProcess,
+            identifier: pid_lock.display().to_string(),
+        });
+    }
+    for socket in sockets {
+        match std::fs::symlink_metadata(socket) {
+            Ok(metadata) if metadata.file_type().is_socket() => {
+                if std::fs::remove_file(socket).is_err() {
+                    residue.push(socket_residue(socket));
+                }
+            }
+            Ok(_) => residue.push(socket_residue(socket)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => residue.push(socket_residue(socket)),
+        }
     }
 }
 

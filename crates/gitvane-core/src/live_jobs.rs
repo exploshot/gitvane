@@ -104,7 +104,17 @@ pub struct LiveJobController {
 
 impl LiveJobController {
     pub fn with_data_dir(scope: Arc<RepositoryScope>, data_dir: std::path::PathBuf) -> Self {
-        Self::with_store_path(scope, data_dir)
+        Self {
+            local: LocalCloneRegistry::new(scope),
+            store_path: data_dir,
+            verification_probe: None,
+            operation_lock_probe: None,
+            clones: Mutex::new(BTreeMap::new()),
+            workers: Mutex::new(BTreeMap::new()),
+            imports: workspace_runtime::guest_layer_import::LayerImports::default(),
+            clone_capacity: LiveCapacity::default(),
+            worker_capacity: LiveCapacity::default(),
+        }
     }
 
     pub fn with_verification_probe(
@@ -125,20 +135,6 @@ impl LiveJobController {
         let mut controller = Self::with_data_dir(scope, data_dir);
         controller.operation_lock_probe = Some(probe);
         controller
-    }
-
-    fn with_store_path(scope: Arc<RepositoryScope>, store_path: std::path::PathBuf) -> Self {
-        Self {
-            local: LocalCloneRegistry::new(scope),
-            store_path,
-            verification_probe: None,
-            operation_lock_probe: None,
-            clones: Mutex::new(BTreeMap::new()),
-            workers: Mutex::new(BTreeMap::new()),
-            imports: workspace_runtime::guest_layer_import::LayerImports::default(),
-            clone_capacity: LiveCapacity::default(),
-            worker_capacity: LiveCapacity::default(),
-        }
     }
 
     pub async fn execute(&self, operation: LiveOperation) -> Result<LiveResult> {

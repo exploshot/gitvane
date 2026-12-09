@@ -26,7 +26,7 @@ SESSION_HELLO = ROOT / 'crates/agents/tests/fixtures/guest_session_hello.bin'
 SESSION_OUTPUT = ROOT / 'crates/agents/tests/fixtures/guest_session_output.bin'
 TASK_START = ROOT / 'crates/agents/tests/fixtures/guest_task_start.bin'
 MOUNT_REPORT = ROOT / 'crates/agents/tests/fixtures/guest_mount_report.json'
-SESSION_BACKEND = ROOT / 'crates/agents/src/microvm/session.rs'
+SESSION_DIR = ROOT / 'crates/agents/src/microvm/session'
 PREVIEW_PROXY = ROOT / 'nix/guest-preview-proxy.c'
 PREVIEW_BACKEND = ROOT / 'crates/agents/src/microvm/backend.rs'
 PREVIEW_LAUNCHER = ROOT / 'crates/agents/src/microvm/preview.rs'
@@ -128,7 +128,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('session_challenge(frame + 2, PROFILE_WORKTREE_ROOT, share_challenge)', service)
         self.assertIn('send_output_ready(channel, bytes, read_deadline_ms)', service)
         self.assertIn('SESSION_READY_MESSAGE', service)
-        session = SESSION_BACKEND.read_text()
+        session = ''.join(path.read_text() for path in sorted(SESSION_DIR.glob('*.rs')))
         handshake = session.split('impl GuestTransport for NativeGuestTransport', 1)[1]
         registration = handshake.split('let output_registration = GuestFrame::new(', 1)[1]
         self.assertLess(
@@ -187,7 +187,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         image = DEFINITION.read_text()
         task = TASK_SERVICE.read_text()
         backend = PREVIEW_BACKEND.read_text()
-        session = SESSION_BACKEND.read_text()
+        session = ''.join(path.read_text() for path in sorted(SESSION_DIR.glob('*.rs')))
         compact_session = ' '.join(session.split())
         guest_port = re.findall(r'^#define TASK_PORT (\d+)$', task, re.MULTILINE)
         host_port = re.findall(r'^pub const RELAY_PORT: u32 = (\d+);$', backend, re.MULTILINE)

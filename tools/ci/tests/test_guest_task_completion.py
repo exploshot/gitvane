@@ -16,7 +16,7 @@ from process_bounds import PROCESS_START_SECONDS
 
 ROOT = Path(__file__).resolve().parents[3]
 SERVICE = ROOT / 'nix/guest-task-service.c'
-SESSION = ROOT / 'crates/agents/src/microvm/session.rs'
+SESSION = ROOT / 'crates/agents/src/microvm/session/worker.rs'
 REPIN_SPEC = importlib.util.spec_from_file_location('completion_repin', ROOT / 'tools/ci/repin.py')
 if REPIN_SPEC is None or REPIN_SPEC.loader is None:
     raise RuntimeError('Rust parser is required')

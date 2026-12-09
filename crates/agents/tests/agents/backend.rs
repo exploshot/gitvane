@@ -378,7 +378,7 @@ fn preallocated_blank_scratch_pins_without_a_second_quota() {
         fixture_path.join("runtime"),
     )
     .expect("session artifacts");
-    let launch_source = include_str!("../../src/microvm/session.rs");
+    let launch_source = include_str!("../../src/microvm/session/worker.rs");
     let worker = launch_source
         .split_once("fn launch_worker_vm(")
         .expect("worker launch")
@@ -1377,7 +1377,25 @@ fn every_vm_launch_path_attaches_installed_layer() {
         ("preview", Some(&held_share), true),
         ("linux_probe", None, false),
     ];
-    let session_source = include_str!("../../src/microvm/session.rs");
+    let session_source = concat!(
+        include_str!("../../src/microvm/session/artifacts.rs"),
+        include_str!("../../src/microvm/session/egress.rs"),
+        include_str!("../../src/microvm/session/events.rs"),
+        include_str!("../../src/microvm/session/handle.rs"),
+        include_str!("../../src/microvm/session/helpers.rs"),
+        include_str!("../../src/microvm/session/mcp.rs"),
+        include_str!("../../src/microvm/session/mod.rs"),
+        include_str!("../../src/microvm/session/monitor.rs"),
+        include_str!("../../src/microvm/session/native.rs"),
+        include_str!("../../src/microvm/session/profile.rs"),
+        include_str!("../../src/microvm/session/runner.rs"),
+        include_str!("../../src/microvm/session/spec.rs"),
+        include_str!("../../src/microvm/session/startup.rs"),
+        include_str!("../../src/microvm/session/stop.rs"),
+        include_str!("../../src/microvm/session/transport.rs"),
+        include_str!("../../src/microvm/session/verify.rs"),
+        include_str!("../../src/microvm/session/worker.rs")
+    );
     let preview_source = include_str!("../../src/microvm/preview.rs");
     let runtime_source = include_str!("../../../workspace-runtime/src/agent_run_microvm.rs");
     let source_paths = [

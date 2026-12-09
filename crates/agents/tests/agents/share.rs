@@ -1847,7 +1847,7 @@ fn bundle_above_32_mib_reaches_guest_verification_and_corruption_returns_typed_r
 
 #[test]
 fn cli_launch_verifies_the_staged_bundle_before_guest_handoff() {
-    const SESSION_SOURCE: &str = include_str!("../../src/microvm/session.rs");
+    const SESSION_SOURCE: &str = include_str!("../../src/microvm/session/handle.rs");
     let launch = SESSION_SOURCE
         .split_once("async fn launch_cli(")
         .expect("CLI launch entry point")

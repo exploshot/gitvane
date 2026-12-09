@@ -74,7 +74,7 @@ class GuestInboxTests(unittest.TestCase):
         service = (ROOT / 'nix/guest-task-service.c').read_text()
         relay = (ROOT / 'nix/guest-mcp-relay.c').read_text()
         header = (ROOT / 'nix/guest-mcp-channel.h').read_text()
-        host = (ROOT / 'crates/agents/src/microvm/session.rs').read_text()
+        host = ''.join(path.read_text() for path in sorted((ROOT / 'crates/agents/src/microvm/session').glob('*.rs')))
         protocol = (ROOT / 'crates/agents/src/microvm/protocol.rs').read_text()
         self.assertIn('const MCP_CHANNEL_ID: u8 = 5;', protocol)
         self.assertIn('#define MCP_FRAME_CHANNEL 5', header)

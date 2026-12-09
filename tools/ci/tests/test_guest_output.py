@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 class GuestOutputTests(unittest.TestCase):
     def test_session_readiness_is_consumed_before_output_budget_and_benchmark_samples_real_output(self):
-        host = (ROOT / 'crates/agents/src/microvm/session.rs').read_text()
+        host = ''.join(path.read_text() for path in sorted((ROOT / 'crates/agents/src/microvm/session').glob('*.rs')))
         guest = (ROOT / 'nix/guest-task-service.c').read_text()
         harness = (ROOT / 'tools/benchmarks/microvm/harness.rs').read_text()
         handshake = host.split('impl GuestTransport for NativeGuestTransport', 1)[1]

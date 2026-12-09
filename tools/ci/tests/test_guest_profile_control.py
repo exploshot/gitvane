@@ -19,7 +19,7 @@ SERVICE = ROOT / 'nix/guest-task-service.c'
 HEADER = ROOT / 'nix/guest-profile-control.h'
 SHA_HEADER = ROOT / 'nix/guest-sha256.h'
 MCP_HEADER = ROOT / 'nix/guest-mcp-channel.h'
-HOST = ROOT / 'crates/agents/src/microvm/session.rs'
+SESSION_DIR = ROOT / 'crates/agents/src/microvm/session'
 FRAME_METADATA_BYTES = 74
 FRAME_MAX_PAYLOAD_BYTES = 65536
 PROFILE_FILE_MODE = 0o600
@@ -399,7 +399,7 @@ class GuestProfileControlTests(unittest.TestCase):
 
     def test_host_and_guest_share_the_profile_frame_contract(self):
         header = HEADER.read_text()
-        host = HOST.read_text()
+        host = ''.join(path.read_text() for path in sorted(SESSION_DIR.glob('*.rs')))
         names = {
             'PROFILE_INSTALL': 'CONTROL_PROFILE_INSTALL',
             'PROFILE_INSTALLED': 'CONTROL_PROFILE_INSTALLED',
@@ -445,7 +445,7 @@ class GuestProfileControlTests(unittest.TestCase):
     def test_native_session_hello_output_capability_and_profile_install(self):
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)
-        host = HOST.read_text()
+        host = ''.join(path.read_text() for path in sorted(SESSION_DIR.glob('*.rs')))
         handshake = section(host, 'impl GuestTransport for NativeGuestTransport', '    fn send(&self, frame: GuestFrame)')
         self.assertIn('greeting.extend_from_slice(CONTROL_HELLO)', handshake)
         self.assertIn('greeting.extend_from_slice(description.guest_manifest_sha256().as_bytes())', handshake)

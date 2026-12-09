@@ -360,10 +360,10 @@ impl InvalidationSink {
                 state.latest.remove(grant_id);
                 if state.revoked.insert(grant_id.clone()) {
                     state.revoked_order.push_back(grant_id.clone());
-                    if state.revoked_order.len() > MAX_REVOKED_GRANTS {
-                        if let Some(oldest) = state.revoked_order.pop_front() {
-                            state.revoked.remove(&oldest);
-                        }
+                    if state.revoked_order.len() > MAX_REVOKED_GRANTS
+                        && let Some(oldest) = state.revoked_order.pop_front()
+                    {
+                        state.revoked.remove(&oldest);
                     }
                 }
                 state.newly_revoked.push(grant_id.clone());

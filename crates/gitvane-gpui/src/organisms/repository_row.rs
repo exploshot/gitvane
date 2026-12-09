@@ -176,16 +176,21 @@ fn pin_toggle(
     ring.wrap(button, &id, cx)
 }
 
+pub struct RepositoryRowHandlers {
+    pub primary: ClickHandler,
+    pub toggle_pin: ClickHandler,
+    pub relocate: ClickHandler,
+    pub remove: ClickHandler,
+}
+
 pub fn repository_row(
     row: &RowView,
     reopening: bool,
     pinned: bool,
-    primary: ClickHandler,
-    toggle_pin: ClickHandler,
-    relocate: ClickHandler,
-    remove: ClickHandler,
+    handlers: RepositoryRowHandlers,
     focus: FocusWire<'_>,
 ) -> Stateful<Div> {
+    let RepositoryRowHandlers { primary, toggle_pin, relocate, remove } = handlers;
     let missing = row.actions.primary == RecentAction::Relocate;
     let selector = repository_card_selector(&row.path);
     let wash = rgb(theme::palette().surface);

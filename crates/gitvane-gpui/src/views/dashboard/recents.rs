@@ -11,7 +11,7 @@ use crate::element_ids::{
 };
 use crate::model::RowView;
 use crate::molecules::{empty_state, panel_header};
-use crate::organisms::repository_row;
+use crate::organisms::{RepositoryRowHandlers, repository_row};
 use crate::theme;
 use crate::views::DashboardView;
 
@@ -87,19 +87,21 @@ impl DashboardView {
                 row,
                 self.reopening.contains(&row.path),
                 self.pinned.contains(&row.path),
-                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.run_row_action(action, path.clone(), RowFailureSource::Open, cx)
-                })),
-                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.toggle_pin(pinned_path.clone(), cx)
-                })),
-                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.relocate_row(relocated.clone(), cx)
-                })),
-                Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    window.focus(&this.queue_focus, cx);
-                    this.remove_recent(removed.clone(), cx)
-                })),
+                RepositoryRowHandlers {
+                    primary: Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.run_row_action(action, path.clone(), RowFailureSource::Open, cx)
+                    })),
+                    toggle_pin: Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.toggle_pin(pinned_path.clone(), cx)
+                    })),
+                    relocate: Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.relocate_row(relocated.clone(), cx)
+                    })),
+                    remove: Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        window.focus(&this.queue_focus, cx);
+                        this.remove_recent(removed.clone(), cx)
+                    })),
+                },
                 (&self.row_focus, cx),
             )
         });

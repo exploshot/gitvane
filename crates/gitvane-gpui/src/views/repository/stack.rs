@@ -576,8 +576,7 @@ impl RepositoryView {
             form,
             self.plan_surface(cx),
             self.stack_plan.has_draft(),
-            self.stack.confirmation(),
-            self.stack.cancel_label(),
+            self.stack.confirmation().map(|text| (text, self.stack.cancel_label())),
             self.stack_side(cx),
             &self.stack_handler(cx),
         )

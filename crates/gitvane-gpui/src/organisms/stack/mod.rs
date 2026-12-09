@@ -123,8 +123,7 @@ pub fn stack_panel(
     form: Option<StackFormView>,
     plan: Option<StackPlanSurface>,
     draft: bool,
-    confirmation: Option<ManagementConfirmation>,
-    cancel_label: &'static str,
+    confirmation: Option<(ManagementConfirmation, &'static str)>,
     side: StackSide<'_>,
     on_action: &StackHandler,
 ) -> Div {
@@ -140,7 +139,7 @@ pub fn stack_panel(
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .children(form.map(|view| stack_form(view, on_action)))
-        .children(confirmation.map(|text| {
+        .children(confirmation.map(|(text, cancel_label)| {
             labelled_confirmation(
                 STACK_CONFIRMATION,
                 &text,

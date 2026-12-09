@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use shared_types::provider::{
-    ProviderCommentKind, ProviderMinimizeClassifier, ProviderReaction, ProviderThreadAnchor,
+    ProviderCommentKind, ProviderMinimizeClassifier, ProviderReaction, ProviderReviewAction,
+    ProviderThreadAnchor,
 };
 
 use crate::copy;
@@ -164,6 +165,10 @@ pub enum ThreadWrite {
     Minimize(CommentRef, ProviderMinimizeClassifier),
     NewThread { path: String, anchor: ProviderThreadAnchor, body: String },
     Conversation { body: String },
+    SubmitPending(ProviderReviewAction),
+    DeletePending,
+    EditPending { body: String },
+    DismissReview { review_id: String, message: String },
 }
 
 impl ThreadWrite {
@@ -174,6 +179,8 @@ impl ThreadWrite {
                 | Self::Edit { .. }
                 | Self::NewThread { .. }
                 | Self::Conversation { .. }
+                | Self::EditPending { .. }
+                | Self::DismissReview { .. }
         )
     }
 }
@@ -184,6 +191,8 @@ pub enum ThreadComposeKind {
     Edit { comment_id: String, kind: ProviderCommentKind },
     NewThread { path: String, anchor: ProviderThreadAnchor },
     Conversation,
+    EditPending,
+    DismissReview { review_id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,6 +235,8 @@ impl ThreadCompose {
             ThreadComposeKind::Edit { .. } => copy::THREAD_EDIT_TITLE,
             ThreadComposeKind::NewThread { .. } => copy::THREAD_NEW_TITLE,
             ThreadComposeKind::Conversation => copy::THREAD_CONVERSATION_TITLE,
+            ThreadComposeKind::EditPending => copy::THREAD_PENDING_EDIT_TITLE,
+            ThreadComposeKind::DismissReview { .. } => copy::THREAD_DISMISS_TITLE,
         }
     }
 
@@ -234,7 +245,10 @@ impl ThreadCompose {
             ThreadComposeKind::Reply { .. }
             | ThreadComposeKind::NewThread { .. }
             | ThreadComposeKind::Conversation => copy::THREAD_COMPOSE_SEND,
-            ThreadComposeKind::Edit { .. } => copy::THREAD_COMPOSE_SAVE,
+            ThreadComposeKind::Edit { .. } | ThreadComposeKind::EditPending => {
+                copy::THREAD_COMPOSE_SAVE
+            }
+            ThreadComposeKind::DismissReview { .. } => copy::THREAD_DISMISS_CONFIRM,
         }
     }
 
@@ -261,6 +275,10 @@ impl ThreadCompose {
                 ThreadWrite::NewThread { path, anchor, body }
             }
             ThreadComposeKind::Conversation => ThreadWrite::Conversation { body },
+            ThreadComposeKind::EditPending => ThreadWrite::EditPending { body },
+            ThreadComposeKind::DismissReview { review_id } => {
+                ThreadWrite::DismissReview { review_id, message: body }
+            }
         }
     }
 }

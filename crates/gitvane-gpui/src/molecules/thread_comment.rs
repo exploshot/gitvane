@@ -203,6 +203,14 @@ impl ThreadFace<'_> {
                     ThreadIntent::Ask(at, CommentPromptKind::Delete),
                 )
             }))
+            .children(comment.can_dismiss().then(|| {
+                self.control(
+                    index,
+                    ThreadControl::DismissReview,
+                    copy::THREAD_DISMISS_REVIEW,
+                    ThreadIntent::DismissReview(at),
+                )
+            }))
             .children(comment.is_minimized().then(|| {
                 self.control(
                     index,

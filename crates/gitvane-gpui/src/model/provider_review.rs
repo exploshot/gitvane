@@ -16,12 +16,13 @@ use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile, ProviderCheck,
     ProviderCommentKind, ProviderCommentPage, ProviderCommentPermissions,
-    ProviderDeleteCommentRequest, ProviderEditCommentRequest, ProviderIssueCommentRequest,
-    ProviderMinimizeChange, ProviderMinimizeRequest, ProviderMinimizedReason,
-    ProviderNewThreadRequest, ProviderPullRequestTimeline, ProviderReactRequest,
-    ProviderReactionGroup, ProviderReplyRequest, ProviderRepository, ProviderRequestState,
-    ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
-    ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewSubmit,
+    ProviderDeleteCommentRequest, ProviderDismissReviewRequest, ProviderEditCommentRequest,
+    ProviderIssueCommentRequest, ProviderMinimizeChange, ProviderMinimizeRequest,
+    ProviderMinimizedReason, ProviderNewThreadRequest, ProviderPendingReview,
+    ProviderPullRequestTimeline, ProviderReactRequest, ProviderReactionGroup, ProviderReplyRequest,
+    ProviderRepository, ProviderRequestState, ProviderResolveThreadRequest, ProviderReviewAction,
+    ProviderReviewComment, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewState,
+    ProviderReviewSubmit, ProviderSubmitPendingRequest,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{
@@ -117,6 +118,7 @@ pub struct ReviewThreadComment {
     pub reactions: Vec<ProviderReactionGroup>,
     pub minimized: Option<ProviderMinimizedReason>,
     pub permissions: Option<ProviderCommentPermissions>,
+    pub review_state: Option<ProviderReviewState>,
 }
 
 impl ReviewThreadComment {
@@ -138,6 +140,15 @@ impl ReviewThreadComment {
             && self.permitted(|permissions| permissions.delete)
     }
 
+    pub fn can_dismiss(&self) -> bool {
+        self.kind == Some(ProviderCommentKind::ReviewSummary)
+            && self.node_id.is_some()
+            && matches!(
+                self.review_state,
+                Some(ProviderReviewState::Approved | ProviderReviewState::ChangesRequested)
+            )
+    }
+
     pub fn can_minimize(&self) -> bool {
         self.kind.is_some()
             && self.minimized.is_none()
@@ -153,7 +164,11 @@ impl ReviewThreadComment {
     }
 
     pub fn shows_actions(&self) -> bool {
-        self.can_edit() || self.can_delete() || self.can_minimize() || self.is_minimized()
+        self.can_edit()
+            || self.can_delete()
+            || self.can_dismiss()
+            || self.can_minimize()
+            || self.is_minimized()
     }
 
     pub fn control_rows(&self) -> usize {
@@ -446,6 +461,7 @@ pub struct ProviderReviewModel {
     diff: DiffModel,
     side_tab: ReviewSideTab,
     threads: Vec<Arc<ReviewThread>>,
+    pending_review: Option<ProviderPendingReview>,
     unresolved: HashMap<String, usize>,
     thread_cursor: Option<(String, Option<u64>, Option<String>)>,
     threads_status: ReviewThreadsStatus,
@@ -505,6 +521,7 @@ impl ProviderReviewModel {
             diff,
             side_tab: ReviewSideTab::default(),
             threads: Vec::new(),
+            pending_review: None,
             unresolved: HashMap::new(),
             thread_cursor: None,
             threads_status: ReviewThreadsStatus::default(),
@@ -629,6 +646,26 @@ impl ProviderReviewModel {
         Ok((ThreadComposeKind::Edit { comment_id, kind }, comment.body.to_string()))
     }
 
+    pub fn dismiss_target(&self, at: CommentRef) -> Result<ThreadComposeKind> {
+        let (review_id, _, comment) = self.comment_at(at)?;
+        if !comment.can_dismiss() {
+            return Err(thread_write_unavailable());
+        }
+        Ok(ThreadComposeKind::DismissReview { review_id })
+    }
+
+    pub fn pending_edit_target(&self) -> Result<(ThreadComposeKind, String)> {
+        let pending = self.pending_review.as_ref().ok_or_else(thread_write_unavailable)?;
+        Ok((ThreadComposeKind::EditPending, pending.body.clone()))
+    }
+
+    fn pending_id(&self) -> Result<String> {
+        self.pending_review
+            .as_ref()
+            .map(|pending| pending.review_id.clone())
+            .ok_or_else(thread_write_unavailable)
+    }
+
     pub fn comment_write(
         &self,
         write: &ThreadWrite,
@@ -708,6 +745,42 @@ impl ProviderReviewModel {
                     body: body.clone(),
                 }))
             }
+            ThreadWrite::SubmitPending(action) => {
+                let pending = self.pending_review.as_ref().ok_or_else(thread_write_unavailable)?;
+                Ok(ProviderCommentWrite::SubmitPending(ProviderSubmitPendingRequest {
+                    repository,
+                    number,
+                    review_id: pending.review_id.clone(),
+                    expected_head: head.ok_or_else(thread_write_unavailable)?,
+                    action: *action,
+                    body: pending.body.clone(),
+                }))
+            }
+            ThreadWrite::DeletePending => {
+                Ok(ProviderCommentWrite::Delete(ProviderDeleteCommentRequest {
+                    repository,
+                    number,
+                    kind: ProviderCommentKind::ReviewSummary,
+                    comment_id: self.pending_id()?,
+                }))
+            }
+            ThreadWrite::EditPending { body } => {
+                Ok(ProviderCommentWrite::Edit(ProviderEditCommentRequest {
+                    repository,
+                    number,
+                    kind: ProviderCommentKind::ReviewSummary,
+                    comment_id: self.pending_id()?,
+                    body: body.clone(),
+                }))
+            }
+            ThreadWrite::DismissReview { review_id, message } => {
+                Ok(ProviderCommentWrite::DismissReview(ProviderDismissReviewRequest {
+                    repository,
+                    number,
+                    review_id: review_id.clone(),
+                    message: message.clone(),
+                }))
+            }
             ThreadWrite::Minimize(at, classifier) => {
                 let (comment_id, kind, _) = self.comment_at(*at)?;
                 Ok(ProviderCommentWrite::Minimize(ProviderMinimizeRequest {
@@ -719,6 +792,10 @@ impl ProviderReviewModel {
                 }))
             }
         }
+    }
+
+    pub fn pending_review(&self) -> Option<&ProviderPendingReview> {
+        self.pending_review.as_ref()
     }
 
     pub fn threads(&self) -> &[Arc<ReviewThread>] {
@@ -1170,6 +1247,7 @@ impl ProviderReviewModel {
             return Ok(Vec::new());
         };
         let (threads, refusals) = thread_rows(&page.items, &request.head_oid);
+        self.pending_review = page.pending_review;
         self.set_threads(threads, ReviewThreadsStatus::Loaded)?;
         Ok(refusals)
     }
@@ -1520,6 +1598,7 @@ fn thread_comment(
         reactions: comment.reactions.clone(),
         minimized: comment.minimized.clone(),
         permissions: comment.permissions,
+        review_state: comment.review_state,
     }
 }
 

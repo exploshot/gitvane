@@ -22,6 +22,7 @@ pub enum ThreadIntent {
     ApplySuggestion(CommentRef),
     Ask(CommentRef, CommentPromptKind),
     Dismiss,
+    DismissReview(CommentRef),
     Delete(CommentRef),
     Minimize(CommentRef, ProviderMinimizeClassifier),
 }

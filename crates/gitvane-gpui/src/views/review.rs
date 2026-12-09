@@ -124,6 +124,7 @@ pub struct ReviewView {
     model: ProviderReviewModel,
     drafts: ReviewDrafts,
     thread_compose: Option<ThreadCompose>,
+    confirming_pending_delete: bool,
     scroll: ScrollHandle,
     tree_scroll: ScrollHandle,
     side_scroll: ScrollHandle,
@@ -194,6 +195,7 @@ impl ReviewView {
             model: ProviderReviewModel::new(target),
             drafts: ReviewDrafts::default(),
             thread_compose: None,
+            confirming_pending_delete: false,
             scroll: ScrollHandle::new(),
             tree_scroll: ScrollHandle::new(),
             side_scroll: ScrollHandle::new(),
@@ -1822,6 +1824,10 @@ impl ReviewView {
                 let target = self.model.edit_target(at);
                 self.open_thread_compose(target, cx);
             }
+            ThreadIntent::DismissReview(at) => {
+                let target = self.model.dismiss_target(at);
+                self.open_thread_compose(target.map(|kind| (kind, String::new())), cx);
+            }
             ThreadIntent::ApplySuggestion(at) => self.apply_suggestion(at, cx),
             ThreadIntent::Resolve(thread) => self.write_thread(ThreadWrite::Resolve { thread }, cx),
             ThreadIntent::React(at, reaction) => {
@@ -2671,6 +2677,19 @@ impl ReviewView {
             ReviewAction::OpenConversationComment => {
                 self.open_thread_compose(Ok((ThreadComposeKind::Conversation, String::new())), cx)
             }
+            ReviewAction::EditProviderPending => {
+                let target = self.model.pending_edit_target();
+                self.open_thread_compose(target, cx)
+            }
+            ReviewAction::SubmitProviderPending(action) => {
+                self.write_thread(ThreadWrite::SubmitPending(action), cx)
+            }
+            ReviewAction::AskDeleteProviderPending => self.confirming_pending_delete = true,
+            ReviewAction::ConfirmDeleteProviderPending => {
+                self.confirming_pending_delete = false;
+                self.write_thread(ThreadWrite::DeletePending, cx)
+            }
+            ReviewAction::CancelDeleteProviderPending => self.confirming_pending_delete = false,
             ReviewAction::CancelDraftComment => self.cancel_draft_composer(),
             ReviewAction::BeginDraftEdit(index) => self.drafts.begin_inline_edit(index),
             ReviewAction::TypeDraftEdit(buffer) => self.drafts.set_inline_buffer(buffer),
@@ -3156,6 +3175,8 @@ impl Render for ReviewView {
                     thread_ui: self.model.diff().thread_ui(),
                     scroll: &self.side_scroll,
                     threads_status: self.model.threads_status(),
+                    pending_review: self.model.pending_review(),
+                    confirming_pending_delete: self.confirming_pending_delete,
                     checks: self.model.checks(),
                     check_runs: self.model.check_runs(),
                     now_seconds: chrono::Utc::now().timestamp(),

@@ -2195,6 +2195,7 @@ const THREAD_CONTROL_REPLY: &str = "reply";
 const THREAD_CONTROL_RESOLVE: &str = "resolve";
 const THREAD_CONTROL_MINIMIZE: &str = "minimize";
 const THREAD_CONTROL_DELETE: &str = "delete";
+const THREAD_CONTROL_DISMISS_REVIEW: &str = "dismiss-review";
 const THREAD_CONTROL_CONFIRM: &str = "confirm";
 const THREAD_CONTROL_CANCEL: &str = "cancel";
 const THREAD_CONTROL_REACT: &str = "react-";
@@ -2230,6 +2231,7 @@ pub enum ThreadControl {
     Resolve,
     Minimize,
     Delete,
+    DismissReview,
     Confirm,
     Cancel,
     React(usize),
@@ -2247,6 +2249,7 @@ impl ThreadControl {
             Self::Resolve => THREAD_CONTROL_RESOLVE.to_owned(),
             Self::Minimize => THREAD_CONTROL_MINIMIZE.to_owned(),
             Self::Delete => THREAD_CONTROL_DELETE.to_owned(),
+            Self::DismissReview => THREAD_CONTROL_DISMISS_REVIEW.to_owned(),
             Self::Confirm => THREAD_CONTROL_CONFIRM.to_owned(),
             Self::Cancel => THREAD_CONTROL_CANCEL.to_owned(),
             Self::React(slot) => format!("{THREAD_CONTROL_REACT}{slot}"),
@@ -2343,6 +2346,15 @@ pub fn review_check_id(index: usize) -> SharedString {
 
 pub const REVIEW_VERDICT_PREFIX: &str = "review-verdict-";
 pub const REVIEW_CONVERSATION_COMMENT_ID: &str = "review-conversation-comment";
+pub const REVIEW_PROVIDER_PENDING_ID: &str = "review-provider-pending";
+pub const REVIEW_PROVIDER_PENDING_EDIT_ID: &str = "review-provider-pending-edit";
+pub const REVIEW_PROVIDER_PENDING_DELETE_ID: &str = "review-provider-pending-delete";
+pub const REVIEW_PROVIDER_PENDING_CONFIRM_ID: &str = "review-provider-pending-confirm";
+pub const REVIEW_PROVIDER_PENDING_CANCEL_ID: &str = "review-provider-pending-cancel";
+pub const REVIEW_PROVIDER_PENDING_COMMENT_ID: &str = "review-provider-pending-comment";
+pub const REVIEW_PROVIDER_PENDING_APPROVE_ID: &str = "review-provider-pending-approve";
+pub const REVIEW_PROVIDER_PENDING_REQUEST_CHANGES_ID: &str =
+    "review-provider-pending-request-changes";
 pub const REVIEW_COMPOSER_NOW_ID: &str = "review-composer-now";
 pub const REVIEW_SUBMIT_BODY_ID: &str = "review-submit-body";
 pub const REVIEW_COMPOSER_FIELD_ID: &str = "review-composer-field";

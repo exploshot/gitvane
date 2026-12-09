@@ -13,7 +13,11 @@ use crate::copy;
 use crate::element_ids::{
     REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_DISCARD_ID,
     REVIEW_DRAFTS_ID, REVIEW_GROUPS_TOGGLE_ID, REVIEW_PENDING_EMPTY_SELECTOR,
-    REVIEW_PENDING_FOOTER_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
+    REVIEW_PENDING_FOOTER_SELECTOR, REVIEW_PROVIDER_PENDING_APPROVE_ID,
+    REVIEW_PROVIDER_PENDING_CANCEL_ID, REVIEW_PROVIDER_PENDING_COMMENT_ID,
+    REVIEW_PROVIDER_PENDING_CONFIRM_ID, REVIEW_PROVIDER_PENDING_DELETE_ID,
+    REVIEW_PROVIDER_PENDING_EDIT_ID, REVIEW_PROVIDER_PENDING_ID,
+    REVIEW_PROVIDER_PENDING_REQUEST_CHANGES_ID, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
     REVIEW_STACK_EMPTY_SELECTOR, REVIEW_THREADS_EMPTY_SELECTOR, review_check_bar_id,
@@ -41,6 +45,7 @@ use crate::organisms::{
 use crate::shortcuts::{REVIEW_NEXT_THREAD_KEY, REVIEW_PREVIOUS_THREAD_KEY};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
+use shared_types::provider::{ProviderPendingReview, ProviderReviewAction};
 
 pub struct PendingEdit<'a> {
     pub index: usize,
@@ -60,6 +65,8 @@ pub struct ReviewSide<'a> {
     pub thread_ui: &'a ThreadUi,
     pub scroll: &'a ScrollHandle,
     pub threads_status: ReviewThreadsStatus,
+    pub pending_review: Option<&'a ProviderPendingReview>,
+    pub confirming_pending_delete: bool,
     pub checks: &'a [ReviewCheck],
     pub check_runs: &'a [CheckRun],
     pub now_seconds: i64,
@@ -186,7 +193,100 @@ fn thread_card(
         .children(face.comments())
 }
 
+const PENDING_REVIEW_SUBMITS: [(ProviderReviewAction, &str, &str, ButtonKind); 3] = [
+    (
+        ProviderReviewAction::Comment,
+        REVIEW_PROVIDER_PENDING_COMMENT_ID,
+        copy::PENDING_REVIEW_COMMENT,
+        ButtonKind::Secondary,
+    ),
+    (
+        ProviderReviewAction::Approve,
+        REVIEW_PROVIDER_PENDING_APPROVE_ID,
+        copy::PENDING_REVIEW_APPROVE,
+        ButtonKind::Primary,
+    ),
+    (
+        ProviderReviewAction::RequestChanges,
+        REVIEW_PROVIDER_PENDING_REQUEST_CHANGES_ID,
+        copy::PENDING_REVIEW_REQUEST_CHANGES,
+        ButtonKind::Danger,
+    ),
+];
+
+fn provider_pending_card(
+    pending: &ProviderPendingReview,
+    confirming_delete: bool,
+    on_action: &ReviewHandler,
+) -> AnyElement {
+    let body = if pending.body.trim().is_empty() {
+        muted_text(copy::PENDING_REVIEW_EMPTY_BODY).into_any_element()
+    } else {
+        plain_comment_body(SharedString::from(REVIEW_PROVIDER_PENDING_ID), &pending.body)
+            .into_any_element()
+    };
+    let submits = PENDING_REVIEW_SUBMITS.iter().map(|(action, id, label, kind)| {
+        button(
+            *kind,
+            *id,
+            *label,
+            action_click(on_action, ReviewAction::SubmitProviderPending(*action)),
+        )
+    });
+    let danger = if confirming_delete {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(meta_text(copy::PENDING_REVIEW_DELETE_ASK))
+            .child(button(
+                ButtonKind::Danger,
+                REVIEW_PROVIDER_PENDING_CONFIRM_ID,
+                copy::PENDING_REVIEW_DELETE,
+                action_click(on_action, ReviewAction::ConfirmDeleteProviderPending),
+            ))
+            .child(button(
+                ButtonKind::Secondary,
+                REVIEW_PROVIDER_PENDING_CANCEL_ID,
+                copy::THREAD_CANCEL,
+                action_click(on_action, ReviewAction::CancelDeleteProviderPending),
+            ))
+    } else {
+        div()
+            .flex()
+            .gap_2()
+            .child(button(
+                ButtonKind::Secondary,
+                REVIEW_PROVIDER_PENDING_EDIT_ID,
+                copy::PENDING_REVIEW_EDIT,
+                action_click(on_action, ReviewAction::EditProviderPending),
+            ))
+            .child(button(
+                ButtonKind::Danger,
+                REVIEW_PROVIDER_PENDING_DELETE_ID,
+                copy::PENDING_REVIEW_DELETE,
+                action_click(on_action, ReviewAction::AskDeleteProviderPending),
+            ))
+    };
+    side_card()
+        .gap_2()
+        .p_2()
+        .child(section_title(copy::PENDING_REVIEW_TITLE))
+        .child(body)
+        .child(div().flex().flex_wrap().gap_2().children(submits))
+        .child(danger)
+        .into_any_element()
+}
+
 fn threads_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
+    let pending = props
+        .pending_review
+        .map(|pending| provider_pending_card(pending, props.confirming_pending_delete, on_action));
+    pending.into_iter().chain(thread_list_rows(props, on_action)).collect()
+}
+
+fn thread_list_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
     match props.threads_status {
         ReviewThreadsStatus::Loading => {
             return vec![

@@ -42,6 +42,7 @@ use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::organisms::review_summary::{mergeability, review_summary};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
+use shared_types::provider::ProviderReviewAction;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewAction {
@@ -70,6 +71,11 @@ pub enum ReviewAction {
     OpenSubmit(ReviewVerdict),
     CommentNow,
     OpenConversationComment,
+    EditProviderPending,
+    SubmitProviderPending(ProviderReviewAction),
+    AskDeleteProviderPending,
+    ConfirmDeleteProviderPending,
+    CancelDeleteProviderPending,
     SubmitReview,
     CancelSubmit,
     TypeBody(String),

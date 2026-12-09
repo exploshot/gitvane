@@ -5,7 +5,7 @@ use shared_types::{
 
 use crate::review_anchor::MAX_ANCHOR_SPAN_LINES;
 use crate::revision::resolve_revision;
-use crate::working_file::{read_working_file, save_working_file};
+use crate::working_file::{read_working_file, save_working_file, unavailable_reason};
 
 const HEAD_REVISION: &str = "HEAD";
 const CRLF: &str = "\r\n";
@@ -59,31 +59,34 @@ fn spliced(content: &str, request: &SuggestionApplyRequest) -> Result<String, Er
     if !unchanged {
         return Err(rejected(SuggestionApplyRejection::LinesChanged));
     }
-    let separator = match replaced.first().map(|segment| terminator(segment)) {
-        Some(CRLF) => CRLF,
-        _ => LF,
-    };
-    let closing = match replaced.last().map(|segment| terminator(segment)) {
-        Some(closing) => closing,
-        None => return Err(rejected(SuggestionApplyRejection::LineRangeInvalid)),
-    };
+    let separator = if content.contains(CRLF) { CRLF } else { LF };
+    let closing = replaced.iter().fold(NO_TERMINATOR, |_, segment| terminator(segment));
+    let count = request.replacement.len();
     let mut text = String::with_capacity(content.len());
     text.extend(segments.iter().take(first).copied());
-    text.push_str(&request.replacement.join(separator));
-    if !request.replacement.is_empty() {
-        text.push_str(closing);
+    for (index, line) in request.replacement.iter().enumerate() {
+        text.push_str(line);
+        text.push_str(if index + 1 == count {
+            closing
+        } else {
+            line_ending(replaced, index, separator)
+        });
     }
     text.extend(segments.iter().skip(last + 1).copied());
     Ok(text)
+}
+
+fn line_ending(replaced: &[&str], index: usize, separator: &'static str) -> &'static str {
+    match replaced.get(index).map(|segment| terminator(segment)) {
+        Some(ending) if !ending.is_empty() => ending,
+        _ => separator,
+    }
 }
 
 pub fn apply_suggestion(
     repo_path: &str,
     request: &SuggestionApplyRequest,
 ) -> Result<WorkingFileSave, Error> {
-    if request.replacement.iter().any(|line| line.contains('\0')) {
-        return Err(rejected(SuggestionApplyRejection::ReplacementNotText));
-    }
     if resolve_revision(repo_path, HEAD_REVISION)? != request.expected_head {
         return Err(rejected(SuggestionApplyRejection::HeadMismatch));
     }
@@ -92,8 +95,10 @@ pub fn apply_suggestion(
             let content = spliced(&content, request)?;
             save_working_file(repo_path, &WorkingFileSaveRequest { path, content, version })
         }
-        WorkingFileRead::Unavailable { .. } => {
-            Err(rejected(SuggestionApplyRejection::FileUnavailable))
+        WorkingFileRead::Unavailable { reason, .. } => {
+            Err(rejected(SuggestionApplyRejection::FileUnavailable {
+                reason: unavailable_reason(reason),
+            }))
         }
     }
 }

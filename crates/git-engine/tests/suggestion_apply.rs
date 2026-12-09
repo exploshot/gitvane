@@ -17,11 +17,15 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Self {
+        Self::with_content(name, ORIGINAL)
+    }
+
+    fn with_content(name: &str, content: &str) -> Self {
         let root = scratch_repo_path(name);
         let repo_dir = root.join("repo");
         std::fs::create_dir_all(&repo_dir).unwrap();
         let repo = Repository::init(&repo_dir).unwrap();
-        write_file(&repo_dir, TRACKED, ORIGINAL);
+        write_file(&repo_dir, TRACKED, content);
         let mut index = repo.index().unwrap();
         index.add_path(std::path::Path::new(TRACKED)).unwrap();
         index.write().unwrap();
@@ -78,4 +82,36 @@ fn apply_suggestion_refuses_stale_lines_and_moved_head() {
     outside.path = "../a.txt".to_owned();
     assert!(git_engine::apply_suggestion(fixture.path(), &outside).is_err());
     assert_eq!(std::fs::read_to_string(fixture.repo_dir.join(TRACKED)).unwrap(), ORIGINAL);
+}
+
+#[test]
+fn apply_suggestion_matches_raw_tab_lines() {
+    let fixture = Fixture::with_content("suggestion-tab", "one\n\ttwo\nthree\n");
+    git_engine::apply_suggestion(fixture.path(), &fixture.request(&["\ttwo"])).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(fixture.repo_dir.join(TRACKED)).unwrap(),
+        "one\nTWO\nEXTRA\nthree\n"
+    );
+    let expanded = Fixture::with_content("suggestion-tab-expanded", "one\n\ttwo\nthree\n");
+    let refused = git_engine::apply_suggestion(expanded.path(), &expanded.request(&["    two"]));
+    assert_eq!(rejection(refused.unwrap_err()), SuggestionApplyRejection::LinesChanged);
+}
+
+#[test]
+fn apply_suggestion_keeps_crlf_line_endings() {
+    let fixture = Fixture::with_content("suggestion-crlf", "one\r\ntwo\r\nthree\r\n");
+    git_engine::apply_suggestion(fixture.path(), &fixture.request(&["two"])).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(fixture.repo_dir.join(TRACKED)).unwrap(),
+        "one\r\nTWO\r\nEXTRA\r\nthree\r\n"
+    );
+}
+
+#[test]
+fn apply_suggestion_deletes_lines_for_an_empty_replacement() {
+    let fixture = Fixture::new("suggestion-delete");
+    let mut request = fixture.request(&["two"]);
+    request.replacement.clear();
+    git_engine::apply_suggestion(fixture.path(), &request).unwrap();
+    assert_eq!(std::fs::read_to_string(fixture.repo_dir.join(TRACKED)).unwrap(), "one\nthree\n");
 }

@@ -2719,6 +2719,7 @@ impl Render for ReviewView {
             let body = composer.body().to_owned();
             let blocked = composer.block();
             let busy = composer.saving();
+            let new_side = composer.target().side == DiffSide::New;
             Rc::new(move || {
                 v_flex()
                     .gap_1()
@@ -2751,7 +2752,10 @@ impl Render for ReviewView {
                         ButtonKind::Secondary,
                         REVIEW_COMPOSER_SUGGEST_ID,
                         copy::REVIEW_DRAFT_INSERT_SUGGESTION,
-                        press_if(!busy, action_click(&on_action, ReviewAction::InsertSuggestion)),
+                        press_if(
+                            !busy && new_side,
+                            action_click(&on_action, ReviewAction::InsertSuggestion),
+                        ),
                     ))
                     .into_any_element()
             }) as ComposerBuilder

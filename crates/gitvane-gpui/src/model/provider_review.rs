@@ -173,6 +173,7 @@ pub struct ReviewThread {
     pub outdated: bool,
     pub anchor: Option<ThreadAnchor>,
     pub hunk: Option<Vec<HunkLine>>,
+    pub raw_original: Option<Vec<String>>,
     pub comments: Vec<ReviewThreadComment>,
 }
 
@@ -195,10 +196,11 @@ impl ReviewThread {
         });
         let (original, suggested) = suggestions.next().filter(|_| suggestions.next().is_none())?;
         let anchored = usize::try_from(line.checked_sub(first)?.checked_add(1)?).ok()?;
-        (original.len() == anchored).then_some(SuggestionRange {
+        let raw = self.raw_original.as_deref()?;
+        (original.len() == anchored && raw.len() == anchored).then_some(SuggestionRange {
             first,
             last: line,
-            original: original.as_slice(),
+            original: raw,
             suggested: suggested.as_slice(),
         })
     }
@@ -1498,7 +1500,7 @@ fn thread_rows(
             copy::REVIEW_THREAD_HUNK_REFUSED,
             &mut refusals,
         );
-        let original = match (anchor.as_ref(), hunk.as_deref(), outdated) {
+        let anchored = match (anchor.as_ref(), hunk.as_deref(), outdated) {
             (Some(anchor), Some(hunk), false) => refuse(
                 anchored_original(anchor, hunk, head.original_line),
                 copy::REVIEW_THREAD_ORIGINAL_REFUSED,
@@ -1506,6 +1508,10 @@ fn thread_rows(
             ),
             _ => None,
         };
+        let original: Option<Vec<String>> =
+            anchored.as_ref().map(|lines| lines.iter().map(|line| line.text.to_string()).collect());
+        let raw_original: Option<Vec<String>> =
+            anchored.map(|lines| lines.iter().map(|line| line.raw.to_string()).collect());
         threads.push(ReviewThread {
             id: head.thread_id.clone(),
             root_comment_id: head.node_id.clone(),
@@ -1518,6 +1524,7 @@ fn thread_rows(
             outdated,
             anchor,
             hunk,
+            raw_original,
             comments: std::iter::once(head)
                 .chain(group.replies.iter().copied())
                 .map(|comment| thread_comment(comment, original.as_deref()))

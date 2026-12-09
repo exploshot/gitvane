@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderReviewComment, ProviderThreadSubject};
-use shared_types::{DiffLineOrigin, DiffSide};
+use shared_types::{DiffLine, DiffLineOrigin, DiffSide};
 
 use crate::copy;
 use crate::model::{
@@ -43,6 +43,20 @@ pub struct HunkLine {
     pub old_lineno: Option<u32>,
     pub new_lineno: Option<u32>,
     pub text: SharedString,
+    pub raw: SharedString,
+}
+
+impl HunkLine {
+    pub fn from_diff(line: &DiffLine) -> Self {
+        let raw = line.content.trim_end_matches(['\r', '\n']);
+        Self {
+            origin: line.origin,
+            old_lineno: line.old_lineno,
+            new_lineno: line.new_lineno,
+            text: SharedString::from(diff_text(raw).into_owned()),
+            raw: SharedString::from(raw.to_owned()),
+        }
+    }
 }
 
 pub fn place(comment: &ProviderReviewComment, outdated: bool) -> Result<Option<ThreadAnchor>> {
@@ -162,28 +176,29 @@ fn hunk_lines<'a>(
             old_lineno,
             new_lineno,
             text: SharedString::from(diff_text(text).into_owned()),
+            raw: SharedString::from(text.trim_end_matches('\r').to_owned()),
         });
     }
     (!parsed.is_empty()).then(|| Vec::from(parsed))
 }
 
-pub fn anchored_original(
+pub fn anchored_original<'a>(
     anchor: &ThreadAnchor,
-    hunk: &[HunkLine],
+    hunk: &'a [HunkLine],
     original_line: Option<u64>,
-) -> Result<Option<Vec<String>>> {
+) -> Result<Option<Vec<&'a HunkLine>>> {
     let (ThreadSlot::Line { side, first, line }, Some(raw)) = (anchor.slot, original_line) else {
         return Ok(None);
     };
     Ok(anchored_lines(side, (first, line), hunk, line_number(raw)?))
 }
 
-fn anchored_lines(
+pub fn anchored_lines(
     side: DiffSide,
     (first, line): (u32, u32),
     hunk: &[HunkLine],
     end: u32,
-) -> Option<Vec<String>> {
+) -> Option<Vec<&HunkLine>> {
     let count = line.checked_sub(first)?.checked_add(1)?;
     if usize::try_from(count).ok()? > HUNK_LINE_LIMIT {
         return None;
@@ -198,7 +213,7 @@ fn anchored_lines(
         hunk.iter().filter_map(|hunk_line| Some((numbered(hunk_line)?, hunk_line))).collect();
     let tail = on_side.get(on_side.len().checked_sub(usize::try_from(count).ok()?)?..)?;
     let matches = tail.iter().zip(begin..=end).all(|((number, _), expected)| *number == expected);
-    matches.then(|| tail.iter().map(|(_, hunk_line)| hunk_line.text.to_string()).collect())
+    matches.then(|| tail.iter().map(|(_, hunk_line)| *hunk_line).collect())
 }
 
 pub fn hunk_tail(lines: &[HunkLine]) -> &[HunkLine] {

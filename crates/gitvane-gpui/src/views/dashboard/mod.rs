@@ -683,8 +683,7 @@ impl DashboardView {
             };
             let relocating = runtime.relocate_recent(path.clone(), chosen);
             match track(&jobs, &messages, copy::JOB_RELOCATING_REPOSITORY, relocating, cx).await {
-                Ok(relocated) => {
-                    report_dropped_pin(relocated.dropped_pin, &this, &messages, cx);
+                Ok(()) => {
                     let pins = runtime.pinned();
                     settle_pins(pins, &this, copy::PINS_LOAD_FAILED, &messages, cx).await;
                 }

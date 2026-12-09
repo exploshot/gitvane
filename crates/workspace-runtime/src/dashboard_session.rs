@@ -78,11 +78,6 @@ impl RemoteReopener for UnsupportedRemoteReopener {
     }
 }
 
-pub struct RelocatedRepository {
-    pub canonical: PathBuf,
-    pub dropped_pin: Option<String>,
-}
-
 pub struct DashboardSession {
     store: Arc<store::SqlStore>,
     scope: Arc<RepositoryScope>,
@@ -611,7 +606,7 @@ impl DashboardSession {
         Ok(removed)
     }
 
-    pub async fn relocate_recent(&self, path: &str, to: PathBuf) -> Result<RelocatedRepository> {
+    pub async fn relocate_recent(&self, path: &str, to: PathBuf) -> Result<()> {
         let _recents = self.recents.lock().await;
         let store = Arc::clone(&self.store);
         let scope = Arc::clone(&self.scope);
@@ -629,7 +624,7 @@ impl DashboardSession {
             Ok(()) => {
                 self.service.clear_row_failure(path);
                 self.service.refresh().await;
-                Ok(RelocatedRepository { canonical: opened.canonical, dropped_pin: None })
+                Ok(())
             }
             Err(error) => Err(self.roll_back_grant(opened.canonical, opened.rollback, error).await),
         }

@@ -11,7 +11,6 @@ use workspace_runtime::dashboard::{
     DashboardFuture, DashboardPolicy, DashboardService, DashboardSource, RetryPolicy,
 };
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
-use workspace_runtime::dashboard_session::RelocatedRepository;
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::repository_watch_hub::RepositoryWatchHub;
 
@@ -70,8 +69,8 @@ impl RepositoryActions for IdleActions {
         })
     }
 
-    fn relocate(&self, _path: String, to: PathBuf) -> RuntimeFuture<RelocatedRepository> {
-        Box::pin(async move { Ok(RelocatedRepository { canonical: to, dropped_pin: None }) })
+    fn relocate(&self, _path: String, _to: PathBuf) -> RuntimeFuture<()> {
+        Box::pin(async move { Ok(()) })
     }
 
     fn restore(&self, _entry: RecentRepositoryEntry) -> RuntimeFuture<Option<String>> {

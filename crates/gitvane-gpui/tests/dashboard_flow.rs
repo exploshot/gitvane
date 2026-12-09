@@ -78,7 +78,6 @@ use workspace_runtime::dashboard::{
 use workspace_runtime::dashboard_actions::RecentAction;
 use workspace_runtime::dashboard_filter::EmptyReason;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
-use workspace_runtime::dashboard_session::RelocatedRepository;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 use workspace_runtime::operational_settings::update_app_settings;
@@ -292,12 +291,12 @@ impl RepositoryActions for SharedActions {
         })
     }
 
-    fn relocate(&self, path: String, to: PathBuf) -> RuntimeFuture<RelocatedRepository> {
+    fn relocate(&self, path: String, _to: PathBuf) -> RuntimeFuture<()> {
         let actions = Arc::clone(&self.0);
         Box::pin(async move {
             actions.recent.lock().expect("recent lock").retain(|entry| entry.path != path);
             actions.service.refresh().await;
-            Ok(RelocatedRepository { canonical: to, dropped_pin: None })
+            Ok(())
         })
     }
 

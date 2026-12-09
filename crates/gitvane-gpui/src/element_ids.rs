@@ -124,7 +124,6 @@ const QUEUE_ROW_PREFIX: &str = "queue-row-";
 const QUEUE_ACTION_PREFIX: &str = "queue-action-";
 const ACTIVITY_ACTION_PREFIX: &str = "activity-action-";
 const UNAVAILABLE_STATE_PREFIX: &str = "unavailable-state-";
-const REPOSITORY_TITLE_PREFIX: &str = "repository-title-";
 const REPOSITORY_OPEN_PREFIX: &str = "repository-open-";
 const REPOSITORY_RESUME_PREFIX: &str = "repository-resume-";
 const REPOSITORY_CURRENT_PREFIX: &str = "repository-current-";
@@ -177,10 +176,6 @@ pub fn unavailable_state_selector(path: &str) -> String {
 
 pub fn repository_current_selector(path: &str) -> String {
     format!("{REPOSITORY_CURRENT_PREFIX}{path}")
-}
-
-pub fn repository_title_selector(path: &str) -> String {
-    format!("{REPOSITORY_TITLE_PREFIX}{path}")
 }
 
 pub fn repository_action_selector(path: &str, action: RecentAction) -> String {

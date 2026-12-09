@@ -49,10 +49,10 @@ use crate::element_ids::{
     REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
     REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
     REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
-    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID,
-    STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID,
-    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_revert_id, hunk_stage_id,
-    hunk_unstage_id, view_menu_item_id,
+    REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR,
+    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID,
+    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_revert_id,
+    hunk_stage_id, hunk_unstage_id, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -166,6 +166,7 @@ mod pull_request_preview;
 mod pull_requests;
 mod ref_menu;
 mod release;
+mod revision_browser;
 mod searches;
 mod settings;
 mod sidebar;
@@ -389,6 +390,7 @@ pub struct RepositoryView {
     management_focus: FocusHandle,
     worktrees_modal: worktrees_modal::WorktreesModalState,
     submodule_modal: modal_focus::ModalFocus,
+    revision_browser: revision_browser::RevisionBrowserState,
     workers: workers::WorkersState,
     _watching: Option<Task<()>>,
 }
@@ -587,6 +589,7 @@ impl RepositoryView {
             management_focus: cx.focus_handle(),
             worktrees_modal: worktrees_modal::WorktreesModalState::new(cx),
             submodule_modal: modal_focus::ModalFocus::new(cx),
+            revision_browser: revision_browser::RevisionBrowserState::new(cx),
             workers: workers::WorkersState::new(),
             _watching: None,
         };
@@ -1214,6 +1217,9 @@ impl RepositoryView {
             self.dismiss_switcher(cx);
         } else if self.commands.open().is_some() {
             self.command_action(CommandAction::Close, cx);
+        } else if self.revision_browser_open() {
+            self.revision_browser.close();
+            cx.notify();
         } else if self.context.is_open() {
             self.context_action(ContextAction::Dismiss, cx);
         } else if self.management.base_menu_is_open() {
@@ -1247,6 +1253,7 @@ impl RepositoryView {
             || self.release.is_open()
             || self.context.is_open()
             || self.submodule_modal_open()
+            || self.revision_browser_open()
     }
 
     fn management_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -2060,6 +2067,14 @@ impl RepositoryView {
                 self.diff.apply(generation, Ok(Vec::new()));
             }
             Some(Ok(())) => {
+                if let Some(error) = self.compare_files.take_ancestry_error() {
+                    push_note(
+                        &self.messages,
+                        copy::COMPARE_ANCESTRY_FAILED,
+                        Some(error.to_string()),
+                        cx,
+                    );
+                }
                 self.load_compare_stats(generation, cx);
                 self.load_dependencies(DiffSlot::History, cx);
                 self.select_compare_file(0, cx);
@@ -4116,7 +4131,20 @@ impl RepositoryView {
             false,
             press(cx.listener(|this, _: &ClickEvent, _, cx| this.open_compare_form(cx))),
         );
-        let panel = self.history_menu_open.then(|| v_flex().child(compare_form).into_any_element());
+        let browse =
+            self.graph_selected.as_ref().filter(|_| self.shown_stash.is_none()).map(|_| {
+                menu_row(
+                    REVISION_BROWSER_MENU_ID,
+                    copy::REVISION_BROWSER_ACTION,
+                    false,
+                    press(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.open_revision_browser(cx)),
+                    ),
+                )
+            });
+        let panel = self
+            .history_menu_open
+            .then(|| v_flex().child(compare_form).children(browse).into_any_element());
         let menu = dropdown_host(
             HISTORY_ACTIONS_ID,
             icon_button(
@@ -4684,6 +4712,14 @@ impl RepositoryView {
             }),
             on_thread: None,
             review_mark: None,
+            relation: self
+                .range_files()
+                .filter(|_| self.shown_slot() == DiffSlot::History)
+                .and_then(CompareFiles::old_is_ancestor)
+                .map(|ancestor| match ancestor {
+                    true => copy::COMPARE_OLD_IS_ANCESTOR,
+                    false => copy::COMPARE_OLD_NOT_ANCESTOR,
+                }),
         };
         let diff = diff_viewer(&viewer, &on_layout)
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
@@ -5677,6 +5713,7 @@ impl Render for RepositoryView {
         self.settle_context_focus(window, cx);
         self.worktrees_modal.take_focus(window, cx);
         self.submodule_modal.take_focus(window, cx);
+        self.revision_browser.take_focus(window, cx);
         let surface_open = self.surface_open();
         if surface_open && !self.surface_was_open {
             window.focus(&self.root_focus, cx);
@@ -5742,6 +5779,7 @@ impl Render for RepositoryView {
                 .children(self.workers_modal(cx))
                 .children(self.worktrees_modal(cx))
                 .children(self.submodule_modal(cx))
+                .children(self.revision_browser_modal(cx))
                 .children(self.context_panel(window, cx));
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());

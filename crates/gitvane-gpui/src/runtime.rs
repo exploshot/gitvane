@@ -2643,6 +2643,37 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn list_tree(
+        &self,
+        path: PathBuf,
+        revision: String,
+    ) -> RuntimeFuture<Vec<git_engine::TreeEntry>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::ListTree { revision, path: None, recursive: true })
+                .await?
+                .into_list_tree()
+        })
+    }
+
+    pub fn grep_tree(
+        &self,
+        path: PathBuf,
+        revision: String,
+        pattern: String,
+    ) -> RuntimeFuture<git_engine::GrepReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = ReadOperation::GrepTree {
+                pattern,
+                revision: Some(revision),
+                pathspecs: Vec::new(),
+            };
+            session.load(path, read).await?.into_grep_tree()
+        })
+    }
+
     pub fn compare_files(
         &self,
         path: PathBuf,
@@ -2654,13 +2685,20 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let old_sha = resolve_revision(&session, &path, old_sha).await?;
             let new_sha = resolve_revision(&session, &path, new_sha).await?;
+            let ancestry = ReadOperation::IsAncestor {
+                ancestor_sha: old_sha.clone(),
+                descendant_sha: new_sha.clone(),
+            };
             let target = DiffTarget::TreeToTree { old_sha, new_sha };
             let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
-            let mut files = session.load(path, read).await?.into_diff_files()?;
+            let (files, old_is_ancestor) =
+                tokio::join!(session.load(path.clone(), read), session.load(path, ancestry));
+            let mut files = files?.into_diff_files()?;
+            let old_is_ancestor = old_is_ancestor.and_then(|read| read.into_is_ancestor());
             if let Some(limit) = limit {
                 files.retain(|file| within_path(file, &limit));
             }
-            Ok(RangeSummary { target, files })
+            Ok(RangeSummary { target, files, old_is_ancestor })
         })
     }
 

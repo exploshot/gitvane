@@ -109,6 +109,7 @@ mod review_drafts;
 mod review_insight;
 mod review_marks;
 mod review_timeline;
+mod revision_browser;
 mod rows;
 mod saved_pull_requests;
 mod selection_check;
@@ -469,6 +470,7 @@ pub use review_insight::{
     ReviewGroupRow, ReviewGroups, ReviewIntent, ReviewStackLayer, ReviewStackNav,
 };
 pub use review_marks::{MarkChange, ReviewMarks, ReviewMarksSnapshot, node_file};
+pub use revision_browser::{BrowserRow, FileState, RevisionBrowserAction, RevisionBrowserModel};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use saved_pull_requests::{
     Clause, ClauseField, FilterChip, FilterChipTarget, InvalidClause, InvalidLabel, SavedAction,

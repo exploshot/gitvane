@@ -1971,6 +1971,7 @@ impl RepositoryView {
                 self.diff.apply(generation, Ok(Vec::new()));
             }
             Some(Ok(())) => {
+                self.load_compare_stats(generation, cx);
                 self.load_dependencies(DiffSlot::History, cx);
                 self.select_compare_file(0, cx);
             }
@@ -1983,10 +1984,21 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn load_compare_stats(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(target) = self.compare_files.target().cloned() else {
+            return;
+        };
+        let loading = self.runtime.diff_stats(self.path.clone(), target);
+        self.spawn_tracked(copy::JOB_LOADING_STATS, loading, cx, move |view, outcome, cx| {
+            if let Some(Err(error)) = view.compare_files.apply_stats(generation, outcome) {
+                push_note(&view.messages, copy::DETAIL_STATS_FAILED, Some(error.to_string()), cx);
+            }
+        });
+    }
+
     pub(super) fn range_files(&self) -> Option<&CompareFiles> {
         let files = &self.compare_files;
-        (files.is_ready() && self.compare_subject.as_deref() == Some(files.subject()))
-            .then_some(files)
+        (self.comparing() && files.target().is_some()).then_some(files)
     }
 
     fn select_compare_file(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -2271,7 +2283,11 @@ impl RepositoryView {
 
     fn toggle_whitespace(&mut self, cx: &mut Context<Self>) {
         self.diff.toggle_ignore_whitespace();
-        if let Some((path, _)) = self.revision_file() {
+        if self.range_files().is_some() {
+            if let Some(index) = self.compare_file {
+                self.select_compare_file(index, cx);
+            }
+        } else if let Some((path, _)) = self.revision_file() {
             self.load_commit_file(path, cx);
         }
         cx.notify();
@@ -2305,6 +2321,8 @@ impl RepositoryView {
         let short = short_oid(sha);
         self.dependencies_mut(DiffSlot::History).set_commit(sha, &parents);
         self.dismiss_dependency_card();
+        self.compare_subject = None;
+        self.compare_files.cancel();
         self.diff.begin(&short);
     }
 

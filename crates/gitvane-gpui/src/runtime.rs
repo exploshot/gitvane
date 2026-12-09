@@ -2624,23 +2624,10 @@ impl RepositoryRuntime {
             };
             let old_sha = resolve(old_sha).await?.into_resolve_revision()?;
             let new_sha = resolve(new_sha).await?.into_resolve_revision()?;
-            let target =
-                DiffTarget::TreeToTree { old_sha: old_sha.clone(), new_sha: new_sha.clone() };
-            let files = session
-                .load(
-                    path.clone(),
-                    ReadOperation::DiffFiles { target: target.clone(), tracked_only: false },
-                )
-                .await?
-                .into_diff_files()?;
-            let stats = session
-                .load(
-                    path,
-                    ReadOperation::DiffStats { target, paths: Vec::new(), tracked_only: false },
-                )
-                .await?
-                .into_diff_stats()?;
-            Ok(RangeSummary { old_sha, new_sha, files, stats })
+            let target = DiffTarget::TreeToTree { old_sha, new_sha };
+            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
+            let files = session.load(path, read).await?.into_diff_files()?;
+            Ok(RangeSummary { target, files })
         })
     }
 

@@ -49,7 +49,7 @@ impl RepositoryView {
         match slot {
             DiffSlot::Review => self.review_diff.new_path(self.local_review.selected_file()?),
             DiffSlot::History if self.comparing() => match self.range_files() {
-                Some(range) => range.new_path(self.compare_file?),
+                Some(range) => range.path(self.compare_file?),
                 None => self.diff.new_path(self.compare_file?),
             },
             DiffSlot::History => self.detail.selected_path(),

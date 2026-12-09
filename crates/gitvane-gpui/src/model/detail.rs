@@ -161,6 +161,33 @@ pub struct StatsTruncation {
     pub total: u32,
 }
 
+pub(super) fn merge_stats(
+    files: &mut [FileEntry],
+    stats: &[DiffFileStats],
+) -> Option<StatsTruncation> {
+    let by_path = stats_by_path(stats);
+    for file in files {
+        if let Some(stat) = by_path.get(file.path.as_ref()) {
+            file.stats = stat.0;
+            file.stats_reason = stat.1.clone();
+        }
+    }
+    stats.iter().find_map(|stat| match stat {
+        DiffFileStats::Truncated { shown, total } => {
+            Some(StatsTruncation { shown: *shown, total: *total })
+        }
+        _ => None,
+    })
+}
+
+pub(super) fn changed_paths(files: &[FileEntry]) -> Vec<String> {
+    files
+        .iter()
+        .filter(|file| file.status != StatusCode::Deleted)
+        .map(|file| file.path.to_string())
+        .collect()
+}
+
 pub fn stats_by_path(stats: &[DiffFileStats]) -> HashMap<&str, (FileStats, Option<SharedString>)> {
     stats
         .iter()
@@ -378,19 +405,7 @@ impl DetailModel {
         }
         match outcome {
             Ok(stats) => {
-                let by_path = stats_by_path(&stats);
-                for (file, path) in self.files.iter_mut().zip(&self.paths) {
-                    if let Some(stat) = by_path.get(path.as_str()) {
-                        file.stats = stat.0;
-                        file.stats_reason = stat.1.clone();
-                    }
-                }
-                self.truncation = stats.iter().find_map(|stat| match stat {
-                    DiffFileStats::Truncated { shown, total } => {
-                        Some(StatsTruncation { shown: *shown, total: *total })
-                    }
-                    _ => None,
-                });
+                self.truncation = merge_stats(&mut self.files, &stats);
                 DetailEffect::Applied
             }
             Err(error) => DetailEffect::Failed(error.to_string()),
@@ -402,12 +417,7 @@ impl DetailModel {
     }
 
     pub fn changed_paths(&self) -> Vec<String> {
-        self.files
-            .iter()
-            .zip(&self.paths)
-            .filter(|(file, _)| file.status != StatusCode::Deleted)
-            .map(|(_, path)| path.as_str().to_owned())
-            .collect()
+        changed_paths(&self.files)
     }
 
     pub fn selected_path(&self) -> Option<&str> {

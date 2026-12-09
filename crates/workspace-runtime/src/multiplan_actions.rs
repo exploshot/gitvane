@@ -8,7 +8,7 @@ use shared_types::multiplan::{
     MultiplanSuggestionResolutionRequest, ProviderPrIdentity,
 };
 use shared_types::review_target::valid_branch_name;
-use store::{RecordId, SqlStore};
+use store::{PullRequestState, RecordId, SqlStore};
 
 use crate::blocking::run_blocking;
 use crate::multiplan::{LOCAL_BRANCH_PREFIX, load_and_analyse_multiplan, now_ms, repository_path};
@@ -300,10 +300,15 @@ pub async fn open_pull_request_target(
     if let Some(reason) = open_blocker(&snapshot, pr) {
         return Err(refused(reason));
     }
-    let stack_parent_branch = stack_parent(&snapshot, pr)
-        .map(local_branch)
-        .transpose()?
-        .map(|(_, name)| name.to_owned());
+    let stack_parent_branch = match stack_parent(&snapshot, pr).map(|parent| &parent.source) {
+        Some(MultiplanPrSource::Provider { identity }) => {
+            Some(provider_head_branch(store, identity).await?)
+        }
+        Some(MultiplanPrSource::Local { .. }) => {
+            stack_parent(&snapshot, pr).map(local_branch).transpose()?.map(|(_, name)| name.to_owned())
+        }
+        None => None,
+    };
     let (branch_ref, head_branch) = local_branch(pr)?;
     let repository_path = repository_path(store, &pr.repository_id).await?;
     let (path, revision) = (repository_path.clone(), branch_ref.to_owned());
@@ -337,55 +342,52 @@ pub fn open_blocker(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> Option<Mu
     if pr.repository_state != MultiplanRepositoryState::Available {
         return Some(MultiplanRejection::RepositoryUnavailable);
     }
-    let parent = stack_parent(snapshot, pr);
-    let parent_blocks = parent
-        .is_some_and(|parent| parent.status == MultiplanPrStatus::Merged || local_branch(parent).is_err());
+    let parent_blocks = stack_parent(snapshot, pr).is_some_and(|parent| {
+        parent.status == MultiplanPrStatus::Merged
+            || parent.repository_state != MultiplanRepositoryState::Available
+            || matches!(parent.source, MultiplanPrSource::Local { .. })
+                && local_branch(parent).is_err()
+    });
     (parent_blocks || local_branch(pr).is_err()).then_some(MultiplanRejection::InvalidState)
 }
 
-pub async fn link_created_pull_request(
+pub fn link_pull_request(
     store: &SqlStore,
     multiplan_id: &str,
     pr_key: &str,
-    expected_revision: i64,
-    expected_content_hash: &str,
-    number: u64,
+    identity: ProviderPrIdentity,
 ) -> Result<MultiplanAnalysis> {
     let pr_id = resolve_pr_key(store, multiplan_id, pr_key)?;
-    let mut snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
-    let local_id = RecordId::parse(&checked_pr(
-        &snapshot,
-        &pr_id,
-        expected_revision,
-        expected_content_hash,
-    )?
-    .repository_id)?;
-    let unavailable = || refused(MultiplanRejection::RepositoryUnavailable);
-    let link = store
-        .find_repository_provider_link_by_local_repository(local_id)
-        .await?
-        .ok_or_else(unavailable)?;
-    let repository = store
-        .find_provider_repository(link.provider_repository_id)
-        .await?
-        .ok_or_else(unavailable)?;
-    let number = i32::try_from(number).map_err(|_| refused(MultiplanRejection::InvalidState))?;
-    let created = store
-        .find_pull_request_by_provider_repository_and_number(repository.id.clone(), number)
-        .await?
-        .ok_or_else(|| refused(MultiplanRejection::PullRequestNotFound))?;
-    let identity = ProviderPrIdentity {
-        provider_account_id: repository.provider_account_id.as_str().to_owned(),
-        repository_remote_id: repository.remote_repository_id,
-        remote_pull_request_id: created.remote_pull_request_id,
-    };
+    let mut snapshot = store::load_multiplan(store, multiplan_id)?
+        .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
+    let revision = snapshot.multiplan.revision;
     let pr = snapshot
         .prs
         .iter_mut()
         .find(|pr| pr.id == pr_id)
         .ok_or_else(|| refused(MultiplanRejection::PullRequestNotFound))?;
     pr.source = MultiplanPrSource::Provider { identity };
-    commit(store, snapshot, expected_revision, now_ms()?)
+    commit(store, snapshot, revision, now_ms()?)
+}
+
+async fn provider_head_branch(store: &SqlStore, identity: &ProviderPrIdentity) -> Result<String> {
+    let unavailable = || refused(MultiplanRejection::InvalidState);
+    let repository = store
+        .find_provider_repository_by_remote_id(
+            RecordId::parse(&identity.provider_account_id)?,
+            identity.repository_remote_id.clone(),
+        )
+        .await?
+        .ok_or_else(unavailable)?;
+    let record = store
+        .find_pull_request_by_provider_repository_and_remote_id(
+            repository.id,
+            identity.remote_pull_request_id.clone(),
+        )
+        .await?
+        .filter(|record| record.state == PullRequestState::Open)
+        .ok_or_else(unavailable)?;
+    record.facts.head_ref_name.ok_or_else(unavailable)
 }
 
 fn stack_parent<'a>(

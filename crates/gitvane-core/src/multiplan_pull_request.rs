@@ -8,7 +8,9 @@ use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::multiplan_actions::open_pull_request_target;
 
 use crate::cli_provider::resolve_linked_account;
-use crate::guarded_pull_request::{PreparedPullRequest, PullRequestProposal, discover_remotes};
+use crate::guarded_pull_request::{
+    PlanLink, PreparedPullRequest, PullRequestProposal, discover_remotes,
+};
 
 const IDENTITY_OPERATION: &str = "multiplan_repository_identity";
 
@@ -63,5 +65,6 @@ pub async fn prepare_multiplan_pull_request<Failure: From<Error>>(
         proposal,
     )
     .await?;
-    Ok((repository_path, prepared))
+    let plan_link = PlanLink { multiplan_id: request.multiplan_id, pr_key: request.pr_key };
+    Ok((repository_path, prepared.with_plan_link(plan_link)))
 }

@@ -487,9 +487,15 @@ impl PullRequestPanel {
     }
 
     pub(super) fn open_multiplan_pull_request(&mut self, cx: &mut Context<Self>) {
-        let Some(target) = self.multiplan.approval().and_then(|view| view.target.clone()) else {
+        let Some(view) = self.multiplan.approval().filter(|view| view.can_open_pr) else {
             return;
         };
+        let Some(target) = view.target.clone() else {
+            return;
+        };
+        if self.multiplan.busy() {
+            return;
+        }
         match self.multiplan.arm_open_pr() {
             Ok(true) => {}
             Ok(false) => {

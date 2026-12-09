@@ -1230,6 +1230,7 @@ impl MultiplanTab {
 
     pub fn set_busy(&mut self, busy: bool) -> Result<()> {
         self.busy = busy;
+        self.open_pr_armed &= !busy;
         self.rebuild_approval()
     }
 

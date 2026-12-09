@@ -5,9 +5,11 @@ use std::sync::Arc;
 use providers::contract::auth::ApiToken;
 use shared_errors::{Error, PullRequestStartRejection, Result};
 use shared_types::RemoteBranchReviewUnavailableReason;
+use shared_types::multiplan::ProviderPrIdentity;
 use store::{ProviderRepositoryRecord, RepositoryProviderLinkRecord, SqlStore};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::jobs::JobContext;
+use workspace_runtime::multiplan_actions::link_pull_request;
 
 use crate::cli_provider::{
     CreatedPullRequest, HeadlessConnection, LinkedAccount, PullRequestCreation,
@@ -77,6 +79,12 @@ pub struct PreparedPullRequest {
     connection: HeadlessConnection,
     creation: PullRequestCreation,
     canonical_git_dir: PathBuf,
+    plan_link: Option<PlanLink>,
+}
+
+pub struct PlanLink {
+    pub multiplan_id: String,
+    pub pr_key: String,
 }
 
 pub async fn linked_repository_link(
@@ -183,7 +191,12 @@ impl PreparedPullRequest {
             body: proposal.body,
             draft: proposal.draft,
         };
-        Ok(Self { linked, connection, creation, canonical_git_dir })
+        Ok(Self { linked, connection, creation, canonical_git_dir, plan_link: None })
+    }
+
+    pub fn with_plan_link(mut self, plan_link: PlanLink) -> Self {
+        self.plan_link = Some(plan_link);
+        self
     }
 
     pub fn creation(&self) -> &PullRequestCreation {
@@ -206,12 +219,32 @@ impl PreparedPullRequest {
         let cached = self.linked.cached_repository(sql).await?;
         let expected_link = linked_repository_link(sql, &self.canonical_git_dir, &cached).await?;
         let write_sql = Arc::clone(sql);
+        let linked_repository = cached.clone();
         guarded_provider_write(
             Arc::clone(sql),
             expected_link,
             cached,
             move || async move {
-                self.linked.create_pull_request(&write_sql, &self.connection, &self.creation).await
+                let created = self
+                    .linked
+                    .create_pull_request(&write_sql, &self.connection, &self.creation)
+                    .await?;
+                if let (Some(plan), Some(remote_id)) = (self.plan_link, created.remote_id.clone()) {
+                    link_pull_request(
+                        &write_sql,
+                        &plan.multiplan_id,
+                        &plan.pr_key,
+                        ProviderPrIdentity {
+                            provider_account_id: linked_repository
+                                .provider_account_id
+                                .as_str()
+                                .to_owned(),
+                            repository_remote_id: linked_repository.remote_repository_id,
+                            remote_pull_request_id: remote_id,
+                        },
+                    )?;
+                }
+                Ok(created)
             },
             lease,
         )

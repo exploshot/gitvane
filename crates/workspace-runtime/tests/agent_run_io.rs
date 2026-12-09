@@ -108,6 +108,8 @@ const FAILED_CREDENTIAL_SHAPES: &[(&str, &str)] = &[
     ("fatal --token opaque123", "fatal [redacted]"),
     ("fatal --token=opaque123", "fatal [redacted]"),
     ("fatal --token = opaque123", "fatal [redacted]"),
+];
+const FAILED_ESCAPED_CREDENTIAL_SHAPES: &[(&str, &str)] = &[
     (r"fatal \\u0074oken=opaque123", "fatal [redacted]"),
     (r"fatal \x74oken=opaque123", "fatal [redacted]"),
     (r"fatal \\x74oken=opaque123", "fatal [redacted]"),
@@ -1521,6 +1523,27 @@ async fn failed_run_redacts_credentials_and_counts_lost_bytes() {
     let truncation = output.truncation().expect("typed redaction");
     assert_eq!(truncation.dropped_bytes, (failed_text.len() - "fatal ".len()) as u64);
     assert_eq!(truncation.replaced_control_characters, 0);
+}
+
+#[tokio::test]
+async fn failed_run_redacts_escaped_credential_keys_on_unsplit_lines() {
+    let mut checked = 0;
+    for &(failed_text, expected) in FAILED_ESCAPED_CREDENTIAL_SHAPES {
+        let output = validate_frames(vec![
+            stdout_frame(FIRST_SEQUENCE, failed_text.as_bytes()),
+            SessionEvent::Exited {
+                sequence: SECOND_SEQUENCE,
+                outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+            },
+        ])
+        .await
+        .expect("failed output remains readable");
+        assert_eq!(output.terminal(), RunTerminal::Failed, "{failed_text}");
+        assert_eq!(output.text().as_str(), expected, "{failed_text}");
+        checked += 1;
+    }
+    assert!(!FAILED_ESCAPED_CREDENTIAL_SHAPES.is_empty());
+    assert_eq!(checked, FAILED_ESCAPED_CREDENTIAL_SHAPES.len());
 }
 
 #[tokio::test]

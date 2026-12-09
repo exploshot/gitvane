@@ -2272,7 +2272,7 @@ async fn completed_output_redacts_embedded_object_with_trailing_text() {
 }
 
 async fn assert_nested_cli_records_redacted(terminal: RunTerminal) {
-    const NESTED: &str = r#"{"type":"turn.started","item":{"children":[{"ThReAd\u005FId":{"opaque":"nested-session"}},{"pa\u0073sword":["nested-password"]},{"thr\"ead\u005fid":123},{"session_id":null}],"text":"first\n\u0074hread_id=leaf-session","safe":"diagnostic"}}"#;
+    const NESTED: &str = r#"{"type":"turn.started","item":{"children":[{"ThReAd\u005FId":{"opaque":"nested-session"}},{"pa\u0073sword":["nested-password"]},{"thr\"ead\u005fid":123},{"session_id":null},{"\\x74oken":"opaque123"},{"\\u0074oken":"opaque123"}],"text":"first\n\u0074hread_id=leaf-session","safe":"diagnostic"}}"#;
     const ARRAY: &str =
         r#"[{"outer":[{"\u0074hread\u005fid":false},{"AUTHORIZATION":"nested-credential"}]}]"#;
     const STRING: &str = r#""warning \"thread_id\": scalar-session""#;
@@ -2307,7 +2307,7 @@ async fn assert_nested_cli_records_redacted(terminal: RunTerminal) {
     assert_eq!(records[0], serde_json::json!({"type": "thread.started"}));
     assert_eq!(
         records[1],
-        serde_json::json!({"type":"turn.started","item":{"children":[{},{"password":"[redacted]"},{},{}],"text":"first\n[redacted]","safe":"diagnostic"}})
+        serde_json::json!({"type":"turn.started","item":{"children":[{},{"password":"[redacted]"},{},{},{"\\x74oken":"[redacted]"},{"\\u0074oken":"[redacted]"}],"text":"first\n[redacted]","safe":"diagnostic"}})
     );
     assert_eq!(records[2], serde_json::json!([{"outer":[{},{"AUTHORIZATION":"[redacted]"}]}]));
     assert_eq!(records[3], serde_json::json!("warning [redacted]"));

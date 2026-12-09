@@ -65,7 +65,8 @@ use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, MAX_PAGE_ROWS, RunTe
 use shared_types::agent_tooling::{AgentRole, McpServerActivation, RoleToolTemplate, RunToolGrant};
 use shared_types::agent_tooling::{
     CliSessionId, LimitSignal, ModelField, TOOL_TEXT_REDACTION, ToolTextCredentialPrefix,
-    is_cli_session_key, is_tool_credential_key, tool_text_credential_cut,
+    is_cli_session_key, is_tool_credential_key, redact_tool_text_credentials,
+    tool_text_credential_cut,
 };
 use shared_types::microvm::MicroVmState;
 use shared_types::microvm::SessionDescription;
@@ -822,69 +823,10 @@ pub fn validate_guest_serial_tail(run_id: AgentRunId, bytes: &[u8]) -> Result<()
     Ok(())
 }
 
-const ESCAPE_PREFIX: char = '\\';
-const HEX_ESCAPE_DIGITS: usize = 2;
-const UNICODE_ESCAPE_DIGITS: usize = 4;
-const HEX_RADIX: u32 = 16;
-
-fn hex_escape(text: &str, digits: usize) -> Option<(char, &str)> {
-    let (hex, tail) = text.split_at_checked(digits)?;
-    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    char::from_u32(u32::from_str_radix(hex, HEX_RADIX).ok()?).map(|decoded| (decoded, tail))
-}
-
-fn decoded_escape(after: &str) -> Option<(char, &str)> {
-    if let Some(text) = after.strip_prefix('u') {
-        hex_escape(text, UNICODE_ESCAPE_DIGITS)
-    } else {
-        hex_escape(after.strip_prefix('x')?, HEX_ESCAPE_DIGITS)
-    }
-}
-
-fn unescaped_view(line: &str) -> String {
-    let mut view = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(character) = rest.chars().next() {
-        if character != ESCAPE_PREFIX {
-            view.push(character);
-            rest = &rest[character.len_utf8()..];
-            continue;
-        }
-        let after = rest.trim_start_matches(ESCAPE_PREFIX);
-        match decoded_escape(after) {
-            Some((decoded, tail)) => {
-                view.push(decoded);
-                rest = tail;
-            }
-            None => rest = after,
-        }
-    }
-    view
-}
-
-fn credential_cut(line: &str) -> Option<usize> {
-    let literal = tool_text_credential_cut(line);
-    let escaped = line
-        .find(ESCAPE_PREFIX)
-        .filter(|_| tool_text_credential_cut(&unescaped_view(line)).is_some());
-    match (literal, escaped) {
-        (Some(literal), Some(escaped)) => Some(literal.min(escaped)),
-        (literal, escaped) => literal.or(escaped),
-    }
-}
-
-fn redact_credentials(line: &str) -> String {
-    match credential_cut(line) {
-        Some(cut) => format!("{}{TOOL_TEXT_REDACTION}", &line[..cut]),
-        None => line.to_owned(),
-    }
-}
-
 fn bounded_cli_diagnostic(text: &str) -> Option<CliExitDiagnostic> {
     let mut bounded = String::new();
-    let safe = text.trim().split('\n').map(redact_credentials).collect::<Vec<_>>().join("\n");
+    let safe =
+        text.trim().split('\n').map(redact_tool_text_credentials).collect::<Vec<_>>().join("\n");
     for character in safe.chars() {
         if character.is_control() {
             continue;
@@ -905,7 +847,7 @@ fn bounded_cli_stderr_tail(bytes: &[u8]) -> Result<Option<CliStderrTail>> {
         .chars()
         .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
         .collect();
-    let safe = text.lines().map(redact_credentials).collect::<Vec<_>>().join("\n");
+    let safe = text.lines().map(redact_tool_text_credentials).collect::<Vec<_>>().join("\n");
     let mut start = safe.len().saturating_sub(MAX_CLI_STDERR_TAIL_BYTES);
     while !safe.is_char_boundary(start) {
         start += 1;
@@ -8717,7 +8659,8 @@ fn redact_json_output(value: &mut serde_json::Value, remove_usage: bool) {
             }
         }
         serde_json::Value::String(text) => {
-            *text = text.split('\n').map(redact_credentials).collect::<Vec<_>>().join("\n");
+            *text =
+                text.split('\n').map(redact_tool_text_credentials).collect::<Vec<_>>().join("\n");
         }
         _ => {}
     }
@@ -8731,13 +8674,13 @@ fn redact_output_record(record: &[u8], remove_usage: bool) -> RedactedOutputReco
             let text = value.to_string();
             let redacted = text != original
                 || record.contains(&b'\\')
-                || credential_cut(&String::from_utf8_lossy(record)).is_some();
+                || tool_text_credential_cut(&String::from_utf8_lossy(record)).is_some();
             RedactedOutputRecord::Json { text, redacted }
         }
         Err(_) => {
             let text = String::from_utf8_lossy(record);
             let malformed_json = text.trim_start().starts_with(['{', '[', '"']);
-            let cut = credential_cut(&text);
+            let cut = tool_text_credential_cut(&text);
             RedactedOutputRecord::Text {
                 cut: if malformed_json { Some(0) } else { cut },
                 malformed_json,

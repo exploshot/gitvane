@@ -40,7 +40,10 @@ const CREDENTIAL_SHORT_FLAGS: &[u8] = b"t";
 const CREDENTIAL_SHORT_FLAG_BYTES: usize = "-t".len();
 const AUTHORITY_KEY: &str = "AUTHORITY";
 const JSON_ESCAPE_HEX_DIGITS: usize = 4;
+const HEX_ESCAPE_DIGITS: usize = 2;
 const JSON_UNICODE_ESCAPE_BYTES: usize = r"\u0000".len();
+const HEX_ESCAPE_BYTES: usize = r"\x00".len();
+const ESCAPE_PREFIX_BYTES: usize = 2;
 const JSON_ESCAPE_RADIX: u32 = 16;
 const UTF16_HIGH_SURROGATE_START: u32 = 0xd800;
 const UTF16_LOW_SURROGATE_START: u32 = 0xdc00;
@@ -303,6 +306,11 @@ fn normalized_credential_name(value: &str) -> String {
 }
 
 pub fn is_tool_credential_key(value: &str) -> bool {
+    literal_credential_key(value)
+        || value.contains('\\') && literal_credential_key(&decoded_view(value).0)
+}
+
+fn literal_credential_key(value: &str) -> bool {
     let normalized = normalized_credential_name(value);
     if normalized == AUTHORITY_KEY {
         return false;
@@ -442,10 +450,14 @@ fn credential_text_cut(line: &str) -> Option<usize> {
     }
 }
 
-fn json_text_code_unit(text: &str) -> Option<u32> {
-    text.strip_prefix(r"\u")?.get(..JSON_ESCAPE_HEX_DIGITS)?.chars().try_fold(0, |value, digit| {
+fn hex_value(digits: &str) -> Option<u32> {
+    digits.chars().try_fold(0, |value, digit| {
         Some(value * JSON_ESCAPE_RADIX + digit.to_digit(JSON_ESCAPE_RADIX)?)
     })
+}
+
+fn json_text_code_unit(text: &str) -> Option<u32> {
+    hex_value(text.strip_prefix(r"\u")?.get(..JSON_ESCAPE_HEX_DIGITS)?)
 }
 
 fn json_text_escape(text: &str) -> Option<(char, usize)> {
@@ -457,6 +469,10 @@ fn json_text_escape(text: &str) -> Option<(char, usize)> {
         'n' => '\n',
         'r' => '\r',
         't' => '\t',
+        'x' => {
+            let value = hex_value(text.get(ESCAPE_PREFIX_BYTES..)?.get(..HEX_ESCAPE_DIGITS)?)?;
+            return char::from_u32(value).map(|character| (character, HEX_ESCAPE_BYTES));
+        }
         'u' => {
             let first = json_text_code_unit(text)?;
             let (scalar, consumed) =
@@ -482,11 +498,7 @@ fn json_text_escape(text: &str) -> Option<(char, usize)> {
     Some((character, '\\'.len_utf8() + escaped.len_utf8()))
 }
 
-pub fn tool_text_credential_cut(line: &str) -> Option<usize> {
-    let literal_cut = credential_text_cut(line);
-    if !line.contains('\\') {
-        return literal_cut;
-    }
+fn decoded_view(line: &str) -> (String, Vec<usize>) {
     let mut view = String::with_capacity(line.len());
     let mut source_offsets = Vec::with_capacity(line.len());
     let mut consumed = 0;
@@ -494,14 +506,29 @@ pub fn tool_text_credential_cut(line: &str) -> Option<usize> {
         if offset < consumed {
             continue;
         }
-        let (decoded, length) = match json_text_escape(&line[offset..]) {
-            Some(escape) => escape,
-            None => (character, character.len_utf8()),
+        let run = line[offset..].len() - line[offset..].trim_start_matches('\\').len();
+        let (decoded, length) = if run == 0 {
+            (character, character.len_utf8())
+        } else {
+            let last = offset + run - '\\'.len_utf8();
+            match json_text_escape(&line[last..]) {
+                Some((decoded, length)) => (decoded, run - '\\'.len_utf8() + length),
+                None => ('\\', run),
+            }
         };
         view.push(decoded);
         source_offsets.resize(view.len(), offset);
         consumed = offset + length;
     }
+    (view, source_offsets)
+}
+
+pub fn tool_text_credential_cut(line: &str) -> Option<usize> {
+    let literal_cut = credential_text_cut(line);
+    if !line.contains('\\') {
+        return literal_cut;
+    }
+    let (view, source_offsets) = decoded_view(line);
     let decoded_cut = credential_text_cut(&view).map(|cut| source_offsets[cut]);
     match (literal_cut, decoded_cut) {
         (Some(literal), Some(decoded)) => Some(literal.min(decoded)),

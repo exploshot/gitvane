@@ -154,7 +154,7 @@ pub struct ReviewWorkspace<'a> {
     pub step_count: usize,
     pub tree_scroll: &'a ScrollHandle,
     pub marks_available: bool,
-    pub notice: Option<&'static str>,
+    pub notice: Option<SharedString>,
     pub preview_block: Option<&'static str>,
     pub preview_hover: Option<&'a CardHover>,
     pub patch_block: Option<&'static str>,
@@ -769,7 +769,7 @@ fn centre(props: &ReviewWorkspace<'_>, diff: Div) -> Div {
             empty_state(copy::REVIEW_FILES_EMPTY, None, REVIEW_FILES_EMPTY_SELECTOR).p_3()
         }));
     }
-    match (props.selected, props.notice) {
+    match (props.selected, props.notice.clone()) {
         (None, _) => column
             .child(empty_state(copy::REVIEW_SELECT_FILE, None, REVIEW_SELECT_FILE_SELECTOR).p_3()),
         (Some(_), Some(line)) => {

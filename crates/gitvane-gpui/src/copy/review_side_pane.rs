@@ -129,6 +129,7 @@ pub const REVIEW_CHECK_LOG_COPY_UNAVAILABLE: &str = "There is no log text to cop
 pub const REVIEW_CHECK_LOG_COPY_FAILED: &str = "Could not copy the check log";
 pub const REVIEW_CHECK_LOG_HINTS: &str =
     "Passing steps start folded \u{b7} Esc closes \u{b7} F8 next error";
+const REVIEW_CHECK_LOG_STEP_PREFIX: &str = "Run ";
 const REVIEW_CHECK_LOG_STEP_PASSED: &str = "\u{2713}";
 const REVIEW_CHECK_LOG_STEP_FAILED: &str = "\u{2717}";
 pub const REVIEW_CHECK_LOG_COLLAPSE_ALL: &str = "Collapse all";
@@ -150,7 +151,7 @@ pub fn review_check_log_lines_shown_all(count: &str) -> String {
 }
 pub fn review_check_log_step(passed: bool, name: &str) -> String {
     let mark = if passed { REVIEW_CHECK_LOG_STEP_PASSED } else { REVIEW_CHECK_LOG_STEP_FAILED };
-    format!("{mark} {name}")
+    format!("{mark} {}", name.trim_start_matches(REVIEW_CHECK_LOG_STEP_PREFIX))
 }
 pub fn review_check_log_fetched(label: &str) -> String {
     format!("Log fetched {label}")

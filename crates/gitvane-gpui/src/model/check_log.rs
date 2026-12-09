@@ -43,6 +43,7 @@ pub struct CheckLog {
     attempt: Option<u32>,
     phase: CheckLogPhase,
     parsed: ParsedCheckLog,
+    raw: String,
     collapsed: Vec<bool>,
     visible: Vec<usize>,
     truncated: bool,
@@ -77,6 +78,7 @@ impl CheckLog {
             attempt,
             phase: CheckLogPhase::Loading,
             parsed: ParsedCheckLog::default(),
+            raw: String::new(),
             collapsed: Vec::new(),
             visible: Vec::new(),
             truncated: false,
@@ -270,19 +272,12 @@ impl CheckLog {
     }
 
     pub fn copyable_text(&self) -> Result<String> {
-        if self.phase != CheckLogPhase::Ready || self.parsed.lines().is_empty() {
+        if self.phase != CheckLogPhase::Ready || self.raw.is_empty() {
             return Err(Error::Validation {
                 reason: copy::REVIEW_CHECK_LOG_COPY_UNAVAILABLE.to_owned(),
             });
         }
-        let mut text = String::new();
-        for (row, line) in self.parsed.lines().iter().enumerate() {
-            if row > 0 {
-                text.push('\n');
-            }
-            line.spans.iter().for_each(|span| text.push_str(&span.text));
-        }
-        Ok(text)
+        Ok(self.raw.clone())
     }
 
     fn show_row(&mut self, row: usize) {
@@ -391,6 +386,7 @@ impl CheckLog {
 
     pub fn apply(&mut self, searched: Option<String>, log: ProviderJobLog) {
         let previous = std::mem::take(&mut self.collapsed);
+        self.raw = log.lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n");
         self.parsed = ParsedCheckLog::parse(&log.lines);
         self.collapsed = self
             .parsed

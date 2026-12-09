@@ -103,9 +103,7 @@ pub const ISSUES_LIST_CONTEXT: &str = "IssuesList";
 const ISSUES_LIST_SCOPE: &str = "IssuesList && !TextField";
 const OUTSIDE_TEXT_FIELD: &str = "!TextField";
 const FOCUS_TRAVERSAL_SCOPE: &str = "AppShell && !TabOwner";
-const CHECK_ERROR_SCOPE: &str = "AppShell";
-const CHECK_ERROR_NEXT_KEYSTROKE: &str = "f8";
-const CHECK_ERROR_PREVIOUS_KEYSTROKE: &str = "shift-f8";
+const TEXT_FIELD_SAFE_KEYS: [&str; 2] = ["f8", "shift-f8"];
 const FOCUS_NEXT_KEYSTROKE: &str = "tab";
 const FOCUS_PREV_KEYSTROKE: &str = "shift-tab";
 
@@ -373,12 +371,12 @@ static REVIEW_FIXED_KEYS: [ReviewFixedKey; 11] = [
     fixed_key::<ReviewMarkRead>("mark-read", &["m"], copy::SHORTCUT_REVIEW_MARK_READ_LABEL),
     fixed_key::<ReviewNextCheckError>(
         "next-check-error",
-        &["e"],
+        &["e", "f8"],
         copy::SHORTCUT_REVIEW_NEXT_CHECK_ERROR_LABEL,
     ),
     fixed_key::<ReviewPreviousCheckError>(
         "previous-check-error",
-        &["shift-e"],
+        &["shift-e", "shift-f8"],
         copy::SHORTCUT_REVIEW_PREVIOUS_CHECK_ERROR_LABEL,
     ),
     fixed_key::<ReviewToggleCheckWrap>(
@@ -696,23 +694,21 @@ impl ShortcutRegistry {
         let fixed = REVIEW_FIXED_KEYS
             .iter()
             .flat_map(|fixed| fixed.keys.iter().map(|key| (*key, fixed.action)))
-            .map(|(key, action)| (key, action, OUTSIDE_TEXT_FIELD));
+            .map(|(key, action)| {
+                let scope = if TEXT_FIELD_SAFE_KEYS.contains(&key) {
+                    APP_SHELL_CONTEXT
+                } else {
+                    OUTSIDE_TEXT_FIELD
+                };
+                (key, action, scope)
+            });
         let focus = [
             (FOCUS_NEXT_KEYSTROKE, action_of::<FocusNext> as ActionFactory),
             (FOCUS_PREV_KEYSTROKE, action_of::<FocusPrev> as ActionFactory),
         ]
         .into_iter()
         .map(|(key, action)| (key, action, FOCUS_TRAVERSAL_SCOPE));
-        let check_errors = [
-            (CHECK_ERROR_NEXT_KEYSTROKE, action_of::<ReviewNextCheckError> as ActionFactory),
-            (
-                CHECK_ERROR_PREVIOUS_KEYSTROKE,
-                action_of::<ReviewPreviousCheckError> as ActionFactory,
-            ),
-        ]
-        .into_iter()
-        .map(|(key, action)| (key, action, CHECK_ERROR_SCOPE));
-        for (keystroke, action, scope) in fixed.chain(focus).chain(check_errors) {
+        for (keystroke, action, scope) in fixed.chain(focus) {
             bindings.push(
                 KeyBinding::load(keystroke, action(), Some(parse_context(scope)?), false, None, cx)
                     .map_err(|error| Error::Validation { reason: error.to_string() })?,

@@ -947,9 +947,16 @@ impl ReviewView {
     }
 
     fn copy_check_log(&mut self, cx: &mut Context<Self>) {
-        let copied = self.check_log.as_ref().map(|log| (log.copyable_text(), log.truncated()));
+        let copied = self.check_log.as_ref().map_or_else(
+            || {
+                Err(Error::Validation {
+                    reason: copy::REVIEW_CHECK_LOG_COPY_UNAVAILABLE.to_owned(),
+                })
+            },
+            |log| log.copyable_text().map(|text| (text, log.truncated())),
+        );
         match copied {
-            Some((Ok(text), truncated)) => {
+            Ok((text, truncated)) => {
                 let announcement = if truncated {
                     copy::REVIEW_CHECK_LOG_COPIED_TRUNCATED
                 } else {
@@ -957,8 +964,7 @@ impl ReviewView {
                 };
                 self.copy_to_clipboard(text, announcement.to_owned(), cx);
             }
-            Some((Err(error), _)) => self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx),
-            None => {}
+            Err(error) => self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx),
         }
     }
 

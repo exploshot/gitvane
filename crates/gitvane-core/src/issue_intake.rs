@@ -6,6 +6,7 @@ use shared_types::{
     JiraTransition, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
     TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerProjectLookupFailure,
 };
+use workspace_runtime::reads::IssuePrefixSources;
 
 use crate::issue_trackers::{
     JiraIssueAction, TrackerService, jira_action_admitted, list_assigned_admitted,
@@ -128,11 +129,12 @@ fn work_reference(issue_id: &str) -> Result<String> {
 pub async fn read_tracker_bindings(
     intake: &IssueIntake,
     repo_path: &str,
+    sources: IssuePrefixSources,
 ) -> Result<Vec<RepositoryTrackerBinding>> {
     let store = Arc::clone(&intake.store);
     let repo_path = repo_path.to_owned();
     tokio::task::spawn_blocking(move || {
-        crate::issue_trackers::get_bindings_impl(&store, &repo_path)
+        crate::issue_trackers::bindings_from_sources(&store, &repo_path, &sources)
     })
     .await
     .map_err(|_| Error::Validation { reason: STORAGE_TASK_FAILED.to_owned() })?

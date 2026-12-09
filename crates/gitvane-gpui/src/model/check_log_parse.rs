@@ -117,7 +117,6 @@ pub struct CheckLogLine {
 #[derive(Debug, Clone)]
 pub struct CheckLogGroup {
     pub name: SharedString,
-    pub header: usize,
     pub errors: usize,
     pub lines: usize,
 }
@@ -384,12 +383,7 @@ impl ParsedCheckLog {
             match marker {
                 Some(Marker::Group) => {
                     let name = SharedString::from(styler.plain.trim().to_owned());
-                    parsed.groups.push(CheckLogGroup {
-                        name: name.clone(),
-                        header: parsed.lines.len(),
-                        errors: 0,
-                        lines: 0,
-                    });
+                    parsed.groups.push(CheckLogGroup { name: name.clone(), errors: 0, lines: 0 });
                     current = Some(parsed.groups.len() - 1);
                     parsed.lines.push(CheckLogLine {
                         number: line.number,

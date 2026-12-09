@@ -359,7 +359,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/history_job': '2e9cf2159a00255af9322a8d93118aacb5e60e325d53de2347f193fa64340899',
     'gitvane-gpui/history_load_work': 'a376d6b183247b1c5129f3d3c9f174a4757d7365dbb962f9f9df0dde27ee12a2',
     'gitvane-gpui/source_open_split': 'e29e02a9d05913eb2394c4488ba99ff08cf7fc9f30483247b784fda2f282feca',
-    'gitvane-gpui/shortcuts': '347a29b3d92c08894394530c856e1005a6591f9d574908ad09837080175b6eb0',
+    'gitvane-gpui/shortcuts': '619ee7480970257d9c027f8b21862165308e77e19aa867dccfd6652405ee15b0',
     'gitvane-gpui/status_footer': '87cf065ba6c1bef94b81b5e10d9fe0d672b0492bc6b5d27587ec027f9b1d80ec',
     'gitvane-gpui/recent_display': '0b3a3a1aefb23e9770994a19b2c9909e5f1dfb00bd19e20607a71fcde49d3ced',
     'gitvane-gpui/icons': '0e103ca4dac7029bc93db616113e56004548339b1cef8d9c31e98eb46740afa5',

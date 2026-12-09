@@ -1151,11 +1151,15 @@ pub fn sidebar_sections(data: &RepositoryData, query: &str) -> Vec<RefSection> {
 pub fn with_worktree_readouts(
     mut sections: Vec<RefSection>,
     readouts: &BTreeMap<String, WorktreeReadout>,
+    current: Option<(&str, WorktreeReadout)>,
 ) -> Vec<RefSection> {
     let rows = sections.iter_mut().flat_map(|section| section.groups.iter_mut());
     for row in rows.flat_map(|group| group.rows.iter_mut()) {
         if let Some(path) = row.id.strip_prefix(WORKTREE_ID_PREFIX) {
-            row.readout = readouts.get(path).copied();
+            row.readout = match current {
+                Some((current_path, readout)) if current_path == path => Some(readout),
+                _ => readouts.get(path).copied(),
+            };
         }
     }
     sections

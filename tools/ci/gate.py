@@ -890,10 +890,9 @@ def write_terminal(terminal, chunk, deadline, received):
     flushed = False
     wakeup = SIGNAL_WAKEUP_FD.get()
     signals = [] if wakeup is None else [wakeup]
-    alarm_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
-    try:
+    with alarm_blocked():
         os.set_blocking(descriptor, False)
-        signal.pthread_sigmask(signal.SIG_SETMASK, alarm_mask)
+    try:
         while (pending or not flushed) and not received:
             remaining = deadline - time.monotonic()
             ready, writable, _ = select.select(signals, [descriptor], [],
@@ -921,11 +920,8 @@ def write_terminal(terminal, chunk, deadline, received):
                 raise OSError('Gate terminal output accepted no bytes')
             pending = pending[written:]
     finally:
-        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
-        try:
+        with alarm_blocked():
             os.set_blocking(descriptor, blocking)
-        finally:
-            signal.pthread_sigmask(signal.SIG_SETMASK, alarm_mask)
 
 
 def pipe_holders(inodes, proc):

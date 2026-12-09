@@ -962,6 +962,7 @@ class GateSupervisorTests(unittest.TestCase):
         before = signal.pthread_sigmask(signal.SIG_BLOCK, ())
         self.assertNotIn(signal.SIGALRM, before)
         real_mask = signal.pthread_sigmask
+        self.addCleanup(real_mask, signal.SIG_SETMASK, before)
 
         def block_then_raise(how, signals):
             result = real_mask(how, signals)
@@ -1025,9 +1026,9 @@ class GateSupervisorTests(unittest.TestCase):
                 ' time.sleep(0.02)\n'
             )
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=0.25, stream=False,
+                             silence_seconds=LAUNCH_SILENCE_SECONDS, stream=False,
                              command=[sys.executable, '-c', script, str(pid)])
-            token = gate.SILENCE_DEADLINE.set(time.monotonic() + 0.25)
+            token = gate.SILENCE_DEADLINE.set(time.monotonic() + LAUNCH_SILENCE_SECONDS)
             try:
                 with gate.preparation_deadline():
                     self.assertEqual(gate.run(args), 1)
@@ -1614,10 +1615,9 @@ class GateSupervisorTests(unittest.TestCase):
                                         '--', sys.executable, '-c', command],
                                        env={**os.environ, 'CHILD_PID': str(child)})
             try:
-                for _ in range(100):
-                    if child.exists():
-                        break
-                    time.sleep(0.01)
+                ready = time.monotonic() + PROCESS_START_SECONDS
+                while not child.exists() and time.monotonic() < ready:
+                    time.sleep(CHILD_READY_POLL_SECONDS)
                 self.assertTrue(child.exists())
                 process.send_signal(signal.SIGTERM)
                 self.assertEqual(process.wait(timeout=PROCESS_START_SECONDS), 128 + signal.SIGTERM)
@@ -1858,7 +1858,7 @@ class GateSupervisorTests(unittest.TestCase):
                 'child.wait()\n'
             )
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=1, stream=False,
+                             silence_seconds=LAUNCH_SILENCE_SECONDS, stream=False,
                              command=[sys.executable, '-c', parent, descendant])
             with tempfile.TemporaryFile(mode='w+') as stderr:
                 with mock.patch.object(gate, 'POLL_SECONDS', 0.05), redirect_stderr(stderr):

@@ -1006,6 +1006,7 @@ impl RepositoryScope {
                     Ok(()) => {}
                     Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
                     Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+                        lookup_error.get_or_insert(error);
                         continue;
                     }
                     Err(error) => return Err(error),
@@ -1014,6 +1015,7 @@ impl RepositoryScope {
             let registered = match git_engine::list_worktrees(source) {
                 Ok(registered) => registered,
                 Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+                    lookup_error.get_or_insert(error);
                     continue;
                 }
                 Err(error) => return Err(error),

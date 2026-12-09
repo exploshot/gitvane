@@ -21,6 +21,8 @@ use shared_types::{
     TrackerSource,
 };
 use tokio::sync::{Mutex, watch};
+use workspace_runtime::reads::IssuePrefixSources;
+pub use workspace_runtime::reads::MAX_ISSUE_PREFIX_REFS;
 
 const PREFIX_NOT_CONFIGURED: &str = "issue prefix is not configured for this repository";
 const CONNECTION_NOT_CONFIGURED: &str = "issue tracker connection is not configured";
@@ -45,8 +47,6 @@ const PROJECT_LIST_QUERY_KEY: &str = "issue-tracker-project-list";
 pub const PROJECT_LIST_CACHE_CAPACITY: usize = 128;
 const PROJECT_LIST_CACHE_AGE_SECONDS: u64 = 10 * 60;
 const ISSUE_PREFIX_COMMIT_WINDOW: usize = git_engine::MAX_COMMIT_GRAPH_NODES;
-use workspace_runtime::reads::IssuePrefixSources;
-pub use workspace_runtime::reads::MAX_ISSUE_PREFIX_REFS;
 const MAX_PREFIX_BYTES: usize = 16;
 const MAX_ISSUE_DIGITS: usize = 10;
 pub const MAX_ISSUE_PREFIX_SCAN_BYTES: usize = 65_536;

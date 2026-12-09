@@ -110,7 +110,7 @@ fn state_for(phase: RowPhase) -> RowState {
 fn expected_primary(remote: bool, phase: RowPhase) -> RecentAction {
     match (remote, phase) {
         (true, _) => RecentAction::ReopenRemote,
-        (false, RowPhase::Unavailable) => RecentAction::Regrant,
+        (false, RowPhase::Unavailable) => RecentAction::Relocate,
         (false, _) => RecentAction::Open,
     }
 }
@@ -137,7 +137,7 @@ fn every_row_state_maps_to_the_shared_action_rule_and_stays_removable() {
 }
 
 #[test]
-fn every_unavailable_reason_offers_regrant_locally_and_reopen_remotely() {
+fn every_unavailable_reason_offers_relocate_or_regrant_locally_and_reopen_remotely() {
     let reasons = chain(next_reason);
     assert!(!reasons.is_empty());
     let mut checked = 0;
@@ -145,7 +145,11 @@ fn every_unavailable_reason_offers_regrant_locally_and_reopen_remotely() {
         for remote in REMOTES {
             let state = RowState::Unavailable(reason.clone());
             let row = DashboardRow { entry: entry(remote), state };
-            let expected = expected_primary(remote, RowPhase::Unavailable);
+            let expected = match (remote, reason) {
+                (true, _) => RecentAction::ReopenRemote,
+                (false, UnavailableReason::Missing) => RecentAction::Relocate,
+                (false, _) => RecentAction::Regrant,
+            };
             assert_eq!(recent_actions(&row, None).primary, expected, "{reason:?} {remote}");
             checked += 1;
         }

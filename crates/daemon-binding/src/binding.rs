@@ -95,11 +95,14 @@ use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{
-    ReadAuthority, ReadServices, execute_admitted_read, execute_admitted_read_in_lane,
+    ReadAuthority, ReadOperation, ReadServices, execute_admitted_read,
+    execute_admitted_read_in_lane,
 };
 use workspace_runtime::repository_registry::RepositoryRegistry;
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 
+const BUNDLE_HOST_REFUSED: &str =
+    "bundle files are read and written only by the invoking local caller, not a host runtime";
 const MAX_SESSIONS: usize = MAX_SUBSCRIPTIONS;
 const MAX_GRANTS_PER_SESSION: usize = 64;
 const MAX_JOBS_PER_SESSION: usize = 32;
@@ -3353,6 +3356,7 @@ impl ReadHandler for DaemonReadBinding {
             }
             params => RpcRequest { params, ..request },
         };
+        refuse_bundle_operation(&request.params)?;
         let key = request.id.value().to_string();
         let _lease = job_lease(
             Arc::clone(&self.lifecycle),
@@ -3612,6 +3616,19 @@ fn cleanup_lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
 fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
     mutex.lock().map_err(|_| refusal(LOCK_FAILED))
 }
+fn refuse_bundle_operation(operation: &RepositoryOperation) -> Result<()> {
+    let file = match operation {
+        RepositoryOperation::Read(ReadOperation::BundleVerify { file })
+        | RepositoryOperation::ReadInLane {
+            operation: ReadOperation::BundleVerify { file }, ..
+        } => file,
+        RepositoryOperation::Mutation(MutationOperation::BundleCreate { request }) => &request.file,
+        RepositoryOperation::Mutation(MutationOperation::BundleFetch { request }) => &request.file,
+        _ => return Ok(()),
+    };
+    Err(Error::BundleRefused { file: file.clone(), detail: BUNDLE_HOST_REFUSED.to_owned() })
+}
+
 fn refusal(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }

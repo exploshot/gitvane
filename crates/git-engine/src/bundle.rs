@@ -46,8 +46,6 @@ const PATH_TRAVERSAL: &str = "bundle path must not contain parent components";
 const PATH_INVALID: &str = "bundle path contains a NUL byte";
 const ARGUMENT_INVALID: &str =
     "revision or refspec must be non-empty, free of control characters and must not start with '-'";
-const HOST_PATH_REFUSED: &str =
-    "bundle files are read and written only by the invoking local caller, not a host runtime";
 const FORCE_REFSPEC: &str = "refspecs must not force-update; drop the leading '+'";
 const EMPTY_SOURCE: &str = "refspec source must not be empty";
 const ARGUMENT_COUNT: &str = "too many revisions or refspecs";
@@ -63,7 +61,6 @@ pub fn bundle_create(
     request: &BundleCreateRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<BundleReport, Error> {
-    require_local_caller(&request.file, environment)?;
     let file = absolute_path(&request.file)?;
     if request.revisions.is_empty() && !request.all {
         return Err(Error::Validation { reason: NO_REVISIONS.to_owned() });
@@ -86,7 +83,6 @@ pub fn bundle_verify(
     file: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<BundleReport, Error> {
-    require_local_caller(file, environment)?;
     let path = absolute_path(file)?;
     require_regular_file(&path, file)?;
     let repository = open_repository(repo_path)?;
@@ -99,7 +95,6 @@ pub fn bundle_fetch(
     request: &BundleFetchRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<BundleReport, Error> {
-    require_local_caller(&request.file, environment)?;
     let path = absolute_path(&request.file)?;
     require_regular_file(&path, &request.file)?;
     require_arguments(&request.refspecs)?;
@@ -132,13 +127,6 @@ fn verify(
     let mut command = git_command(repository, environment)?;
     command.arg(GIT_BUNDLE).arg(GIT_VERIFY).arg(GIT_QUIET).arg(path);
     run(&mut command, BUNDLE_VERIFY, file).map(drop)
-}
-
-fn require_local_caller(file: &str, environment: GitEnvironmentPolicy) -> Result<(), Error> {
-    match environment {
-        GitEnvironmentPolicy::HonourCaller => Ok(()),
-        GitEnvironmentPolicy::ScrubInherited => Err(refused(file, HOST_PATH_REFUSED)),
-    }
 }
 
 fn git_command(

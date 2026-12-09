@@ -49,6 +49,7 @@ pub enum BundleCommand {
 }
 
 pub async fn run(command: BundleCommand, target: &Target) -> Result<Output, Failure> {
+    target.local()?;
     match command {
         BundleCommand::Create { file, revisions, all } => {
             let file = new_file_path(&file)?;

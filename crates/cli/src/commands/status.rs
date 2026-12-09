@@ -83,14 +83,5 @@ fn short_columns(entry: &StatusEntry) -> [&'static str; 2] {
 }
 
 fn engine_metrics() -> Result<Option<MetricsSnapshot>, Failure> {
-    let data_dir = data_dir::app_data_dir()?;
-    if !store::cache_engine_path(&data_dir).is_file() {
-        return Ok(None);
-    }
-    Ok(MetricsSnapshot::aggregate(
-        &store::cache_engine_peer_metrics(&data_dir)?
-            .iter()
-            .map(|peer| peer.metrics)
-            .collect::<Vec<_>>(),
-    ))
+    Ok(store::cache_engine_metrics(&data_dir::app_data_dir()?)?)
 }

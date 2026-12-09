@@ -75,6 +75,7 @@ mod panel_header;
 mod popover;
 mod pr_query_box;
 mod preview_runtime_hovercard;
+mod engine_metrics_badge;
 mod profile_writer_badge;
 mod pull_request_action_bar;
 mod pull_request_people;
@@ -217,6 +218,7 @@ pub use popover::{
 };
 pub use pr_query_box::{QueryBoxActions, adornment_element, pr_query_box};
 pub use preview_runtime_hovercard::preview_runtime_hovercard;
+pub use engine_metrics_badge::engine_metrics_badge;
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{control_button, pull_request_action_bar};
 pub use pull_request_people::{assignee_stack, label_badges, reviewer_stack};

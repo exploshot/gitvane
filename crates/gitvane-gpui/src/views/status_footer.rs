@@ -9,6 +9,7 @@ use gpui::{
 use gpui_component::input::InputState;
 use shared_errors::Result;
 use shared_types::profile_writer::ProfileWriterState;
+use store::engine::MetricsSnapshot;
 use workspace_runtime::profile_writer::derive_profile_writer_state;
 
 use crate::atoms::SearchInput;
@@ -17,7 +18,9 @@ use crate::element_ids::{JOBS_PANEL_SELECTOR, KEY_ESCAPE};
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOpener};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{FooterBranch, group_messages, unread_rows};
-use crate::molecules::{MessagesTrigger, messages_trigger, profile_writer_badge};
+use crate::molecules::{
+    MessagesTrigger, engine_metrics_badge, messages_trigger, profile_writer_badge,
+};
 use crate::organisms::{
     FocusTrap, FooterWidgets, JobsTrigger, StatusBarState, jobs_panel, jobs_trigger, message_list,
     repository_label, status_bar,
@@ -30,6 +33,7 @@ use gpui_base::v_flex;
 
 const PROFILE_WRITER_STATE_GROUP: &str = "profile-writer-state";
 const PROFILE_WRITER_REFRESH_GROUP: &str = "profile-writer-refresh";
+const ENGINE_METRICS_REFRESH_GROUP: &str = "engine-metrics-refresh";
 
 struct Popover {
     open: bool,
@@ -78,6 +82,7 @@ pub struct StatusFooter {
     dashboard: Entity<DashboardView>,
     jobs: Entity<BackgroundJobs>,
     profile_writer: Option<ProfileWriterState>,
+    engine_metrics: Option<MetricsSnapshot>,
     messages_popover: Popover,
     jobs_popover: Popover,
     jobs_tick: Option<Task<()>>,
@@ -107,6 +112,7 @@ impl StatusFooter {
             dashboard,
             jobs,
             profile_writer: None,
+            engine_metrics: None,
             messages_popover: Popover::new(cx),
             jobs_popover: Popover::new(cx),
             jobs_tick: None,
@@ -334,6 +340,37 @@ impl StatusFooter {
         cx.notify();
     }
 
+    pub fn apply_engine_metrics(
+        &mut self,
+        refreshed: Result<Option<MetricsSnapshot>>,
+        cx: &mut Context<Self>,
+    ) {
+        match refreshed {
+            Ok(metrics) => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.dismiss_group(ENGINE_METRICS_REFRESH_GROUP, cx);
+                });
+                self.engine_metrics = metrics;
+            }
+            Err(error) => {
+                let key = MessageKey {
+                    group: ENGINE_METRICS_REFRESH_GROUP.to_owned(),
+                    kind: MessageKind::EngineMetricsRefreshFailed,
+                    code: None,
+                };
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_keyed(
+                        key,
+                        copy::ENGINE_METRICS_REFRESH_FAILED,
+                        Some(error.to_string()),
+                        cx,
+                    );
+                });
+            }
+        }
+        cx.notify();
+    }
+
     pub fn watch_profile_writer(&mut self, cx: &mut Context<Self>) {
         let handle = self.dashboard.read(cx).runtime_handle();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -344,6 +381,11 @@ impl StatusFooter {
                     return;
                 };
                 footer.update(cx, |footer, cx| footer.apply_profile_writer(refreshed, cx));
+                let metrics = run_on(&handle, async {
+                    store::cache_engine_metrics(&workspace_runtime::app_data::app_data_dir()?)
+                })
+                .await;
+                footer.update(cx, |footer, cx| footer.apply_engine_metrics(metrics, cx));
                 cx.background_executor().timer(theme::PROFILE_WRITER_POLL_INTERVAL).await;
             }
         })
@@ -417,6 +459,7 @@ impl Render for StatusFooter {
                 cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_jobs(window, cx)),
             ),
             profile_writer: self.profile_writer.map(profile_writer_badge),
+            engine_metrics: self.engine_metrics.as_ref().map(engine_metrics_badge),
             shortcuts_label: cx.global::<ShortcutRegistry>().chord_label(OPEN_SHORTCUTS_ID),
             open_shortcuts: Box::new(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_shortcuts(window, cx)),

@@ -1810,6 +1810,7 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
     Ok(ChangedFile {
         path: wire::repository_relative_path_field(value, "filename")?,
         previous_path: wire::optional_repository_relative_path(value, "previous_filename")?,
+        mode_change: None,
         kind,
         additions: Some(wire::count(value, "additions")?),
         deletions: Some(wire::count(value, "deletions")?),

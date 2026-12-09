@@ -101,6 +101,7 @@ pub enum FileChangeKind {
 pub struct ChangedFile {
     pub path: String,
     pub previous_path: Option<String>,
+    pub mode_change: Option<shared_types::provider::ProviderModeChange>,
     pub kind: FileChangeKind,
     pub additions: Option<u64>,
     pub deletions: Option<u64>,

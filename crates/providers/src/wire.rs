@@ -5,6 +5,7 @@ use shared_types::repository_insights::CI_INSIGHT_MAX_NAME_BYTES;
 use shared_types::text_safety::is_bidi_control;
 
 pub const MAX_TEXT_BYTES: usize = 8_192;
+const MAX_FILE_MODE_DIGITS: usize = 6;
 pub const MAX_PROSE_BYTES: usize = 262_144;
 pub const MAX_PATCH_BYTES: usize = 1_048_576;
 pub const MAX_LIST_ITEMS: usize = 1_000;
@@ -78,6 +79,13 @@ pub fn text(value: &Value, field: &str) -> Result<String> {
 
 pub fn bounded_text(raw: &str, field: &str) -> Result<String> {
     if raw.is_empty() || raw.len() > MAX_TEXT_BYTES || raw.chars().any(char::is_control) {
+        return Err(rejected(field));
+    }
+    Ok(raw.to_owned())
+}
+
+pub fn file_mode(raw: &str, field: &str) -> Result<String> {
+    if raw.len() > MAX_FILE_MODE_DIGITS || !raw.bytes().all(|byte| (b'0'..=b'7').contains(&byte)) {
         return Err(rejected(field));
     }
     Ok(raw.to_owned())

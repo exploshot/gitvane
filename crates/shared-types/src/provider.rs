@@ -308,11 +308,19 @@ pub struct ProviderPullRequestTimeline {
     pub events: Vec<ProviderPullRequestEvent>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderModeChange {
+    pub old: String,
+    pub new: String,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderChangedFile {
     pub path: String,
     pub previous_path: Option<String>,
+    pub mode_change: Option<ProviderModeChange>,
     pub kind: crate::DiffFileStatus,
     pub additions: Option<u64>,
     pub deletions: Option<u64>,

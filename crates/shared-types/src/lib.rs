@@ -1004,6 +1004,16 @@ pub enum WorktreeUnavailableReason {
     InvalidRepository,
 }
 
+impl std::fmt::Display for WorktreeUnavailableReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::PermissionDenied => "permission denied",
+            Self::Missing => "missing",
+            Self::InvalidRepository => "invalid repository",
+        })
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeState {
@@ -1601,6 +1611,20 @@ pub enum RebaseRecoveryPhase {
     Edit,
     Publishing,
     Aborted,
+}
+
+impl std::fmt::Display for RebaseRecoveryPhase {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Replay => "replay",
+            Self::Applying => "applying",
+            Self::Committing => "committing",
+            Self::Conflict => "conflict",
+            Self::Edit => "edit",
+            Self::Publishing => "publishing",
+            Self::Aborted => "aborted",
+        })
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

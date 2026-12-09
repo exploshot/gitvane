@@ -1,8 +1,5 @@
 use super::{render_table, sanitize, shell_quote};
-use shared_types::{
-    MergeCleanupRecoveryOutcome, StagedPathStatus, Worktree, WorktreeState,
-    WorktreeUnavailableReason,
-};
+use shared_types::{MergeCleanupRecoveryOutcome, StagedPathStatus, Worktree, WorktreeState};
 use workspace_runtime::worktree_overview::WorktreeOverview;
 
 const TITLE: &str = "Worktrees";
@@ -16,9 +13,6 @@ const EMPTY: &str = "Worktrees\nNo worktrees.\n";
 const NO_STATUS: &str = "-";
 const LOCKED: &str = "locked";
 const PRUNABLE: &str = "prunable";
-const PERMISSION_DENIED: &str = "permission denied";
-const MISSING: &str = "missing";
-const INVALID_REPOSITORY: &str = "invalid repository";
 const CLEANUP_COMPLETED: &str = "Completed merge cleanup";
 const CLEANUP_REQUIRES_ATTENTION: &str = "Merge cleanup requires attention";
 const RECOVERY_COMMAND: &str = "Recovery command";
@@ -137,16 +131,8 @@ fn row(worktree: &Worktree) -> [String; 4] {
         flags.push(PRUNABLE.to_owned());
     }
     if let Some(reason) = worktree.unavailable_reason {
-        flags.push(unavailable_label(reason).to_owned());
+        flags.push(reason.to_string());
     }
     let status = if flags.is_empty() { NO_STATUS.to_owned() } else { flags.join(", ") };
     [sanitize(branch), sanitize(head), status, sanitize(&worktree.path)]
-}
-
-fn unavailable_label(reason: WorktreeUnavailableReason) -> &'static str {
-    match reason {
-        WorktreeUnavailableReason::PermissionDenied => PERMISSION_DENIED,
-        WorktreeUnavailableReason::Missing => MISSING,
-        WorktreeUnavailableReason::InvalidRepository => INVALID_REPOSITORY,
-    }
 }

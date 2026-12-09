@@ -49,8 +49,8 @@ use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
     ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadSlot,
-    ThreadWrite, TimelineRow, anchored_original, card_thread_block, is_image_path, issue_key_texts,
-    parse_hunk, place, state_pill, wrapping_step,
+    ThreadWrite, TimelineRow, WriteKey, anchored_original, card_thread_block, is_image_path,
+    issue_key_texts, parse_hunk, place, state_pill, wrapping_step,
 };
 use crate::theme;
 
@@ -585,6 +585,27 @@ impl ProviderReviewModel {
 
     fn thread_at(&self, index: usize) -> Result<&Arc<ReviewThread>> {
         self.threads.get(index).ok_or_else(thread_write_unavailable)
+    }
+
+    pub fn write_key(&self, write: &ThreadWrite) -> Result<WriteKey> {
+        let thread_key = |index: usize| {
+            self.thread_at(index)?
+                .id
+                .clone()
+                .map(WriteKey::Thread)
+                .ok_or_else(thread_write_unavailable)
+        };
+        match write {
+            ThreadWrite::Reply { thread_id, .. } => Ok(WriteKey::Thread(thread_id.clone())),
+            ThreadWrite::Resolve { thread } => thread_key(*thread),
+            ThreadWrite::Delete(at) | ThreadWrite::React(at, _) | ThreadWrite::Minimize(at, _) => {
+                thread_key(at.thread)
+            }
+            ThreadWrite::SubmitPending(_)
+            | ThreadWrite::DeletePending
+            | ThreadWrite::EditPending { .. } => Ok(WriteKey::Pending),
+            _ => Ok(WriteKey::Other),
+        }
     }
 
     fn thread_by_id(&self, id: &str) -> Result<&Arc<ReviewThread>> {
@@ -1287,6 +1308,7 @@ impl ProviderReviewModel {
         let admitted = self.gate.admits(generation);
         if admitted {
             self.set_threads(Vec::new(), ReviewThreadsStatus::Failed)?;
+            self.pending_review = None;
         }
         Ok(admitted)
     }

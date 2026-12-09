@@ -155,6 +155,13 @@ impl ThreadUi {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum WriteKey {
+    Thread(String),
+    Pending,
+    Other,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadWrite {
     Reply { thread_id: String, root_comment_id: String, body: String },

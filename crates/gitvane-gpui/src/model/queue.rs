@@ -46,7 +46,7 @@ pub enum QueueTarget {
     Repository(String),
     Reconnect(String),
     Inbox,
-    PullRequest(ReviewTarget),
+    PullRequest(Box<ReviewTarget>),
     Programme(String),
     Agents(AgentRunId),
 }
@@ -198,7 +198,7 @@ pub fn check_items(loaded: &DashboardPullRequests, now_seconds: i64) -> Vec<Queu
                 source: view.reference.clone(),
                 age: view.updated.clone(),
                 action: copy::QUEUE_ACTION_FAILURE.to_owned(),
-                target: QueueTarget::PullRequest(ReviewTarget::from_row(&view)),
+                target: QueueTarget::PullRequest(Box::new(ReviewTarget::from_row(&view))),
             })
         })
         .collect()

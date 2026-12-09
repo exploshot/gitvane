@@ -880,11 +880,11 @@ impl ProviderReviewModel {
             .for_each(|check| check.state = ReviewCheckState::Running);
     }
 
-    pub fn end_rerun(&mut self, succeeded: bool) {
+    pub fn end_rerun(&mut self, delivered: bool) {
         let Some(job_id) = self.rerunning_job.take() else {
             return;
         };
-        if !succeeded {
+        if !delivered {
             self.checks
                 .iter_mut()
                 .filter(|check| check.job_id.as_deref() == Some(job_id.as_str()))

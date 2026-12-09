@@ -2082,9 +2082,9 @@ impl ReviewView {
             work,
             self.jobs.clone(),
             self.messages.clone(),
-            |view: &mut Self, succeeded, cx| {
-                view.model.end_rerun(succeeded);
-                if succeeded {
+            |view: &mut Self, delivered, cx| {
+                view.model.end_rerun(delivered);
+                if delivered {
                     view.ci = None;
                     view.load_ci(cx);
                     view.reload_checks(cx);

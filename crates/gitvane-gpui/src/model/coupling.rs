@@ -11,8 +11,8 @@ pub struct Notice {
 }
 
 impl Notice {
-    pub fn line(severity: MessageSeverity, summary: &str) -> Self {
-        Self { severity, summary: summary.to_owned(), detail: Vec::new() }
+    pub fn line(severity: MessageSeverity, summary: impl Into<String>) -> Self {
+        Self { severity, summary: summary.into(), detail: Vec::new() }
     }
 }
 
@@ -27,7 +27,7 @@ fn unavailable() -> Vec<Notice> {
 fn selection_limit(selected: usize, limit: usize) -> Vec<Notice> {
     vec![Notice::line(
         MessageSeverity::Warning,
-        &format!(
+        format!(
             "{}{selected}{}{limit}{}",
             copy::COUPLING_SELECTION_LEAD,
             copy::COUPLING_SELECTION_MID,
@@ -59,7 +59,7 @@ pub fn coupling_notices(paths: &[String], report: &CouplingReport) -> Vec<Notice
                 .map(|relation| {
                     Notice::line(
                         MessageSeverity::Warning,
-                        &format!(
+                        format!(
                             "{}{}{}{}",
                             relation.path,
                             copy::COUPLING_COMPANION_MID,

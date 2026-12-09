@@ -113,6 +113,8 @@ mod terminal;
 pub use artifacts::*;
 pub use egress::*;
 use inbox::*;
+#[cfg(feature = "test-support")]
+pub use inbox::{inbox_relay_attach_window_for_test, inbox_relay_bind_window_for_test};
 pub use output::*;
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;

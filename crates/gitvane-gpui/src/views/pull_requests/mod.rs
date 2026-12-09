@@ -592,9 +592,9 @@ impl PullRequestPanel {
                 work,
                 self.jobs.clone(),
                 self.messages.clone(),
-                |panel: &mut Self, succeeded, cx| {
+                |panel: &mut Self, delivered, cx| {
                     panel.bar.finish();
-                    if succeeded {
+                    if delivered {
                         panel.sweep(cx);
                     }
                 },

@@ -198,7 +198,9 @@ fn groups_follow_dashboard_bucket_order_and_keep_rows_per_bucket() {
 
 #[test]
 fn every_fetched_row_is_kept_in_its_group() {
-    let rows = github_rows(DASHBOARD_PULL_REQUEST_FETCH_LIMIT.min(50));
+    let rows = github_rows(
+        usize::try_from(DASHBOARD_PULL_REQUEST_FETCH_LIMIT.min(50)).expect("row count"),
+    );
     let fetched = rows.len();
     assert!(fetched > 3);
     let view = DashboardPullRequests::build(

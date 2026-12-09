@@ -2,7 +2,7 @@ use reqwest::Url;
 use serde_json::Value;
 use shared_errors::Result;
 use shared_types::provider::{ProviderIssue, ProviderRequestState};
-use shared_types::{IssueComment, IssueRelation, IssueSource};
+use shared_types::{IssueComment, IssueDetails, IssueRelation, IssueSource};
 
 use crate::contract::identity::{ProviderInstance, ProviderKind, RepositoryLocator};
 use crate::contract::time::Timestamp;
@@ -40,6 +40,21 @@ pub async fn issue_rows(client: &ApiClient, path: &[&str]) -> Result<Vec<Value>>
         }
     }
     Err(wire::rejected("issue detail pages"))
+}
+
+pub fn attach_details(
+    issue: &mut ProviderIssue,
+    comments: Vec<IssueComment>,
+    linked_issues: Vec<IssueRelation>,
+    linked_pull_requests: Vec<IssueRelation>,
+) {
+    issue.details = Some(IssueDetails {
+        description: issue.description.clone(),
+        comments: complete_comments(issue.comment_count, comments),
+        linked_issues: Some(linked_issues),
+        linked_pull_requests: Some(linked_pull_requests),
+        partial: false,
+    });
 }
 
 pub fn complete_comments(

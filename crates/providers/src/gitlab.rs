@@ -5,7 +5,6 @@ use std::sync::{Arc, OnceLock, Weak};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use shared_errors::{DispatchPhase, Error, PROVIDER_NOT_FOUND_STATUS, Result};
-use shared_types::IssueDetails;
 use shared_types::provider::{
     ProviderCompatibility, ProviderCompatibilityVerdict, ProviderDeployment, ProviderIssue,
     ProviderIssueState, ProviderMergeMethod, ProviderModeChange, ProviderPullRequestAction,
@@ -662,13 +661,12 @@ impl GitlabAdapter {
                     crate::provider_issues::gitlab_relation(row, self.scope().instance(), true)
                 })
                 .collect::<Result<Vec<_>>>()?;
-        issue.details = Some(IssueDetails {
-            description: issue.description.clone(),
-            comments: crate::provider_issues::complete_comments(issue.comment_count, comments),
-            linked_issues: Some(linked_issues),
-            linked_pull_requests: Some(linked_pull_requests),
-            partial: false,
-        });
+        crate::provider_issues::attach_details(
+            &mut issue,
+            comments,
+            linked_issues,
+            linked_pull_requests,
+        );
         Ok(issue)
     }
 

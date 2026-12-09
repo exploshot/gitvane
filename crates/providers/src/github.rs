@@ -7,8 +7,8 @@ use shared_types::provider::{
     ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderPullRequestAction,
 };
 use shared_types::{
-    IssueDetails, MAX_VIEWER_TEAMS, PrInboxBucket, PrInboxStateScope,
-    PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams, ViewerTeamsOutcome,
+    MAX_VIEWER_TEAMS, PrInboxBucket, PrInboxStateScope, PrTeamMembershipUnavailableReason,
+    ViewerTeam, ViewerTeams, ViewerTeamsOutcome,
 };
 
 use crate::contract::{
@@ -553,13 +553,12 @@ impl GithubAdapter {
                 }
             }
         }
-        issue.details = Some(IssueDetails {
-            description: issue.description.clone(),
-            comments: crate::provider_issues::complete_comments(issue.comment_count, comments),
-            linked_issues: Some(linked_issues),
-            linked_pull_requests: Some(linked_pull_requests),
-            partial: false,
-        });
+        crate::provider_issues::attach_details(
+            &mut issue,
+            comments,
+            linked_issues,
+            linked_pull_requests,
+        );
         Ok(issue)
     }
 

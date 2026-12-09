@@ -276,6 +276,7 @@ pub struct RowFacts {
     pub head: Option<String>,
     pub ci: Option<CiBucket>,
     pub labels: Vec<String>,
+    pub assignees: Vec<String>,
     pub reviewers: Vec<ReviewerFact>,
     pub stack: Option<String>,
     pub review: ReviewBucket,
@@ -337,6 +338,12 @@ impl RowFacts {
                 .iter()
                 .flatten()
                 .map(|label| label.name.to_lowercase())
+                .collect(),
+            assignees: display
+                .assignees
+                .iter()
+                .flatten()
+                .map(|assignee| assignee.login.to_lowercase())
                 .collect(),
             reviewers,
             stack: display.stack_name.as_deref().map(str::to_lowercase),
@@ -423,12 +430,7 @@ impl TermKey {
             Self::Author if is_viewer => row.viewer.authored,
             Self::Author => same(&facts.author),
             Self::Assignee if is_viewer => row.viewer.assigned,
-            Self::Assignee => row
-                .detail
-                .assignees
-                .iter()
-                .flatten()
-                .any(|assignee| assignee.login.to_lowercase() == value),
+            Self::Assignee => facts.assignees.iter().any(|assignee| assignee == value),
             Self::ReviewRequested if is_viewer => row.viewer.review_requested,
             Self::ReviewRequested => reviewer_matches(facts, false, value, is_requested),
             Self::TeamReviewRequested if is_viewer => row.viewer.team_review_requested,
@@ -914,9 +916,7 @@ fn value_candidates(key: TermKey, rows: &[&PullRequestRowView]) -> Vec<String> {
             viewer().chain(distinct(facts().filter_map(|fact| fact.author.clone()))).collect()
         }
         TermKey::Assignee => viewer()
-            .chain(distinct(rows.iter().flat_map(|row| {
-                row.detail.assignees.iter().flatten().map(|assignee| assignee.login.to_lowercase())
-            })))
+            .chain(distinct(facts().flat_map(|fact| fact.assignees.iter().cloned())))
             .collect(),
         TermKey::ReviewRequested => {
             viewer().chain(reviewer_logins(rows, false, is_requested)).collect()

@@ -210,7 +210,7 @@ fn goal_line(tab: &MultiplanTab, on: &Act) -> Div {
     .child(button(
         ButtonKind::Ghost,
         MULTIPLAN_GOAL_CANCEL_ID,
-        copy::MULTIPLAN_CANCEL,
+        copy::CANCEL,
         press(tap(on, MultiplanAction::ToggleGoal)),
     ))
 }
@@ -482,7 +482,7 @@ fn stack_picker(tab: &MultiplanTab, on: &Act) -> Div {
         .child(button(
             ButtonKind::Ghost,
             MULTIPLAN_STACK_CANCEL_ID,
-            copy::MULTIPLAN_CANCEL,
+            copy::CANCEL,
             press(tap(on, MultiplanAction::StackCancel)),
         ))
 }

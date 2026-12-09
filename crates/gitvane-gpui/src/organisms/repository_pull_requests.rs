@@ -169,7 +169,7 @@ fn local_form(
                 ))
                 .child(text_action(
                     REPO_PR_LOCAL_CANCEL_ID,
-                    copy::REPO_PR_LOCAL_CANCEL,
+                    copy::CANCEL,
                     press_if(
                         !form.creating(),
                         action_click(on_action, RepositoryPullRequestsAction::CancelLocal),

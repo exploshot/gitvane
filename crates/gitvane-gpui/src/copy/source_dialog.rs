@@ -60,7 +60,6 @@ pub const REMOTE_REPOSITORY_BADGE: &str = "repository";
 pub const REMOTE_DIRECTORY_FAILED: &str = "Could not list the remote directory.";
 pub const JOB_LISTING_HOSTS: &str = "Reading SSH config hosts";
 pub const JOB_LISTING_DIRECTORY: &str = "Listing remote directory";
-pub const DIALOG_CANCEL: &str = "Cancel";
 
 pub fn clone_failure(failure: CloneFailure) -> &'static str {
     match failure {

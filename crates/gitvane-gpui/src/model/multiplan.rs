@@ -562,7 +562,7 @@ impl MultiplanGraphView {
             .map(|path| {
                 let keys = path.pr_ids.iter().map(|id| key_of(id)).collect::<Result<Vec<_>>>()?;
                 Ok::<_, Error>(copy::multiplan_critical_path(
-                    &keys.join(copy::MULTIPLAN_GRAPH_ARROW),
+                    &keys.join(copy::SPACED_ARROW),
                     path.minutes,
                 ))
             })
@@ -583,7 +583,7 @@ impl MultiplanGraphView {
                         Ok(format!(
                             "{}{}{}",
                             key_of(&edge.from_pr_id)?,
-                            copy::MULTIPLAN_GRAPH_ARROW,
+                            copy::SPACED_ARROW,
                             key_of(&edge.to_pr_id)?
                         ))
                     })

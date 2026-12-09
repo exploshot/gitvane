@@ -47,7 +47,7 @@ pub fn consequence_confirmation(
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
-    labelled_confirmation(ids, text, consequence, copy::ACTION_CANCEL, on_confirm, on_cancel)
+    labelled_confirmation(ids, text, consequence, copy::CANCEL, on_confirm, on_cancel)
 }
 
 pub fn labelled_confirmation(

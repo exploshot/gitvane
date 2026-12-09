@@ -16,11 +16,7 @@ use crate::theme;
 use gpui_base::v_flex;
 
 fn cancel_button(action: FlowAction, on_action: &ActionHandler<FlowAction>) -> Stateful<Div> {
-    secondary_button(
-        FLOW_DIALOG_CANCEL_ID,
-        copy::FLOW_DIALOG_CANCEL,
-        action_click(on_action, action),
-    )
+    secondary_button(FLOW_DIALOG_CANCEL_ID, copy::CANCEL, action_click(on_action, action))
 }
 
 fn dialog(input: Div, actions: impl IntoIterator<Item = Stateful<Div>>) -> Div {

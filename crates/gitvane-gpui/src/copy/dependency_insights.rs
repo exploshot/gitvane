@@ -1,4 +1,4 @@
-use super::plural;
+use super::{ARROW, plural};
 
 pub const JOB_LOADING_DEPENDENCIES: &str = "Loading dependency analysis";
 pub const DEPENDENCY_FAILED: &str = "Dependency analysis failed";
@@ -73,7 +73,6 @@ pub const DEPENDENCY_ADDED: &str = "Added dependencies";
 pub const DEPENDENCY_REMOVED: &str = "Removed dependencies";
 pub const DEPENDENCY_INCOMPARABLE: &str = "Incomparable dependencies";
 const DEPENDENCY_SEPARATOR: &str = " · ";
-const DEPENDENCY_ARROW: &str = "→";
 
 pub fn dependency_summary_line(dependencies: usize, advisories: usize, clear: bool) -> String {
     let mut parts = vec![plural(dependencies, "dependency", "dependencies")];
@@ -87,7 +86,7 @@ pub fn dependency_summary_line(dependencies: usize, advisories: usize, clear: bo
 
 pub fn dependency_versions(declared: &str, resolved: Option<&str>) -> String {
     match resolved {
-        Some(version) => format!("{declared} {DEPENDENCY_ARROW} {version}"),
+        Some(version) => format!("{declared} {ARROW} {version}"),
         None => format!("{declared} ({DEPENDENCY_UNRESOLVED})"),
     }
 }
@@ -224,7 +223,6 @@ pub const DEPENDENCY_POLICY_OPEN_FAILED: &str = "Dependency policy form could no
 pub const DEPENDENCY_POLICY_DAY_UNREPRESENTABLE: &str = "The new expiry day is out of range";
 pub const JOB_REMOVING_DEPENDENCY_POLICY: &str = "Removing dependency policy";
 pub const JOB_EXTENDING_DEPENDENCY_POLICY: &str = "Extending dependency policy";
-pub const DEPENDENCY_POLICY_CANCEL: &str = "Cancel";
 pub const DEPENDENCY_POLICY_SAVE: &str = "Save policy";
 pub const DEPENDENCY_POLICY_EXTEND: &str = "Extend";
 pub const DEPENDENCY_POLICY_REMOVE: &str = "Remove";

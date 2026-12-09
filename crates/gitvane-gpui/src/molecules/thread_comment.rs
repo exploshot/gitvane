@@ -224,7 +224,7 @@ impl ThreadFace<'_> {
     fn prompt(&self, index: usize, kind: CommentPromptKind) -> Div {
         let at = self.reference(index);
         let cancel =
-            self.control(index, ThreadControl::Cancel, copy::THREAD_CANCEL, ThreadIntent::Dismiss);
+            self.control(index, ThreadControl::Cancel, copy::CANCEL, ThreadIntent::Dismiss);
         match kind {
             CommentPromptKind::Delete => row()
                 .child(meta_text(copy::THREAD_DELETE_ASK))

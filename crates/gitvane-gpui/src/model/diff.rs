@@ -338,7 +338,7 @@ pub fn image_preview(
 
 pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -> String {
     match (old_path, new_path) {
-        (Some(old), Some(new)) if old != new => format!("{old}{}{new}", copy::RENAME_ARROW),
+        (Some(old), Some(new)) if old != new => format!("{old}{}{new}", copy::SPACED_ARROW),
         _ => current_path(old_path, new_path),
     }
 }

@@ -6,7 +6,6 @@ pub const AGENT_TASK_INSTRUCTIONS_PLACEHOLDER: &str = "What should it do?";
 pub const AGENT_TASK_NOTE: &str =
     "The agent works in its own worktree and never writes your checkout.";
 pub const AGENT_TASK_START: &str = "Start agent";
-pub const AGENT_TASK_CANCEL: &str = "Cancel";
 pub const AGENT_TASK_NEEDS_TITLE: &str = "Enter a title first";
 pub const AGENT_TASK_NEEDS_INSTRUCTIONS: &str = "Enter a task first";
 pub const AGENT_TASK_KIND_FEATURE: &str = "Feature";

@@ -291,7 +291,7 @@ fn state_body(
                 ButtonKind::Ghost,
                 MULTIPLAN_ASK_ID,
                 match panel.ask {
-                    Some(_) => copy::MULTIPLAN_CANCEL,
+                    Some(_) => copy::CANCEL,
                     None => copy::MULTIPLAN_ASK_ACTION,
                 },
                 press_if(panel.can_ask, on_ask(AskAction::Toggle)),

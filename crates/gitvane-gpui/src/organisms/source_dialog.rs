@@ -194,7 +194,7 @@ fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
 fn cancel(on_action: &Handler) -> Stateful<Div> {
     secondary_button(
         SOURCE_DIALOG_CANCEL_ID,
-        copy::DIALOG_CANCEL,
+        copy::CANCEL,
         action_click(on_action, SourceDialogAction::Cancel),
     )
 }

@@ -7,7 +7,6 @@ pub const OPS_SKIP: &str = "Skip";
 pub const OPS_ABORT: &str = "Abort";
 pub const OPS_CONFLICTS: &str = "Conflicts";
 pub const OPS_CLOSE: &str = "Close";
-pub const OPS_CANCEL: &str = "Cancel";
 pub const OPS_CONFIRM: &str = "Confirm";
 pub const OPS_UNDO: &str = "Undo";
 pub const UNDO_PREVIEW_TITLE: &str = "Undo integration";

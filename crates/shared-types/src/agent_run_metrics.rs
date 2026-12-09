@@ -11,6 +11,8 @@ pub const PROGRESS_STEP_KINDS: [RunStepKind; 5] = [
     RunStepKind::OutputArtifact,
 ];
 
+const PERCENT_FULL: u64 = 100;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "status")]
 pub enum RunProgress {
@@ -41,10 +43,10 @@ impl RunProgress {
     pub fn percent(self) -> Option<u8> {
         match self {
             Self::Unknown => None,
-            Self::Steps { completed, total } if total > 0 => {
-                u8::try_from(u64::from(completed.min(total)) * 100 / u64::from(total)).ok()
-            }
-            Self::Steps { .. } => None,
+            Self::Steps { completed, total } => u64::from(completed.min(total))
+                .saturating_mul(PERCENT_FULL)
+                .checked_div(u64::from(total))
+                .map(|percent| percent.min(PERCENT_FULL) as u8),
         }
     }
 }

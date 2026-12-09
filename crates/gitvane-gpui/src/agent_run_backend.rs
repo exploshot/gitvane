@@ -356,7 +356,7 @@ impl AgentRunBackend {
         let backend = self.clone();
         self.with_engine(move |engine| async move {
             let head = match engine.head_oid(path.clone()).await {
-                Err(Error::RevisionNotFound { .. } | Error::Validation { .. }) => None,
+                Err(Error::RevisionNotFound { .. }) => None,
                 head => Some(head?),
             };
             backend

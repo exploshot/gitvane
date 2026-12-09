@@ -213,7 +213,6 @@ fn canonical_number(text: &str) -> Result<u64, SettingsEditRejection> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingDescriptor {
     pub id: SettingId,
-    pub key: &'static str,
     pub category: SettingCategory,
     pub section: &'static str,
     pub keywords: &'static str,
@@ -228,15 +227,7 @@ impl SettingDescriptor {
         section: &'static str,
         kind: SettingKind,
     ) -> Self {
-        Self {
-            id,
-            key: id.key(),
-            category,
-            section,
-            keywords: "",
-            kind,
-            scope: SettingScope::Global,
-        }
+        Self { id, category, section, keywords: "", kind, scope: SettingScope::Global }
     }
 
     const fn keywords(self, keywords: &'static str) -> Self {
@@ -251,9 +242,9 @@ impl SettingDescriptor {
         }
     }
 
-    pub fn repository_toggle_default(key: &str) -> Option<bool> {
+    pub fn repository_toggle_default(id: SettingId) -> Option<bool> {
         SETTING_DESCRIPTORS.iter().find_map(|descriptor| match descriptor.kind {
-            SettingKind::RepositoryToggle { default } if descriptor.key == key => Some(default),
+            SettingKind::RepositoryToggle { default } if descriptor.id == id => Some(default),
             _ => None,
         })
     }
@@ -288,29 +279,15 @@ pub const OS_SANDBOX_AGENTS_DEFAULT: bool = false;
 pub const PULL_REQUESTS_AUTOMATIC_SYNC_DEFAULT: bool = true;
 pub const FETCH_PRUNE_DEFAULT: bool = false;
 pub const FETCH_TAGS_DEFAULT: bool = true;
-pub const STRUCTURAL_MERGE_KEY: &str = SettingId::StructuralMerge.key();
-pub const OS_SANDBOX_AGENTS_KEY: &str = SettingId::OsSandboxAgents.key();
-pub const PULL_REQUESTS_AUTOMATIC_SYNC_KEY: &str = SettingId::PullRequestsAutomaticSync.key();
-pub const FETCH_PRUNE_KEY: &str = SettingId::FetchPrune.key();
-pub const FETCH_TAGS_KEY: &str = SettingId::FetchTags.key();
-pub const CODEX_CLI_OPTION: &str = Codex.value();
-pub const CLAUDE_CODE_CLI_OPTION: &str = ClaudeCode.value();
-pub const REVIEWER_CLI_KEY: &str = SettingId::ReviewerCli.key();
-pub const FEATURE_CLI_KEY: &str = SettingId::FeatureCli.key();
-pub const CONFLICT_CLI_KEY: &str = SettingId::ConflictCli.key();
-const NETWORK_POLICY_KEY: &str = SettingId::NetworkPolicy.key();
-const CPU_COUNT_KEY: &str = SettingId::CpuCount.key();
-const MEMORY_BYTES_KEY: &str = SettingId::MemoryBytes.key();
-const OUTPUT_BYTES_KEY: &str = SettingId::OutputBytes.key();
-pub const MICROVM_SCRATCH_ROOT_KEY: &str = SettingId::MicrovmScratchRoot.key();
-pub const MICRO_VM_ONLY_KEYS: [&str; 5] = [
-    NETWORK_POLICY_KEY,
-    CPU_COUNT_KEY,
-    MEMORY_BYTES_KEY,
-    OUTPUT_BYTES_KEY,
-    MICROVM_SCRATCH_ROOT_KEY,
+pub const MICRO_VM_ONLY_KEYS: [SettingId; 5] = [
+    SettingId::NetworkPolicy,
+    SettingId::CpuCount,
+    SettingId::MemoryBytes,
+    SettingId::OutputBytes,
+    SettingId::MicrovmScratchRoot,
 ];
-pub const AGENT_CLI_KEYS: [&str; 3] = [REVIEWER_CLI_KEY, FEATURE_CLI_KEY, CONFLICT_CLI_KEY];
+pub const AGENT_CLI_KEYS: [SettingId; 3] =
+    [SettingId::ReviewerCli, SettingId::FeatureCli, SettingId::ConflictCli];
 const CLI_OPTIONS: &[SettingChoice] = &[Codex, ClaudeCode];
 
 #[rustfmt::skip]

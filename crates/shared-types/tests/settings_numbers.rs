@@ -21,7 +21,7 @@ fn numeric() -> Vec<Numeric> {
         .iter()
         .filter_map(|descriptor| match descriptor.kind {
             SettingKind::Number { min, max, step, unit } => {
-                Some(Numeric { key: descriptor.key, min, max, step, unit })
+                Some(Numeric { key: descriptor.id.key(), min, max, step, unit })
             }
             _ => None,
         })

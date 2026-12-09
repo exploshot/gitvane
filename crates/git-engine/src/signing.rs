@@ -1,5 +1,6 @@
 use git2::{Config, ConfigLevel, ErrorCode};
 use shared_errors::Error;
+use shared_types::settings_id::SettingChoice;
 use shared_types::{
     EffectiveSigningValues, SigningFormat, SigningSettings, SigningValues, SourcedSigningValue,
 };
@@ -16,9 +17,9 @@ pub const COMMIT_KEY: &str = "commit.gpgsign";
 pub const TAG_KEY: &str = "tag.gpgsign";
 pub const PROGRAM_KEY: &str = "gpg.program";
 pub const SSH_PROGRAM_KEY: &str = "gpg.ssh.program";
-pub const OPENPGP: &str = "openpgp";
-pub const SSH: &str = "ssh";
-pub const X509: &str = "x509";
+pub const OPENPGP: &str = SettingChoice::OpenPgp.value();
+pub const SSH: &str = SettingChoice::Ssh.value();
+pub const X509: &str = SettingChoice::X509.value();
 pub const TRUE: &str = "true";
 pub const FALSE: &str = "false";
 

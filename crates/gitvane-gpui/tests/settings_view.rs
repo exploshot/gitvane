@@ -32,7 +32,7 @@ use gpui::{Context, TestAppContext, VisualTestContext, Window};
 use shared_errors::Error;
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
-use shared_types::settings_id::{SettingChoice, find_choice};
+use shared_types::settings_id::SettingChoice;
 use shared_types::settings_schema::{
     SETTING_DESCRIPTORS, SettingCategory, SettingKind, SettingScope,
 };
@@ -125,7 +125,7 @@ fn every_descriptor_renders_exactly_one_row() {
         let rows = visit_every_category(&mut model);
         assert!(!rows.is_empty());
         assert!(rows.iter().all(|row| row.descriptor.scope == scope));
-        keys.extend(rows.iter().map(|row| row.descriptor.key));
+        keys.extend(rows.iter().map(|row| row.descriptor.id.key()));
     }
     let rendered = keys.len();
     keys.sort_unstable();
@@ -152,7 +152,7 @@ fn search_narrows_categories_and_rows_over_label_key_and_description() {
         assert!(
             [
                 copy::setting_label(descriptor.id),
-                descriptor.key,
+                descriptor.id.key(),
                 copy::setting_description(descriptor.id),
                 descriptor.keywords,
                 descriptor.section,
@@ -214,7 +214,7 @@ fn global_reset_restores_the_default_and_clears_modified() {
     assert_eq!(app.appearance.density, AppSettings::default().appearance.density);
     let row = document
         .rows(SettingScope::Global)
-        .find(|row| row.descriptor.key == DENSITY_KEY)
+        .find(|row| row.descriptor.id.key() == DENSITY_KEY)
         .expect("density row");
     assert!(!row.modified);
 }
@@ -271,7 +271,7 @@ fn every_display_kind_renders_its_row(cx: &mut TestAppContext) {
     let rows = one_row_per_display_kind(&document(None));
     assert_eq!(rows.len(), DISPLAY_KIND_COUNT);
     let selectors: Vec<String> =
-        rows.iter().map(|row| setting_row_selector(row.descriptor.key)).collect();
+        rows.iter().map(|row| setting_row_selector(row.descriptor.id.key())).collect();
     let (_, window_cx) =
         cx.add_window_view(move |_, _| RowHost { rows, scope: SettingScope::Global });
     support::redraw(window_cx);
@@ -382,7 +382,7 @@ fn load_error_reaches_the_message_centre_and_page_shows_only_copy(cx: &mut TestA
     assert!(window_cx.debug_bounds(SETTINGS_UNAVAILABLE_SELECTOR).is_some());
     for descriptor in SETTING_DESCRIPTORS {
         let selector: &'static str =
-            Box::leak(setting_row_selector(descriptor.key).into_boxed_str());
+            Box::leak(setting_row_selector(descriptor.id.key()).into_boxed_str());
         assert!(window_cx.debug_bounds(selector).is_none());
     }
     view.update(window_cx, |view, cx| view.set_target(RepositoryTarget::None, cx));
@@ -475,7 +475,7 @@ fn cached_matches_follow_scope_and_query_changes() {
                 descriptor.scope == scope
                     && [
                         copy::setting_label(descriptor.id),
-                        descriptor.key,
+                        descriptor.id.key(),
                         copy::setting_description(descriptor.id),
                         descriptor.keywords,
                         descriptor.section,
@@ -824,7 +824,9 @@ fn signing_rows_join_the_git_category_and_follow_the_query() {
     model.set_query(SIGNING_QUERY.to_owned());
     let page = model.page();
     assert_eq!(page.selected, Some(SettingCategory::Git));
-    assert!(page.rows.iter().all(|row| SigningKey::from_config_key(row.descriptor.key).is_none()));
+    assert!(
+        page.rows.iter().all(|row| SigningKey::from_config_key(row.descriptor.id.key()).is_none())
+    );
     assert_eq!(page.signing.len(), 1);
     assert_eq!(
         model.display(SigningKey::Key.config_key()),
@@ -889,11 +891,13 @@ fn live_effect_names_the_current_density() {
     let cards = live_effect(&effect_inputs(&model, Some(SettingCategory::Appearance), None, None))
         .expect("cards");
     let density = model.row(DENSITY_KEY).expect("density row");
-    let SettingDisplay::Choice { options, current } = &density.display else {
+    let SettingDisplay::Choice { current, .. } = &density.display else {
         panic!("density is a choice")
     };
-    let label = copy::choice_label(find_choice(options, current).expect("density choice"));
-    assert!(cards[0].lines.contains(&copy::effect_line(density.copy::setting_label(descriptor.id), label)));
+    let label = copy::choice_label(*current);
+    assert!(
+        cards[0].lines.contains(&copy::labelled(copy::setting_label(density.descriptor.id), label))
+    );
 }
 
 #[test]
@@ -960,7 +964,7 @@ fn live_effect_sandboxing_reports_the_backend_and_forced_network_off() {
             .expect("cards");
     assert_eq!(with[0].lines.len(), without[0].lines.len() + 2);
     assert!(
-        with[0].lines.contains(&copy::effect_line(copy::EFFECT_NETWORK, copy::EFFECT_NETWORK_OFF))
+        with[0].lines.contains(&copy::labelled(copy::EFFECT_NETWORK, copy::EFFECT_NETWORK_OFF))
     );
 }
 
@@ -1077,7 +1081,7 @@ fn number_bounds(model: &SettingsModel, key: &str) -> NumberBounds {
 fn accent_options() -> &'static [SettingChoice] {
     SETTING_DESCRIPTORS
         .iter()
-        .find_map(|descriptor| match (descriptor.key == ACCENT_KEY, &descriptor.kind) {
+        .find_map(|descriptor| match (descriptor.id.key() == ACCENT_KEY, &descriptor.kind) {
             (true, SettingKind::Choice { options }) => Some(*options),
             _ => None,
         })

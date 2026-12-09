@@ -10,9 +10,8 @@ use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountCredentialReference, AccountToolKind};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::{ProviderKind, ProviderTokenKind};
-use shared_types::settings_schema::{
-    AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION, SettingScope,
-};
+use shared_types::settings_id::SettingChoice;
+use shared_types::settings_schema::{AGENT_CLI_KEYS, SettingScope};
 use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{
     AgentSettingsStatus, RepositoryTrackerBinding, StoreIdentity, TrackerConnection, TrackerSource,
@@ -808,15 +807,45 @@ pub struct CliGate {
     pub status: Option<&'static str>,
 }
 
-pub fn cli_gate(key: &str, option: &str, status: Option<&AgentSettingsStatus>) -> CliGate {
-    if !AGENT_CLI_KEYS.contains(&key) {
+fn cli_installed(status: &AgentSettingsStatus, option: SettingChoice) -> Option<bool> {
+    match option {
+        SettingChoice::Codex => status.codex_installed,
+        SettingChoice::ClaudeCode => status.claude_code_installed,
+        SettingChoice::Compact
+        | SettingChoice::Comfortable
+        | SettingChoice::Spacious
+        | SettingChoice::System
+        | SettingChoice::Light
+        | SettingChoice::Dark
+        | SettingChoice::Violet
+        | SettingChoice::Blue
+        | SettingChoice::Teal
+        | SettingChoice::Rose
+        | SettingChoice::Amber
+        | SettingChoice::Fluid
+        | SettingChoice::Readable
+        | SettingChoice::Ancestors
+        | SettingChoice::Descendants
+        | SettingChoice::Both
+        | SettingChoice::Unified
+        | SettingChoice::Split
+        | SettingChoice::FastForwardOrMerge
+        | SettingChoice::Merge
+        | SettingChoice::Rebase
+        | SettingChoice::MicroVm
+        | SettingChoice::Off
+        | SettingChoice::Allowlist
+        | SettingChoice::OpenPgp
+        | SettingChoice::Ssh
+        | SettingChoice::X509 => None,
+    }
+}
+
+pub fn cli_gate(key: &str, option: SettingChoice, status: Option<&AgentSettingsStatus>) -> CliGate {
+    if !AGENT_CLI_KEYS.iter().any(|id| id.key() == key) {
         return CliGate { enabled: true, status: None };
     }
-    let installed = status.and_then(|status| match option {
-        CODEX_CLI_OPTION => status.codex_installed,
-        CLAUDE_CODE_CLI_OPTION => status.claude_code_installed,
-        _ => None,
-    });
+    let installed = status.and_then(|status| cli_installed(status, option));
     let guest =
         status.is_some_and(|status| status.effective_backend == Some(IsolationClass::MicroVm));
     let label = match (installed, guest) {

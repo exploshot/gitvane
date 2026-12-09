@@ -17,7 +17,7 @@ where
 {
     let options = SETTING_DESCRIPTORS
         .iter()
-        .filter(|descriptor| descriptor.key == key)
+        .filter(|descriptor| descriptor.id.key() == key)
         .filter_map(|descriptor| match descriptor.kind {
             SettingKind::Choice { options } => Some(options),
             _ => None,

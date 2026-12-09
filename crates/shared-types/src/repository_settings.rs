@@ -1,7 +1,6 @@
+use crate::settings_id::SettingId;
 use crate::settings_schema::{
-    FETCH_PRUNE_KEY, FETCH_TAGS_KEY, OS_SANDBOX_AGENTS_DEFAULT, OS_SANDBOX_AGENTS_KEY,
-    PULL_REQUESTS_AUTOMATIC_SYNC_KEY, STRUCTURAL_MERGE_DEFAULT, STRUCTURAL_MERGE_KEY,
-    SettingDescriptor,
+    OS_SANDBOX_AGENTS_DEFAULT, STRUCTURAL_MERGE_DEFAULT, SettingDescriptor,
 };
 use serde::{Deserialize, Serialize};
 
@@ -42,16 +41,16 @@ impl RepositorySettings {
         self.os_sandbox_agents_enabled.or(Some(OS_SANDBOX_AGENTS_DEFAULT)) == Some(true)
     }
 
-    pub fn toggle(&self, key: &str) -> Option<bool> {
-        let stored = match key {
-            STRUCTURAL_MERGE_KEY => self.structural_merge_enabled,
-            OS_SANDBOX_AGENTS_KEY => self.os_sandbox_agents_enabled,
-            PULL_REQUESTS_AUTOMATIC_SYNC_KEY => self.pull_requests.automatic_sync,
-            FETCH_PRUNE_KEY => self.git.fetch.prune,
-            FETCH_TAGS_KEY => self.git.fetch.tags,
+    pub fn toggle(&self, id: SettingId) -> Option<bool> {
+        let stored = match id {
+            SettingId::StructuralMerge => self.structural_merge_enabled,
+            SettingId::OsSandboxAgents => self.os_sandbox_agents_enabled,
+            SettingId::PullRequestsAutomaticSync => self.pull_requests.automatic_sync,
+            SettingId::FetchPrune => self.git.fetch.prune,
+            SettingId::FetchTags => self.git.fetch.tags,
             _ => return None,
         };
-        stored.or_else(|| SettingDescriptor::repository_toggle_default(key))
+        stored.or_else(|| SettingDescriptor::repository_toggle_default(id))
     }
 
     pub fn apply(&mut self, operation: RepositorySettingsOperation) {
@@ -88,13 +87,15 @@ pub enum RepositorySettingsOperation {
 }
 
 impl RepositorySettingsOperation {
-    pub fn set(key: &str, enabled: bool) -> Option<Self> {
-        match key {
-            STRUCTURAL_MERGE_KEY => Some(Self::SetStructuralMergeEnabled(enabled)),
-            OS_SANDBOX_AGENTS_KEY => Some(Self::SetOsSandboxAgentsEnabled(enabled)),
-            PULL_REQUESTS_AUTOMATIC_SYNC_KEY => Some(Self::SetPullRequestsAutomaticSync(enabled)),
-            FETCH_PRUNE_KEY => Some(Self::SetFetchPrune(enabled)),
-            FETCH_TAGS_KEY => Some(Self::SetFetchTags(enabled)),
+    pub fn set(id: SettingId, enabled: bool) -> Option<Self> {
+        match id {
+            SettingId::StructuralMerge => Some(Self::SetStructuralMergeEnabled(enabled)),
+            SettingId::OsSandboxAgents => Some(Self::SetOsSandboxAgentsEnabled(enabled)),
+            SettingId::PullRequestsAutomaticSync => {
+                Some(Self::SetPullRequestsAutomaticSync(enabled))
+            }
+            SettingId::FetchPrune => Some(Self::SetFetchPrune(enabled)),
+            SettingId::FetchTags => Some(Self::SetFetchTags(enabled)),
             _ => None,
         }
     }

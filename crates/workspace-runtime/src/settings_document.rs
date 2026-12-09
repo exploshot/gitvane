@@ -5,10 +5,9 @@ use serde::Serialize;
 use serde_json::Value;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::durable::check_keyboard_bindings;
-use shared_types::settings_id::SettingChoice;
+use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{
-    MICROVM_SCRATCH_ROOT_KEY, NumberUnit, OS_SANDBOX_AGENTS_KEY, SETTING_DESCRIPTORS,
-    STRUCTURAL_MERGE_KEY, SettingDescriptor, SettingKind, SettingScope,
+    NumberUnit, SETTING_DESCRIPTORS, SettingDescriptor, SettingKind, SettingScope,
 };
 use shared_types::{
     AppSettings, Ecosystem, REVIEW_RELATION_KINDS, RepositorySettings, ReviewDerivationRule,
@@ -116,7 +115,7 @@ impl NumberBounds {
 pub enum SettingDisplay {
     Toggle(bool),
     UnsetToggle,
-    Choice { options: &'static [SettingChoice], current: String },
+    Choice { options: &'static [SettingChoice], current: SettingChoice },
     Number { value: u64, bounds: NumberBounds },
     Text(String),
     UnsetText,
@@ -226,7 +225,7 @@ fn display(
     value: Option<&Value>,
     seed: &Value,
 ) -> Result<SettingDisplay> {
-    let key = descriptor.key;
+    let key = descriptor.id.key();
     match (descriptor.kind, value) {
         (SettingKind::Toggle | SettingKind::RepositoryToggle { .. }, Some(Value::Bool(on))) => {
             Ok(SettingDisplay::Toggle(*on))
@@ -234,9 +233,12 @@ fn display(
         (SettingKind::Toggle | SettingKind::RepositoryToggle { .. }, None) => {
             Ok(SettingDisplay::UnsetToggle)
         }
-        (SettingKind::Choice { options }, Some(Value::String(current))) => {
-            Ok(SettingDisplay::Choice { options, current: current.clone() })
-        }
+        (SettingKind::Choice { options }, Some(Value::String(stored))) => options
+            .iter()
+            .copied()
+            .find(|choice| choice.value() == stored)
+            .map(|current| SettingDisplay::Choice { options, current })
+            .ok_or_else(|| refusal(key, SettingsEditRejection::StoredValueMismatch)),
         (SettingKind::Number { min, max, step, unit }, Some(Value::Number(number))) => number
             .as_u64()
             .ok_or_else(|| refusal(key, SettingsEditRejection::StoredNumberInvalid))
@@ -264,7 +266,7 @@ fn written_value(
     existing: &Value,
     value: SettingValue,
 ) -> Result<Value> {
-    let key = descriptor.key;
+    let key = descriptor.id.key();
     match (descriptor.kind, value) {
         (SettingKind::Bindings, SettingValue::Bindings(bindings)) => {
             check_keyboard_bindings(&bindings).map_err(|reason| refusal(key, reason))?;
@@ -290,7 +292,7 @@ fn written_value(
             Ok(Value::Null)
         }
         (SettingKind::Text, SettingValue::Text(text))
-            if key == MICROVM_SCRATCH_ROOT_KEY && text.trim().is_empty() =>
+            if descriptor.id == SettingId::MicrovmScratchRoot && text.trim().is_empty() =>
         {
             Ok(Value::Null)
         }
@@ -299,10 +301,10 @@ fn written_value(
     }
 }
 
-fn inherited_toggle(effective: &EffectiveSettings, key: &str) -> Option<bool> {
-    match key {
-        STRUCTURAL_MERGE_KEY => Some(effective.structural_merge.value),
-        OS_SANDBOX_AGENTS_KEY => Some(effective.os_sandbox_agents.value),
+fn inherited_toggle(effective: &EffectiveSettings, id: SettingId) -> Option<bool> {
+    match id {
+        SettingId::StructuralMerge => Some(effective.structural_merge.value),
+        SettingId::OsSandboxAgents => Some(effective.os_sandbox_agents.value),
         _ => None,
     }
 }
@@ -314,9 +316,9 @@ fn build_row(
     effective: &EffectiveSettings,
     seed: &Value,
 ) -> Result<SettingRow> {
-    let key = descriptor.key;
+    let key = descriptor.id.key();
     let overridden = lookup(repository, key).filter(|value| !value.is_null());
-    let inherited = inherited_toggle(effective, key).map(Value::Bool);
+    let inherited = inherited_toggle(effective, descriptor.id).map(Value::Bool);
     let (value, origin) = match (descriptor.scope, overridden) {
         (SettingScope::Global, _) => (lookup(app, key), Origin::Global),
         (SettingScope::Repository, Some(value)) => (Some(value), Origin::Overridden),
@@ -372,7 +374,7 @@ impl SettingsDocument {
         let key = edit.key;
         let descriptor = SETTING_DESCRIPTORS
             .iter()
-            .find(|descriptor| descriptor.key == key)
+            .find(|descriptor| descriptor.id.key() == key)
             .ok_or_else(|| refusal(key, SettingsEditRejection::UnknownKey))?;
         if descriptor.scope != scope {
             return Err(refusal(key, SettingsEditRejection::WrongScope));

@@ -10,7 +10,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{TryRecvError, channel};
 
-use git_engine::signing::OPENPGP;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
@@ -19,6 +18,7 @@ use gpui::{
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
+use shared_types::settings_id::SettingChoice;
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use store::{SqlStore, get_workspace_session};
 use workspace_runtime::repository_settings;
@@ -1004,15 +1004,14 @@ impl SettingsView {
                         MessageKind::SettingsFailed,
                         Some(key.to_owned()),
                         copy::SETTINGS_NUMBER_REJECTED,
-                        copy::number_rejection(
-                            &Error::SettingsEdit { key, reason }.to_string(),
-                            &text,
-                        ),
+                        copy::labelled(&Error::SettingsEdit { key, reason }.to_string(), &text),
                         cx,
                     )
                 }
             },
-            SettingDisplay::Choice { current, .. } if current == text => self.revert_preview(cx),
+            SettingDisplay::Choice { current, .. } if current.value() == text => {
+                self.revert_preview(cx)
+            }
             SettingDisplay::Choice { .. } => {
                 self.previewing = false;
                 self.apply_edit(
@@ -1394,7 +1393,7 @@ impl SettingsView {
                     setting_row(
                         row,
                         scope,
-                        state(row.descriptor.key),
+                        state(row.descriptor.id.key()),
                         &handlers,
                         SettingRowHost { window: &mut *window, cx: &mut *cx },
                     )
@@ -1404,7 +1403,7 @@ impl SettingsView {
                     matches!(
                         &row.display,
                         SettingDisplay::Choice { current, .. }
-                            if row.key == SigningKey::Format && current == OPENPGP
+                            if row.key == SigningKey::Format && *current == SettingChoice::OpenPgp
                     )
                 });
                 let signing = (!page.signing.is_empty()).then(|| {

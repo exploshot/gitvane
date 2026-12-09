@@ -79,14 +79,14 @@ fn typed_click(
     }
 }
 
-fn accent_color(key: &'static str, option: SettingChoice) -> Option<u32> {
+fn accent_color(key: &str, option: SettingChoice) -> Option<u32> {
     (key == ACCENT_KEY).then(|| theme::accent_swatch(option.value())).flatten()
 }
 
 fn choice_control(
     key: &'static str,
     options: &'static [SettingChoice],
-    current: &str,
+    current: SettingChoice,
     editing: Option<&str>,
     status: Option<&AgentSettingsStatus>,
     enabled: bool,
@@ -94,12 +94,12 @@ fn choice_control(
 ) -> Div {
     let shown = match editing {
         Some(buffer) => buffer,
-        None => current,
+        None => current.value(),
     };
     let choices =
         div().flex().whitespace_nowrap().gap_2().children(options.iter().copied().map(|option| {
             let label = copy::choice_label(option);
-            let gate = cli_gate(key, option.value(), status);
+            let gate = cli_gate(key, option, status);
             let selected = option.value() == shown;
             let id = setting_control_id(key, option.value());
             match accent_color(key, option) {
@@ -281,11 +281,11 @@ fn control(
             press(set_click(&handlers.edit, key, SettingValue::Toggle(!on))),
         )),
         SettingDisplay::UnsetToggle => unset_toggle_control(key, handlers),
-        SettingDisplay::Choice { options: [only], current } if only.value() == current.as_str() => {
+        SettingDisplay::Choice { options: [only], current } if only == current => {
             div().child(muted_text(copy::choice_label(*only)))
         }
         SettingDisplay::Choice { options, current } => {
-            choice_control(key, options, current, editing, state.agent_status, enabled, handlers)
+            choice_control(key, options, *current, editing, state.agent_status, enabled, handlers)
         }
         SettingDisplay::Number { value, bounds } => {
             number_control(key, *value, *bounds, editing, enabled, handlers, host)
@@ -333,7 +333,7 @@ pub fn setting_row(
     handlers: &SettingRowHandlers,
     host: SettingRowHost,
 ) -> Div {
-    let key = row.descriptor.key;
+    let key = row.descriptor.id.key();
     let id = row.descriptor.id;
     let (label, description) = (copy::setting_label(id), copy::setting_description(id));
     let reset = row.modified.then(|| {

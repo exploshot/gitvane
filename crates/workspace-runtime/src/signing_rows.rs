@@ -1,8 +1,7 @@
 use std::path::Path;
 
 use git_engine::signing::{
-    COMMIT_KEY, FALSE, FORMAT_KEY, KEY_KEY, OPENPGP, PROGRAM_KEY, SSH, SSH_PROGRAM_KEY, TAG_KEY,
-    TRUE, X509,
+    COMMIT_KEY, FALSE, FORMAT_KEY, KEY_KEY, PROGRAM_KEY, SSH_PROGRAM_KEY, TAG_KEY, TRUE,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_id::SettingChoice;
@@ -57,11 +56,11 @@ pub struct SigningRow {
     pub effective: Option<SourcedSigningValue>,
 }
 
-fn format_name(format: SigningFormat) -> &'static str {
+fn format_choice(format: SigningFormat) -> SettingChoice {
     match format {
-        SigningFormat::Openpgp => OPENPGP,
-        SigningFormat::Ssh => SSH,
-        SigningFormat::X509 => X509,
+        SigningFormat::Openpgp => SettingChoice::OpenPgp,
+        SigningFormat::Ssh => SettingChoice::Ssh,
+        SigningFormat::X509 => SettingChoice::X509,
     }
 }
 
@@ -77,10 +76,7 @@ pub fn signing_rows(settings: &SigningSettings) -> Vec<SigningRow> {
     let displays = [
         (
             SigningKey::Format,
-            SettingDisplay::Choice {
-                options: &FORMATS,
-                current: format_name(global.format).to_owned(),
-            },
+            SettingDisplay::Choice { options: &FORMATS, current: format_choice(global.format) },
             effective.map(|values| &values.format),
         ),
         (SigningKey::Key, text(&global.key), effective.map(|values| &values.key)),

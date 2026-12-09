@@ -111,7 +111,6 @@ pub const EFFECT_WORKTREE_PARENT_DEFAULT: &str = "Beside the repository folder";
 pub const EFFECT_WORKTREE_PREFIX_NONE: &str = "None, new branches keep the name you give them";
 pub const SETTINGS_SESSION_READ_FAILED: &str = "Could not read the saved session for Settings";
 pub const SETTINGS_SESSION_READ_GROUP: &str = "settings-session-read";
-const EFFECT_LINE_SEPARATOR: &str = ": ";
 const PLURAL_SUFFIX: char = 's';
 const SINGULAR_COUNT: u64 = 1;
 pub const APPEARANCE_PREVIEW_TITLE: &str = "Preview";
@@ -251,10 +250,6 @@ pub const fn choice_label(choice: SettingChoice) -> &'static str {
         SettingChoice::Ssh => "SSH",
         SettingChoice::X509 => "X.509",
     }
-}
-
-pub fn number_rejection(reason: &str, text: &str) -> String {
-    format!("{reason}: {text}")
 }
 
 pub fn invalid_group(scope: SettingScope) -> &'static str {
@@ -419,26 +414,40 @@ pub fn effect_accounts(count: usize) -> String {
     super::plural(count, "account", "accounts")
 }
 
-pub fn effect_density(value: &str) -> Option<&'static str> {
-    match value {
-        "comfortable" => Some("Rows, lists and panels use the standard spacing."),
-        "compact" => Some("Rows, lists and panels are tighter, so more fit on screen."),
-        "spacious" => Some("Rows, lists and panels have extra room around them."),
-        _ => None,
+pub const fn effect_choice(choice: SettingChoice) -> Option<&'static str> {
+    match choice {
+        SettingChoice::Comfortable => Some("Rows, lists and panels use the standard spacing."),
+        SettingChoice::Compact => {
+            Some("Rows, lists and panels are tighter, so more fit on screen.")
+        }
+        SettingChoice::Spacious => Some("Rows, lists and panels have extra room around them."),
+        SettingChoice::System => Some("The interface follows the operating system appearance."),
+        SettingChoice::Light => Some("The interface always uses the light theme."),
+        SettingChoice::Dark => Some("The interface always uses the dark theme."),
+        SettingChoice::Violet
+        | SettingChoice::Blue
+        | SettingChoice::Teal
+        | SettingChoice::Rose
+        | SettingChoice::Amber
+        | SettingChoice::Fluid
+        | SettingChoice::Readable
+        | SettingChoice::Ancestors
+        | SettingChoice::Descendants
+        | SettingChoice::Both
+        | SettingChoice::Unified
+        | SettingChoice::Split
+        | SettingChoice::FastForwardOrMerge
+        | SettingChoice::Merge
+        | SettingChoice::Rebase
+        | SettingChoice::Codex
+        | SettingChoice::ClaudeCode
+        | SettingChoice::MicroVm
+        | SettingChoice::Off
+        | SettingChoice::Allowlist
+        | SettingChoice::OpenPgp
+        | SettingChoice::Ssh
+        | SettingChoice::X509 => None,
     }
-}
-
-pub fn effect_theme(value: &str) -> Option<&'static str> {
-    match value {
-        "system" => Some("The interface follows the operating system appearance."),
-        "light" => Some("The interface always uses the light theme."),
-        "dark" => Some("The interface always uses the dark theme."),
-        _ => None,
-    }
-}
-
-pub fn effect_line(label: &str, value: &str) -> String {
-    format!("{label}{EFFECT_LINE_SEPARATOR}{value}")
 }
 
 pub fn overridden_settings(count: usize) -> String {

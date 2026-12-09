@@ -22,7 +22,9 @@ fn number_rows(document: &SettingsDocument) -> Vec<(&'static str, u64, NumberBou
     document
         .rows(SettingScope::Global)
         .filter_map(|row| match row.display {
-            SettingDisplay::Number { value, bounds } => Some((row.descriptor.key, value, bounds)),
+            SettingDisplay::Number { value, bounds } => {
+                Some((row.descriptor.id.key(), value, bounds))
+            }
             _ => None,
         })
         .collect()

@@ -71,8 +71,10 @@ fn only_inherit_less_repository_toggles_are_unset() {
 fn map_rows_write_typed_values_and_refuse_conflicting_chords() {
     let document = document(None);
     let map_keys = [BINDINGS_KEY, ECOSYSTEMS_KEY, REVIEW_ORDER_KEY];
-    let population =
-        SETTING_DESCRIPTORS.iter().filter(|descriptor| map_keys.contains(&descriptor.key)).count();
+    let population = SETTING_DESCRIPTORS
+        .iter()
+        .filter(|descriptor| map_keys.contains(&descriptor.id.key()))
+        .count();
     assert_eq!(population, map_keys.len());
     let conflict = document
         .change(

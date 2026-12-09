@@ -163,7 +163,3 @@ impl SettingChoice {
         }
     }
 }
-
-pub fn find_choice(options: &[SettingChoice], value: &str) -> Option<SettingChoice> {
-    options.iter().copied().find(|choice| choice.value() == value)
-}

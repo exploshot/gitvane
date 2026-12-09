@@ -8,6 +8,7 @@ use crate::theme::{self, AppearanceDraft};
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
+use shared_types::settings_id::SettingId;
 use shared_types::settings_schema::{
     MICRO_VM_ONLY_KEYS, SETTING_DESCRIPTORS, SettingCategory, SettingDescriptor, SettingGroup,
     SettingScope,
@@ -15,13 +16,13 @@ use shared_types::settings_schema::{
 use workspace_runtime::settings_document::{Origin, SettingDisplay, SettingRow, SettingsDocument};
 use workspace_runtime::signing_rows::SigningRow;
 
-pub const ACCENT_KEY: &str = "appearance.accent";
-pub const FONT_SIZE_KEY: &str = "appearance.fontSizePx";
-pub const SCALE_PERCENT_KEY: &str = "appearance.scalePercent";
+pub const ACCENT_KEY: &str = SettingId::Accent.key();
+pub const FONT_SIZE_KEY: &str = SettingId::FontSizePx.key();
+pub const SCALE_PERCENT_KEY: &str = SettingId::ScalePercent.key();
 const SEARCH_FIELD_SEPARATOR: &str = "\n";
 
 pub fn setting_enabled(key: &str, status: Option<&AgentSettingsStatus>) -> bool {
-    !MICRO_VM_ONLY_KEYS.contains(&key)
+    !MICRO_VM_ONLY_KEYS.iter().any(|id| id.key() == key)
         || status.is_some_and(|status| status.effective_backend == Some(IsolationClass::MicroVm))
 }
 
@@ -154,7 +155,7 @@ fn search_text() -> &'static [String] {
             .map(|descriptor| {
                 [
                     copy::setting_label(descriptor.id),
-                    descriptor.key,
+                    descriptor.id.key(),
                     copy::setting_description(descriptor.id),
                     descriptor.keywords,
                     descriptor.section,
@@ -288,7 +289,7 @@ impl SettingsModel {
     pub fn row(&self, key: &str) -> Option<&SettingRow> {
         match &self.state {
             SettingsState::Loaded(document) => {
-                document.rows(self.scope).find(|row| row.descriptor.key == key)
+                document.rows(self.scope).find(|row| row.descriptor.id.key() == key)
             }
             SettingsState::Unavailable => None,
         }
@@ -299,7 +300,7 @@ impl SettingsModel {
             SettingsState::Loaded(document) => document
                 .rows(SettingScope::Repository)
                 .filter(|row| row.origin == Origin::Overridden)
-                .map(|row| row.descriptor.key)
+                .map(|row| row.descriptor.id.key())
                 .collect(),
             SettingsState::Unavailable => Vec::new(),
         }
@@ -325,7 +326,7 @@ impl SettingsModel {
                 .rows(SettingScope::Global)
                 .find_map(|row| match &row.display {
                     SettingDisplay::Bindings(bindings) => {
-                        Some((row.descriptor.key, bindings.clone()))
+                        Some((row.descriptor.id.key(), bindings.clone()))
                     }
                     _ => None,
                 })
@@ -365,7 +366,7 @@ impl SettingsModel {
                         category.is_none_or(|category| row.descriptor.category == category)
                             && matching
                                 .iter()
-                                .any(|descriptor| descriptor.key == row.descriptor.key)
+                                .any(|descriptor| descriptor.id.key() == row.descriptor.id.key())
                     })
                     .collect(),
                 SettingsState::Unavailable => Vec::new(),

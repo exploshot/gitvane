@@ -17,7 +17,8 @@ fn rows(scope: SettingScope) -> Vec<&'static SettingDescriptor> {
 
 fn keys(scope: SettingScope) -> BTreeSet<String> {
     let rows = rows(scope);
-    let keys: BTreeSet<String> = rows.iter().map(|descriptor| descriptor.key.to_owned()).collect();
+    let keys: BTreeSet<String> =
+        rows.iter().map(|descriptor| descriptor.id.key().to_owned()).collect();
     assert_eq!(keys.len(), rows.len(), "duplicate descriptor rows in {scope:?}");
     keys
 }
@@ -44,11 +45,11 @@ fn covering_key(leaf: &str, scope: SettingScope) -> String {
     let covering: Vec<&str> = rows(scope)
         .into_iter()
         .filter(|descriptor| {
-            descriptor.key == leaf
+            descriptor.id.key() == leaf
                 || (matches!(descriptor.kind, SettingKind::Bindings | SettingKind::ReviewOrder)
-                    && leaf.starts_with(&format!("{}{PATH_SEPARATOR}", descriptor.key)))
+                    && leaf.starts_with(&format!("{}{PATH_SEPARATOR}", descriptor.id.key())))
         })
-        .map(|descriptor| descriptor.key)
+        .map(|descriptor| descriptor.id.key())
         .collect();
     assert_eq!(covering.len(), 1, "leaf {leaf} must be covered by exactly one descriptor");
     covering[0].to_owned()
@@ -97,7 +98,7 @@ fn every_choice_option_deserializes_into_its_field_and_other_strings_do_not() {
     let choices: Vec<(&str, &[SettingChoice])> = rows(SettingScope::Global)
         .into_iter()
         .filter_map(|descriptor| match descriptor.kind {
-            SettingKind::Choice { options } => Some((descriptor.key, options)),
+            SettingKind::Choice { options } => Some((descriptor.id.key(), options)),
             _ => None,
         })
         .collect();
@@ -126,7 +127,7 @@ fn every_choice_option_deserializes_into_its_field_and_other_strings_do_not() {
 fn no_descriptor_key_names_a_secret() {
     assert!(!SETTING_DESCRIPTORS.is_empty());
     assert!(SETTING_DESCRIPTORS.iter().all(|descriptor| {
-        let key = descriptor.key.to_ascii_lowercase();
+        let key = descriptor.id.key().to_ascii_lowercase();
         !SECRET_KEY_FRAGMENTS.iter().any(|fragment| key.contains(fragment))
     }));
 }

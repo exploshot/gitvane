@@ -99,7 +99,7 @@ fn unset_repository_toggles_show_their_descriptor_default_and_explicit_false_sur
     let toggles: Vec<(&str, bool)> = SETTING_DESCRIPTORS
         .iter()
         .filter_map(|descriptor| match descriptor.kind {
-            SettingKind::RepositoryToggle { default } => Some((descriptor.key, default)),
+            SettingKind::RepositoryToggle { default } => Some((descriptor.id.key(), default)),
             _ => None,
         })
         .collect();

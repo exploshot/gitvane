@@ -7,7 +7,7 @@ use gpui::Context;
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::copy;
-use crate::jobs::{JobCanceller, JobOutcome};
+use crate::jobs::{JobCanceller, JobOutcome, JobTracking};
 use crate::messages::failure_detail;
 use crate::model::AgentTaskDraft;
 use crate::runtime::RuntimeFuture;
@@ -110,9 +110,11 @@ impl AgentsView {
                 copy::AGENT_RUNS_START_GROUP,
             )
             .failing(on_failed),
-            Some(canceller),
-            StartedRun::outcome,
-            StartedRun::cancel_notice,
+            JobTracking {
+                canceller: Some(canceller),
+                classify: StartedRun::outcome,
+                residual: StartedRun::cancel_notice,
+            },
             work,
             move |view, started, cx| {
                 on_started(view);

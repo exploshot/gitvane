@@ -52,9 +52,11 @@ pub fn card_sections(card: &CardView) -> Div {
     )
 }
 
+pub type SourcePick = Rc<dyn Fn(usize, &mut App)>;
+
 pub struct SourcePicker {
     pub items: Vec<(String, bool)>,
-    pub on_pick: Rc<dyn Fn(usize, &mut App)>,
+    pub on_pick: SourcePick,
 }
 
 fn source_picker(picker: &SourcePicker) -> Div {

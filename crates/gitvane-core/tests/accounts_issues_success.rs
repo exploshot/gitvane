@@ -789,7 +789,9 @@ fn preview_operations(
 fn preview_outcomes(result: TrackerPreviewResult) -> Vec<TrackerIssueOutcome> {
     match result {
         TrackerPreviewResult::Preview(outcome) => vec![outcome],
-        TrackerPreviewResult::Warmed(outcomes) => outcomes,
+        TrackerPreviewResult::Warmed(outcomes) | TrackerPreviewResult::Sourced(outcomes) => {
+            outcomes
+        }
         TrackerPreviewResult::Cancelled => panic!("unexpected preview cancellation result"),
     }
 }

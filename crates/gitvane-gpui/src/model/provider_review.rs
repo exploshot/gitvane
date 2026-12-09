@@ -1554,7 +1554,7 @@ impl ProviderReviewModel {
         }
         let metadata = metadata_change(file);
         match (file.patch.as_deref(), metadata) {
-            (Some(patch), Some(change)) if patch.is_empty() => Some(change),
+            (Some(""), Some(change)) => Some(change),
             (None, Some(change)) if file.additions.zip(file.deletions) == Some((0, 0)) => {
                 Some(change)
             }

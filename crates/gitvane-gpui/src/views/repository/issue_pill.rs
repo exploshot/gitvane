@@ -1,14 +1,14 @@
 use gitvane_core::issue_references::parse_issue_references;
 use std::rc::Rc;
 
-use gpui::{App, Context, Entity, Pixels, Point};
+use gpui::{Context, Entity, Pixels, Point};
 use shared_errors::Error;
 use shared_types::TrackerIssueOutcome;
 
 use super::RepositoryView;
 use crate::copy;
 use crate::model::{CardView, PillCardBody};
-use crate::molecules::SourcePicker;
+use crate::molecules::{SourcePick, SourcePicker};
 use crate::views::CardOpened;
 
 const ISSUE_SOURCES_EMPTY: &str = "no tracker returned an outcome for this issue";
@@ -198,7 +198,7 @@ impl RepositoryView {
             return None;
         }
         let entity = entity.clone();
-        let on_pick: Rc<dyn Fn(usize, &mut App)> = Rc::new(move |index, cx| {
+        let on_pick: SourcePick = Rc::new(move |index, cx| {
             let key = key.clone();
             entity.update(cx, |view, cx| {
                 view.issue_pill.choose(&key, index);

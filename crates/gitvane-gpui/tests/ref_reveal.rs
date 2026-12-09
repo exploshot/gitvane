@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{GRAPH_LIST_SELECTOR, commit_row_selector, ref_row_selector};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
@@ -16,6 +17,7 @@ use gitvane_gpui::views::{AppShell, DashboardView, RepositoryEvent};
 use gpui::{
     AppContext, Entity, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
 };
+use providers::transport::SpendCaller;
 use shared_types::durable::DEFAULT_GRAPH_PAGE_SIZE;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
@@ -340,11 +342,20 @@ fn mount<'a>(
     cx: &'a mut TestAppContext,
     tokio: &Runtime,
     session: Arc<DashboardSession>,
+    data: &Path,
     repository: &Path,
 ) -> Mounted<'a> {
+    let database = session.store();
+    let environment = Arc::new(
+        ProviderEnvironment::from_store(Arc::clone(&database), SpendCaller::ManualRefresh)
+            .expect("provider environment"),
+    );
+    let cache = Arc::new(store::open_gui_cache_store(data).expect("cache store"));
     let canonical =
         tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
-    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))
+        .with_providers(environment, cache)
+        .with_dependency_insights(database, data.to_path_buf());
     let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
     let messages = cx.new(|_| MessageCentre::new());
     let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
@@ -396,7 +407,7 @@ fn clicking_any_ref_beyond_the_first_window_reveals_it_and_the_whole_history_sta
     }
     let first = git(&repository, &["rev-parse", "main"]);
     let last = git(&repository, &["rev-list", "--max-parents=0", "main"]);
-    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let mut mounted = mount(&mut cx, &tokio, session, data.path(), &repository);
     let ids = [mounted.ref_id("branch:", TARGET_BRANCH), mounted.ref_id(TAG_ID_PREFIX, TARGET_TAG)];
     assert!(!mounted.visible(&targets[0].1), "target is already inside the first window");
     for (id, (name, sha)) in ids.iter().zip(&targets) {
@@ -417,7 +428,7 @@ fn a_watch_refresh_before_and_after_a_reveal_lands_keeps_the_target_selected_and
     let target = git(&repository, &["rev-parse", TARGET_BRANCH]);
     let data = tempfile::tempdir().expect("data");
     let session = open_session(&tokio, data.path());
-    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let mut mounted = mount(&mut cx, &tokio, session, data.path(), &repository);
     let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
     assert!(!mounted.visible(&target), "target is already inside the first window");
     click_support::click(mounted.cx, ref_row_selector(&id));
@@ -445,7 +456,7 @@ fn a_watch_reload_while_revealed_shows_a_commit_added_after_the_reveal() {
     let target = git(&repository, &["rev-parse", TARGET_BRANCH]);
     let data = tempfile::tempdir().expect("data");
     let session = open_session(&tokio, data.path());
-    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let mut mounted = mount(&mut cx, &tokio, session, data.path(), &repository);
     let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
     click_support::click(mounted.cx, ref_row_selector(&id));
     mounted.reveal_lands(&target, "before the reload");
@@ -475,7 +486,7 @@ fn a_reload_driven_reveal_leaves_no_history_job_running() {
     let target = git(&repository, &["rev-parse", TARGET_BRANCH]);
     let data = tempfile::tempdir().expect("data");
     let session = open_session(&tokio, data.path());
-    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let mut mounted = mount(&mut cx, &tokio, session, data.path(), &repository);
     let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
     click_support::click(mounted.cx, ref_row_selector(&id));
     mounted.reveal_lands(&target, "before the reload");
@@ -507,7 +518,7 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
     assert_ne!(deep, local);
     let data = tempfile::tempdir().expect("data");
     let session = open_session(&tokio, data.path());
-    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let mut mounted = mount(&mut cx, &tokio, session, data.path(), &repository);
     let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
     assert!(mounted.visible(&local), "the local commit is outside the first window");
     assert!(!mounted.visible(&deep), "the deep commit is inside the first window");
@@ -546,7 +557,7 @@ fn a_reveal_against_a_cold_or_stale_index_answers_without_a_store_error() {
         assert_eq!(sha, target);
         assert!(matches!(outcome, RevealOutcome::Window(_)));
     }
-    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let mut mounted = mount(&mut cx, &tokio, session, data.path(), &repository);
     let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
     click_support::click(mounted.cx, ref_row_selector(&id));
     mounted.reveal_lands(&target, "after a cold index");
@@ -562,7 +573,7 @@ fn a_reveal_superseded_during_a_reload_and_a_view_closed_mid_reveal_leave_no_job
     let local = git(&repository, &["rev-list", "--max-parents=0", "main"]);
     let data = tempfile::tempdir().expect("data");
     let session = open_session(&tokio, data.path());
-    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let mut mounted = mount(&mut cx, &tokio, session, data.path(), &repository);
     let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
     click_support::click(mounted.cx, ref_row_selector(&id));
     mounted.reveal_lands(&deep, "before the reload");
@@ -603,7 +614,7 @@ fn revealing_a_tip_a_mid_history_commit_and_the_root_over_a_warm_index_lands_on_
     let session = open_session(&tokio, data.path());
     let canonical = tokio.block_on(session.open_repository(repository.clone())).expect("canonical");
     index_position(&tokio, &session, &canonical, &oldest);
-    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let mut mounted = mount(&mut cx, &tokio, session, data.path(), &repository);
     let targets = [(LATENCY_MID_BRANCH, middle), (LATENCY_ROOT_BRANCH, oldest), ("main", tip)];
     mounted.wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
     for (name, sha) in &targets {

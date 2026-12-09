@@ -22,7 +22,7 @@ use crate::contract::{
     time::Timestamp,
 };
 use crate::github::{
-    borrow_path, confirm_retarget, map_page, map_write, page_query, positive_number,
+    borrow_path, map_page, map_write, page_query, positive_number, settle_retarget,
 };
 use crate::token_scope::TokenWriteAccess;
 use crate::transport::{
@@ -1217,25 +1217,15 @@ impl GitlabAdapter {
         ]);
         let outcome =
             self.client.put(&borrow_path(&path), json!({ "target_branch": target_branch })).await?;
-        let (_written, fault) = match outcome.into_parts() {
-            Ok(parts) => parts,
-            Err(uncertain) => return Ok(uncertain),
-        };
-        let verified = match self.change_request_once(repository, number).await {
-            Ok(verified) => verified,
-            Err(_) => return Ok(WriteOutcome::uncertain()),
-        };
-        match confirm_retarget(
-            verified,
+        settle_retarget(
+            outcome,
+            self.change_request_once(repository, number),
             &expected_head,
             &target_branch,
             number,
-            fault,
             self.scope().instance().kind().label(),
-        ) {
-            Ok(outcome) => Ok(outcome),
-            Err(_) => Ok(WriteOutcome::uncertain()),
-        }
+        )
+        .await
     }
     pub async fn create_change_request(
         &self,

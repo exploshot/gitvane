@@ -474,11 +474,11 @@ impl GitlabAdapter {
     }
 }
 
-fn parse_gitlab_base_oids(
-    response: &Value,
+fn expected_merge_request_nodes<'a>(
+    response: &'a Value,
     repository: &RepositoryIdentity,
     expected_iids: &[u32],
-) -> Result<BTreeMap<u32, String>> {
+) -> Result<(&'a Vec<Value>, BTreeSet<u32>)> {
     let data = wire::object(response, "data")?;
     let project = wire::object(data, "project")?;
     if wire::text(project, "fullPath")? != repository.locator().full_path() {
@@ -492,15 +492,28 @@ fn parse_gitlab_base_oids(
     if nodes.len() != expected_iids.len() {
         return Err(wire::rejected("mergeRequests.nodes"));
     }
-    let expected: BTreeSet<_> = expected_iids.iter().copied().collect();
+    Ok((nodes, expected_iids.iter().copied().collect()))
+}
+
+fn expected_node_iid(node: &Value, expected: &BTreeSet<u32>) -> Result<u32> {
+    let iid = wire::text(node, "iid")?
+        .parse::<u64>()
+        .map_err(|_| wire::rejected("mergeRequests.nodes.iid"))?;
+    let iid = checked_pr_number(iid)?;
+    if expected.contains(&iid) { Ok(iid) } else { Err(wire::rejected("mergeRequests.nodes.iid")) }
+}
+
+fn parse_gitlab_base_oids(
+    response: &Value,
+    repository: &RepositoryIdentity,
+    expected_iids: &[u32],
+) -> Result<BTreeMap<u32, String>> {
+    let (nodes, expected) = expected_merge_request_nodes(response, repository, expected_iids)?;
     let mut base_oids = BTreeMap::new();
     let mut seen = BTreeSet::new();
     for node in nodes {
-        let iid = wire::text(node, "iid")?
-            .parse::<u64>()
-            .map_err(|_| wire::rejected("mergeRequests.nodes.iid"))?;
-        let iid = checked_pr_number(iid)?;
-        if !expected.contains(&iid) || !seen.insert(iid) {
+        let iid = expected_node_iid(node, &expected)?;
+        if !seen.insert(iid) {
             return Err(wire::rejected("mergeRequests.nodes.iid"));
         }
         if let Some(diff_refs) = wire::optional_object(node, "diffRefs")?
@@ -902,27 +915,11 @@ fn parse_gitlab_reviewer_states(
     repository: &RepositoryIdentity,
     expected_iids: &[u32],
 ) -> Result<BTreeMap<u32, Vec<PullRequestReviewer>>> {
-    let data = wire::object(response, "data")?;
-    let project = wire::object(data, "project")?;
-    if wire::text(project, "fullPath")? != repository.locator().full_path() {
-        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
-    }
-    let merge_requests = wire::object(project, "mergeRequests")?;
-    if wire::flag(wire::object(merge_requests, "pageInfo")?, "hasNextPage")? {
-        return Err(wire::rejected("mergeRequests.pageInfo"));
-    }
-    let nodes = wire::list(merge_requests, "nodes")?;
-    if nodes.len() != expected_iids.len() {
-        return Err(wire::rejected("mergeRequests.nodes"));
-    }
-    let expected: BTreeSet<_> = expected_iids.iter().copied().collect();
+    let (nodes, expected) = expected_merge_request_nodes(response, repository, expected_iids)?;
     let mut states = BTreeMap::new();
     for node in nodes {
-        let iid = wire::text(node, "iid")?
-            .parse::<u64>()
-            .map_err(|_| wire::rejected("mergeRequests.nodes.iid"))?;
-        let iid = checked_pr_number(iid)?;
-        if !expected.contains(&iid) || states.contains_key(&iid) {
+        let iid = expected_node_iid(node, &expected)?;
+        if states.contains_key(&iid) {
             return Err(wire::rejected("mergeRequests.nodes.iid"));
         }
         let connection = wire::object(node, "reviewers")?;

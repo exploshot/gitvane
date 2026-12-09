@@ -1567,17 +1567,21 @@ impl Gateway {
         } else {
             Ok(Channel { session: self.session.clone(), active: Arc::clone(&self.active) })
         };
+        self.record_invalid_host_decision(&result);
+        result.map_err(|_| refused())
+    }
+
+    fn record_invalid_host_decision<T>(&mut self, result: &std::result::Result<T, EgressRefusal>) {
         self.events.push(EgressEvent {
             session: self.session.clone(),
             host: INVALID_EVENT_HOST.to_owned(),
-            decision: match &result {
+            decision: match result {
                 Ok(_) => EgressDecision::Allowed,
                 Err(reason) => EgressDecision::Refused(reason.clone()),
             },
             status: None,
             elapsed_ms: None,
         });
-        result.map_err(|_| refused())
     }
 
     fn check_channel(&mut self, channel: &Channel) -> Result<()> {
@@ -1589,16 +1593,7 @@ impl Gateway {
             } else {
                 Ok(())
             };
-        self.events.push(EgressEvent {
-            session: self.session.clone(),
-            host: INVALID_EVENT_HOST.to_owned(),
-            decision: match &result {
-                Ok(_) => EgressDecision::Allowed,
-                Err(reason) => EgressDecision::Refused(reason.clone()),
-            },
-            status: None,
-            elapsed_ms: None,
-        });
+        self.record_invalid_host_decision(&result);
         result.map_err(|_| refused())
     }
 

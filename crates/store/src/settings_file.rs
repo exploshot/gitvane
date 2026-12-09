@@ -83,10 +83,6 @@ pub(crate) fn require_available(store: &SqlStore, path: &Path) -> Result<()> {
     }
 }
 
-pub fn require_global_available(store: &SqlStore) -> Result<()> {
-    require_available(store, &global_path(store)?)
-}
-
 pub fn global_path(store: &SqlStore) -> Result<PathBuf> {
     store.durable().handle()?;
     let directory = store

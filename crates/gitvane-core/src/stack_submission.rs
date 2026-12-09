@@ -251,6 +251,24 @@ fn stack_member_state(state: StackPullRequestState) -> ProviderRequestState {
     }
 }
 
+pub(crate) fn created_change_request_binding(
+    repository: &shared_types::ProviderRepositoryKey,
+    account_id: &str,
+    target_branch: &str,
+    request: ChangeRequest,
+) -> StackProviderBinding {
+    StackProviderBinding {
+        provider: repository.provider,
+        account_id: account_id.to_owned(),
+        remote_repository_id: repository.remote_repository_id.clone(),
+        source_repository_id: None,
+        change_request_number: request.number,
+        last_seen_head_oid: request.head_oid,
+        target_branch: target_branch.to_owned(),
+        state: ProviderRequestState::Open,
+    }
+}
+
 fn provider_request_state(state: ChangeRequestState) -> ProviderRequestState {
     match state {
         ChangeRequestState::Open => ProviderRequestState::Open,
@@ -790,16 +808,12 @@ pub fn submission_run_action(
                     {
                         return Ok(ActionResult::Uncertain);
                     }
-                    let binding = StackProviderBinding {
-                        provider: repository.provider,
-                        account_id: account_id.clone(),
-                        remote_repository_id: repository.remote_repository_id.clone(),
-                        source_repository_id: None,
-                        change_request_number: request.number,
-                        last_seen_head_oid: request.head_oid,
-                        target_branch: target_branch.clone(),
-                        state: ProviderRequestState::Open,
-                    };
+                    let binding = created_change_request_binding(
+                        repository,
+                        account_id,
+                        target_branch,
+                        request,
+                    );
                     if let Err(error) = (context.record_created_binding)(branch_name, &binding) {
                         return Ok(ActionResult::ConfirmedBindingFailed(error));
                     }

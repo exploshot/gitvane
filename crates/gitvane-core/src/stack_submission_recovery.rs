@@ -3,8 +3,6 @@ use std::path::Path;
 use providers::contract::dto::ChangeRequestState;
 use providers::transport::pagination::PageCursor;
 use shared_errors::{Error, Result};
-use shared_types::StackProviderBinding;
-use shared_types::provider::ProviderRequestState;
 use shared_types::{
     StackOperation, StackOperationKind, StackOperationState, StackStepAction, StackStepState,
     StackSubmissionRemoteTip,
@@ -271,16 +269,12 @@ pub fn recover_uncertain_submission_with_provider(
     })?;
     let request = request
         .ok_or_else(|| Error::Validation { reason: CREATE_RECOVERY_UNRESOLVED.to_owned() })?;
-    let binding = StackProviderBinding {
-        provider: repository.provider,
-        account_id: account_id.clone(),
-        remote_repository_id: repository.remote_repository_id.clone(),
-        source_repository_id: None,
-        change_request_number: request.number,
-        last_seen_head_oid: request.head_oid,
-        target_branch: target_branch.clone(),
-        state: ProviderRequestState::Open,
-    };
+    let binding = crate::stack_submission::created_change_request_binding(
+        repository,
+        account_id,
+        target_branch,
+        request,
+    );
     if node.provider_binding.is_none() {
         crate::stack_submission::record_created_binding(
             store,

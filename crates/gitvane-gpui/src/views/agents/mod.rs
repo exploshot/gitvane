@@ -23,7 +23,7 @@ use crate::element_ids::{
     SPLIT_HANDLE_ID,
 };
 use crate::flow_backend::FlowBackend;
-use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, spawn_tracked_with, track};
+use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail};
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -201,15 +201,13 @@ impl AgentsView {
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.runs_job_cancellable(job, None, |_| JobOutcome::Finished, |_| None, work, apply, cx);
+        self.runs_job_cancellable(job, JobTracking::finished(), work, apply, cx);
     }
 
-    pub(super) fn runs_job_cancellable<T: 'static>(
+    fn runs_job_cancellable<T: 'static>(
         &mut self,
         job: RunsJob,
-        canceller: Option<JobCanceller>,
-        classify: fn(&T) -> JobOutcome,
-        residual: fn(&T) -> Option<(&'static str, String)>,
+        tracking: JobTracking<T>,
         work: RuntimeFuture<T>,
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
@@ -226,9 +224,7 @@ impl AgentsView {
             jobs,
             messages,
             job.label,
-            canceller,
-            classify,
-            residual,
+            tracking,
             work,
             cx,
             move |view, outcome, cx| {

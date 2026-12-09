@@ -166,41 +166,48 @@ impl RevisionBlobReader<'_> {
         self.agent_setup_resolved_bytes(repo_relative_path, &mut visited)
     }
 
-    fn agent_setup_resolved_bytes(
+    fn agent_setup_entry(
         &self,
         repo_relative_path: &str,
         visited: &mut BTreeSet<String>,
-    ) -> Result<Option<Vec<u8>>, Error> {
+    ) -> Result<Option<git2::TreeEntry<'static>>, Error> {
         let relative_path = repository_relative_path(repo_relative_path)?;
         if visited.len() >= MAX_AGENT_SETUP_SYMLINK_DEPTH
             || !visited.insert(repo_relative_path.to_owned())
         {
             return Err(Error::Validation { reason: PATH_NOT_REPOSITORY_RELATIVE.to_string() });
         }
-        let entry = match self.tree.get_path(relative_path) {
-            Ok(entry) => entry,
+        match self.tree.get_path(relative_path) {
+            Ok(entry) => Ok(Some(entry)),
             Err(error)
                 if matches!(
                     error.code(),
                     git2::ErrorCode::NotFound | git2::ErrorCode::InvalidSpec
                 ) =>
             {
-                return Ok(None);
+                Ok(None)
             }
-            Err(error) => return Err(git_err("agent_setup_input_path", error)),
+            Err(error) => Err(git_err("agent_setup_input_path", error)),
+        }
+    }
+
+    fn agent_setup_object(&self, entry: &git2::TreeEntry<'_>) -> Result<git2::Object<'_>, Error> {
+        entry.to_object(self.repository).map_err(|error| git_err("agent_setup_input_object", error))
+    }
+
+    fn agent_setup_resolved_bytes(
+        &self,
+        repo_relative_path: &str,
+        visited: &mut BTreeSet<String>,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let Some(entry) = self.agent_setup_entry(repo_relative_path, visited)? else {
+            return Ok(None);
         };
         if !is_blob_mode(entry.filemode()) && entry.filemode() != i32::from(git2::FileMode::Link) {
             return Err(Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() });
         }
-        let object = entry
-            .to_object(self.repository)
-            .map_err(|error| git_err("agent_setup_input_object", error))?;
-        let blob = object
-            .as_blob()
-            .ok_or_else(|| Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() })?;
-        if blob.content().len() > MAX_AGENT_SETUP_INPUT_BYTES {
-            return Err(Error::Validation { reason: BLOB_TOO_LARGE.to_string() });
-        }
+        let object = self.agent_setup_object(&entry)?;
+        let blob = bounded_agent_setup_blob(&object)?;
         let bytes = if entry.filemode() == i32::from(git2::FileMode::Link) {
             let target = std::str::from_utf8(blob.content())
                 .map_err(|_| Error::Validation { reason: MANIFEST_PATH_NOT_UTF8.to_string() })?;
@@ -226,23 +233,8 @@ impl RevisionBlobReader<'_> {
         repo_relative_path: &str,
         visited: &mut BTreeSet<String>,
     ) -> Result<Option<String>, Error> {
-        let relative_path = repository_relative_path(repo_relative_path)?;
-        if visited.len() >= MAX_AGENT_SETUP_SYMLINK_DEPTH
-            || !visited.insert(repo_relative_path.to_owned())
-        {
-            return Err(Error::Validation { reason: PATH_NOT_REPOSITORY_RELATIVE.to_string() });
-        }
-        let entry = match self.tree.get_path(relative_path) {
-            Ok(entry) => entry,
-            Err(error)
-                if matches!(
-                    error.code(),
-                    git2::ErrorCode::NotFound | git2::ErrorCode::InvalidSpec
-                ) =>
-            {
-                return Ok(None);
-            }
-            Err(error) => return Err(git_err("agent_setup_input_path", error)),
+        let Some(entry) = self.agent_setup_entry(repo_relative_path, visited)? else {
+            return Ok(None);
         };
         let kind = if is_blob_mode(entry.filemode()) {
             b"file".as_slice()
@@ -251,15 +243,8 @@ impl RevisionBlobReader<'_> {
         } else {
             return Err(Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() });
         };
-        let object = entry
-            .to_object(self.repository)
-            .map_err(|error| git_err("agent_setup_input_object", error))?;
-        let blob = object
-            .as_blob()
-            .ok_or_else(|| Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() })?;
-        if blob.content().len() > MAX_AGENT_SETUP_INPUT_BYTES {
-            return Err(Error::Validation { reason: BLOB_TOO_LARGE.to_string() });
-        }
+        let object = self.agent_setup_object(&entry)?;
+        let blob = bounded_agent_setup_blob(&object)?;
         let mut digest = Sha256::new();
         digest.update(kind);
         digest.update([NUL_BYTE]);
@@ -518,4 +503,16 @@ impl RevisionBlobReader<'_> {
         }
         Ok(Some(blob.content().to_vec()))
     }
+}
+
+fn bounded_agent_setup_blob<'a, 'r>(
+    object: &'a git2::Object<'r>,
+) -> Result<&'a git2::Blob<'r>, Error> {
+    let blob = object
+        .as_blob()
+        .ok_or_else(|| Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() })?;
+    if blob.content().len() > MAX_AGENT_SETUP_INPUT_BYTES {
+        return Err(Error::Validation { reason: BLOB_TOO_LARGE.to_string() });
+    }
+    Ok(blob)
 }

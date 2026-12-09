@@ -19,7 +19,7 @@ use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
     MatchedInventory, ReleaseFetch, compare_inventories, configured_settings, detail_from,
     diff_scope, diff_summary, fetch_release_rows, inventory_detail, matched_inventory,
-    online_selectors, require_online, routed_pair, scan_prepared,
+    online_selectors, require_online, routed_pair, scan_prepared, working_tree_summary,
 };
 use gitvane_core::dependency_policy::{self, read as read_policies};
 use gitvane_core::flow_start;
@@ -3118,6 +3118,22 @@ impl RepositoryRuntime {
             let read = |operation| session.load(path.clone(), operation);
             diff_summary(&read, &path, &head, base.as_deref(), &paths, &source.directory, &settings)
                 .await
+        })
+    }
+
+    pub fn working_dependency_summary(
+        &self,
+        path: PathBuf,
+        paths: Vec<String>,
+    ) -> RuntimeFuture<DependencyDiffSummary> {
+        let source = self.dependencies.clone();
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let store = Arc::clone(&source.store);
+            let settings =
+                run_blocking(DEPENDENCY_OPERATION, move || configured_settings(&store)).await?;
+            working_tree_summary(&path, &paths, &source.directory, &settings).await
         })
     }
 

@@ -2907,6 +2907,7 @@ impl RepositoryView {
         self.pending_file = Some(title);
         self.clear_selection();
         self.load_working_diff(side, cx);
+        self.select_dependency_file();
         cx.notify();
     }
 
@@ -2914,7 +2915,7 @@ impl RepositoryView {
         self.working_side = Some(side);
         self.pending_discard = None;
         self.source.close_unless_dirty();
-        self.dependencies_mut(DiffSlot::History).clear();
+        self.dependencies_mut(DiffSlot::History).set_working();
         let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.working_diff(self.shown_path(), side.diff_target());

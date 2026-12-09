@@ -42,6 +42,10 @@ impl RepositoryView {
         &mut self.dependencies[slot as usize]
     }
 
+    fn showing_working_diff(&self) -> bool {
+        self.diff.subject() == Some(copy::WORKING_DIFF_SUBJECT)
+    }
+
     fn dependency_path(&self) -> Option<&str> {
         self.dependency_path_in(self.shown_slot())
     }
@@ -53,6 +57,7 @@ impl RepositoryView {
                 Some(range) => range.path(self.compare_file?),
                 None => self.diff.new_path(self.compare_file?),
             },
+            DiffSlot::History if self.showing_working_diff() => self.shown().selected_path(),
             DiffSlot::History => self.detail.selected_path(),
         }
     }
@@ -84,6 +89,10 @@ impl RepositoryView {
             self.slot_diff(slot).new_paths()
         };
         self.start_dependency_refresh(cx);
+        if slot == DiffSlot::History && self.showing_working_diff() {
+            self.load_working_dependencies(&changed, cx);
+            return;
+        }
         let Some(load) = self.dependencies_mut(slot).begin(&changed) else {
             return;
         };
@@ -95,6 +104,23 @@ impl RepositoryView {
             reading,
             cx,
             move |view, outcome, cx| view.apply_dependencies(slot, generation, outcome, cx),
+        );
+    }
+
+    fn load_working_dependencies(&mut self, changed: &[String], cx: &mut Context<Self>) {
+        let Some((generation, paths)) =
+            self.dependencies_mut(DiffSlot::History).begin_working(changed)
+        else {
+            return;
+        };
+        let reading = self.runtime.working_dependency_summary(self.shown_path(), paths);
+        self.spawn_tracked(
+            copy::JOB_LOADING_DEPENDENCIES,
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                view.apply_dependencies(DiffSlot::History, generation, outcome, cx)
+            },
         );
     }
 
@@ -142,6 +168,7 @@ impl RepositoryView {
         let path = self.dependency_path()?;
         let surface = match slot {
             DiffSlot::Review => BannerSurface::LocalReview,
+            DiffSlot::History if self.showing_working_diff() => BannerSurface::WorkingTree,
             DiffSlot::History => BannerSurface::History,
         };
         let view = self.dependencies_in(slot).banner_view(path, surface)?;

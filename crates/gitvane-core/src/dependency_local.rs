@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
@@ -19,7 +19,7 @@ use shared_types::{
     DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
     DependencyPolicyState, DependencyReadLimit, DependencyRelation, DependencyRevision,
     DependencyUnavailable, Ecosystem, PackageSource, ReleaseAvailability, ReleaseState,
-    ResolutionState, ResolvedVersion,
+    ResolutionState, ResolvedVersion, WorkingFileRead, WorkingFileUnavailable,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::fetch_dependency_inventory;
@@ -56,6 +56,7 @@ const STATUS_PRIORITY: [DependencyInsightStatus; 7] = [
 const DIFF_SELECTION_ID: &str = "gitvane-diff";
 const DIFF_GENERATION: u32 = 1;
 const INVENTORY_OPERATION: &str = "dependency_inventory";
+const WORKING_OPERATION: &str = "dependency_working_tree";
 const TRANSITIVE_LOCKFILE_MISSING: &str = "transitive dependency has no lockfile path";
 const TRANSITIVE_VERSION_UNSUPPORTED: &str = "locked version is not valid semver";
 const MATCH_WORKER: &str = "dependency matching worker failed";
@@ -269,15 +270,74 @@ where
 {
     let scope = diff_scope(head_revision, base_revision, settings);
     let (_, head) = routed_pair(read, repository, &scope, directory, settings).await?;
-    Ok(DependencyDiffSummary {
+    Ok(summarize(paths, head, settings))
+}
+
+pub async fn working_tree_summary(
+    worktree: &Path,
+    paths: &[String],
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+) -> Result<DependencyDiffSummary> {
+    let (worktree, wanted) = (worktree.to_path_buf(), paths.to_vec());
+    let documents =
+        run_blocking(WORKING_OPERATION, move || working_documents(&worktree, &wanted)).await?;
+    let (directory, owned) = (directory.to_path_buf(), settings.clone());
+    let (_, head) = run_blocking(WORKING_OPERATION, move || {
+        let rows =
+            revision::reject_notices(revision::analyze(&documents, &owned.enabled_ecosystems)?)?;
+        match_read_pair(&directory, &owned, &[], &rows)
+    })
+    .await?;
+    Ok(summarize(paths, head, settings))
+}
+
+fn working_documents(worktree: &Path, paths: &[String]) -> Result<BTreeMap<String, Vec<u8>>> {
+    let root = worktree
+        .to_str()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: worktree.to_path_buf() })?;
+    let mut wanted = BTreeSet::new();
+    for path in paths {
+        let directory = path.rsplit_once('/').map_or("", |(directory, _)| directory);
+        for name in revision::MANIFEST_NAMES.iter().chain(revision::RELATED_NAMES.iter()) {
+            wanted.insert(match directory {
+                "" => (*name).to_owned(),
+                directory => format!("{directory}/{name}"),
+            });
+        }
+    }
+    let mut documents = BTreeMap::new();
+    for path in wanted {
+        match git_engine::read_working_file(root, &path)? {
+            WorkingFileRead::Editable { content, .. } => {
+                documents.insert(path, content.into_bytes());
+            }
+            WorkingFileRead::Unavailable { reason: WorkingFileUnavailable::Missing, .. } => {}
+            WorkingFileRead::Unavailable { path, reason } => {
+                return Err(Error::WorkingFile {
+                    operation: WORKING_OPERATION,
+                    path,
+                    detail: format!("{reason:?}"),
+                });
+            }
+        }
+    }
+    Ok(documents)
+}
+
+fn summarize(
+    paths: &[String],
+    head: Vec<DependencyInsight>,
+    settings: &DependencyInsightSettings,
+) -> DependencyDiffSummary {
+    DependencyDiffSummary {
         online: online_scan_available(settings),
         files: paths.iter().map(|path| summarize_file(path, &head)).collect(),
         insights: head
-            .iter()
+            .into_iter()
             .filter(|insight| paths.iter().any(|path| belongs_to_file(insight, path)))
-            .cloned()
             .collect(),
-    })
+    }
 }
 
 fn invalid(detail: &str) -> Error {

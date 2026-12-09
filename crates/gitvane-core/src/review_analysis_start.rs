@@ -599,11 +599,11 @@ async fn publish(
                 checkpoint(worker_cancellation.as_ref())?;
                 let file_count = u32::try_from(inventory.files.len())
                     .map_err(|_| invalid(REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
-                let tapped = pages.clone();
+                let tapped = page_worker.as_ref().map(|_| pages.clone());
                 let published = publish_handle.block_on(
                     publish_store.publish_review_analysis_stacks(inventory.scope.clone(), pages),
                 )?;
-                if let Some(tap) = page_worker.as_ref() {
+                if let (Some(tap), Some(tapped)) = (page_worker.as_ref(), tapped) {
                     tapped.into_iter().try_for_each(|page| tap(page))?;
                 }
                 let stack_count = u32::try_from(published.stack_ids.len())

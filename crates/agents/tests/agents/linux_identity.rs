@@ -16,6 +16,20 @@ const RECOVERY_SOCKET_NAMES: [&str; RECOVERY_SOCKET_COUNT] =
 const RECOVERY_PROCESS_COUNT: usize = 2;
 const OTHER_EXECUTABLE: &str = "/bin/sleep";
 const OTHER_EXECUTABLE_DURATION: &str = "30";
+const SPAWN_BUSY_RETRIES: usize = 50;
+const SPAWN_BUSY_BACKOFF: std::time::Duration = std::time::Duration::from_millis(20);
+
+fn spawn_recovery_host(executable: &std::path::Path) -> Child {
+    for _ in 0..SPAWN_BUSY_RETRIES {
+        match Command::new(executable).arg(OTHER_EXECUTABLE_DURATION).spawn() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(SPAWN_BUSY_BACKOFF)
+            }
+            spawned => return spawned.expect("recovery host"),
+        }
+    }
+    panic!("recovery host stayed busy")
+}
 
 fn session_id() -> MicroVmSessionId {
     MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session ID")
@@ -146,14 +160,7 @@ impl LiveRecovery {
         let executable = root.path().join("recovery-host");
         std::fs::copy(OTHER_EXECUTABLE, &executable).expect("host executable");
         let hosts: Vec<_> = (0..RECOVERY_PROCESS_COUNT)
-            .map(|_| {
-                RecoveryHost(
-                    Command::new(&executable)
-                        .arg(OTHER_EXECUTABLE_DURATION)
-                        .spawn()
-                        .expect("recovery host"),
-                )
-            })
+            .map(|_| RecoveryHost(spawn_recovery_host(&executable)))
             .collect();
         let proofs: Vec<_> = hosts
             .iter()

@@ -60,9 +60,9 @@ def snapshot_harness_source(path):
         '#undef MAX_STAGED_CONFLICT_BUNDLE_BYTES',
         f'#define MAX_STAGED_CONFLICT_BUNDLE_BYTES {TEST_BUNDLE_CAP_BYTES}ULL',
         section(source, '#define STAGED_CONFLICT_BUNDLE_MODE', '#define SETUP_STAGE_NAME'),
-        '#undef BUNDLE_SNAPSHOT_DIRECTORY',
-        f'#define BUNDLE_SNAPSHOT_DIRECTORY {json.dumps(str(path.parent))}',
-        '#define SETUP_STAGE_PATH_BYTES 256',
+        f'#define SETUP_OUTPUT_DIRECTORY {json.dumps(str(path.parent))}',
+        *defined_lines(source, ('SETUP_AGENT_NAME_PREFIX', 'SETUP_AGENT_PREFIX',
+                                'SETUP_STAGE_PATH_BYTES')),
         f'#define STAGED_CONFLICT_BUNDLE {json.dumps(str(path))}',
         'struct task {',
         '    uint8_t bundle_present;',
@@ -110,16 +110,17 @@ def snapshot_harness_source(path):
         '    if (strcmp(target, STAGED_CONFLICT_BUNDLE) != 0) { return -1; }',
         '    if (mount_calls == 1) {',
         '        if (source == NULL || flags != MS_BIND) { return -1; }',
+        '        if (strncmp(source, SETUP_AGENT_PREFIX, strlen(SETUP_AGENT_PREFIX)) != 0) {',
+        '            return -1;',
+        '        }',
         '        int snapshot = open(source, O_RDONLY);',
         '        if (snapshot < 0) { return -1; }',
         '        struct stat metadata = {0}, directory_metadata;',
-        '        int descriptor;',
-        '        int valid = sscanf(source, "/proc/self/fd/%d", &descriptor) == 1',
-        '            && (fcntl(descriptor, F_GETFL) & O_ACCMODE) == O_RDONLY',
-        '            && fstat(snapshot, &metadata) == 0',
-        '            && stat(BUNDLE_SNAPSHOT_DIRECTORY, &directory_metadata) == 0',
+        '        int valid = fstat(snapshot, &metadata) == 0',
+        '            && S_ISREG(metadata.st_mode)',
+        '            && stat(SETUP_OUTPUT_DIRECTORY, &directory_metadata) == 0',
         '            && metadata.st_dev == directory_metadata.st_dev',
-        '            && metadata.st_nlink == 0',
+        '            && metadata.st_nlink == 1',
         '            && (metadata.st_mode & 0777) == STAGED_CONFLICT_BUNDLE_MODE',
         '            && metadata.st_size == (off_t)expected_snapshot_bytes;',
         '        DIR *descriptors = opendir("/proc/self/fd");',
@@ -177,7 +178,7 @@ def snapshot_harness_source(path):
         '#define fstat growing_fstat',
         '#define fchmod checked_fchmod',
         section(source, 'static int staged_conflict_bundle_file(const char *path)',
-                'static int drop_agent_capabilities(void)'),
+                'static int capability_refused('),
         'int main(int argc, char **argv) {',
         '    if (argc != 7 || strlen(argv[2]) != MOUNT_SHA256_BYTES * 2) { return 2; }',
         '    struct task task = {0};',
@@ -192,11 +193,21 @@ def snapshot_harness_source(path):
         '        if (sscanf(argv[2] + index * 2, "%2x", &byte) != 1) { return 2; }',
         '        task.bundle_expected_sha256[index] = (uint8_t)byte;',
         '    }',
+        '    char agent_directory[SETUP_STAGE_PATH_BYTES];',
+        '    char snapshot_path[SETUP_STAGE_PATH_BYTES];',
+        '    if (snprintf(agent_directory, sizeof(agent_directory), SETUP_AGENT_PREFIX "%ld",',
+        '            (long)getpid()) <= 0',
+        '        || snprintf(snapshot_path, sizeof(snapshot_path), "%s/" BUNDLE_SNAPSHOT_NAME,',
+        '            agent_directory) <= 0',
+        '        || mkdir(agent_directory, 0700) != 0) { return 2; }',
         '    uint64_t actual_bytes = 0;',
         '    uint8_t actual_sha256[MOUNT_SHA256_BYTES];',
         '    int result = protect_staged_conflict_bundle(&task,',
         '        staged_conflict_bundle_file(STAGED_CONFLICT_BUNDLE), STAGED_CONFLICT_BUNDLE,',
-        '        &actual_bytes, actual_sha256);',
+        '        &actual_bytes, actual_sha256, STDERR_FILENO);',
+        '    int snapshot_left = access(snapshot_path, F_OK) == 0;',
+        '    if ((snapshot_left && unlink(snapshot_path) != 0)',
+        '        || rmdir(agent_directory) != 0) { return 2; }',
         '    printf("%d %llu %d %llu ", result,',
         '        (unsigned long long)actual_bytes, mount_calls,',
         '        (unsigned long long)MAX_STAGED_CONFLICT_BUNDLE_BYTES);',
@@ -205,7 +216,7 @@ def snapshot_harness_source(path):
         '    }',
         '    printf(" %llu %zu %zu\\n", (unsigned long long)snapshot_bytes,',
         '        largest_read, largest_write);',
-        '    return 0;',
+        '    return snapshot_left ? 3 : 0;',
         '}',
     ])
 
@@ -297,7 +308,7 @@ class GuestBundleHarnessSourceTests(unittest.TestCase):
         self.assertIn('static int parse_task(', source)
         self.assertIn('static int protect_staged_conflict_bundle(', source)
         self.assertIn('uint8_t refusal[BUNDLE_REFUSAL_BYTES];', source)
-        self.assertIn('O_TMPFILE | O_EXCL | O_RDWR | O_CLOEXEC', source)
+        self.assertIn('O_CREAT | O_EXCL | O_NOFOLLOW | O_RDWR | O_CLOEXEC', source)
 
 
     def test_scratch_device_is_inaccessible_before_runtime_ready(self):
@@ -392,6 +403,7 @@ class GuestBundleProtectionTests(unittest.TestCase):
         self.assertEqual(length, len(result.stdout) - 4)
         self.assertEqual(result.stdout[4:8], expected_frame)
         metrics = json.loads(result.stderr)
+        self.assertEqual(metrics['snapshot_left'], 0)
         self.assertLessEqual(metrics['snapshot_max_bytes_between_advice'], COPY_BYTES)
         self.assertLessEqual(metrics['input_max_bytes_between_advice'], COPY_BYTES)
         return result.stdout[4:], metrics
@@ -509,13 +521,16 @@ class GuestBundleProtectionTests(unittest.TestCase):
             '#include <sys/stat.h>',
             '#include <sys/syscall.h>',
             '#include <unistd.h>',
-            section(source, 'static int drop_agent_capabilities(void)',
+            *defined_lines(source, ('CAPABILITY_STEP_SECUREBITS',
+                                    'CAPABILITY_STEP_NO_NEW_PRIVS',
+                                    'CAPABILITY_STEP_CAPSET', 'CAPABILITY_STEP_AMBIENT')),
+            section(source, 'static int capability_refused(',
                     'static int remove_overlay_entry('),
             'int main(int argc, char **argv) {',
             '    if (argc < 3) { return 2; }',
             '    int control = open(argv[1], O_RDWR);',
             '    if (control < 0 || close(control) != 0) { return 2; }',
-            '    if (drop_agent_capabilities() != 0) { return 2; }',
+            '    if (drop_agent_capabilities(STDERR_FILENO) != 0) { return 2; }',
             '    unsigned checked = 0;',
             '    for (int index = 1; index < argc; index++) {',
             '        errno = 0;',

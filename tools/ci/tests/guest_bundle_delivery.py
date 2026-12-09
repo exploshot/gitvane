@@ -41,9 +41,9 @@ def harness_source(path, scratch):
         SHA.read_text(),
         section(source, '#define TASK_PORT', '#define PROFILE_IDENTITY_BYTES'),
         '#undef STAGED_CONFLICT_BUNDLE',
-        '#undef BUNDLE_SNAPSHOT_DIRECTORY',
+        '#undef SETUP_OUTPUT_DIRECTORY',
         f'#define STAGED_CONFLICT_BUNDLE {json.dumps(str(path))}',
-        f'#define BUNDLE_SNAPSHOT_DIRECTORY {json.dumps(str(scratch))}',
+        f'#define SETUP_OUTPUT_DIRECTORY {json.dumps(str(scratch))}',
         f'static const char *const commands[] = {{ {command_array} }};',
         section(source, 'struct task {', 'static uint16_t number16('),
         '#define PROFILE_SEQUENCE_BYTES BUNDLE_LENGTH_BYTES',
@@ -105,7 +105,7 @@ static int tracked_fadvise(int file, off_t offset, off_t length, int advice)
 {
     struct stat metadata;
     if (fstat(file, &metadata) != 0) { return errno; }
-    int snapshot = metadata.st_nlink == 0;
+    int snapshot = (fcntl(file, F_GETFL) & O_ACCMODE) == O_RDWR;
     if (strcmp(failure, snapshot ? "snapshot-advice" : "source-advice") == 0) {
         return EIO;
     }
@@ -151,12 +151,15 @@ static int fake_mount(const char *source, const char *target,
         || filesystem != NULL || data != NULL) { return -1; }
     if (mount_calls == 1) {
         if (source == NULL || flags != MS_BIND) { return -1; }
+        if (strncmp(source, SETUP_AGENT_PREFIX, strlen(SETUP_AGENT_PREFIX)) != 0) {
+            return -1;
+        }
         int snapshot = open(source, O_RDONLY | O_CLOEXEC);
         if (snapshot < 0) { return -1; }
         struct stat metadata;
         struct statfs filesystem_info;
         int valid = fstat(snapshot, &metadata) == 0
-            && S_ISREG(metadata.st_mode) && metadata.st_nlink == 0
+            && S_ISREG(metadata.st_mode) && metadata.st_nlink == 1
             && (metadata.st_mode & 07777) == STAGED_CONFLICT_BUNDLE_MODE
             && metadata.st_size == (off_t)expected_snapshot_bytes
             && fstatfs(snapshot, &filesystem_info) == 0
@@ -193,7 +196,7 @@ static int fake_mount(const char *source, const char *target,
         '#define fdatasync tracked_fdatasync',
         '#define posix_fadvise tracked_fadvise',
         section(source, 'static int staged_conflict_bundle_file(const char *path)',
-                'static int drop_agent_capabilities(void)'),
+                'static int capability_refused('),
         '#undef mount',
         '#undef read',
         '#undef write',
@@ -222,21 +225,35 @@ int main(int argc, char **argv)
             (uint32_t)(length - FRAME_PREFIX_BYTES), &task) != 0) { return 2; }
     expected_snapshot_bytes = task.bundle_expected_bytes;
     memcpy(expected_snapshot_digest, task.bundle_expected_sha256, MOUNT_SHA256_BYTES);
+    char agent_directory[SETUP_STAGE_PATH_BYTES];
+    char snapshot_path[SETUP_STAGE_PATH_BYTES];
+    if (snprintf(agent_directory, sizeof(agent_directory), SETUP_AGENT_PREFIX "%ld",
+            (long)getpid()) <= 0
+        || snprintf(snapshot_path, sizeof(snapshot_path), "%s/" BUNDLE_SNAPSHOT_NAME,
+            agent_directory) <= 0
+        || mkdir(agent_directory, 0700) != 0) { return 2; }
     uint64_t actual_bundle_bytes = 0;
     uint8_t actual_bundle_sha256[MOUNT_SHA256_BYTES];
+    int diagnostic = open("/dev/null", O_WRONLY | O_CLOEXEC);
+    if (diagnostic < 0) { return 2; }
     int result = protect_staged_conflict_bundle(&task,
         staged_conflict_bundle_file(STAGED_CONFLICT_BUNDLE), STAGED_CONFLICT_BUNDLE,
-        &actual_bundle_bytes, actual_bundle_sha256);
+        &actual_bundle_bytes, actual_bundle_sha256, diagnostic);
+    int snapshot_left = access(snapshot_path, F_OK) == 0;
+    if ((snapshot_left && unlink(snapshot_path) != 0) || rmdir(agent_directory) != 0) {
+        return 2;
+    }
     fprintf(stderr, "{\"status\":%d,\"bytes\":%llu,\"mounts\":%d,"
         "\"copied\":%llu,\"snapshot_max_bytes_between_advice\":%llu,"
         "\"input_max_bytes_between_advice\":%llu,"
         "\"snapshot_advice_calls\":%llu,\"input_advice_calls\":%llu,\"syncs\":%llu,"
-        "\"digest\":\"", result, (unsigned long long)actual_bundle_bytes, mount_calls,
+        "\"snapshot_left\":%d,\"digest\":\"", result, (unsigned long long)actual_bundle_bytes, mount_calls,
         (unsigned long long)snapshot_bytes,
         (unsigned long long)snapshot_max_bytes_between_advice,
         (unsigned long long)input_max_bytes_between_advice,
         (unsigned long long)snapshot_advice_calls,
-        (unsigned long long)input_advice_calls, (unsigned long long)sync_calls);
+        (unsigned long long)input_advice_calls, (unsigned long long)sync_calls,
+        snapshot_left);
     for (size_t index = 0; index < MOUNT_SHA256_BYTES; index++) {
         fprintf(stderr, "%02x", actual_bundle_sha256[index]);
     }

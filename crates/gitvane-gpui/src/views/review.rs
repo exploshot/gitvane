@@ -548,11 +548,6 @@ impl ReviewView {
             return;
         };
         let base = self.model.request().and_then(|request| request.base_oid.clone());
-        if let Some(reason) = self.drafts.save_refusal() {
-            let error = Error::Validation { reason: reason.to_owned() };
-            self.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
-            return;
-        }
         let save = match self.drafts.begin_save(base, head) {
             Ok(save) => save,
             Err(error) => return self.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx),
@@ -603,11 +598,6 @@ impl ReviewView {
     }
 
     fn recover_draft(&mut self, action: DraftRecoveryAction, cx: &mut Context<Self>) {
-        if let Some(reason) = self.drafts.recovery_refusal() {
-            let error = Error::Validation { reason: reason.to_owned() };
-            self.report(copy::REVIEW_DRAFT_RECOVERY_FAILED, &error, cx);
-            return;
-        }
         let Some(repository) = self.repository(copy::REVIEW_DRAFT_RECOVERY_FAILED, cx) else {
             return;
         };
@@ -1503,8 +1493,11 @@ impl ReviewView {
 
     fn submit(&mut self, cx: &mut Context<Self>) {
         let Some(verdict) = self.model.form().verdict() else {
-            let error = Error::Validation { reason: copy::REVIEW_VERDICT_REQUIRED.to_owned() };
-            return self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+            return self.report(
+                copy::REVIEW_SUBMIT_FAILED,
+                &refused(copy::REVIEW_VERDICT_REQUIRED),
+                cx,
+            );
         };
         let Some(repository) = self.repository(copy::REVIEW_SUBMIT_FAILED, cx) else {
             return;

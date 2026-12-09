@@ -1035,12 +1035,16 @@ impl ProviderReviewModel {
     }
 
     pub fn begin_submit(&mut self, repository: ProviderRepository) -> Result<ProviderReviewSubmit> {
-        let verdict = self.form.verdict().ok_or(refused(copy::REVIEW_VERDICT_REQUIRED))?;
+        let verdict = self.form.verdict().ok_or_else(|| refused(copy::REVIEW_VERDICT_REQUIRED))?;
         if let Some(reason) = self.verdict_block(verdict) {
             return Err(refused(reason));
         }
-        let expected_head =
-            self.request.as_ref().ok_or(refused(copy::REVIEW_VERDICT_LOADING))?.head_oid.clone();
+        let expected_head = self
+            .request
+            .as_ref()
+            .ok_or_else(|| refused(copy::REVIEW_VERDICT_LOADING))?
+            .head_oid
+            .clone();
         let body = self.form.begin_submit()?;
         Ok(ProviderReviewSubmit {
             repository,

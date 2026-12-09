@@ -366,6 +366,13 @@ impl ReviewDrafts {
             (Some(composer), _) => composer.body.as_str(),
             (None, edit) => edit.as_ref()?.buffer.as_str(),
         };
+        match self.edit_refusal() {
+            Some(reason) => Some(reason),
+            None => body_refusal(body),
+        }
+    }
+
+    fn edit_refusal(&self) -> Option<&'static str> {
         if self.busy {
             Some(copy::REVIEW_DRAFT_BUSY)
         } else if self.phase != DraftPhase::Ready {
@@ -373,7 +380,7 @@ impl ReviewDrafts {
         } else if !self.can_comment() {
             Some(copy::REVIEW_DRAFT_LOCKED)
         } else {
-            body_refusal(body)
+            None
         }
     }
 
@@ -391,8 +398,8 @@ impl ReviewDrafts {
             return Ok(None);
         }
         let review_draft_id =
-            self.draft.as_ref().ok_or(refused(copy::REVIEW_DRAFT_NOT_READY))?.id.clone();
-        let binding = self.binding.clone().ok_or(refused(copy::REVIEW_DRAFT_NOT_READY))?;
+            self.draft.as_ref().ok_or_else(|| refused(copy::REVIEW_DRAFT_NOT_READY))?.id.clone();
+        let binding = self.binding.clone().ok_or_else(|| refused(copy::REVIEW_DRAFT_NOT_READY))?;
         self.start_mutation();
         Ok(Some(DraftRecoveryRequest { binding, review_draft_id, action, repository, number }))
     }
@@ -492,7 +499,7 @@ impl ReviewDrafts {
         if let Some(reason) = self.save_refusal() {
             return Err(refused(reason));
         }
-        let binding = self.binding.clone().ok_or(refused(copy::REVIEW_DRAFT_NOT_READY))?;
+        let binding = self.binding.clone().ok_or_else(|| refused(copy::REVIEW_DRAFT_NOT_READY))?;
         let edit = match (self.composer.as_mut(), self.inline.as_ref()) {
             (Some(composer), _) => {
                 if composer.saving {
@@ -528,8 +535,8 @@ impl ReviewDrafts {
     }
 
     pub fn begin_delete(&mut self, index: usize) -> Result<String> {
-        if !self.can_comment() {
-            return Err(refused(copy::REVIEW_DRAFT_LOCKED));
+        if let Some(reason) = self.edit_refusal() {
+            return Err(refused(reason));
         }
         if self.editing() {
             return Err(refused(copy::REVIEW_DRAFT_COMPOSER_OPEN));
@@ -538,7 +545,7 @@ impl ReviewDrafts {
             .draft
             .as_ref()
             .and_then(|draft| draft.comments.get(index))
-            .ok_or(refused(copy::REVIEW_DRAFT_COMMENT_MISSING))?
+            .ok_or_else(|| refused(copy::REVIEW_DRAFT_COMMENT_MISSING))?
             .id
             .clone();
         self.start_mutation();

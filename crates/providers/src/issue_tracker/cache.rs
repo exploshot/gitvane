@@ -1,6 +1,8 @@
 use super::{TrackerClient, ValidatedTrackerConnection, validate_issue_id};
 use shared_errors::{Error, Result};
-use shared_types::{TrackerIssueOutcome, TrackerIssuePreview, TrackerUnavailableReason};
+use shared_types::{
+    TrackerConnection, TrackerIssueOutcome, TrackerIssuePreview, TrackerUnavailableReason,
+};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
@@ -89,6 +91,31 @@ struct Key {
     issue_id: String,
     generation: u64,
 }
+impl Key {
+    fn new(connection: &TrackerConnection, issue_id: &str, generation: u64) -> Self {
+        Self {
+            connection_id: connection.connection_id.clone(),
+            base_url: connection.base_url.clone(),
+            issue_id: issue_id.to_owned(),
+            generation,
+        }
+    }
+}
+
+fn unavailable_outcomes(
+    connection: &TrackerConnection,
+    issue_ids: &[String],
+    generation: u64,
+) -> Vec<(String, TrackerIssueOutcome)> {
+    issue_ids
+        .iter()
+        .map(|issue_id| {
+            let key = Key::new(connection, issue_id, generation);
+            (issue_id.clone(), unavailable(&key, TrackerUnavailableReason::ConnectionUnavailable))
+        })
+        .collect()
+}
+
 struct Entry {
     outcome: TrackerIssueOutcome,
     detail_loaded: bool,
@@ -245,12 +272,7 @@ impl PreviewCache {
         if generation.connection_id != connection.connection_id {
             return Err(failure("issue preview generation belongs to another connection"));
         }
-        let key = Key {
-            connection_id: connection.connection_id.clone(),
-            base_url: connection.base_url.clone(),
-            issue_id: issue_id.to_owned(),
-            generation: generation.number,
-        };
+        let key = Key::new(connection, issue_id, generation.number);
         let mut state = lock(&self.inner)?;
         if !current(&state, &key) {
             return Ok(None);
@@ -289,17 +311,9 @@ impl PreviewCache {
         }
         let state = lock(&self.inner)?;
         if state.generations.get(&generation.connection_id) != Some(&generation.number) {
-            return Ok(issue_ids
-                .iter()
-                .map(|issue_id| {
-                    let key = Key {
-                        connection_id: connection.connection_id.clone(),
-                        base_url: connection.base_url.clone(),
-                        issue_id: issue_id.clone(),
-                        generation: generation.number,
-                    };
-                    unavailable(&key, TrackerUnavailableReason::ConnectionUnavailable)
-                })
+            return Ok(unavailable_outcomes(&connection, issue_ids, generation.number)
+                .into_iter()
+                .map(|(_, outcome)| outcome)
                 .collect());
         }
         issue_ids
@@ -336,20 +350,8 @@ impl PreviewCache {
         let (missing, keys, mut outcomes, pending, reservations) = {
             let mut state = lock(&self.inner)?;
             if state.generations.get(&generation.connection_id) != Some(&generation.number) {
-                let outcomes = issue_ids
-                    .iter()
-                    .map(|issue_id| {
-                        let key = Key {
-                            connection_id: connection.connection_id.clone(),
-                            base_url: connection.base_url.clone(),
-                            issue_id: issue_id.clone(),
-                            generation: generation.number,
-                        };
-                        (
-                            issue_id.clone(),
-                            unavailable(&key, TrackerUnavailableReason::ConnectionUnavailable),
-                        )
-                    })
+                let outcomes = unavailable_outcomes(connection, issue_ids, generation.number)
+                    .into_iter()
                     .collect();
                 return Ok(WarmBatch { outcomes, pending: Vec::new(), _reservations: Vec::new() });
             }
@@ -360,12 +362,7 @@ impl PreviewCache {
             let mut receivers = Vec::new();
             let mut reservations = Vec::new();
             for issue_id in issue_ids {
-                let key = Key {
-                    connection_id: connection.connection_id.clone(),
-                    base_url: connection.base_url.clone(),
-                    issue_id: issue_id.clone(),
-                    generation: generation.number,
-                };
+                let key = Key::new(connection, issue_id, generation.number);
                 if let Some(entry) = state.entries.get(&key).filter(|entry| entry.expires > now) {
                     outcomes.insert(issue_id.clone(), entry.outcome.clone());
                     continue;
@@ -440,12 +437,7 @@ impl PreviewCache {
         }
         drop(returned);
         for issue in issues {
-            let key = Key {
-                connection_id: connection.connection_id.clone(),
-                base_url: connection.base_url.clone(),
-                issue_id: issue.issue_id.clone(),
-                generation: generation.number,
-            };
+            let key = Key::new(connection, &issue.issue_id, generation.number);
             let id = reservation
                 .keys
                 .iter()
@@ -469,20 +461,8 @@ impl PreviewCache {
         drop(reservation);
         let state = lock(&self.inner)?;
         if state.generations.get(&generation.connection_id) != Some(&generation.number) {
-            let outcomes = issue_ids
-                .iter()
-                .map(|issue_id| {
-                    let key = Key {
-                        connection_id: connection.connection_id.clone(),
-                        base_url: connection.base_url.clone(),
-                        issue_id: issue_id.clone(),
-                        generation: generation.number,
-                    };
-                    (
-                        issue_id.clone(),
-                        unavailable(&key, TrackerUnavailableReason::ConnectionUnavailable),
-                    )
-                })
+            let outcomes = unavailable_outcomes(connection, issue_ids, generation.number)
+                .into_iter()
                 .collect();
             return Ok(WarmBatch { outcomes, pending: Vec::new(), _reservations: reservations });
         }
@@ -543,12 +523,7 @@ impl PreviewCache {
                 "issue preview generation belongs to another connection",
             )));
         }
-        let key = Key {
-            connection_id: connection.connection_id.clone(),
-            base_url: connection.base_url.clone(),
-            issue_id: issue_id.to_owned(),
-            generation: generation.number,
-        };
+        let key = Key::new(connection, issue_id, generation.number);
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|_| Arc::new(failure("issue preview runtime unavailable")))?;
         loop {

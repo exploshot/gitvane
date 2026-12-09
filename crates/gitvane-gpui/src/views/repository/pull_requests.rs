@@ -486,11 +486,12 @@ impl RepositoryView {
         replacement: &str,
         cx: &mut Context<Self>,
     ) {
-        if self.repository_pull_requests.replace_token(span, original, replacement) {
-            self.walk_repository_pull_request_search(cx);
-            self.focus_search(REPO_PR_SEARCH_ID, cx);
-        } else {
-            push_note(&self.messages, copy::PR_QUERY_EDIT_REFUSED, None, cx);
+        match self.repository_pull_requests.replace_token(span, original, replacement) {
+            Ok(()) => {
+                self.walk_repository_pull_request_search(cx);
+                self.focus_search(REPO_PR_SEARCH_ID, cx);
+            }
+            Err(error) => push_failure(&self.messages, copy::PR_QUERY_EDIT_REFUSED, &error, cx),
         }
     }
 
@@ -752,7 +753,7 @@ impl RepositoryView {
             loading,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(insights) => view.repository_pull_requests.apply_ci(number, insights),
+                Ok(body) => view.repository_pull_requests.apply_ci(number, body),
                 Err(error) => {
                     view.repository_pull_requests.fail_ci(number);
                     view.report_operation_error(copy::REPO_PR_CI_FAILED, &error, cx);

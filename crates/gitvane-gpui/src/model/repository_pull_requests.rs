@@ -16,7 +16,7 @@ use shared_types::pull_request_ipc::{
     PrSyncSummary,
 };
 use shared_types::saved_pr_view_ipc::SavedPrViewInput;
-use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl, ViewerTeams};
+use shared_types::{PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl, ViewerTeams};
 
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
@@ -532,17 +532,16 @@ impl RepositoryPullRequestsModel {
         self.highlighted = self.suggestions.get(target).map(|item| item.label.clone());
     }
 
-    pub fn replace_token(&mut self, span: Range<usize>, original: &str, fix: &str) -> bool {
+    pub fn replace_token(&mut self, span: Range<usize>, original: &str, fix: &str) -> Result<()> {
         let query = &self.filter.query;
+        let stale = || Error::Validation { reason: copy::PR_QUERY_EDIT_STALE.to_owned() };
         if query.get(span.clone()) != Some(original) {
-            return false;
+            return Err(stale());
         }
-        let Some(edit) = splice_token(query, span, fix) else {
-            return false;
-        };
+        let edit = splice_token(query, span, fix).ok_or_else(stale)?;
         self.edit_query(edit.query, None);
         self.caret_request = Some(edit.caret);
-        true
+        Ok(())
     }
 
     pub fn accept_suggestion(&mut self, label: &str) -> bool {
@@ -1278,9 +1277,9 @@ impl RepositoryPullRequestsModel {
         self.select(number)
     }
 
-    pub fn apply_ci(&mut self, number: u64, insights: CiInsights) {
+    pub fn apply_ci(&mut self, number: u64, body: CiInsightsBody) {
         if self.selected == Some(number) {
-            self.ci = Some(CiInsightsBody::from_insights(insights));
+            self.ci = Some(body);
         }
     }
 

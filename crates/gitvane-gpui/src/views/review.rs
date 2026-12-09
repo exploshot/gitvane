@@ -2019,7 +2019,7 @@ impl ReviewView {
                     return;
                 }
                 match outcome {
-                    Ok(insights) => view.ci = Some(CiInsightsBody::from_insights(insights)),
+                    Ok(body) => view.ci = Some(body),
                     Err(error) => {
                         view.ci = None;
                         view.report(copy::REPO_PR_CI_FAILED, &error, cx);

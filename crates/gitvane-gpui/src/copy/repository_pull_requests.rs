@@ -55,6 +55,7 @@ pub const CI_SLOWEST_JOBS: &str = "Slowest jobs · last 2 heads";
 pub const CI_RUNS_ON: &str = " runs on ";
 pub const CI_HEAD_PREFIX: &str = "head ";
 pub const CI_FLAKY_SUFFIX: &str = " flaky";
+pub const CI_RUN_TIME_INVALID: &str = "A CI run reports a completion time that is out of range.";
 pub const CI_NO_DURATIONS: &str = "No completed job durations are available.";
 pub const CI_NO_RUNS: &str = "No completed runs";
 pub const CI_PERCENT_SUFFIX: &str = "%";
@@ -222,7 +223,8 @@ pub const PR_FACET_SORT_COMMENTS: &str = "Most commented";
 pub const PR_FACET_SORT_SIZE: &str = "Largest diff";
 pub const PR_FACET_EDIT_REFUSED: &str =
     "This filter cannot be edited from the menu; edit it in the query box.";
-pub const PR_QUERY_EDIT_REFUSED: &str =
+pub const PR_QUERY_EDIT_REFUSED: &str = "The query edit was not applied.";
+pub const PR_QUERY_EDIT_STALE: &str =
     "The query changed before the edit could apply; try the edit again.";
 
 pub const PR_VIEW_REVIEW_REQUESTED_NAME: &str = "Review requested";

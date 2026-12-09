@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 
 use chrono::DateTime;
+use shared_errors::{Error, Result};
 use shared_types::{
     CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport, CiInsightsUnavailableReason,
 };
@@ -17,7 +18,7 @@ const SECONDS_PER_MINUTE: u64 = 60;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CiRunPoint {
-    pub completed: Option<String>,
+    pub completed: String,
     pub duration: String,
     pub tone: BadgeTone,
 }
@@ -77,23 +78,26 @@ fn fraction(seconds: u64, peak: u64) -> f32 {
     seconds as f32 / peak as f32
 }
 
-fn run_point(point: &CiDurationPoint) -> CiRunPoint {
-    CiRunPoint {
-        completed: DateTime::from_timestamp(point.completed_at_seconds, 0).map(local_label),
+fn run_point(point: &CiDurationPoint) -> Result<CiRunPoint> {
+    let completed = DateTime::from_timestamp(point.completed_at_seconds, 0)
+        .map(local_label)
+        .ok_or_else(|| Error::Validation { reason: copy::CI_RUN_TIME_INVALID.to_owned() })?;
+    Ok(CiRunPoint {
+        completed,
         duration: ci_seconds(point.duration_seconds),
         tone: point.conclusion.as_deref().map_or(BadgeTone::Neutral, ci_tone),
-    }
+    })
 }
 
-fn check_row(check: &CiCheckTrend) -> CiCheckRow {
-    CiCheckRow {
+fn check_row(check: &CiCheckTrend) -> Result<CiCheckRow> {
+    Ok(CiCheckRow {
         name: check.name.clone(),
         flaky: check
             .flake_rate_percent
             .filter(|percent| *percent > 0)
             .map(|percent| format!("{}{}", ci_percent(percent), copy::CI_FLAKY_SUFFIX)),
-        runs: check.duration_trend.iter().map(run_point).collect(),
-    }
+        runs: check.duration_trend.iter().map(run_point).collect::<Result<_>>()?,
+    })
 }
 
 fn newest_heads(checks: &[CiCheckTrend]) -> Option<(&str, Option<&str>)> {
@@ -192,27 +196,27 @@ fn slow_section(
 }
 
 impl CiCard {
-    fn build(report: &CiInsightsReport) -> Self {
+    fn build(report: &CiInsightsReport) -> Result<Self> {
         let heads = newest_heads(&report.checks);
         let (slow, axis) = heads.map_or((Vec::new(), Vec::new()), |(current, previous)| {
             slow_section(&report.checks, current, previous)
         });
-        Self {
+        Ok(Self {
             head: heads
                 .map(|(current, _)| format!("{}{}", copy::CI_HEAD_PREFIX, short_oid(current))),
             runs: format!("{}{}{}", report.observed_attempts, copy::CI_RUNS_ON, report.branch),
-            checks: report.checks.iter().map(check_row).collect(),
+            checks: report.checks.iter().map(check_row).collect::<Result<_>>()?,
             slow,
             axis,
-        }
+        })
     }
 }
 
 impl CiInsightsBody {
-    pub fn from_insights(insights: CiInsights) -> Self {
+    pub fn from_insights(insights: CiInsights) -> Result<Self> {
         match insights {
-            CiInsights::Ready(report) => Self::Ready(CiCard::build(&report)),
-            CiInsights::Unavailable { .. } => Self::Unavailable,
+            CiInsights::Ready(report) => CiCard::build(&report).map(Self::Ready),
+            CiInsights::Unavailable { .. } => Ok(Self::Unavailable),
         }
     }
 }

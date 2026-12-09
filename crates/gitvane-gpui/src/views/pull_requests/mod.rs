@@ -555,7 +555,7 @@ impl PullRequestPanel {
                     return;
                 }
                 match outcome {
-                    Ok(insights) => panel.ci = Some(CiInsightsBody::from_insights(insights)),
+                    Ok(body) => panel.ci = Some(body),
                     Err(error) => {
                         panel.ci = None;
                         panel.report_ci_failure(&error, cx);

@@ -55,7 +55,7 @@ fn report() -> CiInsightsReport {
 }
 
 fn ready(source: &CiInsightsReport) -> CiCard {
-    match CiInsightsBody::from_insights(CiInsights::Ready(source.clone())) {
+    match CiInsightsBody::from_insights(CiInsights::Ready(source.clone())).expect("ci body") {
         CiInsightsBody::Ready(view) => view,
         other => panic!("expected a ready body, got {other:?}"),
     }

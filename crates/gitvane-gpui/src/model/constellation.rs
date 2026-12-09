@@ -743,6 +743,7 @@ pub struct ConstellationSession {
     fit_pending: bool,
     streaming: bool,
     drawable: HashSet<String>,
+    kept_sizes: HashMap<usize, Point2>,
     scene: Option<Scene>,
     pending_reveal: Option<usize>,
 }
@@ -761,6 +762,7 @@ impl Default for ConstellationSession {
             fit_pending: false,
             streaming: false,
             drawable: HashSet::new(),
+            kept_sizes: HashMap::new(),
             scene: None,
             pending_reveal: None,
         }
@@ -784,6 +786,9 @@ impl ConstellationSession {
     }
 
     pub fn begin_load(&mut self) {
+        if let AnalysisState::Ready(constellation) = &mut self.state {
+            self.kept_sizes = std::mem::take(&mut constellation.sizes);
+        }
         self.state = AnalysisState::Loading;
         self.streaming = true;
         self.scene = None;
@@ -800,6 +805,7 @@ impl ConstellationSession {
                         Constellation::build(std::slice::from_ref(page))
                     {
                         constellation.drawable = self.drawable.clone();
+                        constellation.sizes = std::mem::take(&mut self.kept_sizes);
                         self.state = AnalysisState::Ready(Box::new(constellation));
                         self.selected = None;
                         self.opened = None;

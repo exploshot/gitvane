@@ -221,6 +221,7 @@ pub const THREAD_COMPOSE_SAVE: &str = "Save";
 pub const THREAD_COMPOSE_BUSY: &str = "Sending\u{2026}";
 pub const THREAD_COMPOSE_OPEN: &str = "Finish or cancel the open reply before commenting now";
 pub const THREAD_WRITE_FAILED: &str = "Could not update the review comment";
+pub const THREAD_WRITE_BUSY: &str = "That comment is already being updated";
 pub const THREAD_WRITE_UNCONFIRMED: &str = "The provider did not confirm the comment update";
 pub const THREAD_WRITE_UNAVAILABLE: &str = "The comment cannot be changed from this view";
 pub const JOB_WRITING_REVIEW_COMMENT: &str = "Updating the review comment";

@@ -333,6 +333,8 @@ const SPACE: char = ' ';
 const NEWLINE: char = '\n';
 const TAB: char = '\t';
 const CARRIAGE_RETURN: char = '\r';
+const MARKER_PREFIX: &str = "##[";
+const MARKER_CLOSE: char = ']';
 const CSI_FINAL_LOW: u8 = 0x40;
 const CSI_FINAL_HIGH: u8 = 0x7e;
 const CSI_INTRODUCER: char = '[';
@@ -441,6 +443,18 @@ fn is_sgr_parameters(parameters: &str) -> bool {
             .all(|character| character.is_ascii_digit() || character == SGR_PARAMETER_SEPARATOR)
 }
 
+fn overwrite_prefix_len(line: &str) -> usize {
+    let timestamp = line
+        .split_once(SPACE)
+        .filter(|(token, _)| chrono::DateTime::parse_from_rfc3339(token).is_ok())
+        .map_or(0, |(token, _)| token.len() + SPACE.len_utf8());
+    let marker = line[timestamp..]
+        .strip_prefix(MARKER_PREFIX)
+        .and_then(|inner| inner.find(MARKER_CLOSE))
+        .map_or(0, |close| MARKER_PREFIX.len() + close + MARKER_CLOSE.len_utf8());
+    timestamp + marker
+}
+
 fn strip_ansi_escapes(raw: &str) -> (String, bool) {
     let mut kept = String::with_capacity(raw.len());
     let mut present = false;
@@ -462,7 +476,8 @@ fn strip_ansi_escapes(raw: &str) -> (String, bool) {
                 if let Some(end) = overwrite_end.take() {
                     let line_start =
                         kept.rfind(NEWLINE).map_or(0, |index| index + NEWLINE.len_utf8());
-                    kept.drain(line_start..end);
+                    let kept_prefix = overwrite_prefix_len(&kept[line_start..end]);
+                    kept.drain(line_start + kept_prefix..end);
                 }
                 kept.push(character);
             }

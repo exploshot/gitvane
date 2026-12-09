@@ -139,6 +139,7 @@ fn edge_label(label: &str, at: Point2) -> Div {
         .child(
             div()
                 .flex_none()
+                .whitespace_nowrap()
                 .px(px(theme::SPACE_4_PX))
                 .radius_sm()
                 .bg(rgb(palette.surface))

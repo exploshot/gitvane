@@ -64,7 +64,6 @@ pub enum ReviewAction {
     SetStackModal(bool),
     ToggleIssue { key: String, link: bool },
     SelectFile(usize),
-    ToggleReviewed,
     ToggleDirectory(String),
     PreviousFile,
     NextFile,

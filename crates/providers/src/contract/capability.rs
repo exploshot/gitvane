@@ -50,95 +50,60 @@ pub const GITHUB_REVIEW_COMMENT_CAPABILITIES: [Capability; 11] = [
     Capability::ReviewDismiss,
 ];
 
-const LABEL_REVIEW_COMMENT_REPLY: &str = "review comment reply";
-const LABEL_REVIEW_THREAD_RESOLVE: &str = "review thread resolution";
-const LABEL_REVIEW_COMMENT_REACTION: &str = "review comment reaction";
-const LABEL_REVIEW_COMMENT_EDIT: &str = "review comment edit";
-const LABEL_REVIEW_COMMENT_DELETE: &str = "review comment deletion";
-const LABEL_REVIEW_COMMENT_MINIMIZE: &str = "review comment minimization";
-const LABEL_REVIEW_THREAD_CREATE: &str = "review thread creation";
-const LABEL_ISSUE_COMMENT_CREATE: &str = "conversation comment creation";
-const LABEL_REVIEW_PENDING_CREATE: &str = "pending review creation";
-const LABEL_REVIEW_PENDING_SUBMIT: &str = "pending review submission";
-const LABEL_REVIEW_DISMISS: &str = "review dismissal";
-const LABEL_PROVIDER_WIRE_CAPABILITY: &str = "provider capability";
+enum Mapping {
+    Wire(shared_types::provider::ProviderCapability),
+    ReviewComment(&'static str),
+}
 
 impl Capability {
     pub fn label(self) -> &'static str {
-        match self.provider_capability() {
-            Some(capability) => capability.label(),
-            None => self.review_comment_label(),
+        match self.mapping() {
+            Mapping::Wire(capability) => capability.label(),
+            Mapping::ReviewComment(label) => label,
         }
     }
 
     pub fn provider_capability(self) -> Option<shared_types::provider::ProviderCapability> {
-        use shared_types::provider::ProviderCapability as Wire;
-        match self {
-            Self::RepositoryDiscovery => Some(Wire::RepositoryDiscovery),
-            Self::ChangeRequestList => Some(Wire::ChangeRequestList),
-            Self::ChangeRequestSync => Some(Wire::ChangeRequestSync),
-            Self::ChangeRequestDetail => Some(Wire::ChangeRequestDetail),
-            Self::ChangeRequestDiff => Some(Wire::ChangeRequestDiff),
-            Self::ForkRelationship => Some(Wire::ForkRelationship),
-            Self::DraftChangeRequest => Some(Wire::DraftChangeRequest),
-            Self::ReviewThreads => Some(Wire::ReviewThreads),
-            Self::ReviewSummaries => Some(Wire::ReviewSummaries),
-            Self::ReviewSubmission => Some(Wire::ReviewSubmission),
-            Self::InlineComment => Some(Wire::InlineComment),
-            Self::Approvals => Some(Wire::Approvals),
-            Self::CheckRuns => Some(Wire::CheckRuns),
-            Self::CommitStatuses => Some(Wire::CommitStatuses),
-            Self::Pipelines => Some(Wire::Pipelines),
-            Self::ServerVersionReport => Some(Wire::ServerVersionReport),
-            Self::JobLogs => Some(Wire::JobLogs),
-            Self::TeamMembership => Some(Wire::TeamMembership),
-            Self::NativeStacks => Some(Wire::NativeStacks),
-            Self::ReviewCommentReply
-            | Self::ReviewThreadResolve
-            | Self::ReviewCommentReaction
-            | Self::ReviewCommentEdit
-            | Self::ReviewCommentDelete
-            | Self::ReviewCommentMinimize
-            | Self::ReviewThreadCreate
-            | Self::IssueCommentCreate
-            | Self::ReviewPendingCreate
-            | Self::ReviewPendingSubmit
-            | Self::ReviewDismiss => None,
+        match self.mapping() {
+            Mapping::Wire(capability) => Some(capability),
+            Mapping::ReviewComment(_) => None,
         }
     }
 
-    fn review_comment_label(self) -> &'static str {
+    fn mapping(self) -> Mapping {
+        use Mapping::{ReviewComment, Wire};
+        use shared_types::provider::ProviderCapability as W;
         match self {
-            Self::ReviewCommentReply => LABEL_REVIEW_COMMENT_REPLY,
-            Self::ReviewThreadResolve => LABEL_REVIEW_THREAD_RESOLVE,
-            Self::ReviewCommentReaction => LABEL_REVIEW_COMMENT_REACTION,
-            Self::ReviewCommentEdit => LABEL_REVIEW_COMMENT_EDIT,
-            Self::ReviewCommentDelete => LABEL_REVIEW_COMMENT_DELETE,
-            Self::ReviewCommentMinimize => LABEL_REVIEW_COMMENT_MINIMIZE,
-            Self::ReviewThreadCreate => LABEL_REVIEW_THREAD_CREATE,
-            Self::IssueCommentCreate => LABEL_ISSUE_COMMENT_CREATE,
-            Self::ReviewPendingCreate => LABEL_REVIEW_PENDING_CREATE,
-            Self::ReviewPendingSubmit => LABEL_REVIEW_PENDING_SUBMIT,
-            Self::ReviewDismiss => LABEL_REVIEW_DISMISS,
-            Self::RepositoryDiscovery
-            | Self::ChangeRequestList
-            | Self::ChangeRequestSync
-            | Self::ChangeRequestDetail
-            | Self::ChangeRequestDiff
-            | Self::ForkRelationship
-            | Self::DraftChangeRequest
-            | Self::ReviewThreads
-            | Self::ReviewSummaries
-            | Self::ReviewSubmission
-            | Self::InlineComment
-            | Self::Approvals
-            | Self::CheckRuns
-            | Self::CommitStatuses
-            | Self::Pipelines
-            | Self::ServerVersionReport
-            | Self::JobLogs
-            | Self::TeamMembership
-            | Self::NativeStacks => LABEL_PROVIDER_WIRE_CAPABILITY,
+            Self::RepositoryDiscovery => Wire(W::RepositoryDiscovery),
+            Self::ChangeRequestList => Wire(W::ChangeRequestList),
+            Self::ChangeRequestSync => Wire(W::ChangeRequestSync),
+            Self::ChangeRequestDetail => Wire(W::ChangeRequestDetail),
+            Self::ChangeRequestDiff => Wire(W::ChangeRequestDiff),
+            Self::ForkRelationship => Wire(W::ForkRelationship),
+            Self::DraftChangeRequest => Wire(W::DraftChangeRequest),
+            Self::ReviewThreads => Wire(W::ReviewThreads),
+            Self::ReviewSummaries => Wire(W::ReviewSummaries),
+            Self::ReviewSubmission => Wire(W::ReviewSubmission),
+            Self::InlineComment => Wire(W::InlineComment),
+            Self::Approvals => Wire(W::Approvals),
+            Self::CheckRuns => Wire(W::CheckRuns),
+            Self::CommitStatuses => Wire(W::CommitStatuses),
+            Self::Pipelines => Wire(W::Pipelines),
+            Self::ServerVersionReport => Wire(W::ServerVersionReport),
+            Self::JobLogs => Wire(W::JobLogs),
+            Self::TeamMembership => Wire(W::TeamMembership),
+            Self::NativeStacks => Wire(W::NativeStacks),
+            Self::ReviewCommentReply => ReviewComment("review comment reply"),
+            Self::ReviewThreadResolve => ReviewComment("review thread resolution"),
+            Self::ReviewCommentReaction => ReviewComment("review comment reaction"),
+            Self::ReviewCommentEdit => ReviewComment("review comment edit"),
+            Self::ReviewCommentDelete => ReviewComment("review comment deletion"),
+            Self::ReviewCommentMinimize => ReviewComment("review comment minimization"),
+            Self::ReviewThreadCreate => ReviewComment("review thread creation"),
+            Self::IssueCommentCreate => ReviewComment("conversation comment creation"),
+            Self::ReviewPendingCreate => ReviewComment("pending review creation"),
+            Self::ReviewPendingSubmit => ReviewComment("pending review submission"),
+            Self::ReviewDismiss => ReviewComment("review dismissal"),
         }
     }
 }

@@ -25,7 +25,7 @@ use reqwest::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use shared_errors::{DispatchPhase, Error, Result};
+use shared_errors::{DispatchPhase, Error, RateLimitKind, Result};
 use shared_types::pull_request_inbox::{ConditionalValidatorRecord, PrInboxBucket};
 use tokio::sync::Semaphore;
 
@@ -56,7 +56,7 @@ use conditional::{
 use diagnostics::{
     BodyExpectation, ConnectionFailure, CredentialSource, ErrorSignature, WriteDelivery,
     classify_conditional_response, classify_response, classify_transport,
-    is_body_secondary_rate_limit, status_delivery,
+    is_body_secondary_rate_limit, is_secondary_rate_limit, status_delivery,
 };
 use headers::{
     HeaderReading, RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS,
@@ -258,6 +258,7 @@ const GRAPHQL_ERROR_UNKNOWN: &str = "unknown";
 const GRAPHQL_SEGMENT: &str = "graphql";
 const GRAPHQL_ERROR_FORBIDDEN: &str = "forbidden";
 const GRAPHQL_ERROR_NOT_FOUND: &str = "not_found";
+const RATE_LIMIT_KIND_MISSING: &str = "provider rate limit ledger lost the limit kind";
 const GRAPHQL_ERROR_RATE_LIMITED: &str = "rate_limited";
 const GRAPHQL_RATE_LIMIT_FIELD: &str = "rateLimit";
 const GRAPHQL_RESET_AT_FIELD: &str = "resetAt";
@@ -1787,7 +1788,7 @@ impl ApiClient {
             .map_err(|error| refused(error, delivery))?;
         let call_started = self.clock.now().map_err(|error| refused(error, delivery))?;
         let mut elapsed_watermark: u64 = 0;
-        let mut rate_limited_active = false;
+        let mut rate_limited_kind: Option<RateLimitKind> = None;
         let mut observed_reset_at: Option<i64> = None;
         let operation = route.endpoint_template();
         let call = self.call(plan.graphql_operation);
@@ -1798,7 +1799,7 @@ impl ApiClient {
             if elapsed_watermark >= MAX_CALL_DEADLINE_SECONDS {
                 let detail = RetryStop::DeadlineExhausted.detail().to_string();
                 let error = exhaustion_error(
-                    rate_limited_active,
+                    rate_limited_kind,
                     &provider,
                     &operation,
                     call,
@@ -1818,6 +1819,7 @@ impl ApiClient {
                     let detail = BACKGROUND_RESERVE_ACTIVE.to_owned();
                     let error = rate_limited_refusal(
                         &provider,
+                        RateLimitKind::BackgroundReserve,
                         &operation,
                         Some(call),
                         detail,
@@ -1839,7 +1841,7 @@ impl ApiClient {
                 Ok(response) => response,
                 Err(fault) => {
                     drop(permit);
-                    rate_limited_active = false;
+                    rate_limited_kind = None;
                     observed_reset_at = None;
                     let attempt_delivery = fault.delivery;
                     delivery = delivery.across(attempt_delivery);
@@ -1876,9 +1878,10 @@ impl ApiClient {
                 .observe_delivery(&route, &response, call)
                 .map_err(|error| refused(error, delivery))?;
             drop(permit);
-            rate_limited_active = failure == ConnectionFailure::RateLimited
+            let rate_limited = failure == ConnectionFailure::RateLimited
                 || matches!(verdict.status, RateLimitStatus::Limited { .. });
-            observed_reset_at = if rate_limited_active {
+            rate_limited_kind = rate_limited.then(|| response_limit_kind(&response));
+            observed_reset_at = if rate_limited {
                 cool_off_reset(&response.headers, &now, &verdict.status)
                     .map_err(|error| refused(error, delivery))?
             } else {
@@ -1920,14 +1923,14 @@ impl ApiClient {
                     };
                     append_header_faults(&mut detail, &verdict.header_faults);
                     let error = exhaustion_error(
-                        rate_limited_active,
+                        rate_limited_kind,
                         &provider,
                         &operation,
                         call,
                         detail,
                         observed_reset_at,
                     );
-                    return Err(if rate_limited_active {
+                    return Err(if rate_limited_kind.is_some() {
                         refused(error, delivery)
                     } else {
                         refused_after(error, delivery, failure)
@@ -1968,8 +1971,13 @@ impl ApiClient {
             let mut detail =
                 format!("{RATE_LIMIT_COOLOFF_ACTIVE}; retry in {retry_in_seconds} seconds");
             append_header_faults(&mut detail, &verdict.header_faults);
+            let Some(kind) = self.rate_limits.limited_kind_for(self.scope(), route.resource())?
+            else {
+                return Err(Error::Validation { reason: RATE_LIMIT_KIND_MISSING.to_owned() });
+            };
             return Err(rate_limited_refusal(
                 self.scope().instance().kind().label(),
+                kind,
                 &route.endpoint_template(),
                 Some(call),
                 detail,
@@ -2111,6 +2119,7 @@ impl ApiClient {
         match self.response_reset_at(&response.headers) {
             Ok(reset_at) => rate_limited_refusal(
                 provider.label(),
+                response_limit_kind(response),
                 &operation,
                 Some(call),
                 failure.detail().to_string(),
@@ -2309,6 +2318,7 @@ fn provider_error(failure: ConnectionFailure) -> Error {
     if failure == ConnectionFailure::RateLimited {
         rate_limited_refusal(
             TRANSPORT_PROVIDER,
+            RateLimitKind::Primary,
             TRANSPORT_OPERATION,
             None,
             failure.detail().to_string(),
@@ -2389,22 +2399,33 @@ fn encode_request(payload: &impl serde::Serialize) -> Result<Vec<u8>> {
 }
 
 fn exhaustion_error(
-    rate_limited_active: bool,
+    rate_limited: Option<RateLimitKind>,
     provider: &str,
     operation: &str,
     call: SpendCall,
     detail: String,
     reset_at: Option<i64>,
 ) -> Error {
-    if rate_limited_active {
-        rate_limited_refusal(provider, operation, Some(call), detail, reset_at)
+    if let Some(kind) = rate_limited {
+        rate_limited_refusal(provider, kind, operation, Some(call), detail, reset_at)
     } else {
         Error::Provider { provider: provider.to_owned(), detail }
     }
 }
 
+fn response_limit_kind(response: &HttpResponse) -> RateLimitKind {
+    if is_secondary_rate_limit(response.status, &response.headers)
+        || is_body_secondary_rate_limit(response.status, &response.headers, &response.body)
+    {
+        RateLimitKind::Secondary
+    } else {
+        RateLimitKind::Primary
+    }
+}
+
 fn rate_limited_refusal(
     provider: &str,
+    kind: RateLimitKind,
     operation: &str,
     call: Option<SpendCall>,
     detail: String,
@@ -2420,7 +2441,7 @@ fn rate_limited_refusal(
         reset_at = ?reset_at,
         "provider_rate_limited"
     );
-    Error::RateLimited { provider: provider.to_string(), detail, reset_at }
+    Error::RateLimited { provider: provider.to_string(), kind, detail, reset_at }
 }
 
 fn cool_off_reset(
@@ -2477,6 +2498,7 @@ fn validate_graphql_envelope(
                 };
                 return Err(rate_limited_refusal(
                     provider.label(),
+                    RateLimitKind::Primary,
                     operation,
                     Some(call),
                     detail,

@@ -449,6 +449,7 @@ impl Failure {
             }
             Self::RateLimited => Error::RateLimited {
                 provider: "fixture".to_string(),
+                kind: shared_errors::RateLimitKind::Primary,
                 detail: "limited".to_string(),
                 reset_at: None,
             },

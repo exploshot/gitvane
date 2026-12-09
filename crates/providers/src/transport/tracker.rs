@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use reqwest::{Client, Request, Response, StatusCode};
 use serde_json::Value;
-use shared_errors::{Error, Result};
+use shared_errors::{Error, RateLimitKind, Result};
 
 use crate::contract::time::{Clock, SystemClock};
 use crate::transport::diagnostics::CredentialSource;
@@ -40,6 +40,7 @@ pub async fn send(
     {
         return Err(Error::RateLimited {
             provider: PROVIDER.to_owned(),
+            kind: RateLimitKind::Primary,
             detail: format!(
                 "{RATE_LIMIT_DETAIL_PREFIX}{retry_in_seconds}{RATE_LIMIT_DETAIL_SUFFIX}"
             ),

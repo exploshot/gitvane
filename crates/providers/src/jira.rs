@@ -10,7 +10,7 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, RateLimitKind, Result};
 use shared_types::{
     IssueComment, IssueDetails, IssueRelation, IssueSource, JiraTransition, TrackerAssignee,
     TrackerConnection, TrackerField, TrackerIssueOutcome, TrackerIssuePreview, TrackerLinkedIssue,
@@ -656,6 +656,7 @@ impl JiraClient {
             }
             StatusCode::TOO_MANY_REQUESTS => Error::RateLimited {
                 provider: PROVIDER.to_owned(),
+                kind: RateLimitKind::Primary,
                 detail: format!(
                     "retry after {} seconds",
                     issue_retry_after::cooldown(response.headers())

@@ -6,7 +6,10 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
 };
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
-use shared_errors::{ErrorClass, error_class_for_code};
+use shared_errors::{
+    BACKGROUND_RESERVE_CODE, ErrorClass, RATE_LIMITED_CODE, SECONDARY_RATE_LIMITED_CODE,
+    error_class_for_code,
+};
 use shared_types::ViewerTeams;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderMergeMethod;
@@ -790,11 +793,15 @@ impl PullRequestCardState {
     }
 }
 
-const RATE_LIMITED_CODE: &str = "rate_limited";
-
 fn sync_failure_reason(code: &str) -> Option<&'static str> {
     if code == RATE_LIMITED_CODE {
         return Some(copy::PR_SYNC_REASON_RATE_LIMITED);
+    }
+    if code == BACKGROUND_RESERVE_CODE {
+        return Some(copy::PR_SYNC_REASON_BACKGROUND_RESERVE);
+    }
+    if code == SECONDARY_RATE_LIMITED_CODE {
+        return Some(copy::PR_SYNC_REASON_SECONDARY_RATE_LIMITED);
     }
     match error_class_for_code(code) {
         Some(ErrorClass::Credential) => Some(copy::PR_SYNC_REASON_CREDENTIAL),

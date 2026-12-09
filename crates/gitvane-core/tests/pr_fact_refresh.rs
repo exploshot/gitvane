@@ -1814,6 +1814,7 @@ fn a_validation_reason_reaches_the_failure_outcome_bounded_and_sanitised() {
         (
             Error::RateLimited {
                 provider: "github".to_owned(),
+                kind: shared_errors::RateLimitKind::Primary,
                 detail: "slow".to_owned(),
                 reset_at: None,
             },

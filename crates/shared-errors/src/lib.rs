@@ -20,6 +20,8 @@ pub use settings_edit::SettingsEditRejection;
 pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;
+mod rate_limit_kind;
+pub use rate_limit_kind::RateLimitKind;
 mod agent_run;
 pub use agent_run::{AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField};
 mod invalid_request_site;
@@ -672,7 +674,7 @@ pub enum Error {
     ProviderRepositoryIdentityChanged { full_path: String },
 
     #[error("provider '{provider}' rate limit exceeded: {detail}")]
-    RateLimited { provider: String, detail: String, reset_at: Option<i64> },
+    RateLimited { provider: String, kind: RateLimitKind, detail: String, reset_at: Option<i64> },
 
     #[error("YouTrack issue rate limit exceeded; retry after {retry_after_seconds} seconds")]
     YouTrackRateLimited { retry_after_seconds: u64 },
@@ -1244,7 +1246,8 @@ pub use user_message::MessageAudience;
 
 mod code;
 pub use code::{
-    ERROR_CODES, ErrorClass, PEER_DATABASE_NEWER_CODE, PROVIDER_FAILURE_CODE,
-    PROVIDER_NOT_FOUND_CODE, PROVIDER_NOT_FOUND_STATUS, PROVIDER_RESPONSE_FAILURE_CODE,
+    BACKGROUND_RESERVE_CODE, ERROR_CODES, ErrorClass, PEER_DATABASE_NEWER_CODE,
+    PROVIDER_FAILURE_CODE, PROVIDER_NOT_FOUND_CODE, PROVIDER_NOT_FOUND_STATUS,
+    PROVIDER_RESPONSE_FAILURE_CODE, RATE_LIMITED_CODE, SECONDARY_RATE_LIMITED_CODE,
     canonical_error_code, error_class_for_code, is_repository_unavailable_code,
 };

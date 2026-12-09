@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use reqwest::{StatusCode, header::HeaderMap};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, RateLimitKind, Result};
 
 use crate::{
     contract::{identity::AccountScope, time::Timestamp},
@@ -164,6 +164,7 @@ pub fn cool_off_seconds(
 struct RateLimitState {
     remaining: Option<u64>,
     limited_until: Option<Timestamp>,
+    limited_kind: RateLimitKind,
     reserve_until: Option<i64>,
     header_faults: Vec<RateLimitHeaderFault>,
 }
@@ -172,6 +173,7 @@ struct RateLimitObservation {
     remaining: Option<u64>,
     reserve_until: Option<i64>,
     limited: bool,
+    kind: RateLimitKind,
     cool_off: u64,
     header_faults: Vec<RateLimitHeaderFault>,
 }
@@ -302,9 +304,11 @@ impl RateLimitLedger {
             &mut header_faults,
         );
         let exhausted = remaining == Some(EXHAUSTED_BUDGET);
-        let limited = status == StatusCode::TOO_MANY_REQUESTS
-            || (status == StatusCode::FORBIDDEN && exhausted)
-            || is_secondary_rate_limit(status, headers);
+        let secondary = is_secondary_rate_limit(status, headers);
+        let kind = if secondary { RateLimitKind::Secondary } else { RateLimitKind::Primary };
+        let limited = secondary
+            || status == StatusCode::TOO_MANY_REQUESTS
+            || (status == StatusCode::FORBIDDEN && exhausted);
         let cool_off = if limited {
             cool_off_seconds(headers, now, &mut header_faults)?
         } else {
@@ -320,7 +324,14 @@ impl RateLimitLedger {
         };
         self.record(
             key,
-            RateLimitObservation { remaining, reserve_until, limited, cool_off, header_faults },
+            RateLimitObservation {
+                remaining,
+                reserve_until,
+                limited,
+                kind,
+                cool_off,
+                header_faults,
+            },
             now,
         )
     }
@@ -351,6 +362,7 @@ impl RateLimitLedger {
                 remaining,
                 reserve_until: None,
                 limited: true,
+                kind: RateLimitKind::Secondary,
                 cool_off,
                 header_faults,
             },
@@ -364,11 +376,21 @@ impl RateLimitLedger {
         observation: RateLimitObservation,
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
-        let RateLimitObservation { remaining, reserve_until, limited, cool_off, header_faults } =
-            observation;
+        let RateLimitObservation {
+            remaining,
+            reserve_until,
+            limited,
+            kind,
+            cool_off,
+            header_faults,
+        } = observation;
         let mut accounts = self.locked()?;
-        let in_force = accounts
-            .get(key)
+        let retained_state = accounts.get(key);
+        let limited_kind = match (limited, retained_state) {
+            (false, Some(state)) => state.limited_kind,
+            (true, _) | (false, None) => kind,
+        };
+        let in_force = retained_state
             .and_then(|state| state.limited_until.clone())
             .filter(|until| until.epoch_seconds() > now.epoch_seconds());
         let limited_until = match (limited, in_force) {
@@ -386,6 +408,7 @@ impl RateLimitLedger {
         let state = RateLimitState {
             remaining,
             limited_until: limited_until.clone(),
+            limited_kind,
             reserve_until,
             header_faults: header_faults.clone(),
         };
@@ -407,6 +430,15 @@ impl RateLimitLedger {
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
         self.verdict_key(&ledger_key(scope, resource), now)
+    }
+
+    pub fn limited_kind_for(
+        &self,
+        scope: &AccountScope,
+        resource: &str,
+    ) -> Result<Option<RateLimitKind>> {
+        let accounts = self.locked()?;
+        Ok(accounts.get(&ledger_key(scope, resource)).map(|state| state.limited_kind))
     }
 
     pub fn reserve_reset_for(

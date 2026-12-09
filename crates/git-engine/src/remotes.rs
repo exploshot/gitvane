@@ -1152,6 +1152,18 @@ pub fn push_branch_with_checkpoint(
     )
 }
 
+fn expected_remote_oid(value: Option<&str>) -> Result<Option<Oid>, Error> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.len() != OBJECT_ID_LENGTH || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_owned() });
+    }
+    Oid::from_str(value)
+        .map(Some)
+        .map_err(|_| Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_owned() })
+}
+
 pub fn push_refspec_with_checkpoint(
     repo_path: &str,
     request: &PushRefspecRequest,
@@ -1159,20 +1171,7 @@ pub fn push_refspec_with_checkpoint(
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
-    let expected = match &request.expected_remote_oid {
-        Some(value)
-            if value.len() == OBJECT_ID_LENGTH
-                && value.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
-        {
-            Some(
-                Oid::from_str(value).map_err(|_| Error::Validation {
-                    reason: INVALID_REMOTE_BRANCH_OID.to_owned(),
-                })?,
-            )
-        }
-        Some(_) => return Err(Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_owned() }),
-        None => None,
-    };
+    let expected = expected_remote_oid(request.expected_remote_oid.as_deref())?;
     push_named_branch_with_checkpoint(
         repo_path,
         PushTarget {
@@ -1778,20 +1777,7 @@ pub fn delete_remote_branch_with_checkpoint(
     let repo = open_repository(repo_path)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
     let branch_name = validated_branch_name(&request.branch_name)?;
-    let expected_oid = match &request.expected_remote_oid {
-        Some(value)
-            if value.len() == OBJECT_ID_LENGTH
-                && value.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
-        {
-            Some(
-                Oid::from_str(value).map_err(|_| Error::Validation {
-                    reason: INVALID_REMOTE_BRANCH_OID.to_owned(),
-                })?,
-            )
-        }
-        Some(_) => return Err(Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_owned() }),
-        None => None,
-    };
+    let expected_oid = expected_remote_oid(request.expected_remote_oid.as_deref())?;
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     let refspec = validated_push_refspec(&format!(":{branch_ref}"))?;
     let effective_url =

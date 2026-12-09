@@ -1140,6 +1140,14 @@ pub enum Error {
 }
 
 impl Error {
+    pub fn is_job_cancelled(&self) -> bool {
+        match self {
+            Self::JobCancelled { .. } => true,
+            Self::RemoteCall { code, .. } => *code == JOB_CANCELLED_CODE,
+            _ => false,
+        }
+    }
+
     pub const fn is_repository_unavailable(&self) -> bool {
         matches!(
             self,
@@ -1244,7 +1252,7 @@ pub use user_message::MessageAudience;
 
 mod code;
 pub use code::{
-    ERROR_CODES, ErrorClass, PEER_DATABASE_NEWER_CODE, PROVIDER_FAILURE_CODE,
+    ERROR_CODES, ErrorClass, JOB_CANCELLED_CODE, PEER_DATABASE_NEWER_CODE, PROVIDER_FAILURE_CODE,
     PROVIDER_NOT_FOUND_CODE, PROVIDER_NOT_FOUND_STATUS, PROVIDER_RESPONSE_FAILURE_CODE,
     canonical_error_code, error_class_for_code, is_repository_unavailable_code,
 };

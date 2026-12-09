@@ -19,8 +19,9 @@ use shared_types::{
     DependencyInsightSettings, DependencyInsightStatus, DependencyInventory,
     DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
     DependencyPolicyState, DependencyReadLimit, DependencyRelation, DependencyRevision,
-    DependencyUnavailable, Ecosystem, PackageSource, ReleaseAvailability, ReleaseState,
-    ResolutionState, ResolvedVersion, WorkingFileRead, WorkingFileUnavailable,
+    DependencyUnavailable, DependencyUnsupportedReason, Ecosystem, PackageSource,
+    ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion, WorkingFileRead,
+    WorkingFileUnavailable,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::{fetch_dependency_inventory, origin_documents};
@@ -60,7 +61,6 @@ const INVENTORY_OPERATION: &str = "dependency_inventory";
 const WORKING_BASE_REVISION: &str = "HEAD";
 const WORKING_OPERATION: &str = "dependency_working_tree";
 const TRANSITIVE_LOCKFILE_MISSING: &str = "transitive dependency has no lockfile path";
-const TRANSITIVE_VERSION_UNSUPPORTED: &str = "locked version is not valid semver";
 const MATCH_WORKER: &str = "dependency matching worker failed";
 const INVALID_VISIBLE_SELECTION: &str =
     "online scan requires distinct dependencies visible in the diff";
@@ -221,7 +221,7 @@ pub fn detail_from(
 }
 
 pub fn online_scan_available(settings: &DependencyInsightSettings) -> bool {
-    !settings.offline_only && settings.online_scan_enabled
+    settings.network_mode.is_online()
 }
 
 pub fn summarize_file<'a>(
@@ -569,7 +569,7 @@ fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
         },
         resolved: None,
         resolution_state: ResolutionState::Unresolved,
-        unsupported_reason: Some(TRANSITIVE_VERSION_UNSUPPORTED.to_owned()),
+        unsupported_reason: Some(DependencyUnsupportedReason::TransitiveVersionNotSemver),
         failure_reason: None,
         findings: Vec::new(),
         releases: ReleaseAvailability::default(),
@@ -663,7 +663,7 @@ where
     let head_rows = if scan {
         require_online(&settings)?;
         let visible = online_selectors(manifest, &base_rows, &head_rows);
-        scan_prepared(scope, head_rows, &visible, &settings, state, false).await?.insights
+        scan_prepared(scope, head_rows, &visible, &settings, state).await?.insights
     } else {
         head_rows
     };
@@ -756,15 +756,8 @@ pub fn corpus_status(
 }
 
 pub fn require_online(settings: &DependencyInsightSettings) -> Result<()> {
-    require_online_with_host(settings, false)
-}
-
-pub fn require_online_with_host(
-    settings: &DependencyInsightSettings,
-    host_network_allowed: bool,
-) -> Result<()> {
     settings.validated()?;
-    if !settings.online_scan_enabled || (settings.offline_only && !host_network_allowed) {
+    if !settings.network_mode.is_online() {
         return Err(Error::DependencyInsights {
             reason: DependencyInsightsRejection::OnlineScanDisabled,
         });
@@ -818,7 +811,6 @@ pub async fn scan_prepared(
     visible: &[DependencyInsightSelector],
     settings: &DependencyInsightSettings,
     state: &store::SqlStore,
-    host_network_allowed: bool,
 ) -> Result<DependencyInsightReport> {
     let transport = providers::release::RegistryReleaseTransport::new(
         providers::release::ReqwestReleaseHttp::new()?,
@@ -827,7 +819,6 @@ pub async fn scan_prepared(
         ScanRows { scope, head },
         visible,
         settings,
-        host_network_allowed,
         &transport,
         || async { configured_settings(state) },
         || Ok(()),
@@ -844,7 +835,6 @@ pub async fn scan_rows<F, Fut, C, E>(
     rows: ScanRows,
     visible: &[DependencyInsightSelector],
     settings: &DependencyInsightSettings,
-    host_network_allowed: bool,
     transport: &dyn providers::release::ReleaseTransport,
     load_settings: F,
     checkpoint: C,
@@ -856,7 +846,7 @@ where
     E: From<Error>,
 {
     let ScanRows { scope, mut head } = rows;
-    require_online_with_host(settings, host_network_allowed)?;
+    require_online(settings)?;
     checkpoint()?;
     let selected = visible_online_rows(&head, visible)?;
     let mut releases = BTreeMap::new();
@@ -865,8 +855,7 @@ where
             continue;
         }
         checkpoint()?;
-        let current =
-            current_consent(&load_settings, host_network_allowed, row.identity.ecosystem).await?;
+        let current = current_consent(&load_settings, row.identity.ecosystem).await?;
         let key = release_cache_key(row);
         let release = match releases.get(&key) {
             Some(release) => Clone::clone(release),
@@ -886,14 +875,13 @@ where
         };
         row.releases = release;
     }
-    require_online_with_host(&load_settings().await?, host_network_allowed)?;
+    require_online(&load_settings().await?)?;
     checkpoint()?;
     Ok(report(scope, head)?)
 }
 
 async fn current_consent<F, Fut, E>(
     load_settings: &F,
-    host_network_allowed: bool,
     ecosystem: Ecosystem,
 ) -> std::result::Result<DependencyInsightSettings, E>
 where
@@ -901,11 +889,8 @@ where
     Fut: Future<Output = std::result::Result<DependencyInsightSettings, E>>,
     E: From<Error>,
 {
-    let mut current = load_settings().await?;
-    require_online_with_host(&current, host_network_allowed)?;
-    if host_network_allowed {
-        current.offline_only = false;
-    }
+    let current = load_settings().await?;
+    require_online(&current)?;
     current.ecosystem_enabled(ecosystem)?;
     Ok(current)
 }

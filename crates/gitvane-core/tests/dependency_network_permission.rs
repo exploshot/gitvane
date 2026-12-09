@@ -1,5 +1,5 @@
 use gitvane_core::dependency_local::{
-    ScanRows, compare_pair, match_read_pair, require_online_with_host, scan_rows,
+    ScanRows, compare_pair, match_read_pair, require_online, scan_rows,
 };
 use providers::release::{ReleaseFuture, ReleaseRequest, ReleaseTransport};
 use shared_errors::Error;
@@ -53,27 +53,19 @@ fn scan_fixture()
         ecosystems: vec![Ecosystem::Npm],
     };
     let settings = DependencyInsightSettings {
-        online_scan_enabled: true,
-        offline_only: false,
+        network_mode: shared_types::DependencyNetworkMode::Online,
         ..DependencyInsightSettings::default()
     };
     (scope, rows, settings)
 }
 
 #[test]
-fn online_scan_requires_a_host_grant_or_persisted_network_setting() {
-    let mut settings = DependencyInsightSettings {
-        online_scan_enabled: true,
-        ..DependencyInsightSettings::default()
-    };
-    assert!(require_online_with_host(&settings, false).is_err());
-    assert!(require_online_with_host(&settings, true).is_ok());
+fn online_scan_requires_the_persisted_online_network_mode() {
+    let mut settings = DependencyInsightSettings::default();
+    assert!(require_online(&settings).is_err());
 
-    settings.offline_only = false;
-    assert!(require_online_with_host(&settings, false).is_ok());
-
-    settings.online_scan_enabled = false;
-    assert!(require_online_with_host(&settings, true).is_err());
+    settings.network_mode = shared_types::DependencyNetworkMode::Online;
+    assert!(require_online(&settings).is_ok());
 }
 
 #[test]
@@ -105,7 +97,6 @@ async fn shared_scan_updates_only_visible_rows_and_rejects_ambiguous_selection()
         ScanRows { scope: scope.clone(), head: rows.clone() },
         std::slice::from_ref(&selector),
         &settings,
-        false,
         &transport,
         || async { Ok::<_, Error>(settings.clone()) },
         || Ok::<(), Error>(()),
@@ -140,7 +131,6 @@ async fn shared_scan_updates_only_visible_rows_and_rejects_ambiguous_selection()
         ScanRows { scope, head: rows },
         &[selector.clone(), selector],
         &settings,
-        false,
         &transport,
         || async { Ok::<_, Error>(settings.clone()) },
         || Ok::<(), Error>(()),
@@ -159,12 +149,14 @@ async fn shared_scan_rechecks_network_permission_before_lookup() {
         version: Some("1.0.0".to_owned()),
     };
     let transport = RecordingTransport(Mutex::new(Vec::new()));
-    let revoked = DependencyInsightSettings { offline_only: true, ..settings.clone() };
+    let revoked = DependencyInsightSettings {
+        network_mode: shared_types::DependencyNetworkMode::Offline,
+        ..settings.clone()
+    };
     let result = scan_rows(
         ScanRows { scope, head: rows },
         &[selector],
         &settings,
-        false,
         &transport,
         || async { Ok::<_, Error>(revoked.clone()) },
         || Ok::<(), Error>(()),

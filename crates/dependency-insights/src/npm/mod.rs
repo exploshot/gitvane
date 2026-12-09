@@ -7,8 +7,9 @@ use std::collections::BTreeMap;
 use shared_errors::Result;
 use shared_types::dependency_insights::{
     AdvisoryProvenance, ConstraintKind, DeclaredConstraint, DependencyIdentity, DependencyInsight,
-    DependencyInsightStatus, Ecosystem, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_VERSION_BYTES,
-    PackageSource, ReleaseAvailability, ResolutionState, ResolvedVersion,
+    DependencyInsightStatus, DependencyUnsupportedReason, Ecosystem, MAX_DEPENDENCY_INSIGHTS,
+    MAX_DEPENDENCY_VERSION_BYTES, PackageSource, ReleaseAvailability, ResolutionState,
+    ResolvedVersion,
 };
 
 use document::Document;
@@ -106,6 +107,19 @@ pub fn parse_manifest(
     registry: &RegistryContext,
 ) -> Result<Vec<DependencyInsight>> {
     parse_manifest_locked(path, bytes, lockfile, registry).map(|(rows, _)| rows)
+}
+
+pub(crate) fn yaml_object(
+    path: &str,
+    bytes: &[u8],
+) -> Result<serde_json::Map<String, serde_json::Value>> {
+    let document = Document { path, lockfile: false };
+    let mut documents = document.yaml_documents(bytes)?.into_iter();
+    match (documents.next(), documents.next()) {
+        (None, _) => Ok(serde_json::Map::new()),
+        (Some(root), None) => Ok(document.object(&root)?.clone()),
+        (Some(_), Some(_)) => Err(document.error("expected a single yaml document")),
+    }
 }
 
 pub(crate) fn parse_manifest_locked<'a>(
@@ -247,6 +261,10 @@ pub(crate) fn parse_manifest_locked<'a>(
             } else {
                 DependencyInsightStatus::Unknown
             };
+            let unsupported_reason = (resolution_state == ResolutionState::UnsupportedSource
+                && source == PackageSource::Unsupported
+                && declared_source.is_none())
+            .then_some(DependencyUnsupportedReason::RegistryNotDeclared);
             insights.push(DependencyInsight {
                 identity: DependencyIdentity {
                     ecosystem: Ecosystem::Npm,
@@ -260,7 +278,7 @@ pub(crate) fn parse_manifest_locked<'a>(
                 declared,
                 resolved,
                 resolution_state,
-                unsupported_reason: None,
+                unsupported_reason,
                 failure_reason: None,
                 status,
                 findings: Vec::new(),

@@ -31,7 +31,6 @@ const SCHEDULED_COMMAND: &str = "dependency.corpus.scheduled";
 const CONFIG_COMMAND: &str = "dependency.config";
 const SYNC_COMMAND: &str = "dependency.corpus.sync";
 const INVALID_SYNC: &str = "advisory corpus sync request is invalid";
-const NETWORK_PERMISSION_REQUIRED: &str = "explicit network permission is required";
 const SCHEDULED_UNAVAILABLE: &str = "scheduled advisory corpus snapshot is unavailable";
 const REPORT_ROW_LIMIT: usize = 256;
 const REPORT_FINDINGS_PER_ROW: usize = 16;
@@ -158,17 +157,7 @@ fn configured() -> Result<(std::path::PathBuf, DependencyInsightSettings), Error
     Ok((directory, gitvane_core::dependency_local::configured_settings(&sql)?))
 }
 
-fn network_permission(allowed: bool, configured: &DependencyInsightSettings) -> Result<(), Error> {
-    if !allowed && configured.offline_only {
-        return Err(Error::Validation { reason: NETWORK_PERMISSION_REQUIRED.to_owned() });
-    }
-    Ok(())
-}
-
-pub async fn run_global(
-    command: CorpusCommand,
-    host_network_allowed: bool,
-) -> Result<Output, Failure> {
+pub async fn run_global(command: CorpusCommand) -> Result<Output, Failure> {
     match command {
         CorpusCommand::Status => {
             let (directory, configured) = configured()?;
@@ -178,7 +167,7 @@ pub async fn run_global(
         CorpusCommand::Scheduled => output(SCHEDULED_COMMAND, "scheduled", &scheduled_status()?),
         CorpusCommand::Sync { request } => {
             let (directory, configured) = configured()?;
-            network_permission(host_network_allowed, &configured)?;
+            gitvane_core::dependency_local::require_online(&configured)?;
             let mut request: SyncAdvisoryCorpusRequest = parse(&request, INVALID_SYNC)?;
             for ecosystem in &request.ecosystems {
                 configured.ecosystem_enabled(*ecosystem)?;
@@ -230,11 +219,7 @@ struct Listing {
     truncated: bool,
 }
 
-pub async fn run(
-    command: DependencyCommand,
-    target: &Target,
-    host_network_allowed: bool,
-) -> Result<Output, Failure> {
+pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, Failure> {
     let root = Path::new(target.repository_path()?);
     let guard = match target {
         Target::Local(local) => Some((local.scope(), local.admission()?)),
@@ -265,10 +250,7 @@ pub async fn run(
                 scope.ecosystems = vec![ecosystem.into()];
             }
             let generation = if outdated {
-                gitvane_core::dependency_local::require_online_with_host(
-                    &configured,
-                    host_network_allowed,
-                )?;
+                gitvane_core::dependency_local::require_online(&configured)?;
                 Some(gitvane_core::dependency_requests::begin_online_scan(&scope)?)
             } else {
                 None
@@ -298,7 +280,6 @@ pub async fn run(
                     &selectors,
                     &configured,
                     &state,
-                    host_network_allowed,
                 )
                 .await?;
                 gitvane_core::dependency_requests::requests().checkpoint(&generation)?;
@@ -400,6 +381,6 @@ pub async fn run(
             recheck()?;
             output(CONFIG_COMMAND, "write", &written)
         }
-        DependencyCommand::Corpus { command } => run_global(command, host_network_allowed).await,
+        DependencyCommand::Corpus { command } => run_global(command).await,
     }
 }

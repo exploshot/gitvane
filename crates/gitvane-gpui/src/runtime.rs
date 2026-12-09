@@ -3160,9 +3160,7 @@ impl RepositoryRuntime {
             let head = if request.scan {
                 require_online(&settings)?;
                 let visible = online_selectors(&request.manifest, &base, &head);
-                scan_prepared(scope, head, &visible, &settings, &source.store, false)
-                    .await?
-                    .insights
+                scan_prepared(scope, head, &visible, &settings, &source.store).await?.insights
             } else {
                 head
             };

@@ -1676,23 +1676,6 @@ impl Server {
             false,
             false,
             false,
-            false,
-        )
-    }
-
-    fn start_in_with_network(
-        repository: &std::path::Path,
-        data_dir: Option<&std::path::Path>,
-        allow_network: bool,
-    ) -> Self {
-        Self::start_with_options_and_network(
-            repository,
-            None,
-            data_dir,
-            allow_network,
-            false,
-            false,
-            false,
         )
     }
 
@@ -1700,31 +1683,19 @@ impl Server {
         repository: &std::path::Path,
         data_dir: &std::path::Path,
     ) -> Self {
-        Self::start_with_options_and_network(
-            repository,
-            None,
-            Some(data_dir),
-            false,
-            false,
-            true,
-            false,
-        )
+        Self::start_with_options_and_network(repository, None, Some(data_dir), false, true, false)
     }
 
     fn start_with_options_and_network(
         repository: &std::path::Path,
         current_directory: Option<&std::path::Path>,
         data_dir: Option<&std::path::Path>,
-        allow_network: bool,
         authorize_conflict_operations: bool,
         allow_path_inspection: bool,
         authorize_retention_set: bool,
     ) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
         command.arg("--repo").arg(repository).arg("mcp");
-        if allow_network {
-            command.arg("--allow-network");
-        }
         if authorize_conflict_operations {
             command.arg("--authorize-conflict-operations");
         }
@@ -1785,22 +1756,14 @@ impl Server {
         repository: &std::path::Path,
         data_dir: Option<&std::path::Path>,
     ) -> Self {
-        Self::start_with_options_and_network(repository, None, data_dir, false, true, false, false)
+        Self::start_with_options_and_network(repository, None, data_dir, true, false, false)
     }
 
     fn start_with_retention_authorization(
         repository: &std::path::Path,
         data_dir: &std::path::Path,
     ) -> Self {
-        Self::start_with_options_and_network(
-            repository,
-            None,
-            Some(data_dir),
-            false,
-            false,
-            false,
-            true,
-        )
+        Self::start_with_options_and_network(repository, None, Some(data_dir), false, false, true)
     }
 
     fn send(&mut self, request: &Value) -> Value {
@@ -1836,7 +1799,7 @@ impl Server {
 }
 
 #[test]
-fn mcp_dependency_network_permission_is_host_owned() {
+fn mcp_dependency_network_requires_the_online_mode() {
     let fixture = common::repository();
     let data = fixture.temp.path().join("mcp-dependency-data");
     let mut server = Server::start_with_data_dir(&fixture.path, &data);
@@ -1860,17 +1823,17 @@ fn mcp_dependency_network_permission_is_host_owned() {
         denied["result"]["structuredContent"]["message"]
             .as_str()
             .expect("network refusal")
-            .contains("network")
+            .contains("disabled")
     );
     drop(server);
 
     let sql = store::open_peer_sql_store(&data).expect("dependency settings store");
     let mut settings = shared_types::AppSettings::default();
-    settings.dependency_insights.online_scan_enabled = true;
+    settings.dependency_insights.network_mode = shared_types::DependencyNetworkMode::Online;
     store::put_app_settings(&sql, &settings).expect("enable online scan feature");
     drop(sql);
 
-    let mut allowed = Server::start_in_with_network(&fixture.path, Some(&data), true);
+    let mut allowed = Server::start_with_data_dir(&fixture.path, &data);
     let invalid_request = allowed.send(&json!({
         "jsonrpc":"2.0", "id":4, "method":"tools/call",
         "params":{"name":"dependency.corpus.sync","arguments":{"request":"{}"}}
@@ -1891,19 +1854,6 @@ fn mcp_dependency_network_permission_is_host_owned() {
     assert!(scan_content["result"]["data"]["dependencies"].is_array(), "{scan}");
     assert!(scan_content.get("message").is_none(), "{scan}");
     drop(allowed);
-
-    let sql = store::open_peer_sql_store(&data).expect("dependency settings store");
-    settings.dependency_insights.offline_only = false;
-    store::put_app_settings(&sql, &settings).expect("persist network setting");
-    drop(sql);
-    let mut configured = Server::start_with_data_dir(&fixture.path, &data);
-    let from_settings = configured.send(&json!({
-        "jsonrpc":"2.0", "id":6, "method":"tools/call",
-        "params":{"name":"dependency.corpus.sync","arguments":{"request":"{}"}}
-    }));
-    let configured_message =
-        from_settings["result"]["structuredContent"]["message"].as_str().expect("sync validation");
-    assert!(!configured_message.contains("network permission"), "{configured_message}");
 }
 
 impl Drop for Server {
@@ -3586,7 +3536,6 @@ fn mcp_host_can_select_conflict_authorization_and_network_access_together() {
         &fixture.path,
         None,
         Some(&data),
-        true,
         true,
         false,
         false,

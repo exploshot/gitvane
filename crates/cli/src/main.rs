@@ -70,7 +70,6 @@ async fn run() -> Result<ExitCode, Error> {
     if let commands::Command::Mcp {
         authorize_conflict_operations,
         authorize_retention_set,
-        allow_network,
         allow_path_inspection,
     } = &cli.command
     {
@@ -78,7 +77,6 @@ async fn run() -> Result<ExitCode, Error> {
             &cli.global,
             *authorize_conflict_operations,
             *authorize_retention_set,
-            *allow_network,
             *allow_path_inspection,
         )
         .await?;

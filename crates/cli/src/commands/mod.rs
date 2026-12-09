@@ -268,8 +268,6 @@ pub enum Command {
         authorize_conflict_operations: bool,
         #[arg(long, help = MCP_RETENTION_AUTHORIZATION_HELP)]
         authorize_retention_set: bool,
-        #[arg(long, help = "Allow host network access for this MCP session")]
-        allow_network: bool,
         #[arg(long, help = MCP_PATH_INSPECTION_HELP)]
         allow_path_inspection: bool,
     },
@@ -751,17 +749,8 @@ pub(crate) fn run_with_placement(
     placement: git_engine::WorktreePlacement,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
     mcp: bool,
-    host_network_allowed: bool,
 ) -> Pin<Box<impl Future<Output = Result<Output, Failure>>>> {
-    Box::pin(run_with_placement_and_close(
-        command,
-        global,
-        placement,
-        lease,
-        mcp,
-        host_network_allowed,
-        Target::close,
-    ))
+    Box::pin(run_with_placement_and_close(command, global, placement, lease, mcp, Target::close))
 }
 
 async fn run_with_placement_and_close<Close, Closed>(
@@ -770,7 +759,6 @@ async fn run_with_placement_and_close<Close, Closed>(
     placement: git_engine::WorktreePlacement,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
     mcp: bool,
-    host_network_allowed: bool,
     close: Close,
 ) -> Result<Output, Failure>
 where
@@ -831,7 +819,7 @@ where
     if let Command::Dependency { command: dependency::DependencyCommand::Corpus { command } } =
         &command
     {
-        return dependency::run_global(command.clone(), host_network_allowed).await;
+        return dependency::run_global(command.clone()).await;
     }
     if let Command::Insights { command: insights::InsightsCommand::Ci { number } } = &command {
         return insights::run_ci(*number, global).await;
@@ -925,7 +913,7 @@ where
             return Err(error);
         }
     };
-    let output = dispatch(command, &target, global, placement, mcp, host_network_allowed).await;
+    let output = dispatch(command, &target, global, placement, mcp).await;
     let closed = close(target).await;
     match insights_command {
         Some(insights::InsightsCommand::Messages) => {
@@ -948,7 +936,6 @@ async fn dispatch(
     global: &GlobalArgs,
     placement: git_engine::WorktreePlacement,
     mcp: bool,
-    host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     match command {
         Command::Layer { command } => layer::run(command, global).await,
@@ -964,9 +951,7 @@ async fn dispatch(
                 | insights::InsightsCommand::Owners { .. }
                 | insights::InsightsCommand::Coupling { .. }),
         } => insights::run_history(command, target).await,
-        Command::Dependency { command } => {
-            dependency::run(command, target, host_network_allowed).await
-        }
+        Command::Dependency { command } => dependency::run(command, target).await,
         Command::Account { command } => account::run(command).await,
         Command::Issue { command } => issue::run(command, global).await,
         Command::Feedback { command } => feedback::run(command).await,

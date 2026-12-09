@@ -2,8 +2,8 @@ use shared_errors::{DependencyInsightsRejection, Error, Result};
 
 use crate::WorkspaceReview;
 
-pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 3;
-pub const DEPENDENCY_RESOLVER_VERSION: u32 = 1;
+pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 4;
+pub const DEPENDENCY_RESOLVER_VERSION: u32 = 2;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
 pub const DEPENDENCY_INSIGHT_STATUS_COUNT: usize = 7;
 pub const PACKAGE_SOURCE_COUNT: usize = 5;
@@ -470,6 +470,15 @@ pub struct RejectedAdvisoryPackage {
     pub reason_code: AdvisoryRejectionCode,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DependencyUnsupportedReason {
+    RegistryNotDeclared,
+    RegistryConfigurationInvalid,
+    RegistryRedirected,
+    TransitiveVersionNotSemver,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyInsight {
@@ -477,7 +486,7 @@ pub struct DependencyInsight {
     pub declared: DeclaredConstraint,
     pub resolved: Option<ResolvedVersion>,
     pub resolution_state: ResolutionState,
-    pub unsupported_reason: Option<String>,
+    pub unsupported_reason: Option<DependencyUnsupportedReason>,
     pub failure_reason: Option<DependencyInsightFailureReason>,
     pub findings: Vec<AdvisoryFinding>,
     pub releases: ReleaseAvailability,
@@ -758,12 +767,25 @@ pub struct SyncAdvisoryCorpusRequest {
     pub force: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DependencyNetworkMode {
+    #[default]
+    Offline,
+    Online,
+}
+
+impl DependencyNetworkMode {
+    pub const fn is_online(self) -> bool {
+        matches!(self, Self::Online)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct DependencyInsightSettings {
-    pub offline_only: bool,
+    pub network_mode: DependencyNetworkMode,
     pub enabled_ecosystems: Vec<Ecosystem>,
-    pub online_scan_enabled: bool,
     pub sync_cadence_hours: u32,
     pub corpus_budget_bytes: u64,
 }
@@ -771,9 +793,8 @@ pub struct DependencyInsightSettings {
 impl Default for DependencyInsightSettings {
     fn default() -> Self {
         Self {
-            offline_only: true,
+            network_mode: DependencyNetworkMode::Offline,
             enabled_ecosystems: default_enabled_ecosystems(),
-            online_scan_enabled: false,
             sync_cadence_hours: DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
             corpus_budget_bytes: DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
         }

@@ -604,12 +604,12 @@ fn settings_set_preserves_review_dependency_and_store_validation() {
             "repo",
             "settings",
             "set",
-            "app.dependencyInsights.offlineOnly",
-            "false",
+            "app.dependencyInsights.networkMode",
+            "online",
         ],
     );
     assert_eq!(saved_dependency["status"], "success", "{saved_dependency}");
-    assert_eq!(saved_dependency["result"]["app"]["dependencyInsights"]["offlineOnly"], false);
+    assert_eq!(saved_dependency["result"]["app"]["dependencyInsights"]["networkMode"], "online");
     assert_eq!(
         saved_dependency["result"]["app"]["reviewOrder"],
         saved_review["result"]["app"]["reviewOrder"]
@@ -707,9 +707,8 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.reviewOrder" => {
             (review_order, serde_json::from_str(review_order).expect("review order value"))
         }
-        "app.dependencyInsights.offlineOnly" => ("false", json!(false)),
+        "app.dependencyInsights.networkMode" => ("online", json!("online")),
         "app.dependencyInsights.enabledEcosystems" => ("[\"npm\"]", json!(["npm"])),
-        "app.dependencyInsights.onlineScanEnabled" => ("false", json!(false)),
         "app.dependencyInsights.syncCadenceHours" => ("12", json!(12)),
         "app.dependencyInsights.corpusBudgetBytes" => ("1073741824", json!(1073741824u64)),
         "app.branchIntegration.defaultOperation" => ("rebase", json!("rebase")),

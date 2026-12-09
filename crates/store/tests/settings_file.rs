@@ -317,5 +317,5 @@ fn a_version_one_file_reads_unchanged_and_is_upgraded_on_write() {
     assert!(!read.general.restore_session_on_launch);
     put_app_settings(&store, &AppSettings::default()).expect("write");
     let rewritten = std::fs::read_to_string(&path).expect("reread");
-    assert!(rewritten.starts_with("version = 2\n"), "{rewritten}");
+    assert!(rewritten.starts_with("version = 3\n"), "{rewritten}");
 }

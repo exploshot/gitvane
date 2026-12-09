@@ -511,7 +511,7 @@ pub struct PullRequestCardView {
     pub counts: DashboardPullRequestCounts,
     pub groups: Vec<PullRequestGroupView>,
     pub chips: Vec<FilterChip>,
-    pub hidden: Option<u32>,
+    pub hidden: Option<usize>,
     pub team_lines: Vec<String>,
 }
 

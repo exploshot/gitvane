@@ -45,7 +45,6 @@ const LIMIT_OUT_OF_RANGE: &str = "inbox list limit is out of range";
 const TOO_MANY_ACCOUNTS: &str = "inbox account scope exceeds limit";
 const ENTRY_MISSING: &str = "inbox row has no membership entry for its account";
 const ACCOUNT_MISSING: &str = "inbox row has no provider account";
-const COUNT_UNREPRESENTABLE: &str = "inbox count is unrepresentable as u32";
 const LIMIT_UNREPRESENTABLE: &str = "inbox list limit is unrepresentable as usize";
 const BUCKETS: [PullRequestInboxBucket; 2] =
     [PullRequestInboxBucket::Authored, PullRequestInboxBucket::ReviewRequested];
@@ -133,9 +132,9 @@ pub struct PullRequestInboxRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestInboxListing {
     pub rows: Vec<PullRequestInboxRow>,
-    pub authored_count: u32,
-    pub review_requested_count: u32,
-    pub all_count: u32,
+    pub authored_count: usize,
+    pub review_requested_count: usize,
+    pub all_count: usize,
     pub truncated: bool,
     pub states: Vec<PullRequestInboxState>,
 }
@@ -620,7 +619,7 @@ type CountIdentity = (Option<AccountIdentity>, String, String, i32);
 fn count_identities<'a>(
     matched: impl Iterator<Item = &'a InboxMatch>,
     identities: &BTreeMap<RecordId, AccountIdentity>,
-) -> Result<u32> {
+) -> usize {
     let distinct: BTreeSet<CountIdentity> = matched
         .map(|member| {
             (
@@ -631,8 +630,7 @@ fn count_identities<'a>(
             )
         })
         .collect();
-    u32::try_from(distinct.len())
-        .map_err(|_| Error::Validation { reason: COUNT_UNREPRESENTABLE.to_string() })
+    distinct.len()
 }
 
 pub fn list_pull_request_inbox(
@@ -681,14 +679,14 @@ pub fn list_pull_request_inbox(
     let authored_count = count_identities(
         matched.iter().filter(|member| member.buckets.contains(&PullRequestInboxBucket::Authored)),
         &identities,
-    )?;
+    );
     let review_requested_count = count_identities(
         matched
             .iter()
             .filter(|member| member.buckets.contains(&PullRequestInboxBucket::ReviewRequested)),
         &identities,
-    )?;
-    let all_count = count_identities(matched.iter(), &identities)?;
+    );
+    let all_count = count_identities(matched.iter(), &identities);
 
     matched.retain(|member| member.buckets.contains(&bucket));
     matched.sort_by(|left, right| {

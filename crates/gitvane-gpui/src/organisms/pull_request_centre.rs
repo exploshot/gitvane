@@ -153,7 +153,7 @@ fn header(
     pull_request_header(
         PullRequestHeader {
             title: copy::PR_CARD_TITLE,
-            count: card.map(|view| view.counts.of(view.filter) as usize),
+            count: card.map(|view| view.counts.of(view.filter)),
             search: div().id(PR_SEARCH_ID).child(input_field(search)).into_any_element(),
             sync: button(
                 ButtonKind::Secondary,

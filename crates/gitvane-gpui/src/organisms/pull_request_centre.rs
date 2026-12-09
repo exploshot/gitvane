@@ -14,8 +14,8 @@ use crate::element_ids::{
     pull_request_filter_chip_id, pull_request_filter_id,
 };
 use crate::model::{
-    PullRequestCardState, PullRequestCardView, PullRequestHeaderMenu, PullRequestRowView,
-    SavedAction, filter_label,
+    PrFacet, PullRequestCardState, PullRequestCardView, PullRequestRowView, SavedAction,
+    filter_label,
 };
 use crate::molecules::{DropdownAlign, OverflowItem, empty_state, filter_chip};
 use crate::organisms::{
@@ -29,7 +29,7 @@ pub struct PullRequestCentreHandlers<'a> {
     pub on_action: &'a SavedHandler,
     pub on_sync: ClickHandler,
     pub on_plan_stack: ClickHandler,
-    pub menu: Option<PullRequestHeaderMenu>,
+    pub menu: Option<PrFacet>,
     pub filters_panel: Option<AnyElement>,
     pub on_row: &'a dyn Fn(&PullRequestRowView) -> ClickHandler,
     pub query: &'a str,
@@ -130,7 +130,7 @@ fn scope_rows(view: Option<&PullRequestCardView>) -> Vec<ScopeRow<SavedAction>> 
         .collect()
 }
 
-fn menu_actions(menu: PullRequestHeaderMenu) -> MenuActions<SavedAction> {
+fn menu_actions(menu: PrFacet) -> MenuActions<SavedAction> {
     MenuActions { open: SavedAction::OpenHeaderMenu(menu), close: SavedAction::CloseHeaderMenu }
 }
 
@@ -139,7 +139,7 @@ struct HeaderInputs<'a> {
     on_sync: ClickHandler,
     on_plan_stack: ClickHandler,
     filters_panel: Option<AnyElement>,
-    menu: Option<PullRequestHeaderMenu>,
+    menu: Option<PrFacet>,
     search: &'a Entity<InputState>,
 }
 
@@ -177,16 +177,16 @@ fn header(
                         on_click: Box::new(action_click(on_action, SavedAction::SaveFilterAsView)),
                     },
                 ],
-                open: menu == Some(PullRequestHeaderMenu::Overflow),
-                actions: menu_actions(PullRequestHeaderMenu::Overflow),
+                open: menu == Some(PrFacet::Overflow),
+                actions: menu_actions(PrFacet::Overflow),
             },
             scope: HeaderScope {
                 label: SharedString::from(
                     card.map_or(copy::PR_CARD_TITLE, |view| filter_label(view.filter)),
                 ),
                 rows: scope_rows(card),
-                open: menu == Some(PullRequestHeaderMenu::Scope),
-                actions: menu_actions(PullRequestHeaderMenu::Scope),
+                open: menu == Some(PrFacet::Scope),
+                actions: menu_actions(PrFacet::Scope),
             },
             states: None,
             filters: HeaderDropdown {

@@ -32,13 +32,13 @@ use crate::messages::{
 };
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, LocalPullRequestGroup,
-    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, PullRequestBarAction,
+    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, PrFacet, PullRequestBarAction,
     PullRequestBarEffect, PullRequestBarState, PullRequestCardState, PullRequestCommand,
-    PullRequestHeaderMenu, PullRequestKey, PullRequestNotice, PullRequestRowView,
-    PullRequestSummaryState, QuestionAction, QueueItem, Rect, RepositoryAction,
-    RepositoryPullRequestsAction, ReviewTarget, SavedPullRequests, SourceState, SplitDrag,
-    SplitLayout, SplitSide, check_items, cursor_target, escape_step, filter_chips, is_browsable,
-    local_pull_request_count, pull_request_notices, sync_failure_detail,
+    PullRequestKey, PullRequestNotice, PullRequestRowView, PullRequestSummaryState, QuestionAction,
+    QueueItem, Rect, RepositoryAction, RepositoryPullRequestsAction, ReviewTarget,
+    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
+    escape_step, filter_chips, is_browsable, local_pull_request_count, pull_request_notices,
+    sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, PanelHandlers,
@@ -118,7 +118,7 @@ pub struct PullRequestPanel {
     jobs: Entity<BackgroundJobs>,
     inbox_filter: PrInboxFilter,
     saved: SavedPullRequests,
-    header_menu: Option<PullRequestHeaderMenu>,
+    header_menu: Option<PrFacet>,
     focus: FocusHandle,
     pull_requests: Option<DashboardPullRequests>,
     now_seconds: i64,

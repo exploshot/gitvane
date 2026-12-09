@@ -12,7 +12,7 @@ use shared_types::saved_pr_view_ipc::{
     SavedPrViewRejectionReason,
 };
 
-use super::PullRequestHeaderMenu;
+use super::PrFacet;
 use super::{form_focus::FieldFocus, invalid};
 use crate::copy;
 
@@ -77,7 +77,7 @@ pub enum SavedAction {
     RemoveChip(FilterChipTarget),
     SaveFilterAsView,
     SetScope(DashboardPullRequestFilter),
-    OpenHeaderMenu(PullRequestHeaderMenu),
+    OpenHeaderMenu(PrFacet),
     CloseHeaderMenu,
 }
 

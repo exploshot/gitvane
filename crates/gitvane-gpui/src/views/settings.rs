@@ -52,10 +52,10 @@ use crate::molecules::{
     settings_group, settings_groups, value_row,
 };
 use crate::organisms::{
-    BeginEditHandler, SettingRowHandlers, SettingRowHost, SettingRowState, SettingsPageHeader,
-    SettingsTreeHead, TypedEditHandler, setting_row, setting_sections, settings_live_effect,
-    settings_page, settings_shell, settings_tree, signing_effective_group, signing_row,
-    skeleton_rows,
+    BeginEditHandler, HoverPreviewHandler, SettingRowHandlers, SettingRowHost, SettingRowState,
+    SettingsPageHeader, SettingsTreeHead, TypedEditHandler, setting_row, setting_sections,
+    settings_live_effect, settings_page, settings_shell, settings_tree, signing_effective_group,
+    signing_row, skeleton_rows,
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
 use crate::theme;
@@ -938,6 +938,23 @@ impl SettingsView {
         }
     }
 
+    fn hover_preview(&mut self, key: &'static str, value: Option<String>, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            return;
+        }
+        let draft = match (self.model.row(key), value) {
+            (Some(row), Some(value)) => appearance_draft(row, &value),
+            _ => Ok(None),
+        };
+        match draft {
+            Ok(Some(draft)) => {
+                theme::preview(draft, cx);
+                self.previewing = true;
+            }
+            Ok(None) | Err(_) => self.revert_preview(cx),
+        }
+    }
+
     fn revert_preview(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.previewing) {
             cx.emit(SettingsApplied);
@@ -1198,13 +1215,17 @@ impl SettingsView {
         let typed: TypedEditHandler = Rc::new(move |key, text, cx| {
             typer.update(cx, |view, cx| view.type_edit(key, text, cx))
         });
+        let hoverer = view.clone();
+        let hover: HoverPreviewHandler = Rc::new(move |key, value, cx| {
+            hoverer.update(cx, |view, cx| view.hover_preview(key, value, cx))
+        });
         let committer = view.clone();
         let commit: ActionHandler<()> =
             Rc::new(move |_, cx| committer.update(cx, |view, cx| view.commit_editing(cx)));
         let shortcut: ShortcutHandler = Rc::new(move |command, cx| {
             view.update(cx, |view, cx| view.shortcut_action(command, cx))
         });
-        SettingRowHandlers { edit, begin, typed, commit, shortcut }
+        SettingRowHandlers { edit, begin, typed, hover, commit, shortcut }
     }
 
     fn command_handler(cx: &mut Context<Self>) -> ActionHandler<ManagedCommand> {

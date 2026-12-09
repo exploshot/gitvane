@@ -2,12 +2,12 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use providers::contract::dto::is_bidi_control;
 use shared_types::pr_query::PrQueryState;
 use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrReviewDecision, PullRequestReviewerDisplayKind,
     PullRequestReviewerDisplayState,
 };
+use shared_types::text_safety::is_bidi_control;
 
 use super::detail::initials;
 use super::pull_requests::{PullRequestRowView, ci_tone};

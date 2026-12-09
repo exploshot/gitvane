@@ -19,7 +19,7 @@ use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
     MatchedInventory, ReleaseFetch, compare_inventories, configured_settings, detail_from,
     diff_scope, diff_summary, fetch_release_rows, inventory_detail, matched_inventory,
-    online_selectors, require_online, routed_pair, scan_prepared,
+    online_selectors, require_online, routed_pair, scan_prepared, working_tree_summary,
 };
 use gitvane_core::dependency_policy::{self, read as read_policies};
 use gitvane_core::flow_start;
@@ -74,6 +74,7 @@ use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, JobCancellationCause, Result};
 use shared_types::ContextTargetState;
+use shared_types::DependencyInsightSettings;
 use shared_types::WorktreeStateRead;
 use shared_types::dependency_policy::{DependencyPolicyDraft, DependencyPolicyState, PolicyGroup};
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
@@ -808,6 +809,16 @@ pub struct RepositoryRuntime {
 pub enum CorpusRefreshEvent {
     Syncing,
     Settled(Result<Option<AdvisoryCorpusSyncOutcome>>),
+}
+
+async fn summary_context(
+    source: Option<Arc<DependencySource>>,
+) -> Result<(Arc<DependencySource>, DependencyInsightSettings)> {
+    let source =
+        source.ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+    let store = Arc::clone(&source.store);
+    let settings = run_blocking(DEPENDENCY_OPERATION, move || configured_settings(&store)).await?;
+    Ok((source, settings))
 }
 
 struct DependencySource {
@@ -3110,14 +3121,22 @@ impl RepositoryRuntime {
         let source = self.dependencies.clone();
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let source = source
-                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
-            let store = Arc::clone(&source.store);
-            let settings =
-                run_blocking(DEPENDENCY_OPERATION, move || configured_settings(&store)).await?;
+            let (source, settings) = summary_context(source).await?;
             let read = |operation| session.load(path.clone(), operation);
             diff_summary(&read, &path, &head, base.as_deref(), &paths, &source.directory, &settings)
                 .await
+        })
+    }
+
+    pub fn working_dependency_summary(
+        &self,
+        path: PathBuf,
+        paths: Vec<String>,
+    ) -> RuntimeFuture<DependencyDiffSummary> {
+        let source = self.dependencies.clone();
+        run_on(&self.handle, async move {
+            let (source, settings) = summary_context(source).await?;
+            working_tree_summary(&path, &paths, &source.directory, &settings).await
         })
     }
 

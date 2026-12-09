@@ -80,6 +80,7 @@ pub struct DependencyBannerView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BannerSurface {
     History,
+    WorkingTree,
     LocalReview,
     PullRequest,
 }
@@ -88,13 +89,14 @@ impl BannerSurface {
     pub fn tag(self) -> (&'static str, &'static str) {
         match self {
             Self::History => (copy::DEPENDENCY_HISTORY_TAG, copy::DEPENDENCY_HISTORY_HINT),
+            Self::WorkingTree => (copy::DEPENDENCY_WORKING_TAG, copy::DEPENDENCY_WORKING_HINT),
             Self::LocalReview => (copy::DEPENDENCY_REVIEW_TAG, copy::DEPENDENCY_REVIEW_HINT),
             Self::PullRequest => (copy::DEPENDENCY_PR_TAG, copy::DEPENDENCY_PR_HINT),
         }
     }
 
     pub fn scannable(self) -> bool {
-        self != Self::PullRequest
+        matches!(self, Self::History | Self::LocalReview)
     }
 }
 
@@ -312,6 +314,7 @@ pub enum DependencySettled {
 #[derive(Debug, Default)]
 pub struct DependencyInsightsModel {
     scope: Option<(String, Option<String>)>,
+    working: bool,
     generation: u64,
     summary: Option<DependencyDiffSummary>,
     loading: bool,
@@ -636,9 +639,19 @@ impl DependencyInsightsModel {
         self.reset(None);
     }
 
+    pub fn working(&self) -> bool {
+        self.working
+    }
+
+    pub fn set_working(&mut self) {
+        self.reset(None);
+        self.working = true;
+    }
+
     fn reset(&mut self, scope: Option<(String, Option<String>)>) {
         self.generation += 1;
         self.scope = scope;
+        self.working = false;
         self.summary = None;
         self.loading = false;
         self.summary_failure_reported = false;
@@ -758,10 +771,19 @@ impl DependencyInsightsModel {
     }
 
     pub fn begin(&mut self, changed: &[String]) -> Option<DependencyLoad> {
+        let (head, base) = self.scope.clone()?;
+        let (generation, paths) = self.begin_paths(changed)?;
+        Some(DependencyLoad { generation, head, base, paths })
+    }
+
+    pub fn begin_working(&mut self, changed: &[String]) -> Option<(u64, Vec<String>)> {
+        if self.working { self.begin_paths(changed) } else { None }
+    }
+
+    fn begin_paths(&mut self, changed: &[String]) -> Option<(u64, Vec<String>)> {
         self.summary = None;
         self.loading = false;
         self.summary_failure_reported = false;
-        let (head, base) = self.scope.clone()?;
         self.generation += 1;
         let mut paths: Vec<String> =
             changed.iter().filter(|path| is_dependency_source(path)).cloned().collect();
@@ -771,7 +793,7 @@ impl DependencyInsightsModel {
             return None;
         }
         self.loading = true;
-        Some(DependencyLoad { generation: self.generation, head, base, paths })
+        Some((self.generation, paths))
     }
 
     pub fn apply(&mut self, generation: u64, summary: DependencyDiffSummary) -> bool {

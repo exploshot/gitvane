@@ -5166,9 +5166,7 @@ fn registered_gitlink(admin: &Path) -> Result<Option<PathBuf>, Error> {
     if bytes.len() > MAX_WORKTREE_LINK_BYTES {
         return Ok(None);
     }
-    let Ok(link) = std::str::from_utf8(bytes.trim_ascii_end()) else {
-        return Ok(None);
-    };
+    let link = Path::new(std::ffi::OsStr::from_bytes(bytes.trim_ascii_end()));
     let mut resolved = PathBuf::new();
     for component in canonicalize_path(admin, ADD_OPERATION)?.join(link).components() {
         match component {

@@ -581,14 +581,17 @@ fn collect_reviewers(
     let mut latest_authors = BTreeSet::new();
     for review in Page::bounded(latest, "latestReviews", MAX_SYNC_REVIEWERS)? {
         let state = review.state?;
-        if let Some(author) = review.author {
-            let login = wire::bounded_text(&author.login, "login")?;
-            let avatar_url = bounded_avatar(author.avatar_url)?;
-            if !latest_authors.insert(login.clone()) {
-                return Err(wire::rejected("latestReviews.author"));
+        let (login, avatar_url) = match review.author {
+            Some(author) => {
+                let login = wire::bounded_text(&author.login, "login")?;
+                if !latest_authors.insert(login.clone()) {
+                    return Err(wire::rejected("latestReviews.author"));
+                }
+                (login, bounded_avatar(author.avatar_url)?)
             }
-            merged.insert((PullRequestReviewerKind::User, login), (avatar_url, state));
-        }
+            None => (GHOST_LOGIN.to_owned(), None),
+        };
+        merged.insert((PullRequestReviewerKind::User, login), (avatar_url, state));
     }
     for request in Page::bounded(requested, "reviewRequests", MAX_SYNC_REVIEWERS)? {
         let RequestedKind::Known(kind) = request.kind else {

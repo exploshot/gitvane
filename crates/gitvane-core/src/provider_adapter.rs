@@ -833,6 +833,7 @@ fn conversation_dtos(
     for comment in conversation.issue_comments {
         let thread_id = format!("{ISSUE_COMMENT_THREAD_PREFIX}{}", comment.comment.id);
         let mut item = comment_dto(comment.comment, Some(thread_id), None);
+        item.kind = Some(ProviderCommentKind::IssueComment);
         apply_comment_detail(&mut item, comment.detail);
         items.push(item);
     }

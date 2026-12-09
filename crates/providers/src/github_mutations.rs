@@ -142,7 +142,7 @@ pub(crate) fn node_id(raw: &str, field: &str) -> Result<String> {
 }
 
 fn outgoing_text(raw: &str, field: &str) -> Result<String> {
-    wire::outgoing_prose(raw, field).map_err(|_| invalid_input(field))
+    wire::prose_str(raw, field).map_err(|_| invalid_input(field))
 }
 
 fn comment_body(raw: &str, field: &str) -> Result<String> {

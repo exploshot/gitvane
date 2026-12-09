@@ -1687,7 +1687,7 @@ pub fn parse_change_request(
         state,
         draft: wire::optional_flag(value, "draft")? == Some(true)
             || wire::optional_flag(value, "work_in_progress")? == Some(true),
-        author: wire::text(wire::object(value, "author")?, "username")?,
+        author: author_or_ghost(value)?,
         from_fork: source_id.as_ref() != Some(&target_id),
         source: BranchAnchor {
             repository_id: source_id,
@@ -1803,10 +1803,16 @@ fn comment_anchor(value: &Value) -> Result<Option<CommentAnchor>> {
         commit_oid: wire::optional_commit_oid(position, "head_sha")?,
     }))
 }
+fn author_or_ghost(value: &Value) -> Result<String> {
+    match wire::optional_object(value, "author")? {
+        Some(author) => wire::text(author, "username"),
+        None => Ok(crate::github::GHOST_LOGIN.to_owned()),
+    }
+}
 pub fn parse_comment(value: &Value) -> Result<ReviewComment> {
     Ok(ReviewComment {
         id: wire::count(value, "id")?.to_string(),
-        author: wire::text(wire::object(value, "author")?, "username")?,
+        author: author_or_ghost(value)?,
         body: wire::prose(value, "body")?,
         created_at: Timestamp::from_field(value, "created_at")?,
         anchor: comment_anchor(value)?,

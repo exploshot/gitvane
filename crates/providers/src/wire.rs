@@ -125,7 +125,7 @@ pub fn prose(value: &Value, field: &str) -> Result<String> {
     }
 }
 
-pub fn outgoing_prose(raw: &str, field: &str) -> Result<String> {
+pub fn prose_str(raw: &str, field: &str) -> Result<String> {
     bounded_prose(raw, field, MAX_PROSE_BYTES)
 }
 
@@ -290,8 +290,8 @@ impl OutgoingChangeRequest {
         Ok(Self {
             source_branch: ref_name(source_branch, "source_branch").map_err(pre_send)?,
             target_branch: ref_name(target_branch, "target_branch").map_err(pre_send)?,
-            title: outgoing_prose(title, "title").map_err(pre_send)?,
-            body: outgoing_prose(body, body_field).map_err(pre_send)?,
+            title: prose_str(title, "title").map_err(pre_send)?,
+            body: prose_str(body, body_field).map_err(pre_send)?,
         })
     }
 }

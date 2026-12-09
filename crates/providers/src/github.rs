@@ -971,25 +971,15 @@ impl GithubAdapter {
         path.extend(["pulls".into(), pre_send(positive_number(number))?]);
         let outcome =
             self.client.patch(&borrow_path(&path), json!({ "base": target_branch })).await?;
-        let (_written, fault) = match outcome.into_parts() {
-            Ok(parts) => parts,
-            Err(uncertain) => return Ok(uncertain),
-        };
-        let verified = match self.change_request_once(repository, number).await {
-            Ok(verified) => verified,
-            Err(_) => return Ok(WriteOutcome::uncertain()),
-        };
-        match confirm_retarget(
-            verified,
+        settle_retarget(
+            outcome,
+            self.change_request_once(repository, number),
             &expected_head,
             &target_branch,
             number,
-            fault,
             self.scope().instance().kind().label(),
-        ) {
-            Ok(outcome) => Ok(outcome),
-            Err(_) => Ok(WriteOutcome::uncertain()),
-        }
+        )
+        .await
     }
 
     pub async fn pull_request_action(
@@ -1505,8 +1495,27 @@ const NATIVE_STACK_READBACK_MISMATCH: &str =
     "the provider confirmed the native stack write but the read-back does not match";
 const NATIVE_STACK_PAGE_LIMIT_EXCEEDED: &str =
     "the provider native stack list exceeded the observation page limit";
-// see NGG-377: shared by GitLab's PUT-based retarget (crate::github::confirm_retarget).
-pub(crate) fn confirm_retarget(
+// see NGG-377: shared by GitLab's PUT-based retarget (crate::github::settle_retarget).
+pub(crate) async fn settle_retarget(
+    outcome: WriteOutcome<serde_json::Value>,
+    verified: impl std::future::Future<Output = Result<ChangeRequest>>,
+    expected_head: &str,
+    target_branch: &str,
+    number: u64,
+    provider: &str,
+) -> Result<WriteOutcome<ChangeRequest>> {
+    let (_written, fault) = match outcome.into_parts() {
+        Ok(parts) => parts,
+        Err(uncertain) => return Ok(uncertain),
+    };
+    let Ok(verified) = verified.await else { return Ok(WriteOutcome::uncertain()) };
+    match confirm_retarget(verified, expected_head, target_branch, number, fault, provider) {
+        Ok(outcome) => Ok(outcome),
+        Err(_) => Ok(WriteOutcome::uncertain()),
+    }
+}
+
+fn confirm_retarget(
     verified: ChangeRequest,
     expected_head: &str,
     target_branch: &str,

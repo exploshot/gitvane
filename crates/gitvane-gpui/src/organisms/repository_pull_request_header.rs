@@ -188,7 +188,7 @@ fn sort_dropdown(
         badge: None,
         align: DropdownAlign::End,
         width_px: theme::MENU_WIDTH_PX,
-        panel: open.filter(|(_, facet)| facet.single_select()).map(|(index, facet)| {
+        panel: open.filter(|(_, facet)| matches!(facet, PrFacet::Sort)).map(|(index, facet)| {
             switcher_panel(SwitcherPanel {
                 title: facet.title(),
                 search: None,

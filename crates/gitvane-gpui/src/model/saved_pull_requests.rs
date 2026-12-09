@@ -77,7 +77,7 @@ pub enum SavedAction {
     RemoveChip(FilterChipTarget),
     SaveFilterAsView,
     SetScope(DashboardPullRequestFilter),
-    ToggleHeaderMenu(PullRequestHeaderMenu),
+    OpenHeaderMenu(PullRequestHeaderMenu),
     CloseHeaderMenu,
 }
 

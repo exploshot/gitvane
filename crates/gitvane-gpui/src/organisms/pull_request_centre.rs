@@ -131,7 +131,7 @@ fn scope_rows(view: Option<&PullRequestCardView>) -> Vec<ScopeRow<SavedAction>> 
 }
 
 fn menu_actions(menu: PullRequestHeaderMenu) -> MenuActions<SavedAction> {
-    MenuActions { open: SavedAction::ToggleHeaderMenu(menu), close: SavedAction::CloseHeaderMenu }
+    MenuActions { open: SavedAction::OpenHeaderMenu(menu), close: SavedAction::CloseHeaderMenu }
 }
 
 struct HeaderInputs<'a> {

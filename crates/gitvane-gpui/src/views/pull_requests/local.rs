@@ -23,10 +23,12 @@ impl PullRequestPanel {
     }
 
     pub(super) fn open_local_bucket(&mut self, cx: &mut Context<Self>) {
-        self.local_selected = true;
-        self.multiplan.selected = false;
-        self.saved.set_applied(None);
-        self.selected = None;
+        self.local_selected = !self.local_selected;
+        if self.local_selected {
+            self.multiplan.selected = false;
+            self.saved.set_applied(None);
+            self.selected = None;
+        }
         cx.notify();
     }
 }

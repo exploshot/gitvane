@@ -47,14 +47,14 @@ impl PullRequestPanel {
     }
 
     pub fn saved_action(&mut self, action: SavedAction, cx: &mut Context<Self>) {
-        if !matches!(action, SavedAction::ToggleHeaderMenu(_)) {
+        if !matches!(action, SavedAction::OpenHeaderMenu(_)) {
             self.header_menu = None;
         }
         match action {
             SavedAction::SetScope(filter) => self.set_filter(filter, cx),
-            SavedAction::ToggleHeaderMenu(menu) => {
+            SavedAction::OpenHeaderMenu(menu) => {
                 self.saved_action(SavedAction::CloseFilters, cx);
-                self.header_menu = (self.header_menu != Some(menu)).then_some(menu);
+                self.header_menu = Some(menu);
             }
             SavedAction::CloseHeaderMenu => {}
             SavedAction::ToggleDrafts => self.saved.toggle_draft_drafts(),

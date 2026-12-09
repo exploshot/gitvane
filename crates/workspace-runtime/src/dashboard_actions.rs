@@ -7,6 +7,7 @@ pub enum RecentAction {
     Open,
     Resume,
     Regrant,
+    Relocate,
     ReopenRemote,
     Remove,
 }
@@ -36,6 +37,8 @@ pub fn recent_actions(row: &DashboardRow, active: Option<&Path>) -> RecentAction
         RecentAction::ReopenRemote
     } else if current {
         RecentAction::Resume
+    } else if row.is_missing() {
+        RecentAction::Relocate
     } else if row.needs_regrant() {
         RecentAction::Regrant
     } else {

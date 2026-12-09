@@ -128,6 +128,7 @@ const REPOSITORY_OPEN_PREFIX: &str = "repository-open-";
 const REPOSITORY_RESUME_PREFIX: &str = "repository-resume-";
 const REPOSITORY_CURRENT_PREFIX: &str = "repository-current-";
 const REPOSITORY_REGRANT_PREFIX: &str = "repository-regrant-";
+const REPOSITORY_RELOCATE_PREFIX: &str = "repository-relocate-";
 const REPOSITORY_REOPEN_PREFIX: &str = "repository-reopen-";
 const REPOSITORY_REMOVE_PREFIX: &str = "repository-remove-";
 const REPOSITORY_PIN_PREFIX: &str = "repository-pin-";
@@ -182,6 +183,7 @@ pub fn repository_action_selector(path: &str, action: RecentAction) -> String {
         RecentAction::Open => REPOSITORY_OPEN_PREFIX,
         RecentAction::Resume => REPOSITORY_RESUME_PREFIX,
         RecentAction::Regrant => REPOSITORY_REGRANT_PREFIX,
+        RecentAction::Relocate => REPOSITORY_RELOCATE_PREFIX,
         RecentAction::ReopenRemote => REPOSITORY_REOPEN_PREFIX,
         RecentAction::Remove => REPOSITORY_REMOVE_PREFIX,
     };

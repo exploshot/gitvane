@@ -56,7 +56,8 @@ use gpui::{
 use shared_errors::{Error, RemoteConnectError};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::recent_repositories::{
-    RecentRemoteRepository, RecentRepositoryEntry, RecentRepositoryProfile,
+    RecentRemoteRepository, RecentRepositoryAvailability, RecentRepositoryEntry,
+    RecentRepositoryProfile,
 };
 use shared_types::remote_consent::{
     RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
@@ -287,6 +288,15 @@ impl RepositoryActions for SharedActions {
             };
             actions.service.refresh().await;
             Ok(removed)
+        })
+    }
+
+    fn relocate(&self, path: String, _to: PathBuf) -> RuntimeFuture<()> {
+        let actions = Arc::clone(&self.0);
+        Box::pin(async move {
+            actions.recent.lock().expect("recent lock").retain(|entry| entry.path != path);
+            actions.service.refresh().await;
+            Ok(())
         })
     }
 
@@ -729,7 +739,7 @@ fn every_rendered_row_action_has_a_button() {
     });
     assert_eq!(
         primaries,
-        [Some(RecentAction::Open), Some(RecentAction::Regrant), Some(RecentAction::ReopenRemote)]
+        [Some(RecentAction::Open), Some(RecentAction::Relocate), Some(RecentAction::ReopenRemote)]
     );
 }
 
@@ -816,20 +826,25 @@ fn removed_toast_expires_and_survives_a_later_failure_until_then() {
 
 #[test]
 fn regrant_click_opens_through_the_runtime_and_sets_then_clears_the_row_failure() {
-    let fixture = fixture(vec![local_entry(PRESENT), local_entry(VANISHED)]);
+    let denied = RecentRepositoryEntry {
+        availability: Some(RecentRepositoryAvailability::PermissionDenied),
+        ..local_entry(SECOND_PRESENT)
+    };
+    let fixture = fixture(vec![local_entry(PRESENT), denied]);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, fixture.runtime.clone());
     fixture.runtime.activate();
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    mounted.click(repository_action_selector(VANISHED, RecentAction::Regrant));
-    mounted.wait_until("row failure", |mounted| mounted.row_failure(VANISHED).is_some());
-    assert_eq!(fixture.actions.opened(), vec![PathBuf::from(VANISHED)]);
-    assert_eq!(mounted.row_failure(VANISHED), Some(RowFailureSource::Open));
+    mounted.click(repository_action_selector(SECOND_PRESENT, RecentAction::Regrant));
+    mounted.wait_until("row failure", |mounted| mounted.row_failure(SECOND_PRESENT).is_some());
+    assert_eq!(fixture.actions.opened(), vec![PathBuf::from(SECOND_PRESENT)]);
+    assert_eq!(mounted.row_failure(SECOND_PRESENT), Some(RowFailureSource::Open));
     assert_eq!(mounted.message_summaries(), vec![copy::OPEN_FAILED.to_owned()]);
-    assert!(mounted.bounds(unavailable_state_selector(VANISHED)).is_some());
+    assert!(mounted.bounds(unavailable_state_selector(SECOND_PRESENT)).is_some());
     fixture.actions.fail_open.store(false, Ordering::SeqCst);
-    mounted.click(repository_action_selector(VANISHED, RecentAction::Regrant));
-    mounted.wait_until("row failure cleared", |mounted| mounted.row_failure(VANISHED).is_none());
+    mounted.click(repository_action_selector(SECOND_PRESENT, RecentAction::Regrant));
+    mounted
+        .wait_until("row failure cleared", |mounted| mounted.row_failure(SECOND_PRESENT).is_none());
     assert_eq!(fixture.actions.opened().len(), 2);
 }
 

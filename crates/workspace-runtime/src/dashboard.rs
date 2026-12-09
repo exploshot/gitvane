@@ -434,6 +434,10 @@ impl DashboardRow {
         self.state.report().map(|report| &report.summary)
     }
 
+    pub fn is_missing(&self) -> bool {
+        matches!(self.state.unavailable_reason(), Some(UnavailableReason::Missing))
+    }
+
     pub fn needs_regrant(&self) -> bool {
         !self.is_remote() && matches!(self.state, RowState::Unavailable(_))
     }

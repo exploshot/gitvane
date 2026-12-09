@@ -606,6 +606,30 @@ impl DashboardSession {
         Ok(removed)
     }
 
+    pub async fn relocate_recent(&self, path: &str, to: PathBuf) -> Result<()> {
+        let _recents = self.recents.lock().await;
+        let store = Arc::clone(&self.store);
+        let scope = Arc::clone(&self.scope);
+        let opened = run_blocking(SESSION_OPERATION, move || {
+            open_repository_tracked(store.as_ref(), scope.as_ref(), to.as_path())
+        })
+        .await?;
+        let entry = RecentRepositoryEntry {
+            path: utf8_path(&opened.canonical)?.to_owned(),
+            opened_at: 0,
+            availability: None,
+            remote: None,
+        };
+        match self.store.relocate_recent_repository(self.profile, path.to_owned(), entry).await {
+            Ok(()) => {
+                self.service.clear_row_failure(path);
+                self.service.refresh().await;
+                Ok(())
+            }
+            Err(error) => Err(self.roll_back_grant(opened.canonical, opened.rollback, error).await),
+        }
+    }
+
     pub async fn pinned(&self) -> Result<HashSet<String>> {
         Ok(self.store.list_pinned_repositories(self.profile).await?.into_iter().collect())
     }

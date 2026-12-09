@@ -41,6 +41,7 @@ const INVALID_ENTRY: &str = "recent repository entry is invalid";
 const TOO_MANY_ENTRIES: &str = "recent repository list exceeds its limit";
 #[cfg(feature = "test-support")]
 const WRITES_REFUSED: &str = "recent repository writes refused";
+const RELOCATE_SOURCE_NOT_LISTED: &str = "relocated repository is not in the recent list";
 const PIN_NOT_LISTED: &str = "repository is not in the recent list";
 const PIN_LIMIT_REACHED: &str = "pinned repositories would fill the recent list";
 const DUPLICATE_PATH: &str = "recent repository path occurs more than once";
@@ -178,6 +179,45 @@ fn write_recent_repositories(
     })
 }
 
+pub fn relocate_recent_repository(
+    engine: &Engine,
+    profile: RecentRepositoryProfile,
+    from: &str,
+    to: &RecentRepositoryEntry,
+) -> Result<()> {
+    engine.commit_optimistic(|snapshot| {
+        let listed = list(snapshot, profile)?;
+        let source = listed
+            .iter()
+            .find(|entry| entry.path == from)
+            .ok_or_else(|| Error::Validation { reason: RELOCATE_SOURCE_NOT_LISTED.to_string() })?;
+        let relocated = RecentRepositoryEntry { opened_at: source.opened_at, ..to.clone() };
+        let mut entries = Vec::with_capacity(listed.len());
+        for entry in &listed {
+            if entry.path == from {
+                entries.push(relocated.clone());
+            } else if entry.path != to.path {
+                entries.push(entry.clone());
+            }
+        }
+        validate(&entries, RECENT_REPOSITORY_LIMIT)?;
+        let pins = snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
+        let was_pinned = pins.iter().any(|(_, pin)| pin.value == from);
+        let mut writes = WriteSet::new();
+        writes.delete_prefix(&RECENT_REPOSITORIES, &profile_prefix(profile))?;
+        stage_entries(&mut writes, profile, &entries)?;
+        for (key, pin) in pins {
+            if pin.value == from {
+                writes.delete(&PINNED_REPOSITORIES, &key)?;
+            }
+        }
+        if was_pinned {
+            writes.put(&PINNED_REPOSITORIES, &entry_key(profile, &to.path), &to.path)?;
+        }
+        Ok((writes, ()))
+    })
+}
+
 pub fn list_pinned_repositories(
     engine: &Engine,
     profile: RecentRepositoryProfile,
@@ -247,6 +287,23 @@ impl SqlStore {
         entries: Vec<RecentRepositoryEntry>,
     ) -> Result<()> {
         self.write_recent_repositories(profile, entries, RECENT_REPOSITORY_LIMIT).await.map(drop)
+    }
+
+    pub async fn relocate_recent_repository(
+        &self,
+        profile: RecentRepositoryProfile,
+        from: String,
+        to: RecentRepositoryEntry,
+    ) -> Result<()> {
+        #[cfg(feature = "test-support")]
+        if self.recent_repository_writes_are_refused() {
+            return Err(Error::Validation { reason: WRITES_REFUSED.to_string() });
+        }
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&from, &to, &profile))?, move || {
+            relocate_recent_repository(durable.handle()?.as_ref(), profile, &from, &to)
+        })
+        .await
     }
 
     pub async fn record_recent_repositories(

@@ -69,6 +69,10 @@ impl RepositoryActions for IdleActions {
         })
     }
 
+    fn relocate(&self, _path: String, _to: PathBuf) -> RuntimeFuture<()> {
+        Box::pin(async move { Ok(()) })
+    }
+
     fn restore(&self, _entry: RecentRepositoryEntry) -> RuntimeFuture<Option<String>> {
         Box::pin(async move { Ok(None) })
     }

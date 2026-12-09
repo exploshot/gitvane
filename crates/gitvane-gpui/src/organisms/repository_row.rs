@@ -103,30 +103,43 @@ fn operation_badge(row: &RowView) -> Option<Div> {
     }
 }
 
-fn remove_action(path: &str, remove: ClickHandler, (ring, cx): FocusWire<'_>) -> Stateful<Div> {
-    let id = SharedString::from(repository_action_selector(path, RecentAction::Remove));
+fn row_action(
+    path: &str,
+    kind: RecentAction,
+    label: &'static str,
+    handler: ClickHandler,
+    revealed: bool,
+    (ring, cx): FocusWire<'_>,
+) -> Stateful<Div> {
+    let id = SharedString::from(repository_action_selector(path, kind));
     let action = text_action(
         id.clone(),
-        copy::REMOVE_FROM_RECENTS,
+        label,
         press(move |event: &ClickEvent, window, cx| {
             cx.stop_propagation();
-            remove(event, window, cx)
+            handler(event, window, cx)
         }),
-    )
-    .opacity(theme::REVEAL_HIDDEN_OPACITY)
-    .group_hover(REPOSITORY_ROW_GROUP, |style| style.opacity(theme::REVEAL_VISIBLE_OPACITY))
-    .focus(|style| style.opacity(theme::REVEAL_VISIBLE_OPACITY));
+    );
+    let action = if revealed {
+        action
+    } else {
+        action
+            .opacity(theme::REVEAL_HIDDEN_OPACITY)
+            .group_hover(REPOSITORY_ROW_GROUP, |style| style.opacity(theme::REVEAL_VISIBLE_OPACITY))
+            .focus(|style| style.opacity(theme::REVEAL_VISIBLE_OPACITY))
+    };
     ring.wrap(action, &id, cx)
 }
 
 fn title_line(row: &RowView, blocked: bool) -> Div {
-    let action = repository_action_selector(&row.path, row.actions.primary);
+    let primary = (row.actions.primary != RecentAction::Relocate)
+        .then(|| repository_action_selector(&row.path, row.actions.primary));
     let current = repository_current_selector(&row.path);
     div()
         .flex()
         .items_center()
         .gap_2()
-        .debug_selector(move || action)
+        .when_some(primary, |line, selector| line.debug_selector(move || selector))
         .when(blocked, |line| line.opacity(theme::DISABLED_OPACITY))
         .child(
             div().min_w_0().truncate().type_primary().child(SharedString::from(row.title.clone())),
@@ -169,9 +182,11 @@ pub fn repository_row(
     pinned: bool,
     primary: ClickHandler,
     toggle_pin: ClickHandler,
+    relocate: ClickHandler,
     remove: ClickHandler,
     focus: FocusWire<'_>,
 ) -> Stateful<Div> {
+    let missing = row.actions.primary == RecentAction::Relocate;
     let selector = repository_card_selector(&row.path);
     let wash = rgb(theme::palette().surface);
     let blocked = reopening && row.actions.primary == RecentAction::ReopenRemote;
@@ -208,6 +223,23 @@ pub fn repository_row(
                 .children(sync_chip(row))
                 .children(checked_line(row).map(|line| meta_text(SharedString::from(line))))
                 .child(pin_toggle(&row.path, pinned, toggle_pin, focus).ml_auto())
-                .child(remove_action(&row.path, remove, focus)),
+                .children(missing.then(|| {
+                    row_action(
+                        &row.path,
+                        RecentAction::Relocate,
+                        copy::RELOCATE_REPOSITORY,
+                        relocate,
+                        true,
+                        focus,
+                    )
+                }))
+                .child(row_action(
+                    &row.path,
+                    RecentAction::Remove,
+                    copy::REMOVE_FROM_RECENTS,
+                    remove,
+                    missing,
+                    focus,
+                )),
         )
 }

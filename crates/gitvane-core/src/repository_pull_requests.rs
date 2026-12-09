@@ -47,6 +47,7 @@ pub struct LinkedPullRequests {
     pub repository: ProviderRepository,
     pub stale_remote_url: Option<StaleRemoteUrl>,
     pub page: PrPageResponse,
+    pub local: Vec<git_engine::LocalPullRequest>,
 }
 
 #[derive(Debug, Clone)]
@@ -159,13 +160,14 @@ async fn list_linked(
 enum Resolved {
     Settled(RepositoryPullRequests),
     Local(PathBuf),
-    Connected(MappedProviderRepository),
+    Connected(MappedProviderRepository, PathBuf),
 }
 
 async fn map_connected(
     environment: &ProviderEnvironment,
     linked: LinkedProviderRepository,
     linked_remote_id: Option<String>,
+    path: PathBuf,
 ) -> Result<Resolved> {
     let listing = environment.provider().accounts().await?;
     let Some(account) =
@@ -186,7 +188,7 @@ async fn map_connected(
         },
     )
     .await?;
-    Ok(Resolved::Connected(mapped))
+    Ok(Resolved::Connected(mapped, path))
 }
 
 pub fn candidate_not_visible(error: &Error) -> bool {
@@ -310,7 +312,7 @@ async fn resolve(environment: &ProviderEnvironment, path: PathBuf) -> Result<Res
             Ok(Resolved::Settled(RepositoryPullRequests::Ambiguous(candidates)))
         }
         LinkPlan::Connect { repository, linked_remote_id } => {
-            map_connected(environment, repository, linked_remote_id).await
+            map_connected(environment, repository, linked_remote_id, path).await
         }
     }
 }
@@ -333,7 +335,7 @@ pub async fn resolve_linked_repository(
     path: PathBuf,
 ) -> Result<Option<ProviderRepository>> {
     match resolve_or_unavailable(environment, path).await? {
-        Resolved::Connected(mapped) => Ok(Some(mapped.repository)),
+        Resolved::Connected(mapped, _) => Ok(Some(mapped.repository)),
         Resolved::Settled(_) | Resolved::Local(_) => Ok(None),
     }
 }
@@ -346,12 +348,22 @@ pub async fn load_repository_pull_requests(
     match resolve_or_unavailable(environment, path).await? {
         Resolved::Settled(settled) => Ok(settled),
         Resolved::Local(path) => Ok(RepositoryPullRequests::Local(list_local(path).await?)),
-        Resolved::Connected(mapped) => {
+        Resolved::Connected(mapped, path) => {
             let page = list_linked(environment, &mapped.repository, state, FIRST_PAGE).await?;
+            let local = match list_local(path).await {
+                Ok(local) => local,
+                Err(error) => {
+                    return match unavailable_reason(&error) {
+                        Some(reason) => Ok(RepositoryPullRequests::NotLinked(reason)),
+                        None => Err(error),
+                    };
+                }
+            };
             Ok(RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
                 repository: mapped.repository,
                 stale_remote_url: mapped.stale_remote_url,
                 page,
+                local,
             })))
         }
     }

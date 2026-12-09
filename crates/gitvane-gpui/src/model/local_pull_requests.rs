@@ -17,6 +17,9 @@ impl LocalPullRequestGroup {
             RepositoryPullRequests::Local(records) => {
                 Some(Self { path, label, rows: records.iter().map(local_row).collect() })
             }
+            RepositoryPullRequests::Linked(linked) if !linked.local.is_empty() => {
+                Some(Self { path, label, rows: linked.local.iter().map(local_row).collect() })
+            }
             _ => None,
         }
     }

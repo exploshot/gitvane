@@ -135,6 +135,7 @@ fn linked(truncated: bool, stale: bool) -> RepositoryPullRequests {
             provider_account_id: "account".to_owned(),
             needs_fact_refresh: false,
         },
+        local: Vec::new(),
     }))
 }
 

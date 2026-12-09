@@ -1,10 +1,13 @@
 use gitvane_core::issue_references::parse_issue_references;
-use gpui::{Context, Pixels, Point};
+use std::rc::Rc;
+
+use gpui::{App, Context, Entity, Pixels, Point};
 use shared_types::TrackerIssueOutcome;
 
 use super::RepositoryView;
 use crate::copy;
 use crate::model::{CardView, PillCardBody};
+use crate::molecules::SourcePicker;
 use crate::views::CardOpened;
 
 #[derive(Clone, Copy)]
@@ -62,8 +65,8 @@ impl RepositoryView {
                 move |view, outcome, cx| match outcome {
                     Ok(reference) => match CardView::of(&reference, &key) {
                         Some(card) => {
-                            let body = PillCardBody::Provider(card);
-                            view.finish_issue_lookup(generation, key, Some(body), origin, cx);
+                            let bodies = vec![PillCardBody::Provider(card)];
+                            view.finish_issue_lookup(generation, key, Some(bodies), origin, cx);
                         }
                         None => {
                             if view.finish_issue_lookup(generation, key, None, origin, cx) {
@@ -85,21 +88,32 @@ impl RepositoryView {
             cx.notify();
             return;
         }
-        let working = self.runtime.issue_preview(self.path.clone(), key.clone(), None);
+        let working = self.runtime.issue_sources(self.path.clone(), key.clone());
         self.spawn_tracked(
             copy::ISSUE_PILL_JOB,
             working,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(TrackerIssueOutcome::Found { issue }) => {
-                    let body = PillCardBody::Tracker(issue);
-                    view.finish_issue_lookup(generation, key, Some(body), origin, cx);
-                }
-                Ok(refused) => {
+                Ok(outcomes) => {
+                    let bodies = outcomes
+                        .iter()
+                        .filter_map(|outcome| match outcome {
+                            TrackerIssueOutcome::Found { issue } => {
+                                Some(PillCardBody::Tracker(issue.clone()))
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    if !bodies.is_empty() {
+                        view.finish_issue_lookup(generation, key, Some(bodies), origin, cx);
+                        return;
+                    }
                     let clicked = view.issue_pill.take_clicked(generation, &key)
                         || matches!(origin, IssueCardOrigin::Click);
                     if view.finish_issue_lookup(generation, key, None, origin, cx) && clicked {
-                        view.warn(refusal_line(&refused), None, cx);
+                        let line =
+                            outcomes.first().map_or(copy::ISSUE_PILL_NOT_FOUND, refusal_line);
+                        view.warn(line, None, cx);
                     }
                 }
                 Err(error) => {
@@ -123,13 +137,13 @@ impl RepositoryView {
         &mut self,
         generation: u64,
         key: String,
-        body: Option<PillCardBody>,
+        bodies: Option<Vec<PillCardBody>>,
         origin: IssueCardOrigin,
         cx: &mut Context<Self>,
     ) -> bool {
-        let failed = body.is_none();
-        let settled = match body {
-            Some(body) => self.issue_pill.resolve(generation, key.clone(), body),
+        let failed = bodies.is_none();
+        let settled = match bodies {
+            Some(bodies) => self.issue_pill.resolve(generation, key.clone(), bodies),
             None => self.issue_pill.fail(generation, &key),
         };
         let open = self.pill_card.open() == Some(key.as_str());
@@ -165,6 +179,25 @@ impl RepositoryView {
             PillCardBody::Provider(_) => Vec::new(),
         };
         Some(body.card(branches))
+    }
+}
+
+impl RepositoryView {
+    pub(super) fn issue_pill_sources(&self, entity: &Entity<Self>) -> Option<SourcePicker> {
+        let key = self.pill_card.open()?.to_owned();
+        let items = self.issue_pill.sources(&key);
+        if items.len() < 2 {
+            return None;
+        }
+        let entity = entity.clone();
+        let on_pick: Rc<dyn Fn(usize, &mut App)> = Rc::new(move |index, cx| {
+            let key = key.clone();
+            entity.update(cx, |view, cx| {
+                view.issue_pill.choose(&key, index);
+                cx.notify();
+            });
+        });
+        Some(SourcePicker { items, on_pick })
     }
 }
 

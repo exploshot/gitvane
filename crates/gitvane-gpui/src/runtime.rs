@@ -1725,6 +1725,20 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn issue_sources(
+        &self,
+        path: PathBuf,
+        issue_id: String,
+    ) -> RuntimeFuture<Vec<TrackerIssueOutcome>> {
+        let issues = self.issue_intake();
+        run_on(&self.handle, async move {
+            let issues = issues?;
+            let repository = repository_text(&path)?;
+            let configured = read_tracker_bindings(&issues, repository).await?;
+            issues.preview_sources(repository, &issue_id, configured).await
+        })
+    }
+
     pub fn read_patch_file(&self, source: PathBuf) -> RuntimeFuture<String> {
         run_on(&self.handle, async move {
             run_blocking(READ_PATCH_OPERATION, move || {

@@ -1396,6 +1396,10 @@ pub const SLUG_REMOTES: &str = "remotes";
 const ISSUE_ROW_PREFIX: &str = "issue-row-";
 const MANAGEMENT_TAB_PREFIX: &str = "management-tab-";
 const MANAGEMENT_ROW_PREFIX: &str = "management-row-";
+pub fn issue_source_row_id(index: usize) -> String {
+    format!("issue-source-{index}")
+}
+
 pub fn issue_row_id(index: usize) -> String {
     format!("{ISSUE_ROW_PREFIX}{index}")
 }

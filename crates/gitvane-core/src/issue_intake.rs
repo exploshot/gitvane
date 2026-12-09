@@ -22,6 +22,7 @@ pub const PROVIDER_ISSUE_PREFIX: char = '#';
 const INVALID_ISSUE_ID: &str = "issue id is not a tracker key";
 const INVALID_PREFIX: &str = "issue prefix is not a tracker key prefix";
 const STORAGE_TASK_FAILED: &str = "issue intake storage task failed";
+const PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
 const OPEN_FAILED: &str = "could not open the issue in the browser";
 
 pub type IssueSource = (String, String);
@@ -269,6 +270,29 @@ impl IssueIntake {
         )
         .await
         .map_err(|AdmittedFailure(error)| error)
+    }
+
+    pub async fn preview_sources(
+        &self,
+        repo_path: &str,
+        issue_id: &str,
+        configured: Vec<RepositoryTrackerBinding>,
+    ) -> Result<Vec<TrackerIssueOutcome>> {
+        let prefix = crate::issue_trackers::issue_prefix(issue_id)?;
+        let connections = configured
+            .iter()
+            .filter(|binding| binding.prefixes.iter().any(|known| known == prefix))
+            .map(|binding| binding.connection_id.clone())
+            .collect::<Vec<_>>();
+        if connections.is_empty() {
+            return Err(Error::Validation { reason: PREFIX_UNBOUND.to_owned() });
+        }
+        let mut outcomes = Vec::with_capacity(connections.len());
+        for connection_id in connections {
+            outcomes
+                .push(self.preview(repo_path, &connection_id, issue_id, configured.clone()).await?);
+        }
+        Ok(outcomes)
     }
 
     pub async fn jira(

@@ -156,6 +156,12 @@ pub fn provider_card_checks(success: i64, failure: i64, neutral: i64, pending: i
     format!("{success} passed, {failure} failed, {neutral} neutral or skipped, {pending} pending")
 }
 
+const ISSUE_SOURCE_CHOSEN_MARK: &str = "\u{2713}";
+
+pub fn issue_source_chosen(label: &str) -> String {
+    format!("{ISSUE_SOURCE_CHOSEN_MARK} {label}")
+}
+
 pub fn provider_card_link(id: &str, title: &str) -> String {
     format!("{id}{}{title}", super::DETAIL_SEPARATOR)
 }

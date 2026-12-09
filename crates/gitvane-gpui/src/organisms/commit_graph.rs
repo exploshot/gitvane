@@ -23,9 +23,10 @@ use crate::model::{
 use crate::molecules::{
     BranchDropWiring, BranchNameDraft, ColumnGestureHandler, CommitHovercard, CommitRowHandlers,
     CommitRowState, ContextRequest, DismissHandler, HashAction, InsightsToggle, IssueHover,
-    IssueOpen, UncommittedRowHandlers, UncommittedRowState, branch_hovercard, branch_name_field,
-    commit_hovercard, commit_row, empty_state, graph_column_header, hovercard_host,
-    issue_hovercard, issue_hovercard_loading, keyed_hover, ref_menu_row, uncommitted_row,
+    IssueOpen, SourcePicker, UncommittedRowHandlers, UncommittedRowState, branch_hovercard,
+    branch_name_field, commit_hovercard, commit_row, empty_state, graph_column_header,
+    hovercard_host, issue_hovercard, issue_hovercard_loading, keyed_hover, ref_menu_row,
+    uncommitted_row,
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;
@@ -46,6 +47,7 @@ pub type WorktreeOpen = Rc<dyn Fn(&str, &mut App)>;
 
 pub struct GraphIssueCard<'a> {
     pub body: Option<&'a CardView>,
+    pub sources: Option<SourcePicker>,
     pub key: &'a str,
     pub anchor: Point<Pixels>,
 }
@@ -230,7 +232,7 @@ fn commit_item(
 
 fn issue_panel(card: &GraphIssueCard, handlers: &CommitGraphHandlers) -> Deferred {
     let panel = match card.body {
-        Some(body) => issue_hovercard(body).into_any_element(),
+        Some(body) => issue_hovercard(body, card.sources.as_ref()).into_any_element(),
         None => issue_hovercard_loading().into_any_element(),
     };
     let on_hover = keyed_hover(handlers.on_issue_hover, card.key);

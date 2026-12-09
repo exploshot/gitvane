@@ -134,7 +134,7 @@ fn issue_table(
                 })
                 .on_hover(keyed_hover(on_hover, &entry.hover_key));
             let panel = card.filter(|card| card.index == index).map(|card| {
-                let content = issue_hovercard(&CardView::tracker(card.view, card.issue));
+                let content = issue_hovercard(&CardView::tracker(card.view, card.issue), None);
                 hovercard_host(
                     content.into_any_element(),
                     theme::COMMIT_CARD_WIDTH_PX,

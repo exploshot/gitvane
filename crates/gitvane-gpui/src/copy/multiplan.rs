@@ -61,6 +61,8 @@ pub const MULTIPLAN_CI_RUNNING: &str = "CI running";
 pub const MULTIPLAN_CI_FLAKY: &str = "CI flaky";
 pub const MULTIPLAN_CI_UNKNOWN: &str = "CI unknown";
 
+pub const JOB_MARKING_MULTIPLAN_READ: &str = "Marking multiplan PR read";
+pub const MULTIPLAN_READ_FAILED: &str = "Could not mark the PR read";
 pub const MULTIPLAN_READ_UNREAD: &str = "Unread";
 pub const MULTIPLAN_READ_READ: &str = "Read";
 pub const MULTIPLAN_READ_CHANGED: &str = "Changed";

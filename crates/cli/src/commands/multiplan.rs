@@ -17,6 +17,9 @@ use crate::reply::{Failure, Output};
 
 const APPROVE_COMMAND: &str = "multiplan.approve";
 const APPROVE_HELP: &str = "Approve one multiplan PR for its current content";
+const READ_COMMAND: &str = "multiplan.read";
+const READ_HELP: &str = "Mark one multiplan PR read for its current content";
+const READ_SUCCESS_LABEL: &str = "Read";
 const APPROVE_SUCCESS_LABEL: &str = "Approved";
 const APPROVE_REVISION_LABEL: &str = "at revision";
 const QUESTION_LIST: &str = "multiplan.questions";
@@ -128,6 +131,17 @@ pub enum MultiplanCommand {
         #[arg(long, help = PR_CONTENT_HASH_HELP)]
         content_hash: String,
     },
+    #[command(about = READ_HELP)]
+    Read {
+        #[arg(help = MULTIPLAN_ID_HELP)]
+        multiplan_id: String,
+        #[arg(help = PR_KEY_HELP)]
+        pr_key: String,
+        #[arg(long, help = REVISION_HELP)]
+        revision: i64,
+        #[arg(long, help = PR_CONTENT_HASH_HELP)]
+        content_hash: String,
+    },
     #[command(about = GOAL_ABOUT)]
     Goal {
         #[arg(help = MULTIPLAN_ID_HELP)]
@@ -190,7 +204,12 @@ pub enum MultiplanCommand {
     AgentQuestions {
         #[arg(help = MULTIPLAN_ID_HELP)]
         multiplan_id: String,
-        #[arg(long, help = AGENT_ENABLE_HELP, conflicts_with = "disable", required_unless_present = "disable")]
+        #[arg(
+            long,
+            conflicts_with = "disable",
+            required_unless_present = "disable",
+            help = AGENT_ENABLE_HELP
+        )]
         enable: bool,
         #[arg(long, help = AGENT_DISABLE_HELP)]
         disable: bool,
@@ -392,6 +411,24 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 format!(
                     "{APPROVE_SUCCESS_LABEL} {pr_key} {APPROVE_REVISION_LABEL} {}\n",
                     receipt.multiplan_revision
+                ),
+            )
+        }
+        MultiplanCommand::Read { multiplan_id, pr_key, revision, content_hash } => {
+            let analysis = multiplan_actions::mark_read_now(
+                &store,
+                &multiplan_id,
+                &pr_key,
+                revision,
+                &content_hash,
+            )
+            .await?;
+            Output::new(
+                READ_COMMAND,
+                &analysis,
+                format!(
+                    "{READ_SUCCESS_LABEL} {pr_key} {APPROVE_REVISION_LABEL} {}\n",
+                    analysis.snapshot.multiplan.revision
                 ),
             )
         }

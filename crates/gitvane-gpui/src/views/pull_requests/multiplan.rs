@@ -334,8 +334,26 @@ impl PullRequestPanel {
     pub(super) fn pick_multiplan_pr(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Err(error) = self.multiplan.select_approval_pr(id) {
             self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+        } else {
+            self.mark_multiplan_read(cx);
         }
         cx.notify();
+    }
+
+    fn mark_multiplan_read(&mut self, cx: &mut Context<Self>) {
+        match self.multiplan.read_request() {
+            Ok(Some(request)) => self.request_multiplan_action(
+                copy::JOB_MARKING_MULTIPLAN_READ,
+                copy::MULTIPLAN_READ_FAILED,
+                Ok(request),
+                |runtime, (id, pr_key, revision, content_hash)| {
+                    runtime.mark_multiplan_read(id, pr_key, revision, content_hash)
+                },
+                cx,
+            ),
+            Ok(None) => {}
+            Err(error) => self.report_error(copy::MULTIPLAN_READ_FAILED, &error, cx),
+        }
     }
 
     pub(super) fn multiplan_graph_key(

@@ -37,7 +37,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, Notify};
 use workspace_runtime::multiplan::now_ms;
 use workspace_runtime::multiplan_actions::{
-    QuestionCommand, apply_question_command, create, goal_set, window_set,
+    QuestionCommand, apply_question_command, create, goal_set, mark_read_now, window_set,
 };
 use workspace_runtime::multiplan_imports::{
     add_providers, create_from_stack, current_analysis, nearby,
@@ -284,6 +284,19 @@ impl PullRequestRuntime {
             let multiplan_id = request.multiplan_id.clone();
             ask_question(environment.store(), request, now_ms()?)?;
             current_analysis(environment.store(), &multiplan_id, None).await
+        })
+    }
+
+    pub fn mark_multiplan_read(
+        &self,
+        id: String,
+        pr_key: String,
+        revision: i64,
+        content_hash: String,
+    ) -> RuntimeFuture<MultiplanAnalysis> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            mark_read_now(environment.store(), &id, &pr_key, revision, &content_hash).await
         })
     }
 

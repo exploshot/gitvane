@@ -12,7 +12,7 @@ use shared_types::{
 };
 use workspace_runtime::multiplan_actions::QuestionCommand;
 
-use super::multiplan::{find_pr, missing_pr, read_pill};
+use super::multiplan::{find_pr, is_read, missing_pr, read_pill};
 use super::{MultiplanTab, PillView, invalid};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -442,5 +442,18 @@ impl MultiplanTab {
             expected_question_hash: question.content_hash.clone(),
         };
         Ok((transition, command))
+    }
+
+    pub fn read_request(&self) -> Result<Option<(String, String, i64, String)>> {
+        let snapshot = self.loaded_snapshot()?;
+        let pr = self.selected_pr(snapshot)?;
+        Ok((!self.busy && !is_read(snapshot, pr)).then(|| {
+            (
+                snapshot.multiplan.id.clone(),
+                pr.key.clone(),
+                snapshot.multiplan.revision,
+                pr.content_hash.clone(),
+            )
+        }))
     }
 }

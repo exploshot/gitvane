@@ -124,14 +124,14 @@ pub(crate) async fn checked_analysis(
 
 fn checked_pr<'a>(
     snapshot: &'a MultiplanSnapshot,
-    pr_id: &str,
+    pr_key: &str,
     expected_revision: i64,
     expected_content_hash: &str,
 ) -> Result<&'a MultiplanPr> {
     let pr = snapshot
         .prs
         .iter()
-        .find(|pr| pr.id == pr_id)
+        .find(|pr| pr.key == pr_key)
         .ok_or_else(|| refused(MultiplanRejection::PullRequestNotFound))?;
     if pr.content_hash != expected_content_hash {
         return Err(stale(snapshot, expected_revision));
@@ -160,16 +160,16 @@ pub(crate) fn commit(
 pub async fn mark_read(
     store: &SqlStore,
     multiplan_id: &str,
-    pr_id: &str,
+    pr_key: &str,
     expected_revision: i64,
     expected_content_hash: &str,
     now_ms: i64,
 ) -> Result<MultiplanAnalysis> {
     let mut snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
-    checked_pr(&snapshot, pr_id, expected_revision, expected_content_hash)?;
+    let pr_id = checked_pr(&snapshot, pr_key, expected_revision, expected_content_hash)?.id.clone();
     snapshot.read_marks.retain(|mark| mark.pr_id != pr_id || mark.read_by != LOCAL_DECISION_ACTOR);
     snapshot.read_marks.push(MultiplanReadMark {
-        pr_id: pr_id.to_owned(),
+        pr_id,
         read_content_hash: expected_content_hash.to_owned(),
         read_by: LOCAL_DECISION_ACTOR.to_owned(),
         read_at_ms: now_ms,
@@ -216,6 +216,17 @@ pub async fn apply_question_command(
         }
     }
     current_analysis(store, &multiplan_id, None).await
+}
+
+pub async fn mark_read_now(
+    store: &SqlStore,
+    multiplan_id: &str,
+    pr_key: &str,
+    expected_revision: i64,
+    expected_content_hash: &str,
+) -> Result<MultiplanAnalysis> {
+    mark_read(store, multiplan_id, pr_key, expected_revision, expected_content_hash, now_ms()?)
+        .await
 }
 
 fn normalized_goal(raw: &str) -> Option<String> {

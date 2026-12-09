@@ -49,8 +49,12 @@ impl AccountsState {
         self.removing_tracker = Some(tracker);
     }
 
-    pub(super) fn prefill_tracker_email(&mut self, connection_id: &str, email: String) {
-        self.form.prefill_email(connection_id, email);
+    pub(super) fn prefill_tracker_email(
+        &mut self,
+        connection_id: &str,
+        loaded: Result<Option<String>, Error>,
+    ) -> Result<(), Error> {
+        self.form.prefill_email(connection_id, loaded)
     }
 
     pub(super) fn begin_tracker_edit(&mut self, tracker: &TrackerConnection) {

@@ -5,6 +5,8 @@ use shared_types::provider::{
 };
 use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerSource};
 
+use shared_errors::Error;
+
 use crate::copy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,10 +291,18 @@ impl AccountForm {
         self.visibility = Visibility::Open;
     }
 
-    pub fn prefill_email(&mut self, connection_id: &str, email: String) {
-        if self.editing.as_deref() == Some(connection_id) && self.email.is_empty() {
+    pub fn prefill_email(
+        &mut self,
+        connection_id: &str,
+        loaded: Result<Option<String>, Error>,
+    ) -> Result<(), Error> {
+        if let Some(email) = loaded?
+            && self.editing.as_deref() == Some(connection_id)
+            && self.email.is_empty()
+        {
             self.email = email;
         }
+        Ok(())
     }
 
     pub fn close(&mut self) {

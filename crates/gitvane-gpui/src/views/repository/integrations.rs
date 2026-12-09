@@ -290,10 +290,24 @@ impl RepositoryView {
     pub(super) fn edit_tracker(&mut self, connection_id: &str, cx: &mut Context<Self>) {
         match self.settings.tracker(connection_id) {
             Some(tracker) => {
-                self.integrations.form.begin_edit(tracker, self.settings.binding(connection_id));
+                let tracker = tracker.clone();
+                self.integrations.form.begin_edit(&tracker, self.settings.binding(connection_id));
+                self.load_tracker_email(tracker, cx);
             }
             None => self.report_integrations_unavailable(copy::TRACKER_EDIT_FAILED, cx),
         }
+    }
+
+    fn load_tracker_email(&mut self, tracker: TrackerConnection, cx: &mut Context<Self>) {
+        let Some(backend) = self.integrations.backend.clone() else {
+            return;
+        };
+        let connection_id = tracker.connection_id.clone();
+        self.spawn_tracked(None, backend.tracker_email(tracker), cx, move |view, loaded, cx| {
+            if let Err(error) = view.integrations.form.prefill_email(&connection_id, loaded) {
+                view.report_operation_error(copy::TRACKER_EMAIL_LOAD_FAILED, &error, cx);
+            }
+        });
     }
 
     fn bind_prefixes(&mut self, cx: &mut Context<Self>) {

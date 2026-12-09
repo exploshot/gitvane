@@ -39,7 +39,7 @@ use crate::element_ids::{
     SETTINGS_MANAGED_RETRY_ID, SETTINGS_OPEN_FILE_ID, SETTINGS_UNAVAILABLE_SELECTOR,
     SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
-use crate::jobs::{BackgroundJobs, track};
+use crate::jobs::{BackgroundJobs, spawn_tracked, track};
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
@@ -432,30 +432,26 @@ impl SettingsView {
         };
         let messages = self.messages.clone();
         let connection_id = tracker.connection_id.clone();
-        let loading = backend.tracker_email(tracker);
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = loading.await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| match outcome {
-                Ok(Some(email)) => {
-                    view.accounts.prefill_tracker_email(&connection_id, email);
-                    cx.notify();
+        spawn_tracked(
+            self.jobs.clone(),
+            messages.clone(),
+            None,
+            backend.tracker_email(tracker),
+            cx,
+            move |view, loaded, cx| {
+                if let Err(error) = view.accounts.prefill_tracker_email(&connection_id, loaded) {
+                    report_to(
+                        &messages,
+                        copy::MANAGED_LOAD_GROUP,
+                        MessageKind::SettingsFailed,
+                        Some(connection_id),
+                        copy::TRACKER_EMAIL_LOAD_FAILED,
+                        error.to_string(),
+                        cx,
+                    );
                 }
-                Ok(None) => {}
-                Err(error) => report_to(
-                    &messages,
-                    copy::MANAGED_LOAD_GROUP,
-                    MessageKind::SettingsFailed,
-                    Some(connection_id),
-                    copy::TRACKER_EMAIL_LOAD_FAILED,
-                    error.to_string(),
-                    cx,
-                ),
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     pub fn run_managed(&mut self, command: ManagedCommand, cx: &mut Context<Self>) {

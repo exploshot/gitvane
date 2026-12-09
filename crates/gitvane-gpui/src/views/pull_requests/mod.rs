@@ -314,7 +314,7 @@ impl PullRequestPanel {
                 self.messages.update(cx, |messages, cx| {
                     messages.dismiss_group(&group, cx);
                     messages.dismiss_group(&account, cx);
-                    messages.push_skipped_pull_requests(skipped, cx);
+                    messages.push_sync_outcome(None, skipped, cx);
                 });
                 self.reload(false, cx);
                 return;

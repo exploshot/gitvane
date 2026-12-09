@@ -30,16 +30,15 @@ use crate::probe_cache::ProbeCache;
 use crate::transport::{
     ApiClient, GuardedPage, MISSING_NATIVE_STACK,
     diagnostics::ConnectionFailure,
+    origin::GHES_REST_SUFFIX,
     pagination::{DEFAULT_PAGE_SIZE, Page, PageCursor},
 };
 use crate::{transport::is_cloud_github_api, wire};
 
 pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
 pub const NEXT_UNVERIFIED_GHES_VERSION: [u32; 2] = [3, 22];
-pub const GHES_3_21_REVIEW_THREAD_FIELDS_VERSION: [u32; 2] = [3, 21];
 const NO_MIN_PROBE_INTERVAL_SECONDS: i64 = 0;
 const INBOX_MIN_PROBE_INTERVAL_SECONDS: i64 = 300;
-const GHES_REST_SUFFIX: &str = "/api/v3";
 const INVALID_GHES_ORIGINS: &str =
     "GitHub Enterprise API origin must match the web origin with /api/v3";
 pub const MAX_VIEWER_TEAM_PAGES: usize = 10;
@@ -279,15 +278,11 @@ impl GithubAdapter {
         if self.scope().instance().deployment() == Deployment::Cloud {
             return Ok(crate::contract::capability::ServerVersion::Cloud);
         }
-        let version = self.read_self_hosted_version().await?;
-        self.capabilities_for_version(&version)?;
-        Ok(version)
-    }
-
-    pub(crate) async fn read_self_hosted_version(&self) -> Result<ServerVersion> {
         let value = self.client.get(&["meta"]).await?;
         let release = wire::text(&value, "installed_version")?;
-        Ok(ServerVersion::SelfHosted { release })
+        let version = ServerVersion::SelfHosted { release };
+        self.capabilities_for_version(&version)?;
+        Ok(version)
     }
 
     pub async fn verify_account(&self) -> Result<AccountId> {

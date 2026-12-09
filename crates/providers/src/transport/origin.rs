@@ -21,7 +21,7 @@ const CROSS_ORIGIN: &str = "url does not belong to the configured provider origi
 const INVALID_GITLAB_API_ORIGIN: &str = "GitLab API origin must end in /api/v4";
 const GITLAB_REST_SUFFIX: &str = "/api/v4";
 const GITLAB_GRAPHQL_SUFFIX: &str = "/api/graphql";
-const GHES_REST_SUFFIX: &str = "/api/v3";
+pub const GHES_REST_SUFFIX: &str = "/api/v3";
 const GHES_GRAPHQL_SUFFIX: &str = "/api/graphql";
 const INVALID_GHES_API_ORIGIN: &str = "GitHub Enterprise Server API origin must end in /api/v3";
 
@@ -85,40 +85,35 @@ impl InstanceOrigin {
     }
 
     pub fn gitlab_rest_prefix(&self) -> Result<&str> {
-        self.base_path
-            .strip_suffix(GITLAB_REST_SUFFIX)
-            .ok_or_else(|| refused(INVALID_GITLAB_API_ORIGIN))
+        self.rest_prefix(GITLAB_REST_SUFFIX, INVALID_GITLAB_API_ORIGIN)
     }
 
     pub fn gitlab_graphql_url(&self) -> Result<Url> {
-        let prefix = self.gitlab_rest_prefix()?;
-        let mut url = Url::parse(&self.canonical()).map_err(|_| refused(MALFORMED_ORIGIN))?;
-        url.set_path(&format!("{prefix}{GITLAB_GRAPHQL_SUFFIX}"));
-        Ok(url)
+        self.graphql_url(GITLAB_REST_SUFFIX, GITLAB_GRAPHQL_SUFFIX, INVALID_GITLAB_API_ORIGIN)
     }
 
     pub fn ghes_rest_prefix(&self) -> Result<&str> {
-        self.base_path
-            .strip_suffix(GHES_REST_SUFFIX)
-            .ok_or_else(|| refused(INVALID_GHES_API_ORIGIN))
+        self.rest_prefix(GHES_REST_SUFFIX, INVALID_GHES_API_ORIGIN)
     }
 
     pub fn ghes_graphql_url(&self) -> Result<Url> {
-        let prefix = self.ghes_rest_prefix()?;
-        let mut url = Url::parse(&self.canonical()).map_err(|_| refused(MALFORMED_ORIGIN))?;
-        url.set_path(&format!("{prefix}{GHES_GRAPHQL_SUFFIX}"));
-        Ok(url)
+        self.graphql_url(GHES_REST_SUFFIX, GHES_GRAPHQL_SUFFIX, INVALID_GHES_API_ORIGIN)
     }
 
-    pub fn is_ghes_graphql_url(&self, url: &Url) -> bool {
-        self.base_path.strip_suffix(GHES_REST_SUFFIX).is_some_and(|prefix| {
-            url.scheme() == HTTPS_SCHEME
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.host_str() == Some(self.host.as_str())
-                && url.port_or_known_default() == Some(self.port)
-                && url.path() == format!("{prefix}{GHES_GRAPHQL_SUFFIX}")
-        })
+    fn rest_prefix(&self, rest_suffix: &str, invalid_origin: &str) -> Result<&str> {
+        self.base_path.strip_suffix(rest_suffix).ok_or_else(|| refused(invalid_origin))
+    }
+
+    fn graphql_url(
+        &self,
+        rest_suffix: &str,
+        graphql_suffix: &str,
+        invalid_origin: &str,
+    ) -> Result<Url> {
+        let prefix = self.rest_prefix(rest_suffix, invalid_origin)?;
+        let mut url = Url::parse(&self.canonical()).map_err(|_| refused(MALFORMED_ORIGIN))?;
+        url.set_path(&format!("{prefix}{graphql_suffix}"));
+        Ok(url)
     }
 
     pub fn resolve(&self, segments: &[&str], query: &[(&str, String)]) -> Result<Url> {

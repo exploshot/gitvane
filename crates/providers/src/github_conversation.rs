@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use serde_json::Value;
 use shared_errors::{Error, Result};
@@ -6,27 +6,24 @@ use shared_types::provider::ProviderKind;
 
 use crate::contract::{
     dto::{ReviewComment, ReviewSummary, ReviewVerdict},
-    identity::{Deployment, RemoteRepositoryId, RepositoryIdentity},
+    identity::{RemoteRepositoryId, RepositoryIdentity},
     time::Timestamp,
 };
 use crate::github::{
-    GHES_3_21_REVIEW_THREAD_FIELDS_VERSION, GithubAdapter, borrow_path, login_or_ghost, page_query,
-    parse_comment, parse_review, positive_number,
+    GithubAdapter, borrow_path, login_or_ghost, page_query, parse_review, positive_number,
 };
 use crate::github_graphql::{
     PullRequestReviewThreads, ReviewThreadComments, pull_request_review_threads,
     review_thread_comments,
 };
 use crate::github_review_comment::{
-    GithubCommentDetail, GithubReviewComment, GithubReviewThread, GithubThreadDetail, RawThread,
-    raw_comment,
+    GithubCommentDetail, GithubReviewComment, GithubReviewThread, RawThread, raw_comment,
 };
 use crate::transport::{
     GitHubReviewThreadsRequest, GitHubThreadCommentsRequest, pagination::PageCursor,
 };
 use crate::wire;
 
-const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for review threads";
 const MAX_CONVERSATION_PAGES: usize = 100;
 const THREADS_SUBJECT: &str = "review threads";
 const THREAD_COMMENTS_SUBJECT: &str = "review thread comments";
@@ -60,7 +57,7 @@ impl GithubAdapter {
         let mut issue_path = base.clone();
         issue_path.extend(["issues".into(), number_segment.clone(), "comments".into()]);
         let (threads, reviews, issue_comments) = tokio::try_join!(
-            self.review_threads(repository, number, &base, number_segment),
+            self.graphql_review_threads(repository, number),
             self.collect_pages(&reviews_path, parse_review),
             self.collect_pages(&issue_path, parse_issue_comment),
         )?;
@@ -69,32 +66,6 @@ impl GithubAdapter {
             .filter(|review| review.verdict != ReviewVerdict::Pending && !review.body.is_empty())
             .collect();
         Ok(GithubConversation { threads, reviews, issue_comments })
-    }
-
-    async fn review_threads(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        base: &[String],
-        number_segment: String,
-    ) -> Result<Vec<GithubReviewThread>> {
-        if self.graphql_review_threads_available().await? {
-            return self.graphql_review_threads(repository, number).await;
-        }
-        let mut path = base.to_vec();
-        path.extend(["pulls".into(), number_segment, "comments".into()]);
-        let comments = self.collect_pages(&path, parse_rest_comment).await?;
-        group_rest_threads(comments)
-    }
-
-    async fn graphql_review_threads_available(&self) -> Result<bool> {
-        match self.scope().instance().deployment() {
-            Deployment::Cloud => self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN),
-            Deployment::SelfHosted => self
-                .read_self_hosted_version()
-                .await?
-                .at_least(&GHES_3_21_REVIEW_THREAD_FIELDS_VERSION),
-        }
     }
 
     async fn graphql_review_threads(
@@ -259,44 +230,4 @@ fn parse_issue_comment(value: &Value) -> Result<GithubReviewComment> {
         },
         detail: GithubCommentDetail::from_rest(value)?,
     })
-}
-
-fn parse_rest_comment(value: &Value) -> Result<(GithubReviewComment, Option<u64>)> {
-    let comment = GithubReviewComment {
-        comment: parse_comment(value)?,
-        detail: GithubCommentDetail::from_rest(value)?,
-    };
-    Ok((comment, wire::optional_count(value, "in_reply_to_id")?))
-}
-
-fn group_rest_threads(
-    comments: Vec<(GithubReviewComment, Option<u64>)>,
-) -> Result<Vec<GithubReviewThread>> {
-    let mut threads: Vec<GithubReviewThread> = Vec::new();
-    let mut thread_of_comment: HashMap<String, usize> = HashMap::new();
-    for (comment, parent) in comments {
-        let id = comment.comment.id.clone();
-        let host = parent.and_then(|parent_id| thread_of_comment.get(&parent_id.to_string()));
-        let index = match host.copied() {
-            Some(index) => {
-                threads
-                    .get_mut(index)
-                    .ok_or_else(|| wire::rejected("review thread"))?
-                    .comments
-                    .push(comment);
-                index
-            }
-            None => {
-                threads.push(GithubReviewThread {
-                    id: id.clone(),
-                    resolved: false,
-                    detail: GithubThreadDetail::default(),
-                    comments: vec![comment],
-                });
-                threads.len() - 1
-            }
-        };
-        thread_of_comment.insert(id, index);
-    }
-    Ok(threads)
 }

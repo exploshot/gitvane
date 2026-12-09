@@ -128,7 +128,9 @@ impl<'a> ApiRoute<'a> {
             origin.base_path()
         } else if kind == ProviderKind::GitLab && origin.gitlab_graphql_url()? == *url {
             origin.gitlab_rest_prefix()?
-        } else if kind == ProviderKind::GitHub && origin.is_ghes_graphql_url(url) {
+        } else if kind == ProviderKind::GitHub
+            && origin.ghes_graphql_url().is_ok_and(|graphql| graphql == *url)
+        {
             origin.ghes_rest_prefix()?
         } else {
             return Err(invalid(INVALID_API_ROUTE));
@@ -139,7 +141,9 @@ impl<'a> ApiRoute<'a> {
 
     fn resource(&self) -> &'static str {
         match self.segments.as_slice() {
-            [GITHUB_GRAPHQL_RESOURCE] => GITHUB_GRAPHQL_RESOURCE,
+            [GITHUB_GRAPHQL_RESOURCE] | [GHES_API_SEGMENT, GITHUB_GRAPHQL_RESOURCE] => {
+                GITHUB_GRAPHQL_RESOURCE
+            }
             [GITHUB_SEARCH_RESOURCE, CODE_SEARCH_SEGMENT, ..] => GITHUB_CODE_SEARCH_RESOURCE,
             [GITHUB_SEARCH_RESOURCE, ..] => GITHUB_SEARCH_RESOURCE,
             _ => GITHUB_CORE_RESOURCE,

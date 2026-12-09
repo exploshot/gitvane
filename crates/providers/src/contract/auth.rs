@@ -163,7 +163,10 @@ impl BoundCredential {
     fn is_provider_graphql_url(&self, url: &Url) -> Result<bool> {
         match self.scope.instance().kind() {
             ProviderKind::GitLab => Ok(self.origin.gitlab_graphql_url()? == *url),
-            ProviderKind::GitHub => Ok(self.origin.is_ghes_graphql_url(url)),
+            ProviderKind::GitHub => match self.scope.instance().deployment() {
+                Deployment::SelfHosted => Ok(self.origin.ghes_graphql_url()? == *url),
+                Deployment::Cloud => Ok(false),
+            },
         }
     }
 

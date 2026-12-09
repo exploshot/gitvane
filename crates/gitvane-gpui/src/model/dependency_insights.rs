@@ -1084,6 +1084,7 @@ struct InventoryData {
     by_name: HashMap<String, Vec<usize>>,
     facts: Vec<NodeFacts>,
     manifests: Vec<String>,
+    online_scan_available: bool,
     releases_offline: bool,
     advisories_offline: bool,
     releases_checked_millis: Option<i64>,
@@ -1108,7 +1109,7 @@ impl InventoryData {
     fn describe(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
         view.policies = policy_views(&state.policies, state.today, &self.nodes);
         view.manifests = self.manifests.len();
-        view.online = !self.releases_offline;
+        view.online = self.online_scan_available;
         view.advisories_status = if self.advisories_offline {
             Some(copy::DEPENDENCY_DATA_NOT_CHECKED.to_owned())
         } else if self.releases_offline {
@@ -1873,7 +1874,7 @@ impl DependencyInsightsModel {
         if !self.inventory.loads.admits(generation) {
             return None;
         }
-        let MatchedInventory { outcome, transitive } = matched;
+        let MatchedInventory { outcome, transitive, online } = matched;
         let (load, direct) = match outcome {
             DependencyInventoryOutcome::Ready(read) => {
                 let mut insights: HashMap<&str, Vec<&DependencyInsight>> = HashMap::new();
@@ -1909,6 +1910,7 @@ impl DependencyInsightsModel {
                     nodes: read.inventory.nodes,
                     facts,
                     manifests,
+                    online_scan_available: online,
                     releases_offline: false,
                     advisories_offline,
                     releases_checked_millis: None,

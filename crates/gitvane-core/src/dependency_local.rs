@@ -442,10 +442,11 @@ where
     F: Future<Output = Result<ReadResult>>,
 {
     let typed = DependencyRevision::try_new(revision)?;
+    let online = online_scan_available(settings);
     let outcome =
         fetch_dependency_inventory(read, typed, settings.enabled_ecosystems.clone()).await?;
     let DependencyInventoryOutcome::Ready(mut inventory) = outcome else {
-        return Ok(MatchedInventory { outcome, transitive: Vec::new() });
+        return Ok(MatchedInventory { outcome, transitive: Vec::new(), online });
     };
     let (matchable, rejected) = if with_transitive {
         transitive_rows(&inventory.inventory.nodes)?
@@ -460,7 +461,11 @@ where
     .await?;
     transitive.extend(rejected);
     inventory.direct = matched;
-    Ok(MatchedInventory { outcome: DependencyInventoryOutcome::Ready(inventory), transitive })
+    Ok(MatchedInventory {
+        outcome: DependencyInventoryOutcome::Ready(inventory),
+        transitive,
+        online,
+    })
 }
 
 fn transitive_rows(
@@ -513,6 +518,7 @@ fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
 pub struct MatchedInventory {
     pub outcome: DependencyInventoryOutcome,
     pub transitive: Vec<DependencyInsight>,
+    pub online: bool,
 }
 
 pub async fn compare_inventories<R, F>(

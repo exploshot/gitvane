@@ -868,7 +868,12 @@ impl AppShell {
             let mut failures = Vec::new();
             for (path, label, load) in loads {
                 match load.await {
-                    Ok(loaded) => groups.extend(LocalPullRequestGroup::of(path, label, &loaded)),
+                    Ok(loaded) => {
+                        if let Some(refusal) = loaded.local_refusal() {
+                            failures.push(Error::Validation { reason: refusal.to_owned() });
+                        }
+                        groups.extend(LocalPullRequestGroup::of(path, label, &loaded));
+                    }
                     Err(error) => failures.push(error),
                 }
             }

@@ -1,4 +1,5 @@
 use shared_types::remote_connect::RemoteLossTail;
+use shared_types::text_safety::is_bidi_control;
 
 pub const TAIL_TEXT_BYTES: usize = 16 * 1024;
 const REPLACEMENT: char = '\u{fffd}';
@@ -44,8 +45,4 @@ pub fn loss_tail(tail: &SshStderrTail) -> Option<RemoteLossTail> {
         truncated: tail.truncated || start > 0,
         text: sanitized[start..].to_owned(),
     })
-}
-
-fn is_bidi_control(character: char) -> bool {
-    matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }

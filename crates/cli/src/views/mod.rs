@@ -59,7 +59,6 @@ pub use pr::{
 pub use pr::{provider_review, provider_timeline};
 pub use pr::{pull_request_list, pull_request_show};
 pub use provider_compatibility::render as provider_compatibility;
-use providers::contract::dto::is_bidi_control;
 pub use rebase::{
     abort as rebase_abort, availability as rebase_availability, execution as rebase_execution,
     plan as rebase_plan, recoveries as rebase_recoveries,
@@ -69,6 +68,7 @@ pub use remote::render as remotes;
 pub use reset::render as reset;
 pub use revert::render as revert;
 pub use review_comments::lines as provider_comment_lines;
+use shared_types::text_safety::is_bidi_control;
 pub use stage::{intent_to_add, render as path_action, staged, unstaged};
 pub use stash::applied as stash_applied;
 pub use stash::render as stashes;

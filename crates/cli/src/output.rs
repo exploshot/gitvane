@@ -1,5 +1,5 @@
-use providers::contract::dto::is_bidi_control;
 use shared_errors::Error;
+use shared_types::text_safety::is_bidi_control;
 use std::io::{self, Write};
 
 const OUTPUT_OPERATION: &str = "cli_output_write";

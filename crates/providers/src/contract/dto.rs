@@ -1,4 +1,5 @@
 use shared_errors::{Error, Result};
+use shared_types::text_safety::is_bidi_control;
 
 use crate::{
     contract::{identity::RemoteRepositoryId, time::Timestamp},
@@ -391,13 +392,6 @@ fn truncate_to_cap(bytes: Vec<u8>, cap: usize) -> (Vec<u8>, bool) {
         }
     }
     (truncated, true)
-}
-
-pub fn is_bidi_control(character: char) -> bool {
-    matches!(
-        character,
-        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-    )
 }
 
 fn is_stripped_control(character: char) -> bool {

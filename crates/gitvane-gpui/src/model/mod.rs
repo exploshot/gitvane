@@ -6,6 +6,7 @@ mod agent_metrics;
 mod agent_runs;
 mod agent_task_draft;
 mod blame;
+mod branch_contains;
 mod check_log;
 mod check_log_parse;
 mod ci_insights;
@@ -174,6 +175,7 @@ pub use ci_insights::{
     CiCard, CiCheckRow, CiInsightsBody, CiRunPoint, CiSlowRow, ci_job_outcome, ci_percent,
     ci_seconds, ci_unavailable_line,
 };
+pub use branch_contains::{ContainsFilter, contains_revision};
 pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus};
 pub use command_palette::{
     CommandPalette, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,

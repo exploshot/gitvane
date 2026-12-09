@@ -43,6 +43,7 @@ pub(super) const SEARCHES: [SearchSpec; 19] = [
         read: |view| &view.filter,
         write: |view, text, _, cx| {
             view.filter = text;
+            view.run_branch_contains(cx);
             cx.notify();
         },
     },

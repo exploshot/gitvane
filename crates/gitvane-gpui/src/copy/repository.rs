@@ -58,7 +58,9 @@ pub const SECTION_WORKTREES: &str = "Worktrees";
 pub const SECTION_SUBMODULES: &str = "Submodules";
 pub const SECTION_SUBTREES: &str = "Subtrees";
 pub const SECTION_PULL_REQUESTS: &str = "Pull requests";
-pub const SIDEBAR_FILTER_PLACEHOLDER: &str = "Filter…";
+pub const SIDEBAR_FILTER_PLACEHOLDER: &str = "Filter… or contains:<commit>";
+pub const BRANCH_CONTAINS_FAILED: &str = "Could not list the branches containing the commit";
+pub const JOB_BRANCH_CONTAINS: &str = "Finding branches containing the commit";
 pub const SIDEBAR_EMPTY: &str = "No matching entries";
 pub const SIDEBAR_EMPTY_DETAIL: &str =
     "Clear the filter to see every branch, tag, stash, worktree, submodule and subtree.";

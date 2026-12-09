@@ -2643,6 +2643,20 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn branches_containing(
+        &self,
+        path: PathBuf,
+        revision: String,
+    ) -> RuntimeFuture<Vec<BranchRef>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::BranchesContaining { revision })
+                .await?
+                .into_branches()
+        })
+    }
+
     pub fn history_search(
         &self,
         path: PathBuf,

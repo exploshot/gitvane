@@ -65,7 +65,7 @@ use crate::model::{
     ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette,
     CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
     CompareField, CompareFiles, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
-    ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyConfigDialog,
+    ContainsFilter, ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyConfigDialog,
     DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffMode,
     DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey, FileLocation, FindState,
     GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView,
@@ -83,10 +83,11 @@ use crate::model::{
     StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu, TaskBase,
     ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
     WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, WorktreeRowView, commit_prefix, current_worktree, message_notices, next_hit,
-    reorder_block, row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, sidebar_stops,
-    stash_label, tracker_index, unavailable_line, watch_start_effect, with_saved_views,
-    with_worktree_readouts, worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision, current_worktree,
+    message_notices, next_hit, reorder_block, row_scroll_offset_px, saved_view_id, short_oid,
+    sidebar_sections, sidebar_stops, stash_label, tracker_index, unavailable_line,
+    watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Unavailable};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
@@ -249,6 +250,7 @@ pub struct RepositoryView {
     graph_members: CommitSelection,
     graph_columns: GraphColumns,
     code_search: CodeSearchModel,
+    branch_contains: ContainsFilter,
     compare_form: CompareForm,
     compare_subject: Option<String>,
     compare_file: Option<usize>,
@@ -444,6 +446,7 @@ impl RepositoryView {
             graph_members: CommitSelection::default(),
             graph_columns: GraphColumns::default(),
             code_search: CodeSearchModel::default(),
+            branch_contains: ContainsFilter::default(),
             compare_form: CompareForm::default(),
             compare_subject: None,
             compare_file: None,
@@ -1806,9 +1809,10 @@ impl RepositoryView {
             .and_then(|listing| current_worktree(&self.path, listing))
             .zip(self.working.change_counts())
             .map(|(tree, counts)| (tree.path.as_str(), WorktreeReadout::Counts(counts)));
+        let text_query = if contains_revision(&self.filter).is_some() { "" } else { &self.filter };
         self.sidebar_layout.arrange(with_saved_views(
             with_worktree_readouts(
-                sidebar_sections(data, &self.filter),
+                self.branch_contains.restrict(sidebar_sections(data, text_query)),
                 &self.worktree_counts,
                 current,
             ),
@@ -4105,6 +4109,18 @@ impl RepositoryView {
     fn code_search_ready(&self) -> bool {
         matches!(self.state, RepositoryState::Ready(_))
             && self.graph.status() != GraphStatus::Failed
+    }
+
+    pub(super) fn run_branch_contains(&mut self, cx: &mut Context<Self>) {
+        let Some((generation, revision)) = self.branch_contains.begin(&self.filter) else {
+            return;
+        };
+        let loading = self.runtime.branches_containing(self.path.clone(), revision);
+        self.spawn_tracked(copy::JOB_BRANCH_CONTAINS, loading, cx, move |view, outcome, cx| {
+            if let Some(error) = view.branch_contains.apply(generation, outcome) {
+                push_failure(&view.messages, copy::BRANCH_CONTAINS_FAILED, &error, cx);
+            }
+        });
     }
 
     fn run_code_search(&mut self, cx: &mut Context<Self>) {

@@ -135,6 +135,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.browse",
     "pr.start",
     "pr.create",
+    "multiplan.open-pr",
     "pr.merge",
     "pr.close",
     "pr.reopen",

@@ -335,7 +335,10 @@ fn local_branch(pr: &MultiplanPr) -> Result<(&str, &str)> {
     }
 }
 
-fn stack_parent<'a>(snapshot: &'a MultiplanSnapshot, pr: &MultiplanPr) -> Option<&'a MultiplanPr> {
+pub fn stack_parent<'a>(
+    snapshot: &'a MultiplanSnapshot,
+    pr: &MultiplanPr,
+) -> Option<&'a MultiplanPr> {
     let edge = snapshot
         .dependencies
         .iter()

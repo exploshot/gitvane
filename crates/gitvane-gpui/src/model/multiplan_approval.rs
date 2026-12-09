@@ -6,6 +6,7 @@ use shared_types::multiplan::{
     MultiplanQuestionState, MultiplanRepositoryState, MultiplanSnapshot,
 };
 use workspace_runtime::multiplan::approval_states;
+use workspace_runtime::multiplan_actions::stack_parent;
 
 use super::{
     PillView, invalid,
@@ -175,7 +176,11 @@ impl MultiplanApprovalView {
                         )
                 }),
             can_open_pr: can_build
-                && selection.is_some_and(|(pr, _)| !matches!(pr.status, MultiplanPrStatus::Merged)),
+                && selection.is_some_and(|(pr, _)| {
+                    pr.status != MultiplanPrStatus::Merged
+                        && stack_parent(snapshot, pr)
+                            .is_none_or(|parent| parent.status != MultiplanPrStatus::Merged)
+                }),
             can_refresh: !busy,
             reason,
             target,

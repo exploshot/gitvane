@@ -4,7 +4,9 @@ use clap::Subcommand;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gitvane_core::multiplan_pull_request::prepare_multiplan_pull_request;
+use gitvane_core::multiplan_pull_request::{
+    MultiplanPullRequestRequest, prepare_multiplan_pull_request,
+};
 use shared_errors::{Error, MultiplanRejection};
 use shared_types::multiplan::{
     MultiplanAgentQuestionsRequest, MultiplanAnswerRequest, MultiplanAskRequest,
@@ -16,7 +18,7 @@ use workspace_runtime::multiplan;
 use workspace_runtime::multiplan_actions;
 use workspace_runtime::multiplan_questions::{self, LOCAL_DECISION_ACTOR};
 
-use crate::commands::pr_create::{PullRequestWriteArgs, preview_or_create};
+use crate::commands::pr_create::{PullRequestCreateWriteArgs, preview_or_create};
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Local;
@@ -162,7 +164,7 @@ pub enum MultiplanCommand {
         #[arg(long, help = PR_CONTENT_HASH_HELP)]
         content_hash: String,
         #[command(flatten)]
-        write: PullRequestWriteArgs,
+        write: PullRequestCreateWriteArgs,
     },
     #[command(about = GOAL_ABOUT)]
     Goal {
@@ -456,26 +458,21 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             )
         }
         MultiplanCommand::OpenPr { multiplan_id, pr_key, revision, content_hash, write } => {
-            let target = multiplan_actions::open_pull_request_target(
-                &store,
-                &multiplan_id,
-                &pr_key,
+            let request = MultiplanPullRequestRequest {
+                multiplan_id,
+                pr_key,
                 revision,
-                &content_hash,
-            )
+                content_hash,
+                remote_name: write.remote_name,
+                base_branch: write.base,
+                body: write.body,
+                draft: write.draft,
+            };
+            let (path, prepared) = prepare_multiplan_pull_request(&store, request, |profile| {
+                write.token.provider_token(profile)
+            })
             .await?;
-            let path = PathBuf::from(&target.repository_path);
             let local = Local::open(path.clone(), path.clone(), path, false, false, None)?;
-            let prepared = prepare_multiplan_pull_request(
-                &store,
-                target,
-                write.remote_name,
-                |profile| write.token.provider_token(profile),
-                write.base,
-                write.body,
-                write.draft,
-            )
-            .await?;
             preview_or_create(
                 OPEN_PR_PREVIEW_COMMAND,
                 OPEN_PR_COMMAND,

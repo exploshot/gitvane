@@ -49,7 +49,7 @@ struct PullRequestCreateBinding {
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]
-pub struct PullRequestWriteArgs {
+pub struct PullRequestCreateWriteArgs {
     #[arg(long, value_parser = crate::parse_text, help = BASE_HELP)]
     pub base: Option<String>,
     #[arg(long, default_value = "", help = BODY_HELP)]
@@ -73,7 +73,7 @@ pub struct PullRequestCreateArgs {
     #[arg(long, value_parser = crate::parse_path, conflicts_with = "body", help = BODY_FILE_HELP)]
     pub body_file: Option<PathBuf>,
     #[command(flatten)]
-    pub write: PullRequestWriteArgs,
+    pub write: PullRequestCreateWriteArgs,
 }
 
 fn body_text(args: &PullRequestCreateArgs) -> Result<String, Failure> {
@@ -136,7 +136,7 @@ pub async fn run(
     };
     let canonical_git_dir = local.admission()?.common().to_path_buf();
     let prepared =
-        PreparedPullRequest::prepare(sql, linked, token, canonical_git_dir, proposal).await?;
+        PreparedPullRequest::prepare(sql, linked, token, canonical_git_dir, None, proposal).await?;
     preview_or_create(PREVIEW_COMMAND, CREATE_COMMAND, local, sql, prepared, args.write.confirm)
         .await
 }

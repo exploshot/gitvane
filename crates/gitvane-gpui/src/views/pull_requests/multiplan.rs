@@ -491,19 +491,18 @@ impl PullRequestPanel {
             return;
         };
         let runtime = self.runtime.clone();
-        let reloading = runtime.multiplan_analysis(target.multiplan_id.clone());
         self.run_multiplan_action(
             copy::JOB_OPENING_MULTIPLAN_PR,
             copy::MULTIPLAN_OPEN_PR_FAILED,
             async move {
                 let opening = runtime.open_multiplan_pull_request(
-                    target.multiplan_id,
+                    target.multiplan_id.clone(),
                     target.pr_key,
                     target.revision,
                     target.content_hash,
                 );
                 ensure_pull_request_created(&opening.await?)?;
-                reloading.await
+                runtime.multiplan_analysis(target.multiplan_id).await
             },
             cx,
         );

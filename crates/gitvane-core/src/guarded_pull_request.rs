@@ -38,6 +38,18 @@ pub struct PullRequestProposal {
     pub draft: bool,
 }
 
+pub async fn discover_remotes(
+    repository_path: &Path,
+    canonical_git_dir: &Path,
+) -> Result<RepositoryLinkDiscovery> {
+    let repository_path = repository_path.to_path_buf();
+    let canonical_git_dir = canonical_git_dir.to_path_buf();
+    run_blocking(DISCOVERY_OPERATION, move || {
+        repository_link_discovery(&repository_path, &canonical_git_dir)
+    })
+    .await
+}
+
 fn linked_remote_name(
     discovery: &RepositoryLinkDiscovery,
     linked: &LinkedAccount,
@@ -123,6 +135,7 @@ impl PreparedPullRequest {
         linked: LinkedAccount,
         token: Option<ApiToken>,
         canonical_git_dir: PathBuf,
+        discovery: Option<RepositoryLinkDiscovery>,
         proposal: PullRequestProposal,
     ) -> Result<Self> {
         let connection = linked.connect(token)?;
@@ -133,11 +146,10 @@ impl PreparedPullRequest {
         if proposal.head_branch == base_branch {
             return Err(start_refused(PullRequestStartRejection::DefaultBranch));
         }
-        let discovery_dir = canonical_git_dir.clone();
-        let discovery = run_blocking(DISCOVERY_OPERATION, move || {
-            repository_link_discovery(&discovery_dir, &discovery_dir)
-        })
-        .await?;
+        let discovery = match discovery {
+            Some(discovery) => discovery,
+            None => discover_remotes(&canonical_git_dir, &canonical_git_dir).await?,
+        };
         let remote_name = linked_remote_name(&discovery, &linked, proposal.remote_name)?;
         let remote_ref = format!("{REMOTE_REF_PREFIX}/{remote_name}/{}", proposal.head_branch);
         let git_dir = canonical_git_dir.clone();

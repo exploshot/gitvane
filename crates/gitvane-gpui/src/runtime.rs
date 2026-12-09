@@ -29,7 +29,9 @@ use gitvane_core::issue_intake::{
 };
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
-use gitvane_core::multiplan_pull_request::prepare_multiplan_pull_request;
+use gitvane_core::multiplan_pull_request::{
+    MultiplanPullRequestRequest, prepare_multiplan_pull_request,
+};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
@@ -976,25 +978,18 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let store = session.store();
-            let target = workspace_runtime::multiplan_actions::open_pull_request_target(
-                &store,
-                &multiplan_id,
-                &pr_key,
+            let request = MultiplanPullRequestRequest {
+                multiplan_id,
+                pr_key,
                 revision,
-                &content_hash,
-            )
-            .await?;
-            let path = std::path::PathBuf::from(&target.repository_path);
-            let prepared = prepare_multiplan_pull_request(
-                &store,
-                target,
-                None,
-                |_| Ok(None),
-                None,
-                String::new(),
-                false,
-            )
-            .await?;
+                content_hash,
+                remote_name: None,
+                base_branch: None,
+                body: String::new(),
+                draft: false,
+            };
+            let (path, prepared) =
+                prepare_multiplan_pull_request(&store, request, |_| Ok::<_, Error>(None)).await?;
             prepared
                 .create(&store, |operation| {
                     session.stack_mutation(path, MutationInterruption::Unsupported, operation)

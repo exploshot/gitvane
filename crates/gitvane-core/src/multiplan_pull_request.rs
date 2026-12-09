@@ -1,38 +1,61 @@
+use std::path::PathBuf;
+
 use providers::contract::auth::ApiToken;
 use shared_errors::Error;
 use shared_types::provider::ProviderProfile;
 use store::SqlStore;
-use workspace_runtime::multiplan_actions::OpenPullRequestTarget;
+use workspace_runtime::multiplan_actions::open_pull_request_target;
 
 use crate::cli_provider::resolve_linked_account;
-use crate::guarded_pull_request::{PreparedPullRequest, PullRequestProposal};
-use crate::repository_provider_links::repository_link_discovery;
+use crate::guarded_pull_request::{PreparedPullRequest, PullRequestProposal, discover_remotes};
+
+pub struct MultiplanPullRequestRequest {
+    pub multiplan_id: String,
+    pub pr_key: String,
+    pub revision: i64,
+    pub content_hash: String,
+    pub remote_name: Option<String>,
+    pub base_branch: Option<String>,
+    pub body: String,
+    pub draft: bool,
+}
 
 pub async fn prepare_multiplan_pull_request<Failure: From<Error>>(
     sql: &SqlStore,
-    target: OpenPullRequestTarget,
-    remote_name: Option<String>,
+    request: MultiplanPullRequestRequest,
     token: impl FnOnce(&ProviderProfile) -> Result<Option<ApiToken>, Failure>,
-    base_branch: Option<String>,
-    body: String,
-    draft: bool,
-) -> Result<PreparedPullRequest, Failure> {
+) -> Result<(PathBuf, PreparedPullRequest), Failure> {
+    let target = open_pull_request_target(
+        sql,
+        &request.multiplan_id,
+        &request.pr_key,
+        request.revision,
+        &request.content_hash,
+    )
+    .await?;
+    let repository_path = PathBuf::from(&target.repository_path);
     let canonical_git_dir = git_engine::repository_identity(&target.repository_path)?;
-    let discovery = repository_link_discovery(
-        std::path::Path::new(&target.repository_path),
-        &canonical_git_dir,
-    )?;
-    let linked = resolve_linked_account(sql, discovery).await?;
+    let discovery = discover_remotes(&repository_path, &canonical_git_dir).await?;
+    let linked = resolve_linked_account(sql, discovery.clone()).await?;
     let token = token(&linked.profile)?;
     let proposal = PullRequestProposal {
         head_branch: target.head_branch,
         head_oid: target.head_oid,
-        base_branch,
+        base_branch: request.base_branch,
         stack_parent: target.stack_parent_branch,
-        remote_name,
+        remote_name: request.remote_name,
         title: target.title,
-        body,
-        draft,
+        body: request.body,
+        draft: request.draft,
     };
-    Ok(PreparedPullRequest::prepare(sql, linked, token, canonical_git_dir, proposal).await?)
+    let prepared = PreparedPullRequest::prepare(
+        sql,
+        linked,
+        token,
+        canonical_git_dir,
+        Some(discovery),
+        proposal,
+    )
+    .await?;
+    Ok((repository_path, prepared))
 }

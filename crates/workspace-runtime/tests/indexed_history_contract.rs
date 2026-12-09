@@ -1022,31 +1022,29 @@ fn remote_range_rejects_forged_parent_rows_and_unrelated_edges() {
 
 #[test]
 fn reveal_result_refuses_a_window_from_another_snapshot_or_with_duplicate_rows() {
-    let (range_request, result) = cases()
-        .into_iter()
-        .find(|(operation, _)| matches!(operation, ReadOperation::CommitRange { .. }))
-        .expect("range case");
-    let ReadResult::CommitRange(range) = result else { panic!("range result") };
-    assert!(!range.nodes.is_empty());
-    let ReadOperation::CommitRange { snapshot, .. } = range_request else {
-        panic!("range request")
+    let window = |numbers: [u32; 3], snapshot: &str| {
+        let nodes: Vec<_> = numbers.into_iter().map(node).collect();
+        CommitRange {
+            snapshot: snapshot.into(),
+            start: 0,
+            layout: git_engine::layout_commits(&nodes, None),
+            nodes,
+            indexed_count: numbers.len() as u64,
+            is_complete: true,
+            layout_pending: false,
+        }
     };
-    let request = ReadOperation::RevealCommit { snapshot, revision: "HEAD".into() };
+    let request =
+        ReadOperation::RevealCommit { snapshot: "snapshot".into(), revision: "HEAD".into() };
     let reveal = |range: CommitRange| {
         ReadResult::RevealCommit(RevealRead { sha: range.nodes[0].sha.clone(), range: Some(range) })
     };
-    assert!(reveal(range.clone()).validate_indexed_history(&request).is_ok());
-    let mut foreign = range.clone();
-    foreign.snapshot = "other-snapshot".into();
-    let mut duplicated = range.clone();
-    duplicated.nodes.push(duplicated.nodes[0].clone());
-    duplicated.layout.push(duplicated.layout[0].clone());
-    let refused: Vec<_> = [foreign, duplicated]
-        .into_iter()
-        .map(|bad| reveal(bad).validate_indexed_history(&request))
-        .collect();
-    assert_eq!(refused.len(), 2);
-    assert!(refused.iter().all(Result::is_err));
+    let accepted = reveal(window([1, 2, 3], "snapshot")).validate_indexed_history(&request);
+    assert!(accepted.is_ok());
+    let foreign = reveal(window([1, 2, 3], "other-snapshot")).validate_indexed_history(&request);
+    let duplicated = reveal(window([1, 2, 1], "snapshot")).validate_indexed_history(&request);
+    assert!(foreign.is_err());
+    assert!(duplicated.is_err());
 }
 
 #[test]

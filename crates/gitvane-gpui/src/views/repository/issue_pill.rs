@@ -193,7 +193,7 @@ impl RepositoryView {
 impl RepositoryView {
     pub(super) fn issue_pill_sources(&self, entity: &Entity<Self>) -> Option<SourcePicker> {
         let key = self.pill_card.open()?.to_owned();
-        let items = self.issue_pill.sources(&key);
+        let items = self.issue_pill.sources(&key, |id| self.issues.connection_label(id));
         if items.len() < 2 {
             return None;
         }

@@ -71,15 +71,19 @@ impl IssuePill {
         }
     }
 
-    pub fn sources(&self, key: &str) -> Vec<(String, bool)> {
+    pub fn sources(
+        &self,
+        key: &str,
+        connection_label: impl Fn(&str) -> Option<String>,
+    ) -> Vec<(String, bool)> {
+        let connection_label = &connection_label;
         self.resolved
             .get(key)
             .into_iter()
             .flat_map(|(bodies, chosen)| {
-                bodies
-                    .iter()
-                    .enumerate()
-                    .map(move |(index, body)| (body.source_label(), index == *chosen))
+                bodies.iter().enumerate().map(move |(index, body)| {
+                    (body.source_label(connection_label), index == *chosen)
+                })
             })
             .collect()
     }

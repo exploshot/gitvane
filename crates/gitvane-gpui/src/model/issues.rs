@@ -682,6 +682,15 @@ impl IssuesModel {
         })
     }
 
+    pub fn connection_label(&self, connection_id: &str) -> Option<String> {
+        self.listing
+            .as_ref()?
+            .connections
+            .iter()
+            .find(|connection| connection.connection_id == connection_id)
+            .map(|connection| connection.label.clone())
+    }
+
     pub fn branches_mentioning(&self, issue_id: &str) -> Vec<String> {
         mentioning_branches(&self.branches, issue_id)
     }

@@ -130,13 +130,13 @@ fn require_mcp_remote_source(
         .to_str()
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: local.path().to_path_buf() })?;
     let source = git_engine::subtree_source(path, remote_url)?;
-    if git_engine::remote_credential_identity(&source.url)?.is_none() {
-        return Err(Error::SubtreeMutationRefused {
-            operation,
-            prefix: prefix.to_owned(),
-            reason: SubtreeMutationRefusal::UrlRejected,
-        }
-        .into());
+    let rejected = || Error::SubtreeMutationRefused {
+        operation,
+        prefix: prefix.to_owned(),
+        reason: SubtreeMutationRefusal::UrlRejected,
+    };
+    match git_engine::remote_credential_identity(&source.url) {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) | Err(_) => Err(rejected().into()),
     }
-    Ok(())
 }

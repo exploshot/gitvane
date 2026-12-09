@@ -64,9 +64,12 @@ pub enum PillCardBody {
 }
 
 impl PillCardBody {
-    pub fn source_label(&self) -> String {
+    pub fn source_label(&self, connection_label: impl Fn(&str) -> Option<String>) -> String {
         match self {
-            Self::Tracker(issue) => issue.project.name.clone(),
+            Self::Tracker(issue) => match connection_label(&issue.connection_id) {
+                Some(connection) => copy::issue_source_label(&connection, &issue.project.name),
+                None => issue.project.name.clone(),
+            },
             Self::Provider(card) => card.heading.clone(),
         }
     }

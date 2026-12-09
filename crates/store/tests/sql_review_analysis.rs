@@ -1,4 +1,5 @@
 use shared_types::provider::ProviderKind;
+use shared_types::pull_request_inbox::PrInboxStateScope;
 use shared_types::{
     DiffSide, MAX_REVIEW_NODE_EXPANSION_BATCH, REVIEW_ANALYSIS_SCHEMA_VERSION,
     REVIEW_ORDER_RULE_TABLE_VERSION, ReviewAnalysis, ReviewAnalysisInventory,
@@ -242,7 +243,14 @@ async fn begin_pull_request_inbox_sweep(
     bucket: PullRequestInboxBucket,
     started_at: i64,
 ) -> Result<PullRequestInboxSweep> {
-    store.begin_pull_request_inbox_sweep(account_id.clone(), bucket, started_at).await
+    store
+        .begin_pull_request_inbox_sweep(
+            account_id.clone(),
+            bucket,
+            PrInboxStateScope::Open,
+            started_at,
+        )
+        .await
 }
 async fn apply_pull_request_inbox_page(
     store: &SqlStore,

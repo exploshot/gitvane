@@ -5,7 +5,7 @@ use gitvane_cli::{
 };
 use serde_json::Value;
 use shared_types::pr_query::{PrQuery, PrQueryState};
-use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxListRequest};
+use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxListRequest, PrInboxStateScope};
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
 use shared_types::saved_pr_view_ipc::SavedPrViewInput;
 use std::collections::{HashMap, VecDeque};
@@ -396,6 +396,7 @@ fn two_account_inbox_pages_keep_account_statuses_isolated() {
         limit: 1,
         provider_account_id: None,
         connection_id: None,
+        state: PrQueryState::Open,
     };
     let first_page = runtime
         .block_on(gitvane_core::pull_request_inbox::list_pull_request_inbox_with(
@@ -693,8 +694,13 @@ impl ScriptedInboxSource {
             is_draft: false,
         };
         let next = next.map(|cursor| {
-            providers::contract::inbox::PullRequestInboxCursor::next(&self.scope, bucket, cursor)
-                .expect("next cursor")
+            providers::contract::inbox::PullRequestInboxCursor::next(
+                &self.scope,
+                bucket,
+                PrInboxStateScope::Open,
+                cursor,
+            )
+            .expect("next cursor")
         });
         providers::contract::inbox::PullRequestInboxPage::new(
             vec![item],
@@ -1039,6 +1045,7 @@ async fn two_account_paged_sweep_and_poll_keep_validators_isolated() {
             limit: 1,
             provider_account_id: None,
             connection_id: None,
+            state: PrQueryState::Open,
         },
         &providers::contract::time::SystemClock,
     )
@@ -1096,6 +1103,7 @@ async fn stale_inbox_cursor_does_not_commit_or_persist_signal_validator() {
     let stale = providers::contract::inbox::PullRequestInboxCursor::next(
         &foreign.scope,
         PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
         "foreign-page",
     )
     .expect("foreign cursor");

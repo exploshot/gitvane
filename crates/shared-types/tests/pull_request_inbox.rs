@@ -124,6 +124,7 @@ fn an_inbox_page_round_trips_through_json() {
     const EXPECTED_ACCOUNT_COUNT: usize = 2;
     let page = PrInboxPage {
         bucket: PrInboxBucket::ReviewRequested,
+        state_counts: Default::default(),
         items: (1..=EXPECTED_ROW_COUNT as i32).map(sample_row).collect(),
         authored_count: 4,
         review_requested_count: EXPECTED_ROW_COUNT,

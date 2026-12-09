@@ -1,3 +1,5 @@
+use shared_types::pr_query::PrQueryState;
+use shared_types::pull_request_inbox::PrInboxStateScope;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::{future::Future, pin::Pin};
@@ -38,7 +40,7 @@ struct ConcurrentSource {
 impl InboxPageSource for ConcurrentSource {
     type Cursor = ();
 
-    fn first_cursor(&self, _bucket: PrInboxBucket) -> Self::Cursor {}
+    fn first_cursor(&self, _bucket: PrInboxBucket, _scope: PrInboxStateScope) -> Self::Cursor {}
 
     fn fetch_page(
         &self,
@@ -48,7 +50,12 @@ impl InboxPageSource for ConcurrentSource {
         Box::pin(async { Ok(InboxFetch::Page(InboxPage { observations: Vec::new(), next: None })) })
     }
 
-    fn verify_next(&self, _next: &Self::Cursor, _bucket: PrInboxBucket) -> Result<(), Error> {
+    fn verify_next(
+        &self,
+        _next: &Self::Cursor,
+        _bucket: PrInboxBucket,
+        _scope: PrInboxStateScope,
+    ) -> Result<(), Error> {
         Ok(())
     }
 
@@ -157,7 +164,7 @@ struct StatusSource(AtomicU8);
 impl InboxPageSource for StatusSource {
     type Cursor = ();
 
-    fn first_cursor(&self, _bucket: PrInboxBucket) -> Self::Cursor {}
+    fn first_cursor(&self, _bucket: PrInboxBucket, _scope: PrInboxStateScope) -> Self::Cursor {}
 
     fn fetch_page(
         &self,
@@ -174,7 +181,12 @@ impl InboxPageSource for StatusSource {
         })
     }
 
-    fn verify_next(&self, _next: &Self::Cursor, _bucket: PrInboxBucket) -> Result<(), Error> {
+    fn verify_next(
+        &self,
+        _next: &Self::Cursor,
+        _bucket: PrInboxBucket,
+        _scope: PrInboxStateScope,
+    ) -> Result<(), Error> {
         Ok(())
     }
 
@@ -252,6 +264,7 @@ async fn inbox_status_and_failure_transitions_emit_change_without_items() {
         .list_pull_request_inbox(
             vec![account],
             PrInboxBucket::Authored.into(),
+            PrQueryState::Open,
             PrInboxFilter { query: None, include_drafts: false },
             MIN_PR_INBOX_LIST_LIMIT,
         )

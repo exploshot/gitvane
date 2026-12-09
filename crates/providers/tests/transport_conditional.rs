@@ -36,7 +36,9 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
-use shared_types::pull_request_inbox::{ConditionalValidatorRecord, PrInboxBucket};
+use shared_types::pull_request_inbox::{
+    ConditionalValidatorRecord, PrInboxBucket, PrInboxStateScope,
+};
 
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const NOW_SECONDS: i64 = 1_700_000_000;
@@ -725,7 +727,13 @@ async fn graphql_cool_off_refuses_repeat_graphql_and_permits_core() {
     let api = client(&scope, transport.clone());
     let (subscriber, observations) = observation_channel();
     let request = GitHubGraphQlRequest::Inbox(
-        GitHubInboxRequest::new(PrInboxBucket::Authored, None).unwrap(),
+        GitHubInboxRequest::new(
+            PrInboxBucket::Authored,
+            PrInboxStateScope::Open,
+            String::new(),
+            None,
+        )
+        .unwrap(),
     );
 
     let call = tokio::spawn(async move {
@@ -1356,9 +1364,20 @@ async fn inbox_graphql_requests_send_only_fixed_search_text() {
         graphql_ok(&[]),
     ]);
     let client = client(&scope, transport.clone());
-    let authored = GitHubInboxRequest::new(PrInboxBucket::Authored, None).unwrap();
-    let review =
-        GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, Some("Y3Vyc29yOjE=")).unwrap();
+    let authored = GitHubInboxRequest::new(
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
+    let review = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        Some("Y3Vyc29yOjE="),
+    )
+    .unwrap();
 
     let first =
         client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(authored)).await.unwrap();
@@ -1398,11 +1417,24 @@ fn inbox_cursors_outside_their_bound_are_refused() {
     let refused = ["", "has space", "tab\t", oversized.as_str()];
     assert_eq!(refused.len(), 4);
     for cursor in refused {
-        let result = GitHubInboxRequest::new(PrInboxBucket::Authored, Some(cursor));
+        let result = GitHubInboxRequest::new(
+            PrInboxBucket::Authored,
+            PrInboxStateScope::Open,
+            String::new(),
+            Some(cursor),
+        );
         assert!(matches!(result, Err(Error::Validation { .. })));
     }
     let bounded = "a".repeat(MAX_INBOX_CURSOR_BYTES);
-    assert!(GitHubInboxRequest::new(PrInboxBucket::Authored, Some(&bounded)).is_ok());
+    assert!(
+        GitHubInboxRequest::new(
+            PrInboxBucket::Authored,
+            PrInboxStateScope::Open,
+            String::new(),
+            Some(&bounded)
+        )
+        .is_ok()
+    );
 }
 
 #[tokio::test]
@@ -1413,7 +1445,13 @@ async fn inbox_graphql_reads_retry_a_503_like_get() {
         graphql_ok(&[]),
     ]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::Authored, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let response = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
@@ -1430,7 +1468,13 @@ async fn inbox_graphql_errors_are_provider_errors() {
         &[],
     )]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
@@ -1463,7 +1507,13 @@ async fn inbox_graphql_error_diagnostics_are_bounded_and_allowlisted() {
         &[],
     )]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
@@ -1493,7 +1543,13 @@ async fn inbox_graphql_path_inspection_bounds_untrusted_segments() {
         &[],
     )]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
@@ -1516,7 +1572,13 @@ async fn inbox_graphql_error_messages_and_nested_paths_are_classified_without_ec
         &[],
     )]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
@@ -1541,7 +1603,13 @@ async fn inbox_graphql_error_message_classes_remain_bounded_and_private() {
         &[],
     )]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
@@ -1567,7 +1635,13 @@ async fn inbox_graphql_auth_and_rate_messages_are_classified_without_echoing_the
         &[],
     )]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
@@ -1592,7 +1666,13 @@ async fn inbox_graphql_required_scopes_message_is_classified_without_echoing_it(
         &[],
     )]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 

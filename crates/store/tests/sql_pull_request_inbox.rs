@@ -1,3 +1,5 @@
+use shared_types::pr_query::PrQueryState;
+use shared_types::pull_request_inbox::PrInboxStateScope;
 // see NGG-329
 
 use shared_errors::Result;
@@ -140,7 +142,7 @@ async fn begin(
     at: i64,
 ) -> PullRequestInboxSweep {
     store
-        .begin_pull_request_inbox_sweep(account.clone(), bucket, at)
+        .begin_pull_request_inbox_sweep(account.clone(), bucket, PrInboxStateScope::Open, at)
         .await
         .expect("inbox sweep begun")
 }
@@ -185,7 +187,13 @@ async fn list(
     limit: u32,
 ) -> PullRequestInboxListing {
     store
-        .list_pull_request_inbox(accounts.to_vec(), bucket, filter.clone(), limit)
+        .list_pull_request_inbox(
+            accounts.to_vec(),
+            bucket,
+            PrQueryState::Open,
+            filter.clone(),
+            limit,
+        )
         .await
         .expect("inbox listed")
 }
@@ -909,6 +917,7 @@ async fn an_account_set_scopes_rows_counts_drafts_and_the_query() {
             .list_pull_request_inbox(
                 both.to_vec(),
                 PullRequestInboxBucket::Authored,
+                PrQueryState::Open,
                 no_filter(),
                 0,
             )
@@ -920,6 +929,7 @@ async fn an_account_set_scopes_rows_counts_drafts_and_the_query() {
             .list_pull_request_inbox(
                 both.to_vec(),
                 PullRequestInboxBucket::Authored,
+                PrQueryState::Open,
                 no_filter(),
                 PR_INBOX_LIST_LIMIT + 1,
             )

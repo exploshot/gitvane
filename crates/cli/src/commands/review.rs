@@ -325,14 +325,10 @@ pub async fn run(
         }
         ReviewCommand::List => {
             let path = review_path(local.path())?;
-            let records = match git_engine::list_local_pull_requests(path)? {
-                git_engine::ListLocalPullRequestsOutcome::Listed(values) => {
-                    values.into_iter().map(LocalReviewRecord::from).collect::<Vec<_>>()
-                }
-                git_engine::ListLocalPullRequestsOutcome::Refused(reason) => {
-                    return Err(read_refusal(reason).into());
-                }
-            };
+            let records = gitvane_core::repository_pull_requests::local_pull_request_records(path)?
+                .into_iter()
+                .map(LocalReviewRecord::from)
+                .collect::<Vec<_>>();
             let text = records
                 .iter()
                 .map(|record| {

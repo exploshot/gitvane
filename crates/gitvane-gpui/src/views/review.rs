@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
+use gitvane_core::issue_intake::{IssueCursor, IssueScope};
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, DispatchPhase, Entity,
@@ -41,8 +42,8 @@ use crate::model::{
     PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
     ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
     SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre,
-    is_browsable, node_file, ownership_window_start, patch_download_name, sync_outcome,
-    thread_slot,
+    failure_detail, is_browsable, node_file, ownership_window_start, patch_download_name,
+    sync_outcome, thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -139,6 +140,9 @@ pub struct ReviewView {
     noticed: HashSet<ReviewNotice>,
     credential_pending: bool,
     overflow_open: bool,
+    issue_menu_open: bool,
+    issue_read: u64,
+    issue_writes_pending: usize,
     mode: ReviewMode,
     constellation: ConstellationSession,
     card_range: LineRange,
@@ -206,6 +210,9 @@ impl ReviewView {
             noticed: HashSet::new(),
             credential_pending: false,
             overflow_open: false,
+            issue_menu_open: false,
+            issue_read: 0,
+            issue_writes_pending: 0,
             mode: ReviewMode::Files,
             constellation: ConstellationSession::default(),
             card_range: LineRange::default(),
@@ -355,6 +362,7 @@ impl ReviewView {
                             view.load_comments(generation, cx);
                             view.load_events(generation, cx);
                             view.load_review_marks(false, cx);
+                            view.load_stored_issues(generation, cx);
                             view.load_linked_repository(cx);
                         }
                         Ok(false) => {}
@@ -1074,6 +1082,89 @@ impl ReviewView {
                 }
             },
         );
+    }
+
+    fn load_stored_issues(&mut self, generation: u64, cx: &mut Context<Self>) {
+        self.issue_read += 1;
+        let read = self.issue_read;
+        let loading = self.runtime.pull_request_issues(self.model.target().clone());
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_ISSUES,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.model.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(keys) => {
+                        if view.issue_read == read && view.issue_writes_pending == 0 {
+                            view.model.apply_stored_issues(keys);
+                        }
+                    }
+                    Err(error) => view.report(copy::REVIEW_ISSUES_LOAD_FAILED, &error, cx),
+                }
+            },
+        );
+    }
+
+    fn load_issue_options(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            return;
+        };
+        let generation = self.model.generation();
+        let loading = self.runtime.issue_listing(path, IssueScope::default(), IssueCursor::new());
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_ISSUE_OPTIONS,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.model.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(listing) => {
+                        if let Some(detail) =
+                            failure_detail(&listing.failures, &listing.connections)
+                        {
+                            view.messages.update(cx, |messages, cx| {
+                                messages.push(
+                                    copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED,
+                                    Some(detail),
+                                    cx,
+                                )
+                            });
+                        }
+                        view.model.apply_issue_options(listing.issues);
+                    }
+                    Err(error) => view.report(copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED, &error, cx),
+                }
+            },
+        );
+    }
+
+    fn set_issue_menu(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.issue_menu_open = open;
+        if open && !self.model.issue_options_loaded() {
+            self.load_issue_options(cx);
+        }
+    }
+
+    fn toggle_issue(&mut self, key: String, link: bool, cx: &mut Context<Self>) {
+        self.issue_menu_open = false;
+        let generation = self.model.generation();
+        self.issue_writes_pending += 1;
+        let saving = self.runtime.set_pull_request_issue(self.model.target().clone(), key, link);
+        self.spawn_tracked(copy::JOB_SAVING_REVIEW_ISSUE, saving, cx, move |view, outcome, cx| {
+            view.issue_writes_pending = view.issue_writes_pending.saturating_sub(1);
+            if !view.model.admits(generation) {
+                return;
+            }
+            match outcome {
+                Ok(_) => view.load_stored_issues(generation, cx),
+                Err(error) => view.report(copy::REVIEW_ISSUE_SAVE_FAILED, &error, cx),
+            }
+        });
     }
 
     fn load_review_marks(&mut self, release_saving: bool, cx: &mut Context<Self>) {
@@ -2495,6 +2586,8 @@ impl ReviewView {
             ReviewAction::CancelInstallPreviewRuntime => self.install_confirm = false,
             ReviewAction::DownloadPatch => self.download_patch(cx),
             ReviewAction::SetOverflow(open) => self.overflow_open = open,
+            ReviewAction::SetIssueMenu(open) => self.set_issue_menu(open, cx),
+            ReviewAction::ToggleIssue { key, link } => self.toggle_issue(key, link, cx),
             ReviewAction::SelectFile(index) => self.select(index, cx),
             ReviewAction::ToggleDirectory(path) => {
                 if let Err(error) = self.model.toggle_directory(&path) {
@@ -2988,6 +3081,8 @@ impl Render for ReviewView {
                 &on_canvas,
             )
         });
+        let issue_entries = self.model.issue_menu_entries();
+        let issue_keys = self.model.issue_keys();
         let (step_selected, step_count) = self.constellation.step_position();
         let dragging = self.drag.is_some();
         let tree_handle = split_pane_handle(
@@ -3017,6 +3112,8 @@ impl Render for ReviewView {
                 availability: self.model.availability(),
                 loading: self.loading,
                 overflow_open: self.overflow_open,
+                issue_menu_open: self.issue_menu_open,
+                issue_entries: &issue_entries,
                 tree_width: self.tree.width(),
                 side_width: self.side.width(),
                 totals: self.model.line_totals(),
@@ -3049,7 +3146,7 @@ impl Render for ReviewView {
                     .then_some(copy::REVIEW_PATCH_UNLINKED)
                     .or(self.model.patch_block()),
                 credential_pending: self.credential_pending,
-                issues: self.model.issue_keys(),
+                issues: &issue_keys,
                 link_available: self.repository_unlinked(),
                 analysis_busy: self.constellation.loading(),
                 verdicts: &verdicts,

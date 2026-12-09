@@ -39,6 +39,9 @@ use gitvane_core::provider_commands::{
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
+use gitvane_core::pull_request_issue_links::{
+    connected_pull_request_scope, set_pull_request_issue,
+};
 use gitvane_core::pull_request_sync::SyncProgressSender;
 use gitvane_core::pull_request_teams::{ConnectionViewerTeams, load_stored_viewer_teams};
 use gitvane_core::remote_worktrees::remote_worktree_listing;
@@ -159,7 +162,7 @@ use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     AccountViews, FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange,
     PageRequest, PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget,
-    RepositoryData, ReviewMarksSnapshot, StackOutcome, StackPlan,
+    RepositoryData, ReviewMarksSnapshot, ReviewTarget, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::ProviderRequestMode;
@@ -1322,6 +1325,41 @@ impl RepositoryRuntime {
                 .await?;
             }
             Ok(manifest)
+        })
+    }
+
+    pub fn pull_request_issues(&self, target: ReviewTarget) -> RuntimeFuture<Vec<String>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let scope = connected_pull_request_scope(
+                environment.provider(),
+                &target.connection_id,
+                target.remote_id,
+                target.number,
+            )
+            .await?;
+            environment.store().list_pull_request_issues(scope).await
+        })
+    }
+
+    pub fn set_pull_request_issue(
+        &self,
+        target: ReviewTarget,
+        issue_key: String,
+        linked: bool,
+    ) -> RuntimeFuture<Vec<String>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let scope = connected_pull_request_scope(
+                environment.provider(),
+                &target.connection_id,
+                target.remote_id,
+                target.number,
+            )
+            .await?;
+            set_pull_request_issue(environment.store(), scope, &issue_key, linked).await
         })
     }
 

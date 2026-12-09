@@ -96,6 +96,7 @@ pub use settings_file::{
     configured_microvm_scratch_root_in, global_path as global_settings_path,
     repository_path as repository_settings_path,
 };
+mod pull_request_issue_links;
 mod review_marks;
 mod stack_resolution;
 pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};

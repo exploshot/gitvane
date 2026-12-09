@@ -2080,6 +2080,8 @@ pub const REVIEW_CHECK_RERUN_CONFIRMATION: ConfirmationIds = ConfirmationIds {
 };
 pub const REVIEW_CREDENTIAL_ID: &str = "review-credential";
 pub const REVIEW_ISSUES_SELECTOR: &str = "review-issues";
+pub const REVIEW_ISSUE_MENU_ID: &str = "review-issue-menu";
+pub const REVIEW_ISSUE_ROW_PREFIX: &str = "review-issue-row-";
 pub const REVIEW_COPY_OID_MENU_ID: &str = "review-copy-oid-menu";
 pub const REVIEW_COPY_LINK_ID: &str = "review-copy-link";
 pub const REVIEW_FILES_EMPTY_SELECTOR: &str = "review-files-empty";

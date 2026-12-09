@@ -28,15 +28,15 @@ use crate::element_ids::{
     verdict_id,
 };
 use crate::model::{
-    BranchSide, DraftPhase, DraftRecoveryAction, FileStats, LineCounts, PillView,
+    BranchSide, DraftPhase, DraftRecoveryAction, FileStats, IssueMenuEntry, LineCounts, PillView,
     ReviewAvailability, ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewVerdict,
     TooltipCard,
 };
 use crate::molecules::{
-    DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, clamped_content,
-    directory_row, dropdown_host, empty_state, file_stat_cells, icon_empty_state,
-    inspector_field_row, inspector_mono_field_row, keyed_hover, labelled_row, menu_row, mode_pill,
-    review_header_controls, section_caption, timeline_rows,
+    DropdownAlign, ReviewHeaderControls, ReviewIssueEvent, ReviewIssueMenu, ThreadIntent,
+    changed_file_row, clamped_content, directory_row, dropdown_host, empty_state, file_stat_cells,
+    icon_empty_state, inspector_field_row, inspector_mono_field_row, keyed_hover, labelled_row,
+    menu_row, mode_pill, review_header_controls, section_caption, timeline_rows,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::organisms::review_summary::{mergeability, review_summary};
@@ -58,6 +58,8 @@ pub enum ReviewAction {
     CancelInstallPreviewRuntime,
     DownloadPatch,
     SetOverflow(bool),
+    SetIssueMenu(bool),
+    ToggleIssue { key: String, link: bool },
     SelectFile(usize),
     ToggleReviewed,
     ToggleDirectory(String),
@@ -153,6 +155,8 @@ pub struct ReviewWorkspace<'a> {
     pub patch_block: Option<&'static str>,
     pub credential_pending: bool,
     pub issues: &'a [SharedString],
+    pub issue_menu_open: bool,
+    pub issue_entries: &'a [IssueMenuEntry],
     pub link_available: bool,
     pub analysis_busy: bool,
     pub verdicts: &'a [VerdictControl],
@@ -295,13 +299,28 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         )
         .into_any_element()
     };
+    let issue_handler = Rc::clone(on_action);
+    let on_issue: ActionHandler<ReviewIssueEvent> = Rc::new(move |event, cx| {
+        issue_handler(
+            match event {
+                ReviewIssueEvent::SetOpen(open) => ReviewAction::SetIssueMenu(open),
+                ReviewIssueEvent::Toggle { key, link } => ReviewAction::ToggleIssue { key, link },
+            },
+            cx,
+        )
+    });
     let controls = review_header_controls(
         &ReviewHeaderControls {
             preview: gated_tooltip(props, copy::REVIEW_PREVIEW, props.preview_block),
             patch: gated_tooltip(props, copy::REVIEW_PATCH_DOWNLOAD, props.patch_block),
             credential_pending: props.credential_pending,
             issues: props.issues,
+            issue_menu: ReviewIssueMenu {
+                open: props.issue_menu_open,
+                entries: props.issue_entries,
+            },
         },
+        &on_issue,
         action_click(on_action, ReviewAction::Preview),
         props.preview_hover.map(|hover| keyed_hover(hover, REVIEW_PREVIEW_CARD_KEY)),
         action_click(on_action, ReviewAction::DownloadPatch),

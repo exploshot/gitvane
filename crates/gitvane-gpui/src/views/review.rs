@@ -947,12 +947,19 @@ impl ReviewView {
     }
 
     fn copy_check_log(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = self.check_log.as_ref().map(CheckLog::plain_text) else {
-            let error = Error::Validation { reason: copy::REVIEW_CHECK_INVALID.to_owned() };
-            self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx);
-            return;
-        };
-        self.copy_to_clipboard(text, copy::REVIEW_CHECK_LOG_COPIED.to_owned(), cx);
+        let copied = self.check_log.as_ref().map(|log| (log.copyable_text(), log.truncated()));
+        match copied {
+            Some((Ok(text), truncated)) => {
+                let announcement = if truncated {
+                    copy::REVIEW_CHECK_LOG_COPIED_TRUNCATED
+                } else {
+                    copy::REVIEW_CHECK_LOG_COPIED
+                };
+                self.copy_to_clipboard(text, announcement.to_owned(), cx);
+            }
+            Some((Err(error), _)) => self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx),
+            None => {}
+        }
     }
 
     fn copy_branch(&mut self, side: BranchSide, cx: &mut Context<Self>) {
@@ -1319,7 +1326,6 @@ impl ReviewView {
         let log_only = matches!(
             action,
             ReviewAction::NextCheckLogError
-                | ReviewAction::CopyCheckLog
                 | ReviewAction::PreviousCheckLogError
                 | ReviewAction::ToggleCheckLogWrap
                 | ReviewAction::OpenCheckLogFind

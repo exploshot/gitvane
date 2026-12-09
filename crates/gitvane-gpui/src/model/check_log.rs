@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use gpui::SharedString;
+use shared_errors::{Error, Result};
 use shared_types::provider::ProviderJobLog;
 
 use crate::copy;
@@ -268,14 +269,20 @@ impl CheckLog {
         }
     }
 
-    pub fn plain_text(&self) -> String {
-        let lines: Vec<String> = self
-            .parsed
-            .lines()
-            .iter()
-            .map(|line| line.spans.iter().map(|span| &*span.text).collect())
-            .collect();
-        lines.join("\n")
+    pub fn copyable_text(&self) -> Result<String> {
+        if self.phase != CheckLogPhase::Ready || self.parsed.lines().is_empty() {
+            return Err(Error::Validation {
+                reason: copy::REVIEW_CHECK_LOG_COPY_UNAVAILABLE.to_owned(),
+            });
+        }
+        let mut text = String::new();
+        for (row, line) in self.parsed.lines().iter().enumerate() {
+            if row > 0 {
+                text.push('\n');
+            }
+            line.spans.iter().for_each(|span| text.push_str(&span.text));
+        }
+        Ok(text)
     }
 
     fn show_row(&mut self, row: usize) {

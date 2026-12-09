@@ -257,7 +257,12 @@ fn step_chips(log: &CheckLog, on_action: &ReviewHandler) -> Stateful<Div> {
             press(action_click(on_action, ReviewAction::SelectCheckLogGroup(index))),
         )
     });
-    modal_bar().id(REVIEW_CHECK_LOG_STEPS_ID).flex_wrap().children(chips)
+    modal_bar()
+        .id(REVIEW_CHECK_LOG_STEPS_ID)
+        .flex_wrap()
+        .max_h(px(theme::CHECK_LOG_STEPS_MAX_HEIGHT_PX))
+        .overflow_y_scroll()
+        .children(chips)
 }
 
 fn tone_color(tone: CheckLogTone) -> u32 {

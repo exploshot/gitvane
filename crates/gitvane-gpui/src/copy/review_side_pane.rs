@@ -124,6 +124,8 @@ pub const REVIEW_CHECK_LOG_TIMESTAMPS: &str = "Timestamps";
 pub const REVIEW_CHECK_LOG_WRAP: &str = "Wrap";
 pub const REVIEW_CHECK_LOG_COPY: &str = "Copy log";
 pub const REVIEW_CHECK_LOG_COPIED: &str = "Log copied";
+pub const REVIEW_CHECK_LOG_COPIED_TRUNCATED: &str = "Log copied; only the fetched part";
+pub const REVIEW_CHECK_LOG_COPY_UNAVAILABLE: &str = "There is no log text to copy yet";
 pub const REVIEW_CHECK_LOG_COPY_FAILED: &str = "Could not copy the check log";
 pub const REVIEW_CHECK_LOG_HINTS: &str =
     "Passing steps start folded \u{b7} Esc closes \u{b7} F8 next error";
@@ -132,12 +134,12 @@ const REVIEW_CHECK_LOG_STEP_FAILED: &str = "\u{2717}";
 pub const REVIEW_CHECK_LOG_COLLAPSE_ALL: &str = "Collapse all";
 pub const REVIEW_CHECK_LOG_EXPAND_ALL: &str = "Expand all";
 pub const REVIEW_CHECK_DURATION_UNAVAILABLE: &str = "Duration unavailable";
-const FIRST_ERROR_POSITION: usize = 1;
+const NO_CURRENT_ERROR: &str = "\u{2013}";
 pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {
     match (rank, total) {
         (_, 0) => format!("{total} errors"),
         (Some(at), _) => format!("Error {} of {total}", at + 1),
-        (None, _) => format!("Error {FIRST_ERROR_POSITION} of {total}"),
+        (None, _) => format!("Error {NO_CURRENT_ERROR} of {total}"),
     }
 }
 pub fn review_check_log_lines(count: &str) -> String {

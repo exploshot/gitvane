@@ -15,7 +15,7 @@ use shared_types::{
     TrackerIssuePreview, TrackerSource,
 };
 
-use workspace_runtime::issue_previews::TrackerPreviewOperation;
+use workspace_runtime::issue_previews::{TrackerPreviewOperation, TrackerPreviewResult};
 
 use crate::GlobalArgs;
 use crate::commands::account::token;
@@ -506,6 +506,16 @@ fn repository_path(target: &Target) -> Result<String, Failure> {
         .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }.into())
 }
 
+async fn execute_preview(
+    service: &TrackerService,
+    operation: TrackerPreviewOperation,
+) -> Result<TrackerPreviewResult, Failure> {
+    gitvane_core::issue_previews::execute(service, operation, |store, repo_path| async move {
+        bindings(store, repo_path).await.map_err(Failure::from)
+    })
+    .await
+}
+
 async fn bindings(
     store: Arc<store::SqlStore>,
     repo_path: String,
@@ -725,16 +735,13 @@ async fn run_repository_tracker(
             )
         }
         TrackerCommand::Preview { connection_id, issue_id } => {
-            let result = gitvane_core::issue_previews::execute(
+            let result = execute_preview(
                 service,
                 TrackerPreviewOperation::Lookup {
                     repo_path: repo_path.clone(),
                     connection_id: connection_id.clone(),
                     issue_id: issue_id.clone(),
                     request_id: None,
-                },
-                |store, repo_path| async move {
-                    bindings(store, repo_path).await.map_err(Failure::from)
                 },
             )
             .await?
@@ -760,16 +767,13 @@ async fn run_repository_tracker(
             Output::new("issue.tracker.preview", &result, text)
         }
         TrackerCommand::Previews { connection_id, issue_id } => {
-            let result = gitvane_core::issue_previews::execute(
+            let result = execute_preview(
                 service,
                 TrackerPreviewOperation::Warm {
                     repo_path,
                     connection_id,
                     issue_ids: issue_id,
                     request_id: CLI_PREVIEW_REQUEST_ID.to_owned(),
-                },
-                |store, repo_path| async move {
-                    bindings(store, repo_path).await.map_err(Failure::from)
                 },
             )
             .await?
@@ -778,29 +782,21 @@ async fn run_repository_tracker(
             Output::new("issue.tracker.previews", &result, text)
         }
         TrackerCommand::Sources { issue_id } => {
-            let result = gitvane_core::issue_previews::execute(
-                service,
-                TrackerPreviewOperation::Sources { repo_path, issue_id },
-                |store, repo_path| async move {
-                    bindings(store, repo_path).await.map_err(Failure::from)
-                },
-            )
-            .await?
-            .into_sourced()?;
+            let result =
+                execute_preview(service, TrackerPreviewOperation::Sources { repo_path, issue_id })
+                    .await?
+                    .into_sourced()?;
             let text = result.iter().map(source_text).collect::<String>();
             Output::new("issue.tracker.sources", &result, text)
         }
         TrackerCommand::Asset { connection_id, issue_id, asset_id } => {
-            let preview = gitvane_core::issue_previews::execute(
+            let preview = execute_preview(
                 service,
                 TrackerPreviewOperation::Lookup {
                     repo_path: repo_path.clone(),
                     connection_id: connection_id.clone(),
                     issue_id: issue_id.clone(),
                     request_id: None,
-                },
-                |store, repo_path| async move {
-                    bindings(store, repo_path).await.map_err(Failure::from)
                 },
             )
             .await?

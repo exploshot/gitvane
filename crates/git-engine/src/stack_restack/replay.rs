@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use git2::{Commit, Index, IndexConflict, IndexEntry, Oid, Repository, Sort};
+use git2::{
+    BranchType, Commit, ErrorCode, Index, IndexConflict, IndexEntry, Oid, Repository, Sort,
+};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackEdge, StackPauseReason, StackResolutionTier};
 
@@ -241,9 +243,11 @@ pub(super) fn restack_lines(
             }));
         }
         let parent_branch = primary.parent_branch.clone();
-        let fork = Oid::from_str(&primary.fork_oid).map_err(|err| git_err(OPERATION, err))?;
         let original_tip =
             original_tips.get(&node.branch_name).copied().ok_or_else(missing_line)?;
+        let recorded_fork =
+            Oid::from_str(&primary.fork_oid).map_err(|err| git_err(OPERATION, err))?;
+        let fork = advanced_fork(repository, &parent_branch, recorded_fork, original_tip)?;
         let secondary_parent = match secondary_edges.first() {
             Some(edge) => Some(SecondaryParent::StackNode {
                 parent_branch: edge.parent_branch.clone(),
@@ -268,6 +272,30 @@ pub(super) fn restack_lines(
         });
     }
     Ok(lines)
+}
+
+fn advanced_fork(
+    repository: &Repository,
+    parent_branch: &str,
+    recorded_fork: Oid,
+    original_tip: Oid,
+) -> Result<Oid, Error> {
+    let parent_tip = repository
+        .find_branch(parent_branch, BranchType::Local)
+        .map_err(|err| git_err(OPERATION, err))?
+        .get()
+        .peel_to_commit()
+        .map_err(|err| git_err(OPERATION, err))?
+        .id();
+    let base = match repository.merge_base(parent_tip, original_tip) {
+        Ok(base) => base,
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(recorded_fork),
+        Err(err) => return Err(git_err(OPERATION, err)),
+    };
+    let advanced = repository
+        .graph_descendant_of(base, recorded_fork)
+        .map_err(|err| git_err(OPERATION, err))?;
+    Ok(if advanced { base } else { recorded_fork })
 }
 
 fn detect_external_secondary(

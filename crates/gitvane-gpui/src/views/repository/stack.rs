@@ -367,6 +367,7 @@ impl RepositoryView {
                         }
                     }
                     Err(error) => {
+                        view.stack.mark_restores_unloaded();
                         view.stack.take_submission_preview_request();
                         let retry = view.retry_action(copy::RETRY, cx, move |view, cx| {
                             view.load_stacks(retry_target.clone(), cx)

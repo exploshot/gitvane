@@ -241,6 +241,7 @@ pub fn side_body(sections: &StackSections, on_action: &StackHandler) -> Stateful
             stack_operation_action_id,
             on_action,
         ))
+        .child(muted_text(copy::STACK_TIMELINE_NOTE))
         .children(entry_section(
             copy::STACK_PAUSES,
             &sections.pauses,
@@ -271,5 +272,4 @@ pub fn side_body(sections: &StackSections, on_action: &StackHandler) -> Stateful
         ))
         .child(caps_title(copy::STACK_RESTORE_POINTS_TITLE))
         .child(restore_section(sections, on_action))
-        .child(muted_text(copy::STACK_TIMELINE_NOTE))
 }

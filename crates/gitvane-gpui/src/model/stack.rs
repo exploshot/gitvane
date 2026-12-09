@@ -1916,8 +1916,11 @@ impl StackModel {
     }
 
     pub fn begin_load(&mut self) -> u64 {
-        self.restores_loaded = false;
         self.gate.begin()
+    }
+
+    pub fn mark_restores_unloaded(&mut self) {
+        self.restores_loaded = false;
     }
 
     pub fn generation(&self) -> u64 {

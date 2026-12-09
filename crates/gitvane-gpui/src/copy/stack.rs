@@ -188,9 +188,7 @@ pub const STACK_TIMELINE_NOTE: &str = "Restore points are saved before restack o
 pub const STACK_RAIL_FOOTER: &str = "Stacks keep related branches in order from trunk to tip. Select a stack to inspect its branches.";
 pub const STACK_CONFIRM_REFRESH_CANCEL: &str = "Leave the worktree alone";
 
-pub fn stack_native_count(count: usize) -> String {
-    format!("{count} native stacks in this repository")
-}
+pub const STACK_NO_NATIVE_STACKS: &str = "0 native stacks in this repository";
 
 pub fn stack_checkouts_refreshed(count: usize) -> String {
     match count {

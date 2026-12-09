@@ -2487,7 +2487,8 @@ static int stop_task_cgroup(const char *cgroup, const char **failed)
         int read_failed = ferror(events);
         int events_closed = fclose(events) == 0;
         *failed = "cgroup events read";
-        if (read_failed || !events_closed || populated < 0) { return -1; }
+        if (read_failed || !events_closed) { return -1; }
+        if (populated < 0) { errno = EPROTO; return -1; }
         *failed = NULL;
         if (populated == 0) { return 0; }
         uint64_t now_ms;

@@ -61,7 +61,8 @@ use crate::sql::pull_request_cache::{
 };
 use crate::sql::pull_request_inbox::{
     self, PullRequestInboxListing, PullRequestInboxObservation, PullRequestInboxPageOutcome,
-    PullRequestInboxSweep, PullRequestInboxSweepFinish, PullRequestInboxSweepOutcome,
+    PullRequestInboxState, PullRequestInboxSweep, PullRequestInboxSweepFinish,
+    PullRequestInboxSweepOutcome,
 };
 use crate::sql::pull_request_inbox_poll::{self, PullRequestInboxPollClaim};
 use crate::sql::pull_request_sync::{

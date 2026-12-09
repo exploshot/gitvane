@@ -8,8 +8,8 @@ use std::time::Instant;
 
 use crate::agent_run_setup::ResolvedResourceDirectory;
 use providers_remote::{
-    ClientCloneProgress, ClientInvalidations, ClientWorkerOutput, ConnectedDeployment,
-    DaemonArtifactCatalog, DaemonDeploymentConsent, OwnedRemoteConnection,
+    Cancellation, ClientCloneProgress, ClientInvalidations, ClientWorkerOutput,
+    ConnectedDeployment, DaemonArtifactCatalog, DaemonDeploymentConsent, OwnedRemoteConnection,
     REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT, RejectedDaemonArtifact,
     ResourceStagedObserver, SshConnectConfig, SshDirectoryConfig, SshHostSpecsConfig,
     SshStagingConfig, TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle,
@@ -349,19 +349,20 @@ impl HeadlessRemoteConnection {
             .ok_or(Error::RemoteTransport { reason: REMOTE_ENDPOINT_NOT_GRANTED })?
             .grant_id()
             .clone();
-        self.request_grant(grant, operation).await
+        self.request_grant(grant, operation, Cancellation::default()).await
     }
 
     pub async fn request_grant(
         &self,
         grant: RemoteGrantId,
         operation: RepositoryOperation,
+        cancellation: Cancellation,
     ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
         let response = self
             .owned
             .client()
             .map_err(|_| Error::RemotePeerClosed)?
-            .request(grant, operation.clone())
+            .request_cancellable(grant, operation.clone(), cancellation)
             .await?;
         matched(response, &operation)
     }

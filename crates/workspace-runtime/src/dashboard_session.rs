@@ -357,6 +357,10 @@ impl DashboardSession {
     }
 
     pub fn cancel_job(&self, job: JobId) -> Result<JobProgress> {
+        let progress = self.scheduler.cancel(&JobCancelRequest {
+            job: job.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        })?;
         if self.reopen.cancel_transport(&job)? {
             return Ok(cancelled_progress_at(
                 &job,
@@ -364,8 +368,7 @@ impl DashboardSession {
                 JobCancellationPoint::SafePoint,
             ));
         }
-        self.scheduler
-            .cancel(&JobCancelRequest { job, reason: JobCancellationReason::RequestedByUser })
+        Ok(progress)
     }
 
     pub async fn transport(
@@ -376,12 +379,13 @@ impl DashboardSession {
         job: Option<JobId>,
     ) -> CredentialSettlement<TransportResult> {
         if let Some(endpoint) = remote_endpoint(&path) {
-            let early =
-                job.as_ref().map_or(Ok(()), |job| self.scheduler.reject_if_cancelled_early(job));
-            let result = match early {
-                Ok(()) => self.reopen.transport(endpoint, operation, job).await,
-                Err(error) => Err(error),
-            };
+            let early = job.clone();
+            let pending = self.reopen.transport(endpoint, operation, job);
+            let result =
+                match early.map_or(Ok(()), |job| self.scheduler.reject_if_cancelled_early(&job)) {
+                    Ok(()) => pending.await,
+                    Err(error) => Err(error),
+                };
             return CredentialSettlement { result, warning: None };
         }
         let source = credentials.for_repository(&path);

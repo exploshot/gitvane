@@ -2192,7 +2192,7 @@ fn prune_terminal_waiters(inner: &Inner, record: &Record) -> Result<(), Error> {
 fn terminal(phase: &JobPhase) -> bool {
     matches!(phase, JobPhase::Succeeded | JobPhase::Failed { .. } | JobPhase::Cancelled { .. })
 }
-pub(crate) fn cancelled_progress(job: &JobId, reason: JobCancellationReason) -> JobProgress {
+fn cancelled_progress(job: &JobId, reason: JobCancellationReason) -> JobProgress {
     cancelled_progress_at(job, reason, JobCancellationPoint::BeforeExecution)
 }
 pub(crate) fn cancelled_progress_at(

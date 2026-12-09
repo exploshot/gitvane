@@ -7,6 +7,7 @@ use gitvane_core::remote_reopen::{
     session_worktree_blocked,
 };
 use gitvane_core::remote_workers::{RemoteWorkerOrigin, RemoteWorkerSubscription, SendOutput};
+use providers_remote::Cancellation;
 use shared_errors::{Error, Result};
 use shared_types::remote_consent::ResourceBundleStatus;
 use shared_types::remote_leases::{LeaseControlResult, RemoteLeaseList};
@@ -89,7 +90,12 @@ impl RemoteSession for ScriptedSession {
         DAEMON_VERSION.to_owned()
     }
 
-    fn request(&self, _endpoint: String, _operation: RepositoryOperation) -> RequestFuture<'_> {
+    fn request_cancellable(
+        &self,
+        _endpoint: String,
+        _operation: RepositoryOperation,
+        _cancellation: Cancellation,
+    ) -> RequestFuture<'_> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         let result = (self.result)();
         Box::pin(async move {

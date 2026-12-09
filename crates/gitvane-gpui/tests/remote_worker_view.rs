@@ -46,6 +46,7 @@ use gpui::prelude::*;
 use gpui::{
     AppContext, Context, Entity, Render, TestAppContext, VisualTestContext, Window, div, px,
 };
+use providers_remote::Cancellation;
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_connect::RemoteConnectIntent;
@@ -168,7 +169,12 @@ impl RemoteSession for ScriptedSession {
         DAEMON_VERSION.to_owned()
     }
 
-    fn request(&self, _endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
+    fn request_cancellable(
+        &self,
+        _endpoint: String,
+        operation: RepositoryOperation,
+        _cancellation: Cancellation,
+    ) -> RequestFuture<'_> {
         let result = match operation {
             RepositoryOperation::WorkerControl(WorkerControlOperation::Launch {
                 profile_id,

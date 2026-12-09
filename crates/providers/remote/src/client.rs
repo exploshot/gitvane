@@ -307,7 +307,16 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
     }
 
     pub async fn request(&self, grant_id: RemoteGrantId, params: P) -> Result<RpcResponse<R>> {
-        self.request_inner(grant_id, params, None).await
+        self.request_inner(grant_id, params, None, Cancellation::default()).await
+    }
+
+    pub async fn request_cancellable(
+        &self,
+        grant_id: RemoteGrantId,
+        params: P,
+        cancellation: Cancellation,
+    ) -> Result<RpcResponse<R>> {
+        self.request_inner(grant_id, params, None, cancellation).await
     }
 
     pub async fn request_with_id(
@@ -316,7 +325,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         params: P,
         id_sender: oneshot::Sender<RequestId>,
     ) -> Result<RpcResponse<R>> {
-        self.request_inner(grant_id, params, Some(id_sender)).await
+        self.request_inner(grant_id, params, Some(id_sender), Cancellation::default()).await
     }
 
     async fn request_inner(
@@ -324,6 +333,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         grant_id: RemoteGrantId,
         params: P,
         id_sender: Option<oneshot::Sender<RequestId>>,
+        cancellation: Cancellation,
     ) -> Result<RpcResponse<R>> {
         if self.ended() {
             return Err(self.closed_error().await);
@@ -365,7 +375,6 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         }
         drop(frame);
         let (reply, result) = oneshot::channel();
-        let cancellation = Cancellation::default();
         let _cancel = CancelOnDrop(cancellation.clone());
         let attempted = Arc::new(AtomicU64::new(0));
         let mut fallback = request.clone();
@@ -538,7 +547,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                 command = commands.recv() => {
                     match command {
                         Some(Command::Request(mut entry)) => {
-                            if entry.cancellation.requested() { continue; }
+                            if entry.reply.as_ref().is_none_or(oneshot::Sender::is_closed) { continue; }
                             if pending.len() >= limits.pending || entry.bytes > limits.buffered_bytes - bytes {
                                 if let Some(reply) = entry.reply.take() { let _closed_receiver = reply.send(Err(transport("client request capacity exhausted"))); }
                                 continue;

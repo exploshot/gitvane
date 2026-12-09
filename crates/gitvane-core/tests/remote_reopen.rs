@@ -17,7 +17,7 @@ use gitvane_core::remote_reopen::{
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gitvane_core::remote_workers::{RemoteWorkerOrigin, RemoteWorkerSubscription, SendOutput};
 use providers_remote::{
-    DaemonDeploymentConsent, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
+    Cancellation, DaemonDeploymentConsent, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
 };
 use shared_errors::{Error, ErrorClass, RemoteConnectError, RemoteConnectPhase};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -137,7 +137,12 @@ impl RemoteSession for FakeSession {
         DAEMON_VERSION.to_owned()
     }
 
-    fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
+    fn request_cancellable(
+        &self,
+        endpoint: String,
+        operation: RepositoryOperation,
+        cancellation: Cancellation,
+    ) -> RequestFuture<'_> {
         self.probes.fetch_add(1, Ordering::SeqCst);
         let probe = self.probe;
         Box::pin(async move {
@@ -161,7 +166,10 @@ impl RemoteSession for FakeSession {
                         updates: Vec::new(),
                     }),
                 ))),
-                Probe::TransportPending => std::future::pending().await,
+                Probe::TransportPending => {
+                    cancellation.cancelled().await;
+                    Ok(success(RepositoryResult::Transport(TransportResult::Pull(daemon_pull()))))
+                }
                 Probe::ChangeToken => Ok(success(RepositoryResult::Read(ReadResult::ChangeToken(
                     CHANGE_TOKEN.to_owned(),
                 )))),
@@ -843,6 +851,20 @@ fn wire_valid_fetch() -> TransportOperation {
     }
 }
 
+fn daemon_pull() -> shared_types::PullOutcome {
+    shared_types::PullOutcome {
+        branch_name: None,
+        remote_name: None,
+        upstream_ref: None,
+        previous_oid: None,
+        target_oid: None,
+        head_oid: None,
+        status: shared_types::PullStatus::Merged,
+        refusal_reason: None,
+        rebase: None,
+    }
+}
+
 fn pull_job() -> shared_types::JobId {
     shared_types::JobId { query_key: "pull".to_owned(), sequence: 1 }
 }
@@ -884,7 +906,7 @@ async fn remote_fetch_with_a_job_is_refused() {
 }
 
 #[tokio::test]
-async fn cancelling_a_remote_pull_ends_as_a_cancelled_outcome() {
+async fn cancelling_a_remote_pull_surfaces_the_daemon_outcome() {
     let connector = FakeConnector::open(Probe::TransportPending);
     let (_reopener, reopen) = reopen_over(&connector);
     let endpoint = session_endpoint(0);
@@ -896,8 +918,7 @@ async fn cancelling_a_remote_pull_ends_as_a_cancelled_outcome() {
         }
     };
     let (result, ()) = tokio::join!(pull, cancel);
-    assert!(matches!(
-        result.unwrap(),
-        TransportResult::Pull(outcome) if outcome.status == shared_types::PullStatus::Cancelled
-    ));
+    assert!(
+        matches!(result.unwrap(), TransportResult::Pull(outcome) if outcome.status == daemon_pull().status)
+    );
 }

@@ -21,7 +21,6 @@ use shared_types::remote_consent::{
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcResponse};
-use shared_types::{PullOutcome, PullStatus};
 use tokio::sync::mpsc;
 use workspace_runtime::dashboard::DashboardFuture;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopener};
@@ -84,7 +83,15 @@ pub type RequestFuture<'a> =
 pub trait RemoteSession: Send + Sync {
     fn endpoints(&self) -> Result<Vec<String>>;
     fn daemon_version(&self) -> String;
-    fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_>;
+    fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
+        self.request_cancellable(endpoint, operation, Cancellation::default())
+    }
+    fn request_cancellable(
+        &self,
+        endpoint: String,
+        operation: RepositoryOperation,
+        cancellation: Cancellation,
+    ) -> RequestFuture<'_>;
     fn shutdown(&self) -> SessionFuture<'_, ()>;
     fn worker_origin(&self, endpoint: &str) -> Result<RemoteWorkerOrigin>;
     fn resource_bundle_status(&self) -> ResourceBundleStatus;
@@ -194,20 +201,6 @@ pub async fn launch_session_worker(
     })
     .await
     .map_err(RemoteWorkerFailure::into_error)
-}
-
-fn cancelled_pull() -> PullOutcome {
-    PullOutcome {
-        branch_name: None,
-        remote_name: None,
-        upstream_ref: None,
-        previous_oid: None,
-        target_oid: None,
-        head_oid: None,
-        status: PullStatus::Cancelled,
-        refusal_reason: None,
-        rebase: None,
-    }
 }
 
 fn require_staged_resources(status: ResourceBundleStatus) -> Result<()> {
@@ -564,7 +557,12 @@ impl RemoteSession for HeadlessSession {
         self.daemon_version.clone()
     }
 
-    fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
+    fn request_cancellable(
+        &self,
+        endpoint: String,
+        operation: RepositoryOperation,
+        cancellation: Cancellation,
+    ) -> RequestFuture<'_> {
         Box::pin(async move {
             let grant = self
                 .catalog_state()?
@@ -576,7 +574,7 @@ impl RemoteSession for HeadlessSession {
                 .clone();
             let connection = self.connection.read().await;
             match connection.as_ref() {
-                Some(connection) => connection.request_grant(grant, operation).await,
+                Some(connection) => connection.request_grant(grant, operation, cancellation).await,
                 None => Err(Error::RemotePeerClosed),
             }
         })
@@ -756,7 +754,7 @@ pub struct SessionRemoteReopener {
     connector: Arc<dyn RemoteSessionConnector>,
     state: Mutex<ReopenState>,
     host_locks: Mutex<HashMap<HostKey, Arc<tokio::sync::Mutex<()>>>>,
-    transport_jobs: Mutex<HashMap<JobId, Cancellation>>,
+    transport_jobs: Mutex<HashMap<JobId, Weak<Cancellation>>>,
     events: RepositoryEventHub,
     intents: Intents,
 }
@@ -832,36 +830,19 @@ impl SessionRemoteReopener {
         }
     }
 
-    fn transport_jobs(&self) -> Result<MutexGuard<'_, HashMap<JobId, Cancellation>>> {
+    fn transport_jobs(&self) -> Result<MutexGuard<'_, HashMap<JobId, Weak<Cancellation>>>> {
         self.transport_jobs.lock().map_err(|_| Error::ProcessStateUnavailable {
             state: TRANSPORT_JOBS_STATE,
             owner: SESSION_OWNER,
         })
     }
 
-    async fn request_transport(
-        &self,
-        session: Arc<dyn RemoteSession>,
-        endpoint: String,
-        request: RepositoryOperation,
-        operation: &TransportOperation,
-        job: Option<JobId>,
-    ) -> Result<TransportResult> {
-        let response = session.request(endpoint, request);
-        let Some(job) = job else {
-            return settle_transport(response.await.and_then(settle_response)?, operation);
-        };
-        let cancellation = Cancellation::default();
-        self.transport_jobs()?.insert(job.clone(), cancellation.clone());
-        let settled = tokio::select! {
-            response = response => Some(response),
-            () = cancellation.cancelled() => None,
-        };
-        self.transport_jobs()?.remove(&job);
-        match settled {
-            Some(response) => settle_transport(response.and_then(settle_response)?, operation),
-            None => Ok(TransportResult::Pull(cancelled_pull())),
-        }
+    fn register_transport(&self, job: JobId) -> Result<Arc<Cancellation>> {
+        let cancellation = Arc::new(Cancellation::default());
+        let mut jobs = self.transport_jobs()?;
+        jobs.retain(|_, live| live.strong_count() > 0);
+        jobs.insert(job, Arc::downgrade(&cancellation));
+        Ok(cancellation)
     }
 
     pub fn staged(config: Arc<RemoteTransportConfig>) -> Self {
@@ -1383,15 +1364,26 @@ impl RemoteReopener for SessionRemoteReopener {
         operation: TransportOperation,
         job: Option<JobId>,
     ) -> DashboardFuture<'_, TransportResult> {
+        let request = transport_request(&operation, job.as_ref());
+        let registered = job.map(|job| self.register_transport(job)).transpose();
         Box::pin(async move {
-            let request = transport_request(&operation, job.as_ref())?;
+            let request = request?;
+            let registered = registered?;
             let session = self.session(&endpoint)?.ok_or(Error::RemoteSessionUnavailable)?;
-            self.request_transport(session, endpoint, request, &operation, job).await
+            let response = match registered {
+                Some(cancellation) => {
+                    session
+                        .request_cancellable(endpoint, request, Cancellation::clone(&cancellation))
+                        .await
+                }
+                None => session.request(endpoint, request).await,
+            };
+            settle_transport(response.and_then(settle_response)?, &operation)
         })
     }
 
     fn cancel_transport(&self, job: &JobId) -> Result<bool> {
-        match self.transport_jobs()?.get(job) {
+        match self.transport_jobs()?.get(job).and_then(Weak::upgrade) {
             Some(cancellation) => {
                 cancellation.request();
                 Ok(true)

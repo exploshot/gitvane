@@ -1,8 +1,7 @@
-use clap::ValueEnum;
 use shared_errors::Error;
 use shared_types::provider::{ProviderMinimizedReason, ProviderReviewComment};
 
-use crate::commands::review_provider_comment::{ClassifierArg, ReactionArg};
+use crate::commands::review_provider_comment::{ClassifierArg, ReactionArg, value_name};
 use crate::views::sanitize;
 
 const FIELD_SEPARATOR: &str = "\t";
@@ -16,7 +15,6 @@ const MINIMIZED_UNSPECIFIED_LABEL: &str = "unspecified";
 const REACTION_COUNT_SEPARATOR: &str = "x";
 const REACTION_LIST_SEPARATOR: &str = ", ";
 const KEBAB_SEPARATOR: char = '-';
-const UNNAMED_VALUE: &str = "review comment value has no command line name";
 const BODY_INDENT: &str = "    ";
 const COMMENT_INDENT: &str = "  ";
 
@@ -85,19 +83,6 @@ fn comment_lines(comment: &ProviderReviewComment, out: &mut Vec<String>) -> Resu
         out.push(format!("{BODY_INDENT}{}", safe.join(FIELD_SEPARATOR)));
     }
     Ok(())
-}
-
-fn value_name<A, P>(value: P) -> Result<String, Error>
-where
-    A: ValueEnum + Into<P>,
-    P: Copy + PartialEq,
-{
-    A::value_variants()
-        .iter()
-        .find(|candidate| (*candidate).clone().into() == value)
-        .and_then(ValueEnum::to_possible_value)
-        .map(|possible| possible.get_name().to_owned())
-        .ok_or_else(|| Error::Validation { reason: UNNAMED_VALUE.to_owned() })
 }
 
 fn kebab_case(variant: impl std::fmt::Debug) -> String {

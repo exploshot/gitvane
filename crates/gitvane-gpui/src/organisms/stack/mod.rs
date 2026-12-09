@@ -6,11 +6,9 @@ mod sections;
 mod side;
 mod table;
 
-use std::rc::Rc;
-
 use gpui::prelude::*;
 
-use gpui::{App, Div, FocusHandle, KeyDownEvent, Stateful, div, px, rgb};
+use gpui::{Div, FocusHandle, Stateful, div, px, rgb};
 
 use self::centre::centre_column;
 use self::common::loading_body;
@@ -30,6 +28,7 @@ use crate::model::{
     ConsequenceView, ManagementConfirmation, SplitLayout, StackAction, StackBody, StackPlanView,
 };
 use crate::molecules::empty_state;
+use crate::organisms::SidebarKeyHandler;
 use crate::organisms::{IntentAction, inspector_panel, labelled_confirmation};
 use crate::theme;
 
@@ -47,7 +46,7 @@ pub struct StackPlanSurface {
 
 pub struct StackTree {
     pub handle: FocusHandle,
-    pub on_key: Rc<dyn Fn(&KeyDownEvent, &mut App)>,
+    pub on_key: SidebarKeyHandler,
 }
 
 pub struct StackSide<'a> {

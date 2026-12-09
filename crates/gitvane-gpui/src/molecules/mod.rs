@@ -210,7 +210,7 @@ pub use option_row::{muted_row, option_row, recovery_row};
 pub use outlined_card::outlined_card;
 pub use overflow_menu::{OverflowItem, OverflowMenu, overflow_menu};
 pub use ownership_panel::{ownership_panel, ownership_section};
-pub use panel_header::{panel_frame, panel_header, untitled_panel_header};
+pub use panel_header::{banner_strip, panel_frame, panel_header, untitled_panel_header};
 pub use popover::{
     DismissHandler, DropdownAlign, dropdown_host, hovercard_host, keyed_hover, open_on_arrows,
     popover_host,

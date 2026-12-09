@@ -264,7 +264,7 @@ pub struct DependencyDetailRowView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyOriginView {
-    pub line: String,
+    pub line: Option<String>,
     pub openable: bool,
 }
 
@@ -1106,6 +1106,7 @@ struct InventoryData {
     by_name: HashMap<String, Vec<usize>>,
     facts: Vec<NodeFacts>,
     manifests: Vec<String>,
+    online_scan_available: bool,
     releases_offline: bool,
     advisories_offline: bool,
     releases_checked_millis: Option<i64>,
@@ -1130,7 +1131,7 @@ impl InventoryData {
     fn describe(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
         view.policies = policy_views(&state.policies, state.today, &self.nodes);
         view.manifests = self.manifests.len();
-        view.online = !self.releases_offline;
+        view.online = self.online_scan_available;
         view.advisories_status = if self.advisories_offline {
             Some(copy::DEPENDENCY_DATA_NOT_CHECKED.to_owned())
         } else if self.releases_offline {
@@ -1895,7 +1896,7 @@ impl DependencyInsightsModel {
         if !self.inventory.loads.admits(generation) {
             return None;
         }
-        let MatchedInventory { outcome, transitive } = matched;
+        let MatchedInventory { outcome, transitive, online } = matched;
         let (load, direct) = match outcome {
             DependencyInventoryOutcome::Ready(read) => {
                 let mut insights: HashMap<&str, Vec<&DependencyInsight>> = HashMap::new();
@@ -1931,6 +1932,7 @@ impl DependencyInsightsModel {
                     nodes: read.inventory.nodes,
                     facts,
                     manifests,
+                    online_scan_available: online,
                     releases_offline: false,
                     advisories_offline,
                     releases_checked_millis: None,
@@ -2058,13 +2060,17 @@ impl DependencyInsightsModel {
         let (node, facts) = self.selected_node()?;
         let state = &self.inventory;
         let versions = [
-            (copy::DEPENDENCY_VERSION_CURRENT, Some(node.resolved_version.as_str()), None),
-            (copy::DEPENDENCY_VERSION_WANTED, facts.wanted(), None),
-            (copy::DEPENDENCY_VERSION_LATEST, facts.latest(), facts.age()),
+            (copy::DEPENDENCY_VERSION_CURRENT, Some(node.resolved_version.as_str())),
+            (copy::DEPENDENCY_VERSION_WANTED, facts.wanted()),
+            (copy::DEPENDENCY_VERSION_LATEST, facts.latest()),
         ]
         .into_iter()
-        .filter_map(|(tag, version, age_days)| {
-            version.map(|version| VersionRowView { tag, version: version.to_owned(), age_days })
+        .filter_map(|(tag, version)| {
+            version.map(|version| VersionRowView {
+                tag,
+                version: version.to_owned(),
+                age_days: facts.release_age(version),
+            })
         })
         .collect();
         let why = match &node.relation {
@@ -2212,18 +2218,20 @@ impl DependencyInsightsModel {
         view.facts = self.package_facts();
         let (line, openable) = match &self.inventory.origin {
             OriginLoad::Idle => return Some(view),
-            OriginLoad::Loading => (copy::DEPENDENCY_LOADING.to_owned(), false),
+            OriginLoad::Loading => (None, false),
             OriginLoad::Found(origin) => (
-                copy::dependency_origin_found(
+                Some(copy::dependency_origin_found(
                     &super::rebase::short_oid(&origin.commit_oid),
                     &origin.summary,
                     origin.truncated,
-                ),
+                )),
                 true,
             ),
-            OriginLoad::Absent => (copy::DEPENDENCY_ORIGIN_ABSENT.to_owned(), false),
-            OriginLoad::Unknown => (copy::DEPENDENCY_ORIGIN_UNKNOWN.to_owned(), false),
-            OriginLoad::Unavailable => (copy::DEPENDENCY_ORIGIN_UNAVAILABLE.to_owned(), false),
+            OriginLoad::Absent => (Some(copy::DEPENDENCY_ORIGIN_ABSENT.to_owned()), false),
+            OriginLoad::Unknown => (Some(copy::DEPENDENCY_ORIGIN_UNKNOWN.to_owned()), false),
+            OriginLoad::Unavailable => {
+                (Some(copy::DEPENDENCY_ORIGIN_UNAVAILABLE.to_owned()), false)
+            }
         };
         view.origin = Some(DependencyOriginView { line, openable });
         Some(view)

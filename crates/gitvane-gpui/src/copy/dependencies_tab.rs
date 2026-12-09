@@ -33,6 +33,7 @@ pub const DEPENDENCY_FACET_UPDATE_MAJOR: &str = "Major";
 pub const DEPENDENCY_CHIP_DIRECT_ONLY: &str = "Direct only";
 pub const DEPENDENCY_CHIP_MAJOR_ONLY: &str = "Major only";
 pub const DEPENDENCY_CLEAR_FILTERS: &str = "Clear filters";
+pub const DEPENDENCY_FACET_NONE: &str = "None";
 pub const DEPENDENCY_POLICIES_NONE: &str = "No active policies.";
 pub const DEPENDENCY_POLICY_NEVER: &str = "no expiry";
 pub const DEPENDENCY_POLICY_EXPIRED: &str = "expired";
@@ -45,7 +46,6 @@ pub const JOB_LOADING_DEPENDENCY_POLICIES: &str = "Loading dependency policies";
 pub const DEPENDENCY_SECTION_DATA: &str = "Data";
 pub const DEPENDENCY_GROUP_BY_RISK: &str = "Group by risk";
 pub const DEPENDENCY_COMPARE_REFS: &str = "Compare refs";
-pub const DEPENDENCY_DATA_SCANNING: &str = "scanning";
 pub const DEPENDENCY_DATA_OFFLINE: &str = "offline";
 pub const DEPENDENCY_DATA_NOT_CHECKED: &str = "not checked";
 pub const DEPENDENCY_DATA_MANIFESTS: &str = "Manifests";
@@ -106,7 +106,6 @@ pub const DEPENDENCY_ORIGIN_UNKNOWN: &str =
 pub const DEPENDENCY_ORIGIN_UNAVAILABLE: &str = "Origin unavailable";
 pub const DEPENDENCY_PARTIAL_TITLE: &str = "Dependency comparison is partial";
 pub const DEPENDENCY_PARTIAL: &str = "Partial comparison: a read limit was reached";
-pub const DEPENDENCY_LOADING: &str = "Loading dependencies";
 
 pub fn dependency_introduced_chip(label: impl std::fmt::Display) -> String {
     format!("+{label}")

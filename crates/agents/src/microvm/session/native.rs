@@ -117,7 +117,7 @@ impl SessionBackend for NativeSessionBackend {
             if launched {
                 #[cfg(target_os = "macos")]
                 if !macos_process_exited(record, id)? {
-                    return Err(macos_unproven_process(id));
+                    return Err(unproven_process(id));
                 }
                 #[cfg(not(target_os = "macos"))]
                 return recover_platform(record, id);
@@ -184,24 +184,10 @@ pub(super) fn recover_platform(
             ],
         });
     }
-    let identity: PersistedRecoveryIdentity = serde_json::from_str(&record.process_identity)
-        .map_err(|_| Error::MicroVmTeardown {
-            session_id: id.clone(),
-            residue: vec![
-                residue_item(ResidueKind::Record, id),
-                residue_item(ResidueKind::VmProcess, id),
-                residue_item(ResidueKind::Overlay, id),
-            ],
-        })?;
+    let identity: PersistedRecoveryIdentity =
+        serde_json::from_str(&record.process_identity).map_err(|_| unproven_process(id))?;
     if identity.session_id != id.as_str() || identity.run_fence != record.run_fence {
-        return Err(Error::MicroVmTeardown {
-            session_id: id.clone(),
-            residue: vec![
-                residue_item(ResidueKind::Record, id),
-                residue_item(ResidueKind::VmProcess, id),
-                residue_item(ResidueKind::Overlay, id),
-            ],
-        });
+        return Err(unproven_process(id));
     }
     let mut residue = match crate::microvm::linux::recover_session(id, &identity.backend) {
         Ok(residue) => residue,
@@ -216,40 +202,15 @@ pub(super) fn recover_platform(
         .all(|item| !matches!(item.kind, ResidueKind::VmProcess | ResidueKind::VirtioFsProcess));
     let runtime_removed = residue.iter().all(|item| item.kind != ResidueKind::Socket);
     let worktree_recovered = if stopped && runtime_removed {
-        match recover_recorded_worktree(record, true) {
-            Ok(()) => true,
-            Err(Error::MicroVmTeardown { residue: items, .. }) => {
-                residue.extend(items);
-                false
-            }
-            Err(error) => return Err(error),
-        }
+        recover_worktree_residue(record, &mut residue)?
     } else {
         false
     };
-    let scratch_usage = if worktree_recovered {
-        scratch_usage(ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)))
-    } else {
-        ScratchUsage::NotMeasured
-    };
-    let overlay_removed = if worktree_recovered {
-        match ScratchLayer::reclaim_recorded(id, Path::new(&record.scratch_path)) {
-            Ok(items) => {
-                let removed = items.is_empty();
-                residue.extend(items);
-                removed
-            }
-            Err(_) => {
-                residue.push(residue_item(ResidueKind::Overlay, id));
-                false
-            }
-        }
-    } else {
-        if !residue.iter().any(|item| item.kind == ResidueKind::Overlay) {
-            residue.push(residue_item(ResidueKind::Overlay, id));
-        }
-        false
-    };
+    let (scratch_usage, overlay_removed) =
+        reclaim_scratch(record, id, &mut residue, worktree_recovered);
+    if !worktree_recovered && !residue.iter().any(|item| item.kind == ResidueKind::Overlay) {
+        residue.push(residue_item(ResidueKind::Overlay, id));
+    }
     report_result(TeardownReport {
         session_id: id.clone(),
         scratch_usage,
@@ -261,8 +222,7 @@ pub(super) fn recover_platform(
     })
 }
 
-#[cfg(target_os = "macos")]
-pub(super) fn macos_unproven_process(id: &MicroVmSessionId) -> Error {
+pub(super) fn unproven_process(id: &MicroVmSessionId) -> Error {
     Error::MicroVmTeardown {
         session_id: id.clone(),
         residue: vec![
@@ -279,9 +239,9 @@ pub(super) fn macos_recovery_identity(
     id: &MicroVmSessionId,
 ) -> Result<PersistedRecoveryIdentity> {
     let identity: PersistedRecoveryIdentity =
-        serde_json::from_str(&record.process_identity).map_err(|_| macos_unproven_process(id))?;
+        serde_json::from_str(&record.process_identity).map_err(|_| unproven_process(id))?;
     if identity.session_id != id.as_str() || identity.run_fence != record.run_fence {
-        return Err(macos_unproven_process(id));
+        return Err(unproven_process(id));
     }
     Ok(identity)
 }
@@ -298,13 +258,13 @@ pub(super) fn macos_process_exited(record: &MicroVmRecord, id: &MicroVmSessionId
 #[cfg(target_os = "macos")]
 pub(super) fn macos_backend_process_exited(identity: &str, id: &MicroVmSessionId) -> Result<bool> {
     if let Some(pid) = identity.strip_prefix(MACOS_PROCESS_IDENTITY_PREFIX) {
-        let pid = pid.parse::<libc::pid_t>().map_err(|_| macos_unproven_process(id))?;
+        let pid = pid.parse::<libc::pid_t>().map_err(|_| unproven_process(id))?;
         if pid <= 0 {
-            return Err(macos_unproven_process(id));
+            return Err(unproven_process(id));
         }
         return legacy_macos_process_exited(pid, id);
     }
-    process_identity_live_json(identity).map(|live| !live).map_err(|_| macos_unproven_process(id))
+    process_identity_live_json(identity).map(|live| !live).map_err(|_| unproven_process(id))
 }
 
 #[cfg(all(target_os = "macos", feature = "test-support"))]
@@ -330,12 +290,11 @@ pub(super) fn legacy_macos_process_exited(pid: libc::pid_t, id: &MicroVmSessionI
         {
             return Ok(true);
         }
-        return Err(macos_unproven_process(id));
+        return Err(unproven_process(id));
     }
-    let path =
-        std::ffi::CStr::from_bytes_until_nul(&path).map_err(|_| macos_unproven_process(id))?;
+    let path = std::ffi::CStr::from_bytes_until_nul(&path).map_err(|_| unproven_process(id))?;
     let observed = Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()));
-    let name = observed.file_name().ok_or_else(|| macos_unproven_process(id))?;
+    let name = observed.file_name().ok_or_else(|| unproven_process(id))?;
     Ok(!MACOS_HOST_BINARY_NAMES.iter().any(|host| name == std::ffi::OsStr::new(*host)))
 }
 
@@ -349,37 +308,12 @@ pub(super) fn recover_platform(
         MicroVmState::Booting | MicroVmState::Ready | MicroVmState::Failed | MicroVmState::Stopping
     ) || !macos_process_exited(record, id)?
     {
-        return Err(macos_unproven_process(id));
+        return Err(unproven_process(id));
     }
     let mut residue = Vec::new();
-    let worktree_recovered = match recover_recorded_worktree(record, true) {
-        Ok(()) => true,
-        Err(Error::MicroVmTeardown { residue: items, .. }) => {
-            residue.extend(items);
-            false
-        }
-        Err(error) => return Err(error),
-    };
-    let scratch_usage = if worktree_recovered {
-        scratch_usage(ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)))
-    } else {
-        ScratchUsage::NotMeasured
-    };
-    let overlay_removed = if worktree_recovered {
-        match ScratchLayer::reclaim_recorded(id, Path::new(&record.scratch_path)) {
-            Ok(items) => {
-                let removed = items.is_empty();
-                residue.extend(items);
-                removed
-            }
-            Err(_) => {
-                residue.push(residue_item(ResidueKind::Overlay, id));
-                false
-            }
-        }
-    } else {
-        false
-    };
+    let worktree_recovered = recover_worktree_residue(record, &mut residue)?;
+    let (scratch_usage, overlay_removed) =
+        reclaim_scratch(record, id, &mut residue, worktree_recovered);
     report_result(TeardownReport {
         session_id: id.clone(),
         scratch_usage,
@@ -389,6 +323,46 @@ pub(super) fn recover_platform(
         overlay_removed,
         residue,
     })
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn recover_worktree_residue(
+    record: &MicroVmRecord,
+    residue: &mut Vec<TeardownResidue>,
+) -> Result<bool> {
+    match recover_recorded_worktree(record, true) {
+        Ok(()) => Ok(true),
+        Err(Error::MicroVmTeardown { residue: items, .. }) => {
+            residue.extend(items);
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn reclaim_scratch(
+    record: &MicroVmRecord,
+    id: &MicroVmSessionId,
+    residue: &mut Vec<TeardownResidue>,
+    worktree_recovered: bool,
+) -> (ScratchUsage, bool) {
+    if !worktree_recovered {
+        return (ScratchUsage::NotMeasured, false);
+    }
+    let scratch_path = Path::new(&record.scratch_path);
+    let usage = scratch_usage(ScratchLayer::recorded_used_bytes(id, scratch_path));
+    match ScratchLayer::reclaim_recorded(id, scratch_path) {
+        Ok(items) => {
+            let removed = items.is_empty();
+            residue.extend(items);
+            (usage, removed)
+        }
+        Err(_) => {
+            residue.push(residue_item(ResidueKind::Overlay, id));
+            (usage, false)
+        }
+    }
 }
 
 pub(super) fn recover_recorded_worktree(record: &MicroVmRecord, started: bool) -> Result<()> {

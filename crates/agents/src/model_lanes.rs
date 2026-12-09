@@ -140,7 +140,13 @@ pub trait ModelLaneAdapter: Send + Sync {
     fn vendor(&self, profile: &AccountProfile) -> &'static str;
     fn version(&self, profile: &AccountProfile) -> &'static str;
     fn supports(&self, credential: &AccountCredentialReference) -> bool;
-    fn health(&self, profile: &AccountProfile) -> Result<LaneHealth>;
+    fn health(&self, profile: &AccountProfile) -> Result<LaneHealth> {
+        Ok(if profile.enabled && self.supports(&profile.credential) {
+            LaneHealth::Ready
+        } else {
+            LaneHealth::Unavailable
+        })
+    }
     fn prepare(
         &self,
         profile: &AccountProfile,
@@ -180,14 +186,6 @@ impl ModelLaneAdapter for SubscriptionLane {
 
     fn supports(&self, credential: &AccountCredentialReference) -> bool {
         matches!(credential, AccountCredentialReference::SubscriptionProfile)
-    }
-
-    fn health(&self, profile: &AccountProfile) -> Result<LaneHealth> {
-        Ok(if profile.enabled && self.supports(&profile.credential) {
-            LaneHealth::Ready
-        } else {
-            LaneHealth::Unavailable
-        })
     }
 
     fn prepare(
@@ -310,14 +308,6 @@ impl ModelLaneAdapter for ApiKeyLane {
 
     fn supports(&self, credential: &AccountCredentialReference) -> bool {
         matches!(credential, AccountCredentialReference::ApiKey { .. })
-    }
-
-    fn health(&self, profile: &AccountProfile) -> Result<LaneHealth> {
-        Ok(if profile.enabled && self.supports(&profile.credential) {
-            LaneHealth::Ready
-        } else {
-            LaneHealth::Unavailable
-        })
     }
 
     fn prepare(

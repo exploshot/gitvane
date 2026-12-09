@@ -1855,10 +1855,7 @@ impl RunLifecycle {
         transition: RunTransition,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
-        let current = self.store.get_agent_run(run_id).await?;
-        if current.run.revision != revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
+        let current = self.current_at_revision(run_id, revision).await?;
         let (next, step) = apply_run_transition(&current, &transition, now_ms)?;
         self.store.transition_agent_run(run_id, revision, next.clone(), step).await?;
         Ok(next)
@@ -1875,10 +1872,7 @@ impl RunLifecycle {
         let Some((root, inputs)) = artifacts else {
             return self.transition(run_id, revision, transition, now_ms).await;
         };
-        let current = self.store.get_agent_run(run_id).await?;
-        if current.run.revision != revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
+        let current = self.current_at_revision(run_id, revision).await?;
         let (next, step) = apply_run_transition(&current, &transition, now_ms)?;
         self.store
             .write_agent_failure_artifacts_with_transition(
@@ -1902,10 +1896,7 @@ impl RunLifecycle {
         capacity: usize,
         output_capacity: usize,
     ) -> Result<AgentRunRecord> {
-        let current = self.store.get_agent_run(run_id).await?;
-        if current.run.revision != revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
+        let current = self.current_at_revision(run_id, revision).await?;
         if current.run.state != RunState::Queued {
             return Err(invalid_transition(current.run.state, &RunTransition::Requeued));
         }
@@ -1945,10 +1936,7 @@ impl RunLifecycle {
         worktree_id: shared_types::WorktreeId,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
-        let current = self.store.get_agent_run(run_id).await?;
-        if current.run.revision != revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
+        let current = self.current_at_revision(run_id, revision).await?;
         if now_ms < current.run.updated_at_ms {
             return Err(run_error(AgentRunError::InvalidRequest {
                 site: InvalidRequestSite::TransitionClockRegressed,
@@ -1998,10 +1986,7 @@ impl RunLifecycle {
         scope: RepositoryLeaseScope<'_, P>,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
-        let current = self.store.get_agent_run(run_id).await?;
-        if current.run.revision != revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
+        let current = self.current_at_revision(run_id, revision).await?;
         if !matches!(current.run.state, RunState::Preparing | RunState::RecoveryBlocked)
             || current.run.worktree_id.is_some()
         {
@@ -2042,10 +2027,7 @@ impl RunLifecycle {
         context: RunContext,
         now_ms: i64,
     ) -> Result<(AgentRunRecord, RunHandle)> {
-        let current = self.store.get_agent_run(run_id).await?;
-        if current.run.revision != revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
+        let current = self.current_at_revision(run_id, revision).await?;
         if now_ms < current.run.updated_at_ms {
             return Err(run_error(AgentRunError::InvalidRequest {
                 site: InvalidRequestSite::TransitionClockRegressed,
@@ -2141,26 +2123,11 @@ impl RunLifecycle {
         handle: Option<&RunHandle>,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
-        let current = self.store.get_agent_run(run_id).await?;
-        if current.run.revision != revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
+        let current = self.current_at_revision(run_id, revision).await?;
         if current.run.state == RunState::Cancelled {
             return Ok(current);
         }
-        self.check_permit(&current, permit)?;
-        if let Some(handle) = handle {
-            self.check_handle(&current, handle)?;
-        }
-        match handle.map(|handle| *handle.publication.borrow()) {
-            Some(PublicationState::Active) => {
-                if let Some(handle) = handle {
-                    self.checkpoint_handle(&current, handle).await?;
-                }
-            }
-            Some(PublicationState::Fenced) => return Err(fenced(&current.run)),
-            Some(PublicationState::Inactive) | None => self.validate_permit(&current, permit)?,
-        }
+        self.authorize_handle(&current, permit, handle).await?;
         let needs_stop_proof = matches!(
             current.run.state,
             RunState::Running | RunState::Cancelling | RunState::RecoveryBlocked
@@ -2175,15 +2142,7 @@ impl RunLifecycle {
         if let Some(handle) = handle {
             let report = match self.stop_with_fence(&intent, permit, handle).await {
                 Ok(report) => report,
-                Err(Error::AgentRun {
-                    reason: AgentRunError::StopUnconfirmed { .. } | AgentRunError::RunnerLost { .. },
-                })
-                | Err(
-                    Error::MicroVmFailed { .. }
-                    | Error::MicroVmHostRejected { .. }
-                    | Error::MicroVmRefused { .. }
-                    | Error::MicroVmTeardown { .. },
-                ) => {
+                Err(error) if is_unconfirmed_stop(&error) => {
                     return self
                         .transition(
                             run_id,
@@ -2246,10 +2205,7 @@ impl RunLifecycle {
         handle: &RunHandle,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
-        let current = self.store.get_agent_run(run_id).await?;
-        if current.run.revision != revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
+        let current = self.current_at_revision(run_id, revision).await?;
         self.check_permit(&current, permit)?;
         self.check_handle(&current, handle)?;
         let intent = if current.run.state == RunState::Cancelling {
@@ -2328,26 +2284,11 @@ impl RunLifecycle {
         handle: Option<&RunHandle>,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
-        let current = self.store.get_agent_run(run_id).await?;
-        if current.run.revision != revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
+        let current = self.current_at_revision(run_id, revision).await?;
         if current.run.state == RunState::Paused {
             return Ok(current);
         }
-        self.check_permit(&current, permit)?;
-        if let Some(handle) = handle {
-            self.check_handle(&current, handle)?;
-        }
-        match handle.map(|handle| *handle.publication.borrow()) {
-            Some(PublicationState::Active) => {
-                if let Some(handle) = handle {
-                    self.checkpoint_handle(&current, handle).await?;
-                }
-            }
-            Some(PublicationState::Fenced) => return Err(fenced(&current.run)),
-            Some(PublicationState::Inactive) | None => self.validate_permit(&current, permit)?,
-        }
+        self.authorize_handle(&current, permit, handle).await?;
         let attempt = current.run.attempt;
         let intent = if current.run.state == RunState::Pausing {
             current
@@ -2366,15 +2307,7 @@ impl RunLifecycle {
         };
         let report = match self.stop_with_fence(&intent, permit, handle).await {
             Ok(report) => report,
-            Err(Error::AgentRun {
-                reason: AgentRunError::StopUnconfirmed { .. } | AgentRunError::RunnerLost { .. },
-            })
-            | Err(
-                Error::MicroVmFailed { .. }
-                | Error::MicroVmHostRejected { .. }
-                | Error::MicroVmRefused { .. }
-                | Error::MicroVmTeardown { .. },
-            ) => {
+            Err(error) if is_unconfirmed_stop(&error) => {
                 return self
                     .transition(
                         run_id,
@@ -2638,10 +2571,7 @@ impl RunLifecycle {
         stop: RunnerStopReport,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
-        let current = self.store.get_agent_run(run_id).await?;
-        if current.run.revision != revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
+        let current = self.current_at_revision(run_id, revision).await?;
         if !matches!(
             current.run.state,
             RunState::Completed | RunState::Failed | RunState::Cancelled
@@ -2841,10 +2771,7 @@ impl RunLifecycle {
         permit: &P,
         handle: &RunHandle,
     ) -> Result<RunnerStopReport> {
-        let current = self.store.get_agent_run(run_id).await?;
-        if current.run.revision != revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
+        let current = self.current_at_revision(run_id, revision).await?;
         if !matches!(
             current.run.state,
             RunState::Pausing
@@ -2953,10 +2880,7 @@ impl RunLifecycle {
         now_ms: i64,
         failure_artifacts: Option<(PathBuf, Vec<AgentArtifactWriteInput>)>,
     ) -> Result<AgentRunRecord> {
-        let current = self.store.get_agent_run(run_id).await?;
-        if current.run.revision != revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
+        let current = self.current_at_revision(run_id, revision).await?;
         if current.run.state != RunState::Running {
             return Err(invalid_transition(current.run.state, &RunTransition::Completed));
         }
@@ -2981,15 +2905,7 @@ impl RunLifecycle {
         if matches!(&liveness, Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)))) {
             let stop = match self.stop_with_fence(&current, permit, handle).await {
                 Ok(stop) => stop,
-                Err(Error::AgentRun {
-                    reason: AgentRunError::StopUnconfirmed { .. } | AgentRunError::RunnerLost { .. },
-                })
-                | Err(
-                    Error::MicroVmFailed { .. }
-                    | Error::MicroVmHostRejected { .. }
-                    | Error::MicroVmRefused { .. }
-                    | Error::MicroVmTeardown { .. },
-                ) => {
+                Err(error) if is_unconfirmed_stop(&error) => {
                     return self.block_failed_micro_vm_stop(&current, &liveness, now_ms).await;
                 }
                 Err(error) => return Err(error),
@@ -3094,10 +3010,7 @@ impl RunLifecycle {
         handle: &RunHandle,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
-        let current = self.store.get_agent_run(run_id).await?;
-        if current.run.revision != revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
+        let current = self.current_at_revision(run_id, revision).await?;
         if current.run.state != RunState::Running {
             return Err(invalid_transition(
                 current.run.state,
@@ -3379,6 +3292,40 @@ impl RunLifecycle {
         .map_err(|_| persistence())?
     }
 
+    async fn current_at_revision(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+    ) -> Result<AgentRunRecord> {
+        let current = self.store.get_agent_run(run_id).await?;
+        if current.run.revision != revision {
+            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
+        }
+        Ok(current)
+    }
+
+    async fn authorize_handle<P: RepositoryLeasePermit>(
+        &self,
+        current: &AgentRunRecord,
+        permit: &P,
+        handle: Option<&RunHandle>,
+    ) -> Result<()> {
+        self.check_permit(current, permit)?;
+        if let Some(handle) = handle {
+            self.check_handle(current, handle)?;
+        }
+        match handle.map(|handle| *handle.publication.borrow()) {
+            Some(PublicationState::Active) => {
+                if let Some(handle) = handle {
+                    self.checkpoint_handle(current, handle).await?;
+                }
+            }
+            Some(PublicationState::Fenced) => return Err(fenced(&current.run)),
+            Some(PublicationState::Inactive) | None => self.validate_permit(current, permit)?,
+        }
+        Ok(())
+    }
+
     fn check_handle(&self, record: &AgentRunRecord, handle: &RunHandle) -> Result<()> {
         if record.run.run_id != handle.run_id
             || record.run.attempt != handle.attempt
@@ -3501,4 +3448,16 @@ impl RunLifecycle {
         }
         Ok(())
     }
+}
+
+fn is_unconfirmed_stop(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::AgentRun {
+            reason: AgentRunError::StopUnconfirmed { .. } | AgentRunError::RunnerLost { .. },
+        } | Error::MicroVmFailed { .. }
+            | Error::MicroVmHostRejected { .. }
+            | Error::MicroVmRefused { .. }
+            | Error::MicroVmTeardown { .. }
+    )
 }

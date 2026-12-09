@@ -376,23 +376,35 @@ pub fn terminal_limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<Limi
     kind.map(|kind| LimitSignal::new(kind, ResetTime::Absent, source.to_owned())).transpose()
 }
 
-pub fn limited_session_from_cli_output(
+fn cli_driver_for(
     tool: shared_types::account_registry::AccountToolKind,
     model: &ModelField,
-    bytes: &[u8],
-) -> Result<CliSessionId> {
-    let driver: Box<dyn AgentCliDriver> = match tool {
+) -> Box<dyn AgentCliDriver> {
+    match tool {
         shared_types::account_registry::AccountToolKind::ClaudeCode => {
             Box::new(ClaudeCodeDriver::new(model.clone()))
         }
         shared_types::account_registry::AccountToolKind::Codex => {
             Box::new(CodexDriver::new(model.clone(), None))
         }
-    };
-    let mut stream = AgentCliStream::new(driver.as_ref(), None);
+    }
+}
+
+fn push_output_lines(stream: &mut AgentCliStream<'_>, bytes: &[u8]) -> Result<()> {
     for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
         stream.push_line(line)?;
     }
+    Ok(())
+}
+
+pub fn limited_session_from_cli_output(
+    tool: shared_types::account_registry::AccountToolKind,
+    model: &ModelField,
+    bytes: &[u8],
+) -> Result<CliSessionId> {
+    let driver = cli_driver_for(tool, model);
+    let mut stream = AgentCliStream::new(driver.as_ref(), None);
+    push_output_lines(&mut stream, bytes)?;
     let ending = if !stream.started {
         Some(AgentStreamEnding::NotStarted)
     } else if stream.failed {
@@ -415,18 +427,9 @@ pub fn completed_session_from_cli_output(
     model: &ModelField,
     bytes: &[u8],
 ) -> Result<CliSessionId> {
-    let driver: Box<dyn AgentCliDriver> = match tool {
-        shared_types::account_registry::AccountToolKind::ClaudeCode => {
-            Box::new(ClaudeCodeDriver::new(model.clone()))
-        }
-        shared_types::account_registry::AccountToolKind::Codex => {
-            Box::new(CodexDriver::new(model.clone(), None))
-        }
-    };
+    let driver = cli_driver_for(tool, model);
     let mut stream = AgentCliStream::new(driver.as_ref(), None);
-    for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
-        stream.push_line(line)?;
-    }
+    push_output_lines(&mut stream, bytes)?;
     stream.finish()?;
     stream.expected_session.ok_or_else(session_missing)
 }

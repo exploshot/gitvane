@@ -1387,19 +1387,13 @@ fn start_owned_process_inner(
     let terminal = reserve(&sender)?;
     let (raw_sink, raw_terminal, raw_receiver) = if recording.raw {
         let (raw_sender, raw_receiver) = mpsc::channel(launch.limits.output_updates);
-        let raw_terminal = reserve_raw(&raw_sender)?;
-        let raw_sink = RawOutputSink {
-            notice: reserve_raw(&raw_sender)?,
-            sender: raw_sender,
-            dropped: 0,
-            closed: false,
-        };
+        let raw_terminal = reserve(&raw_sender)?;
+        let raw_sink = LossyChannel::new(raw_sender)?;
         (Some(raw_sink), Some(raw_terminal), Some(raw_receiver))
     } else {
         (None, None, None)
     };
-    let sink =
-        OutputSink { notice: reserve(&sender)?, sender, dropped: 0, closed: false, raw: raw_sink };
+    let sink = OutputSink { text: LossyChannel::new(sender)?, raw: raw_sink };
     let outcome = Arc::new(OnceLock::new());
     let recorded = Arc::clone(&outcome);
     let finished = Arc::clone(&outcome);
@@ -2116,33 +2110,35 @@ impl<R: Read> Pipe<R> {
     }
 }
 
-struct OutputSink {
-    sender: Sender<WorkerOutputUpdate>,
-    notice: OwnedPermit<WorkerOutputUpdate>,
+trait TruncationNotice: Sized {
+    fn truncated(dropped: u64) -> WorkerResult<Self>;
+}
+
+impl TruncationNotice for WorkerOutputUpdate {
+    fn truncated(dropped: u64) -> WorkerResult<Self> {
+        Ok(Self::Truncated { dropped_bytes: WorkerDroppedBytes::new(dropped)? })
+    }
+}
+
+impl TruncationNotice for RawOutputUpdate {
+    fn truncated(dropped: u64) -> WorkerResult<Self> {
+        Ok(Self::Truncated { dropped_bytes: dropped })
+    }
+}
+
+struct LossyChannel<Update> {
+    sender: Sender<Update>,
+    notice: OwnedPermit<Update>,
     dropped: u64,
     closed: bool,
-    raw: Option<RawOutputSink>,
 }
-impl OutputSink {
-    fn bytes(&mut self, stream: WorkerStream, bytes: &[u8]) -> WorkerResult<()> {
-        if let Some(raw) = &mut self.raw {
-            raw.send(stream, bytes)?;
-        }
-        Ok(())
+
+impl<Update: TruncationNotice> LossyChannel<Update> {
+    fn new(sender: Sender<Update>) -> WorkerResult<Self> {
+        Ok(Self { notice: reserve(&sender)?, sender, dropped: 0, closed: false })
     }
-    fn detached(&self) -> bool {
-        match &self.raw {
-            Some(raw) => raw.closed || raw.sender.is_closed(),
-            None => self.closed || self.sender.is_closed(),
-        }
-    }
-    fn text(&mut self, stream: WorkerStream, text: String) -> WorkerResult<()> {
-        if text.is_empty() || self.closed {
-            return Ok(());
-        }
-        let size = u64::try_from(text.len())
-            .map_err(|error| fault(WORKER_PROCESS_OUTPUT_OPERATION, error))?;
-        let update = WorkerOutputUpdate::Chunk { stream, text: WorkerOutputText::try_from(text)? };
+
+    fn offer(&mut self, update: Update, size: u64) -> WorkerResult<()> {
         if !self.flush()? {
             return self.count(size);
         }
@@ -2155,12 +2151,12 @@ impl OutputSink {
             }
         }
     }
+
     fn flush(&mut self) -> WorkerResult<bool> {
         if self.dropped == 0 {
             return Ok(true);
         }
-        let dropped_bytes = WorkerDroppedBytes::new(self.dropped)?;
-        match self.sender.try_send(WorkerOutputUpdate::Truncated { dropped_bytes }) {
+        match self.sender.try_send(Update::truncated(self.dropped)?) {
             Ok(()) => {
                 self.dropped = 0;
                 Ok(true)
@@ -2172,6 +2168,7 @@ impl OutputSink {
             }
         }
     }
+
     fn count(&mut self, size: u64) -> WorkerResult<()> {
         self.dropped = self
             .dropped
@@ -2179,29 +2176,27 @@ impl OutputSink {
             .ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, COUNTER_EXHAUSTED))?;
         Ok(())
     }
+
     fn close(mut self) -> WorkerResult<()> {
-        if let Some(raw) = self.raw.take() {
-            raw.close()?;
-        }
         if self.flush()? || self.closed {
             return Ok(());
         }
-        let dropped_bytes = WorkerDroppedBytes::new(self.dropped)?;
-        let _sender = self.notice.send(WorkerOutputUpdate::Truncated { dropped_bytes });
+        let _sender = self.notice.send(Update::truncated(self.dropped)?);
         Ok(())
     }
 }
 
-struct RawOutputSink {
-    sender: Sender<RawOutputUpdate>,
-    notice: OwnedPermit<RawOutputUpdate>,
-    dropped: u64,
-    closed: bool,
+struct OutputSink {
+    text: LossyChannel<WorkerOutputUpdate>,
+    raw: Option<LossyChannel<RawOutputUpdate>>,
 }
 
-impl RawOutputSink {
-    fn send(&mut self, stream: WorkerStream, bytes: &[u8]) -> WorkerResult<()> {
-        if bytes.is_empty() || self.closed {
+impl OutputSink {
+    fn bytes(&mut self, stream: WorkerStream, bytes: &[u8]) -> WorkerResult<()> {
+        let Some(raw) = &mut self.raw else {
+            return Ok(());
+        };
+        if bytes.is_empty() || raw.closed {
             return Ok(());
         }
         let size = u64::try_from(bytes.len())
@@ -2210,50 +2205,32 @@ impl RawOutputSink {
             stream,
             bytes: EventBytes::try_from(bytes.to_vec()).map_err(WorkerError::Operation)?,
         };
-        if !self.flush()? {
-            return self.count(size);
-        }
-        match self.sender.try_send(update) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Full(_)) => self.count(size),
-            Err(TrySendError::Closed(_)) => {
-                self.closed = true;
-                Ok(())
-            }
-        }
+        raw.offer(update, size)
     }
 
-    fn flush(&mut self) -> WorkerResult<bool> {
-        if self.dropped == 0 {
-            return Ok(true);
-        }
-        match self.sender.try_send(RawOutputUpdate::Truncated { dropped_bytes: self.dropped }) {
-            Ok(()) => {
-                self.dropped = 0;
-                Ok(true)
-            }
-            Err(TrySendError::Full(_)) => Ok(false),
-            Err(TrySendError::Closed(_)) => {
-                self.closed = true;
-                Ok(false)
-            }
-        }
+    fn detached(&self) -> bool {
+        let channel = match &self.raw {
+            Some(raw) => (raw.closed, raw.sender.is_closed()),
+            None => (self.text.closed, self.text.sender.is_closed()),
+        };
+        channel.0 || channel.1
     }
 
-    fn count(&mut self, size: u64) -> WorkerResult<()> {
-        self.dropped = self
-            .dropped
-            .checked_add(size)
-            .ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, COUNTER_EXHAUSTED))?;
-        Ok(())
+    fn text(&mut self, stream: WorkerStream, text: String) -> WorkerResult<()> {
+        if text.is_empty() || self.text.closed {
+            return Ok(());
+        }
+        let size = u64::try_from(text.len())
+            .map_err(|error| fault(WORKER_PROCESS_OUTPUT_OPERATION, error))?;
+        let update = WorkerOutputUpdate::Chunk { stream, text: WorkerOutputText::try_from(text)? };
+        self.text.offer(update, size)
     }
 
     fn close(mut self) -> WorkerResult<()> {
-        if self.flush()? || self.closed {
-            return Ok(());
+        if let Some(raw) = self.raw.take() {
+            raw.close()?;
         }
-        let _sender = self.notice.send(RawOutputUpdate::Truncated { dropped_bytes: self.dropped });
-        Ok(())
+        self.text.close()
     }
 }
 
@@ -2316,14 +2293,7 @@ fn nonblocking(pipe: impl AsFd, operation: &'static str) -> WorkerResult<()> {
     fcntl_setfl(&pipe, flags | OFlags::NONBLOCK).map_err(|error| fault(operation, error))
 }
 
-fn reserve(sender: &Sender<WorkerOutputUpdate>) -> WorkerResult<OwnedPermit<WorkerOutputUpdate>> {
-    sender
-        .clone()
-        .try_reserve_owned()
-        .map_err(|_| fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_UNRESERVED))
-}
-
-fn reserve_raw(sender: &Sender<RawOutputUpdate>) -> WorkerResult<OwnedPermit<RawOutputUpdate>> {
+fn reserve<Update>(sender: &Sender<Update>) -> WorkerResult<OwnedPermit<Update>> {
     sender
         .clone()
         .try_reserve_owned()

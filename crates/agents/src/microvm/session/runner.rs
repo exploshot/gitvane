@@ -387,27 +387,7 @@ impl AgentRunner for MicroVmRunner {
                 }
                 let mut command = guest_subscription_command(command, &profile.cli)?;
                 append_guest_launch_arguments(&mut command, &guest_launch.arguments)?;
-                for (name, value) in &guest_environment {
-                    let name = name.to_str().ok_or_else(|| {
-                        refused(
-                            MicroVmStage::Preflight,
-                            MicroVmRefusal::InvalidGuestLaunchEnvironment,
-                        )
-                    })?;
-                    let value = value.to_str().ok_or_else(|| {
-                        refused(
-                            MicroVmStage::Preflight,
-                            MicroVmRefusal::InvalidGuestLaunchEnvironment,
-                        )
-                    })?;
-                    if command.environment.iter().any(|(key, _)| key == name) {
-                        return Err(refused(
-                            MicroVmStage::Preflight,
-                            MicroVmRefusal::InvalidGuestLaunchEnvironment,
-                        ));
-                    }
-                    command.environment.push((name.to_owned(), value.to_owned()));
-                }
+                append_guest_environment(&mut command, &guest_environment)?;
                 guest_command = command;
                 if environment.as_ref().is_some_and(|plan| !plan.setup.is_empty()) {
                     deferred_profile = Some(profile);
@@ -436,27 +416,7 @@ impl AgentRunner for MicroVmRunner {
                     }
                 };
                 append_guest_launch_arguments(&mut command, &guest_launch.arguments)?;
-                for (name, value) in &guest_environment {
-                    let name = name.to_str().ok_or_else(|| {
-                        refused(
-                            MicroVmStage::Preflight,
-                            MicroVmRefusal::InvalidGuestLaunchEnvironment,
-                        )
-                    })?;
-                    let value = value.to_str().ok_or_else(|| {
-                        refused(
-                            MicroVmStage::Preflight,
-                            MicroVmRefusal::InvalidGuestLaunchEnvironment,
-                        )
-                    })?;
-                    if command.environment.iter().any(|(key, _)| key == name) {
-                        return Err(refused(
-                            MicroVmStage::Preflight,
-                            MicroVmRefusal::InvalidGuestLaunchEnvironment,
-                        ));
-                    }
-                    command.environment.push((name.to_owned(), value.to_owned()));
-                }
+                append_guest_environment(&mut command, &guest_environment)?;
                 guest_command = command;
             }
             let bundle_descriptor = crate::conflict_delivery::launch_descriptor(

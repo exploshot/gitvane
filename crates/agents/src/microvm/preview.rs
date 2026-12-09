@@ -122,6 +122,26 @@ fn stop_failed_preview_actor(session_id: &MicroVmSessionId) -> Result<()> {
     Ok(())
 }
 
+fn stop_or_retain_lease(
+    backend: &BackendHandle,
+    id: &MicroVmSessionId,
+    base_view_lease: &mut Option<Arc<dyn std::any::Any + Send + Sync>>,
+    share: &Path,
+) -> Result<()> {
+    if backend.stop(DEFAULT_STOP_GRACE).is_err() {
+        retain_base_view_lease(id, base_view_lease.take());
+        return Err(Error::MicroVmTeardown {
+            session_id: id.clone(),
+            residue: vec![TeardownResidue {
+                kind: ResidueKind::VmProcess,
+                identifier: share.display().to_string(),
+            }],
+        });
+    }
+    release_base_view_lease(id);
+    Ok(())
+}
+
 fn discard_failed_preview_launch(scratch: ScratchLayer) -> Result<()> {
     let session_id = scratch.session_id().clone();
     #[cfg(target_os = "macos")]
@@ -399,17 +419,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
         let process_identity = match backend.recovery_identity() {
             Ok(identity) => identity,
             Err(error) => {
-                if backend.stop(DEFAULT_STOP_GRACE).is_err() {
-                    retain_base_view_lease(&id, base_view_lease.take());
-                    return Err(Error::MicroVmTeardown {
-                        session_id: id,
-                        residue: vec![TeardownResidue {
-                            kind: ResidueKind::VmProcess,
-                            identifier: share.display().to_string(),
-                        }],
-                    });
-                }
-                release_base_view_lease(&id);
+                stop_or_retain_lease(&backend, &id, &mut base_view_lease, &share)?;
                 return Err(error);
             }
         };
@@ -423,17 +433,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             },
             launched: true,
         }) {
-            if backend.stop(DEFAULT_STOP_GRACE).is_err() {
-                retain_base_view_lease(&id, base_view_lease.take());
-                return Err(Error::MicroVmTeardown {
-                    session_id: id,
-                    residue: vec![TeardownResidue {
-                        kind: ResidueKind::VmProcess,
-                        identifier: share.display().to_string(),
-                    }],
-                });
-            }
-            release_base_view_lease(&id);
+            stop_or_retain_lease(&backend, &id, &mut base_view_lease, &share)?;
             return Err(error);
         }
         let state = Arc::new(Mutex::new(PreviewTaskState::new()));

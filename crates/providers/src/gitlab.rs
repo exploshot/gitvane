@@ -1743,7 +1743,7 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
     let withheld = binary
         || wire::optional_flag(value, "collapsed")? == Some(true)
         || wire::optional_flag(value, "too_large")? == Some(true);
-    let patch = supplied_patch.clone().filter(|_| !withheld);
+    let patch = if withheld { None } else { supplied_patch.clone() };
     let additions = patch.as_deref().map(|patch| count_hunk_lines(patch, '+'));
     let deletions = patch.as_deref().map(|patch| count_hunk_lines(patch, '-'));
     let previous_path = match kind {

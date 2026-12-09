@@ -1,7 +1,7 @@
+use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::prelude::*;
-use gpui::{ClipboardItem, Context, Div, KeyDownEvent, MouseButton};
+use gpui::{App, ClipboardItem, Context, Div, KeyDownEvent};
 
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
@@ -12,11 +12,12 @@ use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
 use crate::jobs::{JobAction, JobOutcome};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ConflictScope, SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal, import_issues,
-    submission_notice,
+    ConflictScope, SidebarKey, SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal,
+    import_issues, submission_notice,
 };
-use crate::model::{SidebarKey, is_browsable};
-use crate::organisms::{IntentAction, StackFormView, StackHandler, StackSide, stack_panel};
+use crate::organisms::{
+    IntentAction, StackFormView, StackHandler, StackSide, StackTree, stack_panel,
+};
 use crate::runtime::{credential_warning_sink, drain_warnings};
 
 impl RepositoryView {
@@ -573,7 +574,6 @@ impl RepositoryView {
             subject: self.stack.form_subject(),
             input: self.search_field(STACK_INPUT_ID),
         });
-        let focus = self.stack_focus_handle.clone();
         stack_panel(
             &self.stack.body(epoch_seconds(SystemTime::now())),
             form,
@@ -583,20 +583,22 @@ impl RepositoryView {
             self.stack_side(cx),
             &self.stack_handler(cx),
         )
-        .track_focus(&self.stack_focus_handle)
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-            if this.stack_focus_handle.is_focused(window) {
-                this.stack_key(event, cx);
-            }
-        }))
     }
 
     fn stack_side(&self, cx: &mut Context<Self>) -> StackSide<'_> {
         let on_intent: IntentAction = Self::bind(&cx.entity(), Self::detail_intent);
         let handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
-        StackSide { layout: &self.inspector, on_intent, handle }
+        let entity = cx.entity();
+        let on_key = Rc::new(move |event: &KeyDownEvent, cx: &mut App| {
+            entity.update(cx, |view, cx| view.stack_key(event, cx))
+        });
+        StackSide {
+            tree: StackTree { handle: self.stack_focus_handle.clone(), on_key },
+            layout: &self.inspector,
+            on_intent,
+            handle,
+        }
     }
 
     fn stack_handler(&self, cx: &mut Context<Self>) -> StackHandler {

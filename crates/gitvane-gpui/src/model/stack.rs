@@ -2496,8 +2496,9 @@ impl StackModel {
             }
             (SidebarKey::Expand, index) if folded(index) => Some(StackAction::ToggleLane(index)),
             (SidebarKey::Expand, index) => {
-                let child = *primary_children(stack).get(branch(index))?.first()?;
-                node_index(stack, child).map(StackAction::SelectBranch)
+                let children = primary_children(stack).remove(branch(index))?;
+                let first = order.iter().find(|row| children.contains(&branch(**row)))?;
+                Some(StackAction::SelectBranch(*first))
             }
             (SidebarKey::Collapse, index)
                 if child_count(stack, branch(index)) > 0 && !folded(index) =>

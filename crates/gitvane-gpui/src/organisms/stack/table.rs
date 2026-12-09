@@ -1,8 +1,10 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, div, px};
+use std::rc::Rc;
 
-use super::StackHandler;
+use gpui::{Div, FontWeight, MouseButton, SharedString, div, px};
+
 use super::common::{pill, status_word};
+use super::{StackHandler, StackTree};
 use crate::atoms::{
     BadgeTone, IconButtonKind, IconName, action_click, badge, icon_button, lane_canvas, meta_text,
     muted_text, press, pressable,
@@ -136,14 +138,20 @@ fn trunk_row(trunk: &StackTrunkRow, index: usize) -> Div {
 pub fn branch_table(
     rows: &[StackTableRow],
     trunk: Option<&StackTrunkRow>,
+    tree: &StackTree,
     on_action: &StackHandler,
 ) -> Option<Div> {
+    let focus = tree.handle.clone();
+    let on_key = Rc::clone(&tree.on_key);
     if rows.is_empty() {
         return None;
     }
     Some(
         div()
             .debug_selector(|| STACK_TABLE_SELECTOR.to_owned())
+            .track_focus(&tree.handle)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
+            .on_key_down(move |event, _, cx| on_key(event, cx))
             .flex()
             .flex_col()
             .child(table_header())

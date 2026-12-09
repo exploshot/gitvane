@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -159,6 +159,21 @@ fn shown_repository(
         Err(error) => return Err(error),
     };
     Ok(Some((path, label)))
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum LocalRepositoryKey {
+    Shared(PathBuf),
+    Unresolved(PathBuf),
+}
+
+impl LocalRepositoryKey {
+    fn of(runtime: &RepositoryRuntime, path: &Path) -> Self {
+        match runtime.common_directory(path) {
+            Ok(common) => Self::Shared(common),
+            Err(_) => Self::Unresolved(path.to_path_buf()),
+        }
+    }
 }
 
 impl OpenRepository {
@@ -856,9 +871,11 @@ impl AppShell {
         };
         self.local_pull_requests_generation += 1;
         let generation = self.local_pull_requests_generation;
+        let mut seen = HashSet::new();
         let loads: Vec<_> = self
             .repository_tabs()
             .filter(|(open, _)| open.view().is_some())
+            .filter(|(_, path)| seen.insert(LocalRepositoryKey::of(&runtime, path)))
             .map(|(open, path)| {
                 let load = runtime.repository_pull_requests(path.to_path_buf(), None);
                 (path.to_path_buf(), open.label.to_string(), load)

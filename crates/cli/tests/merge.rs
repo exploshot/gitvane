@@ -118,6 +118,30 @@ fn merge_cleanup_with_no_ff_creates_commit_before_deleting_branch() {
 }
 
 #[test]
+fn merge_ff_only_fast_forwards_and_refuses_a_diverged_history() {
+    let fixture = common::repository();
+    let original_branch = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch(THEIRS, &base, false).unwrap();
+    fixture.repo.set_head("refs/heads/theirs").unwrap();
+    let tip = commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    fixture.repo.set_head(&original_branch).unwrap();
+    fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    assert_ne!(fixture.repo.head().unwrap().target(), Some(tip));
+    let (exit, reply) = json_in(&fixture.path, ["merge", "start", THEIRS, "--ff-only"]);
+    assert_eq!(exit, 0, "{reply}");
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.id(), tip);
+    assert_eq!(head.parent_count(), 1);
+
+    let (diverged, ours, _) = conflicting();
+    let (exit, reply) = json_in(&diverged.path, ["merge", "start", THEIRS, "--ff-only"]);
+    assert_ne!(exit, 0, "{reply}");
+    assert_eq!(diverged.repo.head().unwrap().target(), Some(ours));
+    assert_eq!(diverged.repo.state(), RepositoryState::Clean);
+}
+
+#[test]
 fn merge_abort_never_cleans_up_recorded_branch() {
     let (fixture, _, _) = conflicting();
     let (exit, _) = json_in(&fixture.path, ["merge", "start", THEIRS, "--cleanup"]);

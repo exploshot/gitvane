@@ -89,3 +89,18 @@ fn show_refuses_binary_blob_at_revision() {
     assert_eq!(exit, 4);
     assert_failure(&reply, "file_inspection_refused", "refused");
 }
+
+#[test]
+fn show_stat_lists_the_changed_files_of_the_commit() {
+    let fixture = common::repository();
+    commit_file(&fixture, TRACKED, "second\n");
+    commit_file(&fixture, "other.txt", "other\n");
+    let (exit, reply) = json_in(&fixture.path, ["show", "--stat", "HEAD"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "show", "show");
+    let stats = reply["result"]["data"]["stats"].as_array().unwrap();
+    assert_eq!(stats.len(), 1);
+    let human = gv_in(&fixture.path, ["show", "--stat", "HEAD"]);
+    assert!(human.status.success());
+    assert!(String::from_utf8(human.stdout).unwrap().contains("other.txt"));
+}

@@ -426,6 +426,7 @@ pub struct FileBlameLine {
     pub original_path: String,
     pub original_line: usize,
     pub author: String,
+    pub author_email: String,
     pub timestamp: i64,
     pub offset_minutes: i32,
     pub summary: String,

@@ -422,6 +422,11 @@ pub fn file_blame(
             original_path,
             original_line: hunk.orig_start_line() + number - hunk.final_start_line(),
             author: origin.author().name().map_err(|_| refused(path, INVALID_TEXT))?.to_owned(),
+            author_email: origin
+                .author()
+                .email()
+                .map_err(|_| refused(path, INVALID_TEXT))?
+                .to_owned(),
             timestamp: origin.author().when().seconds(),
             offset_minutes: origin.author().when().offset_minutes(),
             summary: origin

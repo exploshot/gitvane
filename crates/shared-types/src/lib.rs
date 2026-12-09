@@ -426,6 +426,7 @@ pub struct FileBlameLine {
     pub original_path: String,
     pub original_line: usize,
     pub author: String,
+    pub author_email: String,
     pub timestamp: i64,
     pub offset_minutes: i32,
     pub summary: String,
@@ -1002,6 +1003,16 @@ pub enum WorktreeUnavailableReason {
     PermissionDenied,
     Missing,
     InvalidRepository,
+}
+
+impl std::fmt::Display for WorktreeUnavailableReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::PermissionDenied => "permission denied",
+            Self::Missing => "missing",
+            Self::InvalidRepository => "invalid repository",
+        })
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1601,6 +1612,20 @@ pub enum RebaseRecoveryPhase {
     Edit,
     Publishing,
     Aborted,
+}
+
+impl std::fmt::Display for RebaseRecoveryPhase {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Replay => "replay",
+            Self::Applying => "applying",
+            Self::Committing => "committing",
+            Self::Conflict => "conflict",
+            Self::Edit => "edit",
+            Self::Publishing => "publishing",
+            Self::Aborted => "aborted",
+        })
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

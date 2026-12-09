@@ -3726,7 +3726,7 @@ fn within_path(file: &DiffFileSummary, limit: &str) -> bool {
 }
 
 async fn resolve_revision(
-    session: &DashboardSession,
+    session: &Arc<DashboardSession>,
     path: &Path,
     revision: String,
 ) -> Result<String> {
@@ -3737,7 +3737,7 @@ async fn resolve_revision(
 }
 
 async fn history_range(
-    session: &DashboardSession,
+    session: &Arc<DashboardSession>,
     path: PathBuf,
     base: String,
     head: String,

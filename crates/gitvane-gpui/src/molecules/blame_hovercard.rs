@@ -1,6 +1,6 @@
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
-use gpui::{div, px};
+use gpui::{div, px, rgb};
 use gpui_base::{h_flex, v_flex};
 
 use crate::atoms::{ClickHandler, text_action};
@@ -41,7 +41,8 @@ pub fn blame_hovercard(
         v_flex()
             .gap(px(theme::SPACE_12_PX))
             .p(px(theme::SPACE_14_PX))
-            .child(identity(&commit.initials, None, &commit.author, &commit.when))
+            .child(identity(&commit.initials, None, &commit.author, &commit.email))
+            .child(div().text_color(rgb(theme::palette().text_muted)).child(commit.when.clone()))
             .child(sha_line)
             .child(actions),
     )

@@ -30,7 +30,9 @@ use shared_types::multiplan::{
 };
 use shared_types::pr_query::PrQuery;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
-use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewMatchPreview};
+use shared_types::saved_pr_view_ipc::{
+    SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin,
+};
 use shared_types::stack::StackListing;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -423,20 +425,25 @@ async fn load_saved(store: &store::SqlStore) -> Result<SavedSnapshot> {
         rejected_filters: filters.rejected,
         ..SavedSnapshot::default()
     };
-    let Some(account) = store.list_provider_accounts().await?.into_iter().next() else {
-        return Ok(snapshot);
-    };
-    let account_id = account.id.as_str().to_owned();
-    let page = list_saved_pr_views_impl(store, account_id.clone(), &SystemClock).await?;
-    for view in page.views {
-        let matches =
-            preview_saved_pr_view_matches_impl(store, account_id.clone(), view.filter.clone())
-                .await?;
-        snapshot.views.push(SavedViewEntry { view, matches });
+    for account in store.list_provider_accounts().await? {
+        let account_id = account.id.as_str().to_owned();
+        let primary = snapshot.accounts.is_empty();
+        let page = list_saved_pr_views_impl(store, account_id.clone(), &SystemClock).await?;
+        let kept = |origin| primary || origin == SavedPrViewOrigin::Custom;
+        for view in page.views.into_iter().filter(|view| kept(view.origin)) {
+            let matches =
+                preview_saved_pr_view_matches_impl(store, account_id.clone(), view.filter.clone())
+                    .await?;
+            snapshot.owners.insert(view.id.clone(), account_id.clone());
+            snapshot.views.push(SavedViewEntry { view, matches });
+        }
+        for rejected in page.rejected.into_iter().filter(|rejected| kept(rejected.origin)) {
+            snapshot.owners.insert(rejected.id.clone(), account_id.clone());
+            snapshot.rejected_views.push(rejected);
+        }
+        snapshot.views_truncated |= page.truncated;
+        snapshot.accounts.push(account_id);
     }
-    snapshot.rejected_views = page.rejected;
-    snapshot.views_truncated = page.truncated;
-    snapshot.account_id = Some(account_id);
     Ok(snapshot)
 }
 

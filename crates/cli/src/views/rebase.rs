@@ -1,7 +1,7 @@
 use super::{render_table, sanitize};
 use shared_types::{
     RebaseAvailability, RebaseExecution, RebasePlan, RebaseRecovery, RebaseRecoveryEntry,
-    RebaseRecoveryListing, RebaseRecoveryPhase, RebaseStep,
+    RebaseRecoveryListing, RebaseStep,
 };
 
 const PLAN_TITLE: &str = "Rebase plan";
@@ -70,7 +70,7 @@ pub fn recoveries(listing: &RebaseRecoveryListing) -> String {
 fn recovery_row(entry: &RebaseRecoveryEntry) -> [String; 4] {
     match entry {
         RebaseRecoveryEntry::Available(recovery) => [
-            phase_label(recovery.phase).to_owned(),
+            recovery.phase.to_string(),
             bool_label(recovery.can_continue).to_owned(),
             bool_label(recovery.can_abort).to_owned(),
             sanitize(&recovery.detail),
@@ -81,18 +81,6 @@ fn recovery_row(entry: &RebaseRecoveryEntry) -> [String; 4] {
             bool_label(false).to_owned(),
             sanitize(&unavailable.detail),
         ],
-    }
-}
-
-fn phase_label(phase: RebaseRecoveryPhase) -> &'static str {
-    match phase {
-        RebaseRecoveryPhase::Replay => "replay",
-        RebaseRecoveryPhase::Applying => "applying",
-        RebaseRecoveryPhase::Committing => "committing",
-        RebaseRecoveryPhase::Conflict => "conflict",
-        RebaseRecoveryPhase::Edit => "edit",
-        RebaseRecoveryPhase::Publishing => "publishing",
-        RebaseRecoveryPhase::Aborted => "aborted",
     }
 }
 

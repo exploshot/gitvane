@@ -27,7 +27,7 @@ HOST_TARGET = (DARWIN_TARGET if platform.system() == 'Darwin'
 
 
 class CliBuildMakeTests(unittest.TestCase):
-    def invoke(self, status=0, complete_sdk=True, target=DARWIN_TARGET, expected=None):
+    def invoke(self, status=0, complete_sdk=True, target=DARWIN_TARGET, expected=None, pins=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -38,6 +38,7 @@ class CliBuildMakeTests(unittest.TestCase):
         shutil.copyfile(ROOT / 'tools/ci/gate.py', gate)
         shutil.copyfile(ROOT / 'tools/ci/install_cli.py', gate.with_name('install_cli.py'))
         shutil.copyfile(ROOT / 'tools/ci/read_dagger_var.py', gate.with_name('read_dagger_var.py'))
+        shutil.copyfile(ROOT / 'tools/ci/read_guest_registry.py', gate.with_name('read_guest_registry.py'))
         sdk = root / 'SDK with spaces'
         for name in ['usr/include/stdio.h', 'usr/lib/libSystem.tbd']:
             path = sdk / name
@@ -71,6 +72,7 @@ class CliBuildMakeTests(unittest.TestCase):
                        '[ "$3" = worktree ] && [ "$4" = list ] && '
                        '[ "$5" = --porcelain ] && [ "$6" = -z ]; then '
                        f'exec {shlex.quote(git_binary)} "$@"; fi\n'
+                       'if [ "$1" = submodule ] && [ "$2" = update ] && [ "$3" = --init ]; then exit 0; fi\n'
                        'exit 99\n')
         git.chmod(0o700)
         unexpected = subprocess.run([str(git), 'branch', '--list'], cwd=root,
@@ -88,6 +90,7 @@ class CliBuildMakeTests(unittest.TestCase):
                             'pathlib.Path(target).mkdir(exist_ok=True)\n' +
                             '(pathlib.Path(target) / "gv").write_bytes(b"new fixture binary")\n' +
                             '(pathlib.Path(target) / "gitvane-structural-helper").write_bytes(b"new fixture helper")\n' +
+                            '(pathlib.Path(target) / "schema").write_text("1\\n")\n' +
                             '(pathlib.Path(target) / "gv").chmod(0o700)\n' +
                             '(pathlib.Path(target) / "gitvane-structural-helper").chmod(0o700)\n' +
                             'sys.exit(int(os.environ["RESULT"]))\n')
@@ -105,6 +108,8 @@ class CliBuildMakeTests(unittest.TestCase):
                    'DAGGER_ENGINE=tcp://fixture.invalid:1234', f'MACOS_SDK={sdk}']
         if target is not None:
             command.append(f'CLI_TARGET={target}')
+        if pins is not None:
+            command.append(f'CLI_DEV_GUEST_PINS={pins}')
         result = subprocess.run(command,
                                 cwd=root, env={**os.environ, 'CAPTURE': str(capture),
                                                'RESULT': str(status), 'LOCK': str(lock),
@@ -198,6 +203,18 @@ class CliBuildMakeTests(unittest.TestCase):
         self.assertEqual((artifact.parent / install_cli.RELEASES / install_cli.CURRENT / 'gv').read_bytes(),
                          b'new fixture binary')
         self.assertEqual(artifact.with_name('gitvane-structural-helper').read_bytes(), b'new fixture helper')
+
+    def test_linux_target_forwards_dev_guest_pins(self):
+        result, capture, _, _ = self.invoke(target=MUSL_TARGET, pins='pins file.txt')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--dev-guest-pins=pins file.txt', json.loads(capture.read_text()))
+
+    def test_macos_target_refuses_dev_guest_pins(self):
+        result, capture, artifact, _ = self.invoke(pins='pins.txt')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('supports Linux targets only', result.stderr)
+        self.assertFalse(capture.exists())
+        self.assertEqual(artifact.read_bytes(), b'previous')
 
     def test_unsupported_target_never_dispatches(self):
         result, capture, artifact, _ = self.invoke(target='riscv64-unknown-linux-musl')

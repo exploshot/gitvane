@@ -26,6 +26,10 @@ def load_pins(path):
     crates = tomllib.loads(path.read_text()).get('crate', [])
     if not crates:
         raise ValueError(f'{path} pins no crates')
+    names = [crate['name'] for crate in crates]
+    duplicated = sorted({name for name in names if names.count(name) > 1})
+    if duplicated:
+        raise ValueError(f'{path} pins {duplicated} more than once')
     return crates
 
 
@@ -45,8 +49,13 @@ def archive_bytes(archive_directory, crate, fetch):
             raise ValueError(f"{url} does not match registry_sha256 of {crate['name']}")
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as partial:
-            partial.write(data)
-        os.replace(partial.name, path)
+            try:
+                partial.write(data)
+                partial.flush()
+                os.replace(partial.name, path)
+            except BaseException:
+                Path(partial.name).unlink(missing_ok=True)
+                raise
     data = path.read_bytes()
     if sha256(data) != crate['registry_sha256']:
         raise ValueError(f"{path} does not match registry_sha256 of {crate['name']}")

@@ -1,4 +1,5 @@
 #![cfg(unix)]
+mod build_window_tick;
 mod config;
 mod host_transport;
 mod owned_runtime;
@@ -455,9 +456,12 @@ async fn recover_agent_run_host(
         eprintln!("agent run host unavailable: {error}");
         return;
     }
-    if let Err(error) = reconcile_peer_commits(&host).await {
-        eprintln!("{BUS_RECONCILER_UNAVAILABLE}: {error}");
-    }
+    let reconciler = async {
+        if let Err(error) = reconcile_peer_commits(&host).await {
+            eprintln!("{BUS_RECONCILER_UNAVAILABLE}: {error}");
+        }
+    };
+    tokio::join!(reconciler, build_window_tick::run(&host, &scope));
 }
 
 async fn reconcile_peer_commits(host: &AgentRunHost) -> Result<()> {

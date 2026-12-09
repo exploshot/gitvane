@@ -7,6 +7,8 @@ use shared_types::multiplan::{
     MultiplanQuestionTransitionRequest, MultiplanSuggestionResolution,
     MultiplanSuggestionResolutionRequest,
 };
+use workspace_runtime::build_window;
+use workspace_runtime::multiplan;
 use workspace_runtime::multiplan_actions;
 use workspace_runtime::multiplan_questions::{self, LOCAL_DECISION_ACTOR};
 
@@ -414,9 +416,18 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 if revision.is_some() {
                     return Err(refused(MultiplanRejection::InvalidState).into());
                 }
-                let text = existing.as_ref().map_or_else(String::new, |window| {
-                    format!("{}\t{}\n", window.zone, window.local_start)
-                });
+                let text = match &existing {
+                    Some(window) => {
+                        let open = build_window::window_open_at_ms(window, now_ms()?)?;
+                        let queued =
+                            multiplan::load_queued_builds(&store, &multiplan_id).await?.len();
+                        format!(
+                            "{}\t{}\topen={open}\tqueued={queued}\n",
+                            window.zone, window.local_start
+                        )
+                    }
+                    None => String::new(),
+                };
                 return Output::new(MULTIPLAN_WINDOW, &existing, text);
             }
             let revision = revision.ok_or_else(|| refused(MultiplanRejection::InvalidState))?;

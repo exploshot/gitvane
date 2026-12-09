@@ -3,6 +3,7 @@ use crate::copy;
 use gitvane_core::dashboard_pull_requests::{DashboardPullRequestCounts, DashboardPullRequests};
 use shared_types::AgentRunId;
 use shared_types::pull_request_inbox::PrInboxBucket;
+use workspace_runtime::dashboard_actions::RecentAction;
 
 use crate::model::{MultiplanChoice, ReviewTarget, RowBody, RowView, RunRow};
 
@@ -26,6 +27,7 @@ pub enum SourceState<T> {
 pub enum QueueKind {
     PlanNeedsYou,
     RemoteClosed,
+    PathMissing,
     ReviewRequested,
     ChecksFailing,
     MergeConflicts,
@@ -45,6 +47,7 @@ pub enum QueueGroup {
 pub enum QueueTarget {
     Repository(String),
     Reconnect(String),
+    Relocate(String),
     Inbox,
     PullRequest(Box<ReviewTarget>),
     Programme(String),
@@ -66,6 +69,7 @@ impl QueueKind {
         match self {
             Self::PlanNeedsYou => copy::QUEUE_LABEL_PLAN,
             Self::RemoteClosed => copy::QUEUE_LABEL_REMOTE,
+            Self::PathMissing => copy::QUEUE_LABEL_MISSING,
             Self::ReviewRequested => copy::QUEUE_LABEL_REVIEW,
             Self::ChecksFailing => copy::QUEUE_LABEL_CHECKS,
             Self::MergeConflicts => copy::QUEUE_LABEL_CONFLICTS,
@@ -78,6 +82,7 @@ impl QueueKind {
         match self {
             Self::PlanNeedsYou => IconName::Layers,
             Self::RemoteClosed => IconName::Server,
+            Self::PathMissing => IconName::CircleX,
             Self::ReviewRequested | Self::ChecksFailing => IconName::GitPullRequest,
             Self::MergeConflicts => IconName::GitMerge,
             Self::AgentFinished => IconName::Bot,
@@ -88,7 +93,7 @@ impl QueueKind {
     pub const fn tone(self) -> BadgeTone {
         match self {
             Self::PlanNeedsYou | Self::MergeConflicts => BadgeTone::Warning,
-            Self::RemoteClosed | Self::ChecksFailing => BadgeTone::Danger,
+            Self::RemoteClosed | Self::PathMissing | Self::ChecksFailing => BadgeTone::Danger,
             Self::ReviewRequested | Self::BehindRemote => BadgeTone::Info,
             Self::AgentFinished => BadgeTone::Success,
         }
@@ -98,7 +103,9 @@ impl QueueKind {
         match self {
             Self::ReviewRequested | Self::ChecksFailing => QueueGroup::Reviews,
             Self::PlanNeedsYou | Self::AgentFinished => QueueGroup::Plans,
-            Self::RemoteClosed | Self::MergeConflicts | Self::BehindRemote => QueueGroup::Sync,
+            Self::RemoteClosed | Self::PathMissing | Self::MergeConflicts | Self::BehindRemote => {
+                QueueGroup::Sync
+            }
         }
     }
 }
@@ -163,6 +170,15 @@ fn row_items(row: &RowView) -> Vec<QueueItem> {
             copy::QUEUE_ACTION_RECONNECT.to_owned(),
             QueueTarget::Reconnect(row.path.clone()),
         )],
+        RowBody::Unavailable(message) if row.actions.primary == RecentAction::Relocate => {
+            vec![item(
+                QueueKind::PathMissing,
+                (*message).to_owned(),
+                None,
+                copy::QUEUE_ACTION_RELOCATE.to_owned(),
+                QueueTarget::Relocate(row.path.clone()),
+            )]
+        }
         RowBody::Loading | RowBody::Unavailable(_) | RowBody::Remote { live: true } => Vec::new(),
     }
 }

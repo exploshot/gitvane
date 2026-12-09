@@ -1,6 +1,7 @@
 use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, Stateful, div, px};
 use workspace_runtime::dashboard::RowFailureSource;
+use workspace_runtime::dashboard_actions::RecentAction;
 use workspace_runtime::dashboard_filter::EmptyReason;
 
 use crate::atoms::{SurfaceVariant, press, press_if, surface, text_action};
@@ -81,6 +82,7 @@ impl DashboardView {
     pub(super) fn render_recents(&self, cx: &Context<Self>) -> Div {
         let rows = self.sorted_rows().into_iter().map(|row| {
             let (action, path, removed) = (row.actions.primary, row.path.clone(), row.path.clone());
+            let relocated = row.path.clone();
             let pinned_path = row.path.clone();
             repository_row(
                 row,
@@ -91,6 +93,14 @@ impl DashboardView {
                 })),
                 Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.toggle_pin(pinned_path.clone(), cx)
+                })),
+                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.run_row_action(
+                        RecentAction::Relocate,
+                        relocated.clone(),
+                        RowFailureSource::Open,
+                        cx,
+                    )
                 })),
                 Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     window.focus(&this.queue_focus, cx);

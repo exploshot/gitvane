@@ -672,6 +672,28 @@ impl DashboardView {
         .detach();
     }
 
+    fn relocate_row(&mut self, path: String, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(directory_options(copy::RELOCATE_PROMPT));
+        let runtime = self.runtime.clone();
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let Some(chosen) = picked_paths(picked, &messages, cx).await.into_iter().next() else {
+                return;
+            };
+            let relocating = runtime.relocate_recent(path.clone(), chosen);
+            match track(&jobs, &messages, copy::JOB_RELOCATING_REPOSITORY, relocating, cx).await {
+                Ok(relocated) => {
+                    report_dropped_pin(relocated.dropped_pin, &this, &messages, cx);
+                    let pins = runtime.pinned();
+                    settle_pins(pins, &this, copy::PINS_LOAD_FAILED, &messages, cx).await;
+                }
+                Err(error) => Notice::failure(copy::RELOCATE_FAILED, &error).deliver(&messages, cx),
+            }
+        })
+        .detach();
+    }
+
     pub fn remove_recent(&mut self, path: String, cx: &mut Context<Self>) {
         self.remove_recent_then(path, |_| {}, cx)
     }
@@ -692,7 +714,8 @@ impl DashboardView {
                         view.pinned.remove(&entry.path);
                         view.model.queue.retain(|item| {
                             !matches!(&item.target, QueueTarget::Repository(path)
-                                | QueueTarget::Reconnect(path) if *path == entry.path)
+                                | QueueTarget::Reconnect(path)
+                                | QueueTarget::Relocate(path) if *path == entry.path)
                         });
                         cx.notify();
                     });
@@ -751,6 +774,7 @@ impl DashboardView {
                 None => self.open_row(path, source, cx),
             },
             RecentAction::Resume | RecentAction::Regrant => self.open_row(path, source, cx),
+            RecentAction::Relocate => self.relocate_row(path, cx),
             RecentAction::ReopenRemote => self.reopen_remote(path, cx),
             RecentAction::Remove => self.remove_recent(path, cx),
         }
@@ -760,6 +784,7 @@ impl DashboardView {
         match target {
             QueueTarget::Repository(path) => self.open_row(path, RowFailureSource::Attention, cx),
             QueueTarget::Reconnect(path) => self.reopen_remote(path, cx),
+            QueueTarget::Relocate(path) => self.relocate_row(path, cx),
             QueueTarget::Inbox => cx.emit(DashboardEvent::ShowPullRequests),
             QueueTarget::PullRequest(target) => cx.emit(DashboardEvent::ShowReview(*target)),
             QueueTarget::Programme(id) => cx.emit(DashboardEvent::ShowProgramme(id)),

@@ -138,7 +138,7 @@ use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
-use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::dashboard_session::{DashboardSession, RelocatedRepository};
 use workspace_runtime::dashboard_watch::DashboardWatches;
 use workspace_runtime::dependency_reads::fetch_dependency_origin;
 use workspace_runtime::flow_service::FlowService;
@@ -352,6 +352,7 @@ pub trait RepositoryActions: Send + Sync + 'static {
     fn open(&self, path: PathBuf) -> OpenFuture;
     fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry>;
     fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<Option<String>>;
+    fn relocate(&self, path: String, to: PathBuf) -> RuntimeFuture<RelocatedRepository>;
     fn pinned(&self) -> RuntimeFuture<HashSet<String>>;
     fn set_pinned(&self, path: String, pinned: bool) -> RuntimeFuture<HashSet<String>>;
 }
@@ -367,6 +368,11 @@ impl RepositoryActions for SessionActions {
     fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
         let session = Arc::clone(&self.0);
         Box::pin(async move { session.remove_recent(&path).await })
+    }
+
+    fn relocate(&self, path: String, to: PathBuf) -> RuntimeFuture<RelocatedRepository> {
+        let session = Arc::clone(&self.0);
+        Box::pin(async move { session.relocate_recent(&path, to).await })
     }
 
     fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<Option<String>> {
@@ -738,6 +744,10 @@ impl DashboardRuntime {
 
     pub fn remove_recent(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
         self.run(self.actions.remove(path))
+    }
+
+    pub fn relocate_recent(&self, path: String, to: PathBuf) -> RuntimeFuture<RelocatedRepository> {
+        self.run(self.actions.relocate(path, to))
     }
 
     pub fn restore_recent(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<Option<String>> {

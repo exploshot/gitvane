@@ -78,6 +78,11 @@ impl RemoteReopener for UnsupportedRemoteReopener {
     }
 }
 
+pub struct RelocatedRepository {
+    pub canonical: PathBuf,
+    pub dropped_pin: Option<String>,
+}
+
 pub struct DashboardSession {
     store: Arc<store::SqlStore>,
     scope: Arc<RepositoryScope>,
@@ -604,6 +609,19 @@ impl DashboardSession {
         self.service.clear_row_failure(path);
         self.service.refresh().await;
         Ok(removed)
+    }
+
+    pub async fn relocate_recent(&self, path: &str, to: PathBuf) -> Result<RelocatedRepository> {
+        let was_pinned = self.pinned().await?.contains(path);
+        let (canonical, dropped_pin) = self.open_recorded(to).await?;
+        let new_path = utf8_path(&canonical)?.to_owned();
+        if new_path != path {
+            self.remove_recent(path).await?;
+            if was_pinned {
+                self.set_pinned(&new_path, true).await?;
+            }
+        }
+        Ok(RelocatedRepository { canonical, dropped_pin })
     }
 
     pub async fn pinned(&self) -> Result<HashSet<String>> {

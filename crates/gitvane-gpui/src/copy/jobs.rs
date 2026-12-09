@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use crate::model::times::SECONDS_PER_MINUTE;
 
+pub const JOB_RELOCATING_REPOSITORY: &str = "Relocating repository";
 pub const JOB_OPENING_REPOSITORY: &str = "Opening repository";
 pub const JOB_UNTRACKED: &str = "A background job finished without being tracked";
 pub const JOBS_HEADING: &str = "Background jobs";

@@ -228,7 +228,7 @@ async fn flow_refusal_preserves_typed_stage_and_bounds_redacted_guest_tail() {
     )
     .await;
     let text = format!(
-        "{}\nAuthorization: Bearer secret-value\nlast guest failure\napi_key=another-secret\n\u{1b}[31mguest stopped",
+        "{}\nAuthorization: Bearer secret-value\nlast guest failure\napi_key=another-secret\nfatal \\x74oken=opaque123\n\u{1b}[31mguest stopped",
         "旧".repeat(4096)
     );
     write_tail(&store, directory.path(), &run, text).await;
@@ -241,6 +241,7 @@ async fn flow_refusal_preserves_typed_stage_and_bounds_redacted_guest_tail() {
     assert!(message.contains("last guest failure"));
     assert!(!message.contains("secret-value"));
     assert!(!message.contains("another-secret"));
+    assert!(!message.contains("opaque123"));
     assert!(!message.contains('\u{1b}'));
     let tail = message.split_once("Guest tail: ").expect("retained tail").1;
     assert!(!tail.is_empty());

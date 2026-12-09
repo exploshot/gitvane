@@ -289,6 +289,12 @@ impl AccountForm {
         self.visibility = Visibility::Open;
     }
 
+    pub fn prefill_email(&mut self, connection_id: &str, email: String) {
+        if self.editing.as_deref() == Some(connection_id) && self.email.is_empty() {
+            self.email = email;
+        }
+    }
+
     pub fn close(&mut self) {
         *self = Self { visibility: Visibility::Closed, ..Self::default() };
     }

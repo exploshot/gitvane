@@ -1139,6 +1139,21 @@ pub async fn list_connections_impl(
     blocking_store(move || store::list_tracker_connections(&store)).await
 }
 
+pub async fn jira_email_impl(
+    service: &TrackerService,
+    connection: &TrackerConnection,
+) -> Result<Option<String>, Error> {
+    if connection.source != TrackerSource::Jira {
+        return Ok(None);
+    }
+    let validated = ValidatedTrackerConnection::new(connection)?;
+    let jira_credentials = Arc::clone(&service.jira_credentials);
+    blocking_store(move || {
+        Ok(jira_credentials.load(&validated)?.map(|stored| stored.email().to_owned()))
+    })
+    .await
+}
+
 pub async fn connect_impl(
     service: &TrackerService,
     connection: TrackerConnection,

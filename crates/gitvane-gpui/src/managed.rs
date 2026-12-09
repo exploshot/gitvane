@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex};
 
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, connect_impl, connect_jira_impl, disconnect_impl,
-    get_bindings_impl, list_connections_impl, put_binding_admitted, put_binding_impl,
-    remove_binding_admitted, remove_binding_impl, remove_leftover_credentials_impl,
-    update_connection_impl,
+    get_bindings_impl, jira_email_impl, list_connections_impl, put_binding_admitted,
+    put_binding_impl, remove_binding_admitted, remove_binding_impl,
+    remove_leftover_credentials_impl, update_connection_impl,
 };
 use gitvane_core::model_providers::{self, ModelProviderLoginPhase, ModelProviderLoginStatus};
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
@@ -347,6 +347,11 @@ impl ManagedBackend {
             let transport = loader(&request)?;
             provider.connect_with_transport(request, transport).await.map(|_| ())
         })
+    }
+
+    pub fn tracker_email(&self, tracker: TrackerConnection) -> RuntimeFuture<Option<String>> {
+        let service = Arc::clone(&self.trackers);
+        run_on(&self.handle, async move { jira_email_impl(&service, &tracker).await })
     }
 
     pub fn trackers(&self) -> RuntimeFuture<Vec<TrackerConnection>> {

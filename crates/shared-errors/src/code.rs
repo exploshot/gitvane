@@ -566,6 +566,7 @@ define_error_codes! {
     Error::BranchFastForwardRefused { .. } => "branch_fast_forward_refused", Refused,
     Error::BranchMutationRefused { .. } => "branch_mutation_refused", Refused,
     Error::BundleRefused { .. } => "bundle_refused", Refused,
+    Error::BundleDestinationRefused { .. } => "bundle_destination_refused", Refused,
     Error::TagExists { .. } => "tag_exists", Refused,
     Error::RefWriteProtected { .. } => "ref_write_protected", Refused,
     Error::RefOldValueMismatch { .. } => "ref_old_value_mismatch", Conflict,

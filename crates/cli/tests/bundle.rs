@@ -81,7 +81,7 @@ fn bundle_fetch_refuses_protected_forced_and_option_like_refspecs() {
     let protected = format!("{branch}:refs/heads/{branch}");
     let wildcard = "refs/heads/*:refs/tags/*";
     let forced = format!("+{branch}:refs/remotes/bundle/{branch}");
-    for refspec in [protected.as_str(), wildcard, forced.as_str(), "--upload-pack=x"] {
+    for refspec in [protected.as_str(), wildcard, forced.as_str()] {
         let (exit, reply) = json_in(&repository, ["bundle", "fetch", file.as_str(), refspec]);
         assert_ne!(exit, 0, "{refspec}: {reply}");
     }

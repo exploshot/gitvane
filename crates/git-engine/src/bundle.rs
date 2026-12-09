@@ -9,7 +9,6 @@ use shared_types::{BundleCreateRequest, BundleFetchRequest, BundleHead, BundleRe
 use crate::git_environment::{
     GitEnvironmentPolicy, capture_capped_output, select_repository_location_with_optional_worktree,
 };
-use crate::ref_write::validated_ref_name;
 use crate::repository::open_repository;
 use crate::validation::validated_oid;
 
@@ -32,8 +31,8 @@ const GIT_CONFIG_FLAG: &str = "-c";
 const GIT_NO_AUTO_MAINTENANCE: &str = "maintenance.auto=false";
 const FORCE_PREFIX: char = '+';
 const REFSPEC_SEPARATOR: char = ':';
-const REFSPEC_WILDCARD: char = '*';
-const WILDCARD_PLACEHOLDER: &str = "x";
+const DESTINATION_PREFIX: &str = "refs/remotes/bundle/";
+const DESTINATION_ESCAPE: &str = "..";
 const END_OF_OPTIONS: &str = "--";
 const DEFAULT_REFSPEC: &str = "+refs/heads/*:refs/remotes/bundle/*";
 const HEAD_FIELD_SEPARATOR: char = ' ';
@@ -47,6 +46,8 @@ const PATH_TRAVERSAL: &str = "bundle path must not contain parent components";
 const PATH_INVALID: &str = "bundle path contains a NUL byte";
 const ARGUMENT_INVALID: &str =
     "revision or refspec must be non-empty, free of control characters and must not start with '-'";
+const HOST_PATH_REFUSED: &str =
+    "bundle files are read and written only by the invoking local caller, not a host runtime";
 const FORCE_REFSPEC: &str = "refspecs must not force-update; drop the leading '+'";
 const EMPTY_SOURCE: &str = "refspec source must not be empty";
 const ARGUMENT_COUNT: &str = "too many revisions or refspecs";
@@ -62,6 +63,7 @@ pub fn bundle_create(
     request: &BundleCreateRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<BundleReport, Error> {
+    require_local_caller(&request.file, environment)?;
     let file = absolute_path(&request.file)?;
     if request.revisions.is_empty() && !request.all {
         return Err(Error::Validation { reason: NO_REVISIONS.to_owned() });
@@ -79,14 +81,17 @@ pub fn bundle_create(
     list_heads(&repository, &file, &request.file, environment)
 }
 
-pub fn bundle_verify(repo_path: &str, file: &str) -> Result<BundleReport, Error> {
+pub fn bundle_verify(
+    repo_path: &str,
+    file: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<BundleReport, Error> {
+    require_local_caller(file, environment)?;
     let path = absolute_path(file)?;
     require_regular_file(&path, file)?;
     let repository = open_repository(repo_path)?;
-    let mut command = git_command(&repository, GitEnvironmentPolicy::ScrubInherited)?;
-    command.arg(GIT_BUNDLE).arg(GIT_VERIFY).arg(GIT_QUIET).arg(&path);
-    run(&mut command, BUNDLE_VERIFY, file)?;
-    list_heads(&repository, &path, file, GitEnvironmentPolicy::ScrubInherited)
+    verify(&repository, &path, file, environment)?;
+    list_heads(&repository, &path, file, environment)
 }
 
 pub fn bundle_fetch(
@@ -94,14 +99,13 @@ pub fn bundle_fetch(
     request: &BundleFetchRequest,
     environment: GitEnvironmentPolicy,
 ) -> Result<BundleReport, Error> {
+    require_local_caller(&request.file, environment)?;
     let path = absolute_path(&request.file)?;
     require_regular_file(&path, &request.file)?;
     require_arguments(&request.refspecs)?;
-    request.refspecs.iter().try_for_each(|refspec| require_unprotected_refspec(refspec))?;
+    request.refspecs.iter().try_for_each(|refspec| require_bundle_destination(refspec))?;
     let repository = open_repository(repo_path)?;
-    let mut verify = git_command(&repository, environment)?;
-    verify.arg(GIT_BUNDLE).arg(GIT_VERIFY).arg(GIT_QUIET).arg(&path);
-    run(&mut verify, BUNDLE_VERIFY, &request.file)?;
+    verify(&repository, &path, &request.file, environment)?;
     let mut command = git_command(&repository, environment)?;
     command
         .arg(GIT_FETCH)
@@ -117,6 +121,24 @@ pub fn bundle_fetch(
     command.args(&request.refspecs);
     run(&mut command, BUNDLE_FETCH, &request.file)?;
     list_heads(&repository, &path, &request.file, environment)
+}
+
+fn verify(
+    repository: &git2::Repository,
+    path: &Path,
+    file: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let mut command = git_command(repository, environment)?;
+    command.arg(GIT_BUNDLE).arg(GIT_VERIFY).arg(GIT_QUIET).arg(path);
+    run(&mut command, BUNDLE_VERIFY, file).map(drop)
+}
+
+fn require_local_caller(file: &str, environment: GitEnvironmentPolicy) -> Result<(), Error> {
+    match environment {
+        GitEnvironmentPolicy::HonourCaller => Ok(()),
+        GitEnvironmentPolicy::ScrubInherited => Err(refused(file, HOST_PATH_REFUSED)),
+    }
 }
 
 fn git_command(
@@ -193,7 +215,7 @@ fn require_arguments(arguments: &[String]) -> Result<(), Error> {
     if valid { Ok(()) } else { Err(Error::Validation { reason: ARGUMENT_INVALID.to_owned() }) }
 }
 
-fn require_unprotected_refspec(refspec: &str) -> Result<(), Error> {
+fn require_bundle_destination(refspec: &str) -> Result<(), Error> {
     if refspec.starts_with(FORCE_PREFIX) {
         return Err(Error::Validation { reason: FORCE_REFSPEC.to_owned() });
     }
@@ -203,8 +225,10 @@ fn require_unprotected_refspec(refspec: &str) -> Result<(), Error> {
     if source.is_empty() {
         return Err(Error::Validation { reason: EMPTY_SOURCE.to_owned() });
     }
-    let concrete = destination.replace(REFSPEC_WILDCARD, WILDCARD_PLACEHOLDER);
-    validated_ref_name(&concrete, false)
+    if destination.starts_with(DESTINATION_PREFIX) && !destination.contains(DESTINATION_ESCAPE) {
+        return Ok(());
+    }
+    Err(Error::BundleDestinationRefused { destination: destination.to_owned() })
 }
 
 fn refused(file: &str, detail: &str) -> Error {

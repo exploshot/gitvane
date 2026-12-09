@@ -933,6 +933,9 @@ pub enum Error {
     #[error("bundle '{file}' refused: {detail}")]
     BundleRefused { file: String, detail: String },
 
+    #[error("bundle fetch destination '{destination}' must stay under refs/remotes/bundle/")]
+    BundleDestinationRefused { destination: String },
+
     #[error("tag '{tag_name}' already exists")]
     TagExists { tag_name: String },
 

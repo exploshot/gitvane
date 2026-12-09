@@ -328,6 +328,8 @@ mod submodules;
 mod subtrees;
 #[path = "../suggestion_apply.rs"]
 mod suggestion_apply;
+#[path = "../bundle.rs"]
+mod bundle;
 #[path = "../tags.rs"]
 mod tags;
 #[path = "../transport_tls.rs"]

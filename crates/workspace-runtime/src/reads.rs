@@ -1906,7 +1906,7 @@ fn dispatch_read(
             Ok(ReadResult::ReadObject(git_engine::read_object(path, &object, content)?))
         }
         ReadOperation::BundleVerify { file } => {
-            Ok(ReadResult::BundleVerify(git_engine::bundle_verify(path, &file)?))
+            Ok(ReadResult::BundleVerify(git_engine::bundle_verify(path, &file, environment)?))
         }
         ReadOperation::ListTree { revision, path: tree_path, recursive } => {
             Ok(ReadResult::ListTree(git_engine::list_tree(

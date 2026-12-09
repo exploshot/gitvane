@@ -107,7 +107,7 @@
 #define CONFLICT_BUNDLE_SUFFIX ".json"
 #define CONFLICT_BUNDLE_NONCE_HEX_BYTES (PROFILE_NONCE_BYTES * 2)
 #define STAGED_CONFLICT_BUNDLE_MODE 0444
-#define BUNDLE_SNAPSHOT_DIRECTORY "/scratch"
+#define BUNDLE_SNAPSHOT_NAME "conflict-bundle"
 #define BUNDLE_SNAPSHOT_MODE 0600
 #define STAGED_BUNDLE_MISSING -1
 #define STAGED_BUNDLE_OPEN_FAILED -2
@@ -127,13 +127,13 @@
 #define BUNDLE_STEP_CLOSE_SOURCE "close source"
 #define BUNDLE_STEP_FCHMOD "fchmod"
 #define BUNDLE_STEP_FSYNC "fsync"
-#define BUNDLE_STEP_SOURCE_PATH "source path"
-#define BUNDLE_STEP_REOPEN "reopen read-only"
+#define BUNDLE_STEP_SNAPSHOT_PATH "snapshot path"
 #define BUNDLE_STEP_CLOSE_SNAPSHOT "close snapshot"
-#define BUNDLE_STEP_MOUNT_PATH "mount path"
+#define BUNDLE_STEP_BIND_SOURCE "bind source"
+#define BUNDLE_STEP_BIND_TARGET "bind target"
 #define BUNDLE_STEP_BIND "bind mount"
 #define BUNDLE_STEP_REMOUNT "read-only remount"
-#define BUNDLE_STEP_CLOSE_READONLY "close read-only"
+#define BUNDLE_STEP_SNAPSHOT_UNLINK "snapshot unlink"
 #define CAPABILITY_STEP_SECUREBITS "securebits"
 #define CAPABILITY_STEP_NO_NEW_PRIVS "no new privileges"
 #define CAPABILITY_STEP_CAPSET "capset"
@@ -1362,6 +1362,20 @@ static int bundle_refused(int diagnostic, const char *step, int error, int first
     return -1;
 }
 
+static void discard_snapshot(int diagnostic, const char *snapshot_path)
+{
+    if (unlink(snapshot_path) != 0) {
+        bundle_refused(diagnostic, BUNDLE_STEP_SNAPSHOT_UNLINK, errno, -1, -1);
+    }
+}
+
+static int snapshot_refused(int diagnostic, const char *step, int error,
+    const char *snapshot_path, int first, int second)
+{
+    discard_snapshot(diagnostic, snapshot_path);
+    return bundle_refused(diagnostic, step, error, first, second);
+}
+
 static int protect_staged_conflict_bundle(const struct task *task, int file,
     const char *path, uint64_t *actual_bytes, uint8_t actual_sha256[MOUNT_SHA256_BYTES],
     int diagnostic)
@@ -1387,8 +1401,14 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
         return bundle_refused(diagnostic, BUNDLE_STEP_NEGATIVE_SIZE, 0, file, -1);
     }
     mode_t staged_mode = metadata.st_mode & 0777;
-    int snapshot = open(BUNDLE_SNAPSHOT_DIRECTORY,
-        O_TMPFILE | O_EXCL | O_RDWR | O_CLOEXEC, BUNDLE_SNAPSHOT_MODE);
+    char snapshot_path[SETUP_STAGE_PATH_BYTES];
+    int length = snprintf(snapshot_path, sizeof(snapshot_path),
+        SETUP_AGENT_PREFIX "%ld/" BUNDLE_SNAPSHOT_NAME, (long)getpid());
+    if (length <= 0 || (size_t)length >= sizeof(snapshot_path)) {
+        return bundle_refused(diagnostic, BUNDLE_STEP_SNAPSHOT_PATH, 0, file, -1);
+    }
+    int snapshot = open(snapshot_path,
+        O_CREAT | O_EXCL | O_NOFOLLOW | O_RDWR | O_CLOEXEC, BUNDLE_SNAPSHOT_MODE);
     if (snapshot < 0) {
         return bundle_refused(diagnostic, BUNDLE_STEP_SNAPSHOT_OPEN, errno, file, -1);
     }
@@ -1400,15 +1420,16 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
         if (read_bytes < 0 && errno == EINTR) { continue; }
         if (read_bytes < 0 || (uint64_t)read_bytes
             > UINT64_MAX - *actual_bytes) {
-            return bundle_refused(diagnostic, BUNDLE_STEP_READ, errno, file, snapshot);
+            return snapshot_refused(diagnostic, BUNDLE_STEP_READ, errno,
+                snapshot_path, file, snapshot);
         }
         if (read_bytes == 0) { break; }
         mount_sha256_update(&hash, buffer, (size_t)read_bytes);
         *actual_bytes += (uint64_t)read_bytes;
         int advice = posix_fadvise(file, 0, 0, POSIX_FADV_DONTNEED);
         if (advice != 0) {
-            return bundle_refused(diagnostic, BUNDLE_STEP_FADVISE_SOURCE, advice,
-                file, snapshot);
+            return snapshot_refused(diagnostic, BUNDLE_STEP_FADVISE_SOURCE, advice,
+                snapshot_path, file, snapshot);
         }
         if (*actual_bytes > task->bundle_expected_bytes) { continue; }
         size_t offset = 0;
@@ -1416,68 +1437,77 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
             ssize_t written = write(snapshot, buffer + offset, (size_t)read_bytes - offset);
             if (written < 0 && errno == EINTR) { continue; }
             if (written <= 0) {
-                return bundle_refused(diagnostic, BUNDLE_STEP_WRITE, errno, file,
-                    snapshot);
+                return snapshot_refused(diagnostic, BUNDLE_STEP_WRITE, errno,
+                    snapshot_path, file, snapshot);
             }
             offset += (size_t)written;
         }
         if (fdatasync(snapshot) != 0) {
-            return bundle_refused(diagnostic, BUNDLE_STEP_FDATASYNC, errno, file,
-                snapshot);
+            return snapshot_refused(diagnostic, BUNDLE_STEP_FDATASYNC, errno,
+                snapshot_path, file, snapshot);
         }
         advice = posix_fadvise(snapshot, 0, 0, POSIX_FADV_DONTNEED);
         if (advice != 0) {
-            return bundle_refused(diagnostic, BUNDLE_STEP_FADVISE_SNAPSHOT, advice,
-                file, snapshot);
+            return snapshot_refused(diagnostic, BUNDLE_STEP_FADVISE_SNAPSHOT, advice,
+                snapshot_path, file, snapshot);
         }
     }
     if (close(file) != 0) {
-        return bundle_refused(diagnostic, BUNDLE_STEP_CLOSE_SOURCE, errno, -1, snapshot);
+        return snapshot_refused(diagnostic, BUNDLE_STEP_CLOSE_SOURCE, errno,
+            snapshot_path, -1, snapshot);
     }
     mount_sha256_finish(&hash, actual_sha256);
     if (task->bundle_expected_bytes != *actual_bytes
         || memcmp(task->bundle_expected_sha256, actual_sha256,
             MOUNT_SHA256_BYTES) != 0) {
-        close(snapshot); return STAGED_BUNDLE_MISMATCH;
+        close(snapshot);
+        discard_snapshot(diagnostic, snapshot_path);
+        return STAGED_BUNDLE_MISMATCH;
     }
     if (fchmod(snapshot, STAGED_CONFLICT_BUNDLE_MODE) != 0) {
-        return bundle_refused(diagnostic, BUNDLE_STEP_FCHMOD, errno, snapshot, -1);
+        return snapshot_refused(diagnostic, BUNDLE_STEP_FCHMOD, errno,
+            snapshot_path, snapshot, -1);
     }
     if (fsync(snapshot) != 0) {
-        return bundle_refused(diagnostic, BUNDLE_STEP_FSYNC, errno, snapshot, -1);
+        return snapshot_refused(diagnostic, BUNDLE_STEP_FSYNC, errno,
+            snapshot_path, snapshot, -1);
     }
-    char source[SETUP_STAGE_PATH_BYTES];
-    int length = snprintf(source, sizeof(source), "/proc/self/fd/%d", snapshot);
-    if (length <= 0 || (size_t)length >= sizeof(source)) {
-        return bundle_refused(diagnostic, BUNDLE_STEP_SOURCE_PATH, 0, snapshot, -1);
-    }
-    int readonly = open(source, O_RDONLY | O_CLOEXEC);
-    int open_error = errno;
-    int writer_closed = close(snapshot);
-    int close_error = errno;
-    if (readonly < 0) {
-        return bundle_refused(diagnostic, BUNDLE_STEP_REOPEN, open_error, -1, -1);
-    }
-    if (writer_closed != 0) {
-        return bundle_refused(diagnostic, BUNDLE_STEP_CLOSE_SNAPSHOT, close_error,
-            readonly, -1);
+    if (close(snapshot) != 0) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_CLOSE_SNAPSHOT, errno,
+            snapshot_path, -1, -1);
     }
     if (staged_mode != STAGED_CONFLICT_BUNDLE_MODE) {
-        return bundle_refused(diagnostic, BUNDLE_STEP_MODE, (int)staged_mode,
-            readonly, -1);
+        return snapshot_refused(diagnostic, BUNDLE_STEP_MODE, (int)staged_mode,
+            snapshot_path, -1, -1);
     }
-    length = snprintf(source, sizeof(source), "/proc/self/fd/%d", readonly);
-    if (length <= 0 || (size_t)length >= sizeof(source) || path == NULL) {
-        return bundle_refused(diagnostic, BUNDLE_STEP_MOUNT_PATH, 0, readonly, -1);
+    struct stat bind_source;
+    if (lstat(snapshot_path, &bind_source) != 0) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_BIND_SOURCE, errno,
+            snapshot_path, -1, -1);
     }
-    if (mount(source, path, NULL, MS_BIND, NULL) != 0) {
-        return bundle_refused(diagnostic, BUNDLE_STEP_BIND, errno, readonly, -1);
+    if (!S_ISREG(bind_source.st_mode) || bind_source.st_nlink != 1) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_BIND_SOURCE, 0,
+            snapshot_path, -1, -1);
+    }
+    struct stat bind_target;
+    if (path == NULL || lstat(path, &bind_target) != 0) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_BIND_TARGET,
+            path == NULL ? 0 : errno, snapshot_path, -1, -1);
+    }
+    if (!S_ISREG(bind_target.st_mode)) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_BIND_TARGET, 0,
+            snapshot_path, -1, -1);
+    }
+    if (mount(snapshot_path, path, NULL, MS_BIND, NULL) != 0) {
+        return snapshot_refused(diagnostic, BUNDLE_STEP_BIND, errno, snapshot_path,
+            -1, -1);
     }
     if (mount(NULL, path, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) != 0) {
-        return bundle_refused(diagnostic, BUNDLE_STEP_REMOUNT, errno, readonly, -1);
+        return snapshot_refused(diagnostic, BUNDLE_STEP_REMOUNT, errno,
+            snapshot_path, -1, -1);
     }
-    if (close(readonly) != 0) {
-        return bundle_refused(diagnostic, BUNDLE_STEP_CLOSE_READONLY, errno, -1, -1);
+    if (unlink(snapshot_path) != 0) {
+        return bundle_refused(diagnostic, BUNDLE_STEP_SNAPSHOT_UNLINK, errno, -1, -1);
     }
     return 1;
 }

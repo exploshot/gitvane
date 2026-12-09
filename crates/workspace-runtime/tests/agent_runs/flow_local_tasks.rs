@@ -445,7 +445,7 @@ async fn assert_missing_cleanup(
 }
 
 #[tokio::test]
-async fn cleanup_accepts_only_durably_owned_planner_registrations() {
+async fn cleanup_accepts_only_durably_owned_run_registrations() {
     let fixture = fixture().await;
     let missing = AgentRunId::generate().expect("registered planner ID");
     let mut review = linked_review(&fixture, missing).await;

@@ -18,7 +18,7 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
 use crate::data_dir;
-use crate::reply::{Failure, Output, expect_mutation};
+use crate::reply::{Failure, OperationResult, Output, expect_mutation};
 use crate::target::Target;
 use crate::views;
 
@@ -38,12 +38,6 @@ const REPORT_FIELD_LIMIT: usize = 160;
 const FINDINGS_LIMIT: usize = 1024;
 const UNROUTED_READ: &str = "dependency command issued a read that is not a dependency read";
 const TOO_MANY_FINDINGS: &str = "dependency comparison exceeds the output bound";
-
-#[derive(Serialize)]
-struct OperationResult<'a, T: Serialize> {
-    operation: &'static str,
-    data: &'a T,
-}
 
 fn output<T: Serialize>(
     command: &'static str,

@@ -1509,13 +1509,12 @@ fn validate_dependency_directory(source: &Path, budget: &mut CopyBudget) -> Resu
     validate_dependency_entry(&root, Path::new(""), budget, &mut BTreeSet::new(), 0)
 }
 
-fn validate_dependency_entry(
+fn admit_dependency_entry(
     root: &Path,
     relative: &Path,
     budget: &mut CopyBudget,
-    ancestors: &mut BTreeSet<PathBuf>,
     depth: usize,
-) -> Result<(), ()> {
+) -> Result<(PathBuf, fs::Metadata), ()> {
     budget.entries = budget.entries.checked_add(1).ok_or(())?;
     if budget.entries > MAX_DEPENDENCY_COPY_ENTRIES || depth > MAX_DEPENDENCY_COPY_DEPTH {
         return Err(());
@@ -1525,6 +1524,17 @@ fn validate_dependency_entry(
         return Err(());
     }
     let metadata = fs::metadata(&source).map_err(|_| ())?;
+    Ok((source, metadata))
+}
+
+fn validate_dependency_entry(
+    root: &Path,
+    relative: &Path,
+    budget: &mut CopyBudget,
+    ancestors: &mut BTreeSet<PathBuf>,
+    depth: usize,
+) -> Result<(), ()> {
+    let (source, metadata) = admit_dependency_entry(root, relative, budget, depth)?;
     if metadata.is_dir() {
         if !ancestors.insert(source.clone()) {
             return Err(());
@@ -1721,15 +1731,7 @@ fn copy_dependency_entry(
     ancestors: &mut BTreeSet<PathBuf>,
     depth: usize,
 ) -> Result<(), ()> {
-    budget.entries = budget.entries.checked_add(1).ok_or(())?;
-    if budget.entries > MAX_DEPENDENCY_COPY_ENTRIES || depth > MAX_DEPENDENCY_COPY_DEPTH {
-        return Err(());
-    }
-    let source = root.join(relative).canonicalize().map_err(|_| ())?;
-    if !source.starts_with(root) {
-        return Err(());
-    }
-    let metadata = fs::metadata(&source).map_err(|_| ())?;
+    let (source, metadata) = admit_dependency_entry(root, relative, budget, depth)?;
     if metadata.is_dir() {
         if !ancestors.insert(source.clone()) {
             return Err(());

@@ -136,15 +136,7 @@ impl RunServices {
         };
         if failed.state == RunState::Failed {
             self.store.release_agent_run_pending_output(run_id).await?;
-            if failed.worktree_id.is_some() && failed.disposition == WorktreeDisposition::Active {
-                let current = self.store.get_agent_run(run_id).await?;
-                transition_record_async(
-                    self.store.as_ref(),
-                    &current,
-                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-                )
-                .await?;
-            }
+            self.retain_active_worktree(failed).await?;
         }
         #[cfg(feature = "test-support")]
         self.state_notify.notify_waiters();

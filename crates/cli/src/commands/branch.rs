@@ -429,39 +429,6 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
     match command {
         BranchCommand::Integrate { command } => integrate::run(command, target).await,
         BranchCommand::Hygiene {
-            command:
-                Some(HygieneCommand::Classify {
-                    base: classify_base,
-                    stale_after_days: classify_stale_after_days,
-                }),
-            base,
-            stale_after_days,
-            cleanup,
-            dry_run,
-            include_ignored,
-            fresh_grace,
-        } => {
-            if base.is_some()
-                || stale_after_days.is_some()
-                || cleanup
-                || dry_run
-                || include_ignored
-                || fresh_grace.is_some()
-            {
-                return Err(shared_errors::Error::Validation {
-                    reason: MUTATION_HYGIENE_FLAGS.to_owned(),
-                }
-                .into());
-            }
-            classify_hygiene(
-                target,
-                classify_base,
-                classify_stale_after_days,
-                HYGIENE_CLASSIFY_COMMAND,
-            )
-            .await
-        }
-        BranchCommand::Hygiene {
             command: Some(command),
             base,
             stale_after_days,
@@ -482,7 +449,12 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
                 }
                 .into());
             }
-            hygiene_mutation(command, target).await
+            match command {
+                HygieneCommand::Classify { base, stale_after_days } => {
+                    classify_hygiene(target, base, stale_after_days, HYGIENE_CLASSIFY_COMMAND).await
+                }
+                command => hygiene_mutation(command, target).await,
+            }
         }
         BranchCommand::Hygiene {
             command: None,

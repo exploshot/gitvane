@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use git2::{Diff, DiffFindOptions, DiffOptions, ErrorCode, ObjectType, Oid, Patch};
+use git2::{Diff, DiffFindOptions, ErrorCode, ObjectType, Oid, Patch};
 use regex::bytes::{Regex, RegexBuilder};
 use shared_errors::Error;
 use shared_types::{
@@ -83,13 +83,8 @@ pub fn search_history(
                 git_err(OPERATION, error)
             }
         })?;
-        let mut options = DiffOptions::new();
-        if let Some(path) = path.as_ref() {
-            options.pathspec(path.as_path());
-            options.disable_pathspec_match(true);
-        }
         let mut diff = repo
-            .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut options))
+            .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)
             .map_err(|error| git_err(OPERATION, error))?;
         if diff.deltas().count() > MAX_DELTAS {
             truncated = true;
@@ -167,7 +162,8 @@ fn commit_matches(
             continue;
         }
         if path.is_some_and(|path| {
-            delta.old_file().path() != Some(path) && delta.new_file().path() != Some(path)
+            !delta.old_file().path().is_some_and(|candidate| candidate.starts_with(path))
+                && !delta.new_file().path().is_some_and(|candidate| candidate.starts_with(path))
         }) {
             continue;
         }

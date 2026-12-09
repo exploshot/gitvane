@@ -3,7 +3,7 @@ use std::ops::Range;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Div, HighlightStyle, Hsla, SharedString, Stateful, StyledText,
-    Window, div, px, rgb, transparent_black,
+    Window, div, px, relative, rgb, transparent_black,
 };
 
 use shared_types::pr_query::PrQueryState;
@@ -73,7 +73,9 @@ fn title_text(title: &str, marks: &[Range<usize>]) -> StyledText {
 fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<AnyElement> {
     let mut items: Vec<AnyElement> = Vec::new();
     items.extend(
-        options.shows_repository.then(|| meta_text(row.repository.clone()).into_any_element()),
+        options
+            .shows_repository
+            .then(|| meta_text(row.repository.clone()).min_w_0().truncate().into_any_element()),
     );
     items.extend(row.author.as_deref().map(|author| {
         author_chip(&row.key, author, row.author_picture.clone()).into_any_element()
@@ -111,7 +113,9 @@ fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<
 fn compact_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<AnyElement> {
     let mut items: Vec<AnyElement> = Vec::new();
     items.extend(
-        options.shows_repository.then(|| meta_text(row.repository.clone()).into_any_element()),
+        options
+            .shows_repository
+            .then(|| meta_text(row.repository.clone()).min_w_0().truncate().into_any_element()),
     );
     items.extend(row.detail.ci.as_ref().map(|ci| ci_pill(&row.key, ci).into_any_element()));
     items.extend(
@@ -175,7 +179,14 @@ pub fn pull_request_row(
         .on_click(on_click);
     let meta_line = div().flex().overflow_hidden().items_center().gap_2();
     if compact {
-        body.child(headline.child(meta_line.flex_none().children(compact_items(row, &options))))
+        body.child(
+            headline.child(
+                meta_line
+                    .min_w_0()
+                    .max_w(relative(theme::REPO_PR_COMPACT_META_MAX_FRACTION))
+                    .children(compact_items(row, &options)),
+            ),
+        )
     } else {
         body.child(headline).child(meta_line.children(meta_items(row, &options)))
     }

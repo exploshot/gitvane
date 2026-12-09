@@ -21,6 +21,8 @@ pub const MULTIPLAN_EMPTY: &str = "No multiplans";
 pub const MULTIPLAN_QUEUE: &str = "Work queue";
 pub const MULTIPLAN_ACTION_APPROVE: &str = "Approve";
 pub const MULTIPLAN_ACTION_VIEW: &str = "View";
+pub const MULTIPLAN_NEARBY_SEARCH_PLACEHOLDER: &str =
+    "Search pull requests by key, title, or repository";
 pub const MULTIPLAN_SEARCH_PLACEHOLDER: &str = "Search work queue by key, title, or repository";
 pub const MULTIPLAN_NO_MATCH: &str = "No work queue PRs match this search.";
 pub const MULTIPLAN_NEXT: &str = "Do next";

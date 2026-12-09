@@ -725,6 +725,7 @@ pub struct MultiplanTab {
     nearby: Vec<MultiplanPr>,
     pub(crate) nearby_loaded: bool,
     nearby_selected: BTreeSet<String>,
+    nearby_query: String,
     pub(crate) popover: Option<MultiplanPopover>,
     pub(crate) goal_editing: bool,
     repository_filter: Option<String>,
@@ -760,6 +761,7 @@ impl Default for MultiplanTab {
             nearby: Vec::new(),
             nearby_loaded: false,
             nearby_selected: BTreeSet::new(),
+            nearby_query: String::new(),
             popover: None,
             goal_editing: false,
             repository_filter: None,
@@ -1024,7 +1026,25 @@ impl MultiplanTab {
     }
 
     pub fn nearby(&self) -> Vec<(&MultiplanPr, MultiplanRepositoryLabel)> {
-        self.nearby.iter().map(|pr| (pr, repository_label(pr))).collect()
+        let needle = self.nearby_query.trim().to_lowercase();
+        self.nearby
+            .iter()
+            .map(|pr| (pr, repository_label(pr)))
+            .filter(|(pr, repository)| {
+                [&pr.key, &pr.title, &repository.name]
+                    .into_iter()
+                    .chain(repository.path.as_ref())
+                    .any(|field| field.to_lowercase().contains(&needle))
+            })
+            .collect()
+    }
+
+    pub fn nearby_query_is_empty(&self) -> bool {
+        self.nearby_query.is_empty()
+    }
+
+    pub fn set_nearby_query(&mut self, query: String) {
+        self.nearby_query = query;
     }
 
     pub fn picked_pr(&self) -> Option<&str> {

@@ -146,6 +146,7 @@ pub struct PullRequestPanel {
     query: String,
     search: Option<SearchInput>,
     multiplan_search: Option<SearchInput>,
+    nearby_search: Option<SearchInput>,
     selected: Option<String>,
     scroll: ScrollHandle,
     detail: SplitLayout,
@@ -186,6 +187,7 @@ impl PullRequestPanel {
             query: String::new(),
             search: None,
             multiplan_search: None,
+            nearby_search: None,
             selected: None,
             scroll: ScrollHandle::new(),
             detail: SplitLayout::new(SplitSide::PullRequest),
@@ -670,6 +672,22 @@ impl PullRequestPanel {
             cx.notify();
             return true;
         }
+        if let Some(search) = self
+            .nearby_search
+            .as_ref()
+            .filter(|search| search.state().focus_handle(cx).is_focused(window))
+        {
+            match search_key(event.keystroke.key.as_str(), self.multiplan.nearby_query_is_empty()) {
+                SearchKey::Release => window.focus(&self.focus, cx),
+                SearchKey::Clear => {
+                    search.set_value("", window, cx);
+                    self.multiplan.set_nearby_query(String::new());
+                }
+                SearchKey::Ignore => {}
+            }
+            cx.notify();
+            return true;
+        }
         let Some(search) = self.search.as_ref().filter(|_| self.search_focused(window, cx)) else {
             return false;
         };
@@ -813,6 +831,13 @@ impl Render for PullRequestPanel {
             cx,
             |view, query| view.multiplan.set_query(query),
         );
+        let nearby_search = search_state(
+            &mut self.nearby_search,
+            copy::MULTIPLAN_NEARBY_SEARCH_PLACEHOLDER,
+            window,
+            cx,
+            |view, query| view.multiplan.set_nearby_query(query),
+        );
         let on_action: SavedHandler = forward(cx.entity(), Self::saved_action);
         let on_panel = |action: fn(&mut Self, &mut Context<Self>)| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| action(this, cx)))
@@ -846,6 +871,7 @@ impl Render for PullRequestPanel {
                 MultiplanHandlers {
                     on_action: &on_multiplan,
                     search: &multiplan_search,
+                    nearby_search: &nearby_search,
                     canvas_bounds: &self.graph_bounds,
                     canvas_focus: &self.graph_focus,
                     on_canvas: &on_canvas,

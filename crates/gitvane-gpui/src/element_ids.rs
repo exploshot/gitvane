@@ -2149,7 +2149,6 @@ pub const REVIEW_MARK_TOGGLE_ID: &str = "review-mark-toggle";
 pub const REVIEW_SIDE_BODY_ID: &str = "review-side-body";
 pub const REVIEW_CHECK_LOG_LIST_ID: &str = "review-check-log-list";
 pub const REVIEW_CHECK_LOG_CLOSE_ID: &str = "review-check-log-close";
-pub const REVIEW_CHECK_LOG_STEPS_ID: &str = "review-check-log-steps";
 pub const REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID: &str = "review-check-log-previous-error";
 pub const REVIEW_CHECK_LOG_NEXT_ERROR_ID: &str = "review-check-log-next-error";
 pub const REVIEW_CHECK_LOG_TIMESTAMPS_ID: &str = "review-check-log-timestamps";
@@ -2158,7 +2157,6 @@ pub const REVIEW_CHECK_LOG_COPY_ID: &str = "review-check-log-copy";
 pub const REVIEW_CHECK_LOG_FOLD_ID: &str = "review-check-log-fold";
 pub const REVIEW_CHECK_LOG_MODAL_SELECTOR: &str = "review-check-log-modal";
 const REVIEW_CHECK_LOG_GROUP_PREFIX: &str = "review-check-log-group-";
-const REVIEW_CHECK_LOG_STEP_PREFIX: &str = "review-check-log-step-";
 pub const REVIEW_CHECK_LOG_BROWSER_ID: &str = "review-check-log-browser";
 pub const REVIEW_CHECK_LOG_RERUN_ID: &str = "review-check-log-rerun";
 pub const REVIEW_CHECK_LOG_EMPTY_SELECTOR: &str = "review-check-log-empty";
@@ -2334,10 +2332,6 @@ pub fn review_check_bar_id(index: usize) -> SharedString {
 
 pub fn review_check_log_group_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_CHECK_LOG_GROUP_PREFIX}{index}"))
-}
-
-pub fn review_check_log_step_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REVIEW_CHECK_LOG_STEP_PREFIX}{index}"))
 }
 
 pub fn review_check_id(index: usize) -> SharedString {

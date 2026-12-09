@@ -99,7 +99,6 @@ pub enum ReviewAction {
     ToggleCheckLogTimestamps,
     CollapseCheckLogGroups(bool),
     ToggleCheckLogGroup(usize),
-    SelectCheckLogGroup(usize),
     SetMode(ReviewMode),
     SaveDraftComment,
     CancelDraftComment,

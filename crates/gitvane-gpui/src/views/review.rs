@@ -2673,9 +2673,6 @@ impl ReviewView {
             ReviewAction::ToggleCheckLogGroup(group) => {
                 self.with_check_log(|log| log.toggle_group(group))
             }
-            ReviewAction::SelectCheckLogGroup(group) => {
-                self.with_check_log(|log| log.select_group(group))
-            }
             ReviewAction::SaveDraftComment => self.save_draft_comment(cx),
             ReviewAction::CommentNow => self.comment_now(cx),
             ReviewAction::OpenConversationComment => {

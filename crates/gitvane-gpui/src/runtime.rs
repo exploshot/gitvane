@@ -42,7 +42,7 @@ use gitvane_core::provider_commands::{
     write_provider_review_comment_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
-use gitvane_core::provider_service::ProviderService;
+use gitvane_core::provider_service::{Connection, ProviderService};
 use gitvane_core::pull_request_issue_links::{
     connected_pull_request_scope, set_pull_request_issue,
 };
@@ -147,6 +147,7 @@ use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::dashboard_watch::DashboardWatches;
 use workspace_runtime::dependency_reads::fetch_dependency_origin;
+use workspace_runtime::flow_execution::FlowNodeRunner;
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
@@ -795,6 +796,30 @@ struct RunServicesSlot {
     bus: Option<BusService>,
 }
 
+async fn linked_connection(
+    providers: Option<RepositoryProviders>,
+    path: PathBuf,
+) -> Result<Option<(ProviderRepository, Arc<Connection>)>> {
+    local_path(&path)?;
+    let Some(providers) = providers else {
+        return Ok(None);
+    };
+    let Some(repository) = resolve_linked_repository(&providers.environment, path).await? else {
+        return Ok(None);
+    };
+    let connection = providers.environment.provider().connection(&repository.connection_id).await?;
+    Ok(Some((repository, connection)))
+}
+
+fn live_runner(
+    slot: &RunServicesSlot,
+    session: &DashboardSession,
+) -> Result<Arc<dyn FlowNodeRunner>> {
+    let services = resolve_run_services(slot, session)?;
+    let guest = flow_start::installed_check_guest()?;
+    Ok(flow_start::live_flow_runner(services, session.store(), guest, session.repository_scope()))
+}
+
 fn resolve_run_services(
     slot: &RunServicesSlot,
     session: &DashboardSession,
@@ -919,14 +944,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         let cell = Arc::clone(&self.run_services);
         run_on(&self.handle, async move {
-            let services = resolve_run_services(&cell, &session)?;
-            let guest = flow_start::installed_check_guest()?;
-            let runner = flow_start::live_flow_runner(
-                services,
-                session.store(),
-                guest,
-                session.repository_scope(),
-            );
+            let runner = live_runner(&cell, &session)?;
             flow_start::start_flow(session.store(), runner, flow_id, version, package).await
         })
     }
@@ -940,14 +958,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         let cell = Arc::clone(&self.run_services);
         run_on(&self.handle, async move {
-            let services = resolve_run_services(&cell, &session)?;
-            let guest = flow_start::installed_check_guest()?;
-            let runner = flow_start::live_flow_runner(
-                services,
-                session.store(),
-                guest,
-                session.repository_scope(),
-            );
+            let runner = live_runner(&cell, &session)?;
             let service = FlowService::new(session.store(), runner);
             match decision {
                 FlowDecision::Approve => service.approve_remote(id, revision).await,
@@ -1147,16 +1158,9 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Option<(ProviderRepository, ProviderKind)>> {
         let providers = self.providers.clone();
         run_on(&self.handle, async move {
-            local_path(&path)?;
-            let Some(providers) = providers else {
+            let Some((repository, connection)) = linked_connection(providers, path).await? else {
                 return Ok(None);
             };
-            let Some(repository) = resolve_linked_repository(&providers.environment, path).await?
-            else {
-                return Ok(None);
-            };
-            let connection =
-                providers.environment.provider().connection(&repository.connection_id).await?;
             Ok(Some((repository, connection.account.kind)))
         })
     }
@@ -1167,16 +1171,9 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Option<EmailLoginsOutcome>> {
         let providers = self.providers.clone();
         run_on(&self.handle, async move {
-            local_path(&path)?;
-            let Some(providers) = providers else {
+            let Some((repository, connection)) = linked_connection(providers, path).await? else {
                 return Ok(None);
             };
-            let Some(repository) = resolve_linked_repository(&providers.environment, path).await?
-            else {
-                return Ok(None);
-            };
-            let connection =
-                providers.environment.provider().connection(&repository.connection_id).await?;
             let identity = repository_identity(connection.adapter.scope(), &repository)?;
             connection.adapter.github_email_logins(&identity).await.map(Some)
         })

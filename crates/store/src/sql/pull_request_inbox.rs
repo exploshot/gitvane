@@ -195,6 +195,31 @@ fn find_state(
         .map(|record| record.value))
 }
 
+fn status_severity(status: PullRequestInboxStatus) -> u8 {
+    match status {
+        PullRequestInboxStatus::Complete | PullRequestInboxStatus::Truncated => 0,
+        PullRequestInboxStatus::Partial => 1,
+        PullRequestInboxStatus::Failed => 2,
+    }
+}
+
+fn worse_state(
+    open: Option<PullRequestInboxState>,
+    recent: Option<PullRequestInboxState>,
+) -> Option<PullRequestInboxState> {
+    match (open, recent) {
+        (Some(open), Some(recent)) => {
+            if status_severity(recent.status) > status_severity(open.status) {
+                Some(recent)
+            } else {
+                Some(open)
+            }
+        }
+        (open, None) => open,
+        (None, recent) => recent,
+    }
+}
+
 fn stage_state(
     writes: &mut WriteSet,
     state: &PullRequestInboxState,
@@ -792,9 +817,9 @@ pub fn list_pull_request_inbox(
     let mut states = Vec::new();
     for account in &accounts {
         for state_bucket in BUCKETS {
-            if let Some(state) =
-                find_state(snapshot, account, state_bucket, PrInboxStateScope::Open)?
-            {
+            let open = find_state(snapshot, account, state_bucket, PrInboxStateScope::Open)?;
+            let recent = find_state(snapshot, account, state_bucket, PrInboxStateScope::Recent)?;
+            if let Some(state) = worse_state(open, recent) {
                 states.push(state);
             }
         }

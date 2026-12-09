@@ -308,6 +308,7 @@ fn inline_note(body: &str) -> GitlabDraftNote {
             body: body.into(),
         },
         None,
+        Some("@@ -1,0 +7,1 @@\n+added\n"),
     )
     .unwrap()
 }

@@ -60,6 +60,10 @@ const GITLAB_MERGE_WEB_SEGMENT: &str = "merge_requests";
 const GITLAB_BINARY_ROW_PREFIX: &str = "Binary files ";
 const GITLAB_BINARY_ROW_SUFFIX: &str = " differ";
 const GITLAB_HUNK_PREFIX: &str = "@@";
+const GITLAB_LINE_TYPE_OLD: &str = "old";
+const GITLAB_LINE_TYPE_NEW: &str = "new";
+const GITLAB_OLD_LINE_KEY: &str = "old_line";
+const GITLAB_NEW_LINE_KEY: &str = "new_line";
 
 // see NGG-321, NGG-613
 const GITLAB_ORDER_BY_KEY: &str = "order_by";
@@ -160,6 +164,7 @@ impl GitlabDraftNote {
         version: &DiffVersion,
         comment: DraftComment,
         previous_path: Option<&str>,
+        patch: Option<&str>,
     ) -> Result<Self> {
         ReviewDraft {
             body: String::new(),
@@ -181,30 +186,112 @@ impl GitlabDraftNote {
             Some(path) => wire::repository_relative_path(path, "previous comment path")?,
             None => file.clone(),
         };
+        let patch = patch.ok_or_else(|| wire::rejected("comment patch"))?;
+        let target = locate_line(patch, comment.side, comment.line)?;
         let mut position = json!({"position_type":"text","base_sha":base,"head_sha":version.head_oid,"start_sha":start,"old_path":old_path,"new_path":file});
-        match comment.side {
-            DiffSide::Original => position["old_line"] = json!(comment.line),
-            DiffSide::Modified => position["new_line"] = json!(comment.line),
-        }
+        target.write_lines(&mut position);
         if let Some(start_line) = comment.start_line.filter(|start| *start != comment.line) {
             if start_line == 0 || start_line > comment.line {
                 return Err(wire::rejected("comment start line"));
             }
+            let start_target = locate_line(patch, comment.side, start_line)?;
             position["line_range"] = json!({
-                "start": line_range_end(&file, comment.side, start_line),
-                "end": line_range_end(&file, comment.side, comment.line),
+                "start": start_target.range_end(&file),
+                "end": target.range_end(&file),
             });
         }
         Ok(Self { payload: json!({"note":comment.body,"position":position}) })
     }
 }
 
-fn line_range_end(file: &str, side: DiffSide, line: u64) -> Value {
-    let line_code = format!("{:x}_{line}_{line}", Sha1::digest(file.as_bytes()));
-    match side {
-        DiffSide::Original => json!({"line_code":line_code,"type":"old","old_line":line}),
-        DiffSide::Modified => json!({"line_code":line_code,"type":"new","new_line":line}),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PatchLineKind {
+    Added,
+    Removed,
+    Context,
+}
+
+struct PatchLine {
+    kind: PatchLineKind,
+    old: u64,
+    new: u64,
+}
+
+impl PatchLine {
+    fn write_lines(&self, target: &mut Value) {
+        if self.kind != PatchLineKind::Added {
+            target[GITLAB_OLD_LINE_KEY] = json!(self.old);
+        }
+        if self.kind != PatchLineKind::Removed {
+            target[GITLAB_NEW_LINE_KEY] = json!(self.new);
+        }
     }
+
+    fn range_end(&self, file: &str) -> Value {
+        let line_type = match self.kind {
+            PatchLineKind::Added => json!(GITLAB_LINE_TYPE_NEW),
+            PatchLineKind::Removed => json!(GITLAB_LINE_TYPE_OLD),
+            PatchLineKind::Context => Value::Null,
+        };
+        let mut end = json!({
+            "line_code": format!("{:x}_{}_{}", Sha1::digest(file.as_bytes()), self.old, self.new),
+            "type": line_type,
+        });
+        self.write_lines(&mut end);
+        end
+    }
+}
+
+fn hunk_start(header: &str) -> Result<(u64, u64)> {
+    let mut fields = header
+        .strip_prefix(GITLAB_HUNK_PREFIX)
+        .ok_or_else(|| wire::rejected("comment patch hunk"))?
+        .split_whitespace();
+    let mut start = |marker: char| -> Result<u64> {
+        fields
+            .next()
+            .and_then(|field| field.strip_prefix(marker))
+            .and_then(|field| field.split(',').next())
+            .and_then(|digits| digits.parse().ok())
+            .ok_or_else(|| wire::rejected("comment patch hunk"))
+    };
+    let old = start('-')?;
+    let new = start('+')?;
+    Ok((old, new))
+}
+
+fn locate_line(patch: &str, side: DiffSide, line: u64) -> Result<PatchLine> {
+    let mut counters: Option<(u64, u64)> = None;
+    for row in patch.lines() {
+        if row.starts_with(GITLAB_HUNK_PREFIX) {
+            counters = Some(hunk_start(row)?);
+            continue;
+        }
+        let Some((old, new)) = counters.as_mut() else {
+            continue;
+        };
+        let (kind, advances_old, advances_new) = match row.chars().next() {
+            Some('+') => (PatchLineKind::Added, false, true),
+            Some('-') => (PatchLineKind::Removed, true, false),
+            Some('\\') => continue,
+            _ => (PatchLineKind::Context, true, true),
+        };
+        let found = PatchLine { kind, old: *old, new: *new };
+        let matches = match side {
+            DiffSide::Original => advances_old && found.old == line,
+            DiffSide::Modified => advances_new && found.new == line,
+        };
+        if matches {
+            return Ok(found);
+        }
+        if advances_old {
+            *old += 1;
+        }
+        if advances_new {
+            *new += 1;
+        }
+    }
+    Err(wire::rejected("comment line"))
 }
 
 pub struct GitlabCompatibility {

@@ -2584,7 +2584,13 @@ fn gitlab_renamed_inline_note() -> GitlabDraftNote {
         line: 7,
         body: "note".into(),
     };
-    GitlabDraftNote::inline(&version, comment, Some("src/old.rs")).unwrap()
+    GitlabDraftNote::inline(
+        &version,
+        comment,
+        Some("src/old.rs"),
+        Some("@@ -1,0 +7,1 @@\n+added\n"),
+    )
+    .unwrap()
 }
 
 #[tokio::test]

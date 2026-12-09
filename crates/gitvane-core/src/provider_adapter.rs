@@ -1597,12 +1597,17 @@ fn published_receipt(outcome: domain::WriteOutcome<()>) -> ProviderReviewReceipt
     }
 }
 
+struct GitlabChangedFile {
+    previous_path: Option<String>,
+    patch: Option<String>,
+}
+
 async fn gitlab_changed_paths(
     adapter: &GitlabAdapter,
     repository: &identity::RepositoryIdentity,
     number: u64,
     comments: &[domain::DraftComment],
-) -> Result<HashMap<String, Option<String>>, Error> {
+) -> Result<HashMap<String, GitlabChangedFile>, Error> {
     let wanted: HashSet<&str> = comments.iter().map(|comment| comment.path.as_str()).collect();
     let mut paths = HashMap::with_capacity(wanted.len());
     let mut cursor = PageCursor::First;
@@ -1612,7 +1617,12 @@ async fn gitlab_changed_paths(
         let page = adapter.changed_files(repository, number, cursor).await?;
         for file in page.items {
             if wanted.contains(file.path.as_str())
-                && paths.insert(file.path, file.previous_path).is_some()
+                && paths
+                    .insert(
+                        file.path,
+                        GitlabChangedFile { previous_path: file.previous_path, patch: file.patch },
+                    )
+                    .is_some()
             {
                 return Err(invalid(GITLAB_REVIEW_PATH_DUPLICATE));
             }
@@ -1650,9 +1660,14 @@ async fn gitlab_inline_notes(
     comments
         .into_iter()
         .map(|comment| {
-            let previous_path =
+            let changed =
                 paths.get(&comment.path).ok_or_else(|| invalid(GITLAB_REVIEW_PATH_MISSING))?;
-            GitlabDraftNote::inline(&version, comment, previous_path.as_deref())
+            GitlabDraftNote::inline(
+                &version,
+                comment,
+                changed.previous_path.as_deref(),
+                changed.patch.as_deref(),
+            )
         })
         .collect()
 }

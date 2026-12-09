@@ -655,15 +655,8 @@ impl ReviewView {
             .is_some_and(|composer| !composer.saving() && !composer.body().trim().is_empty());
         self.cancel_draft_composer();
         if unsaved {
-            self.messages.update(cx, |messages, cx| {
-                messages.push_severity(
-                    MessageSeverity::Warning,
-                    copy::REVIEW_DRAFT_DISCARDED,
-                    None,
-                    None,
-                    cx,
-                )
-            });
+            self.messages
+                .update(cx, |messages, cx| messages.push_warning(copy::REVIEW_DRAFT_DISCARDED, cx));
         }
     }
 
@@ -1553,13 +1546,8 @@ impl ReviewView {
             match outcome {
                 Ok(summary) => {
                     let outcome = sync_outcome(&summary);
-                    if let Some(line) = outcome.notice {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
-                        });
-                    }
                     view.messages.update(cx, |messages, cx| {
-                        messages.push_skipped_pull_requests(outcome.skipped, cx)
+                        messages.push_sync_outcome(outcome.notice, outcome.skipped, cx)
                     });
                     if outcome.reload {
                         cx.emit(ReviewEvent::PullRequestsResynced(repository));
@@ -2670,7 +2658,6 @@ impl ReviewView {
                     self.load_ci(cx);
                 }
             }
-            ReviewAction::RevealThread(index) => self.reveal_thread(index, cx),
             ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, CheckJump::AtTop, cx),
             ReviewAction::JumpToCheckError(job_id) => {
                 self.open_check(&job_id, CheckJump::FirstError, cx)

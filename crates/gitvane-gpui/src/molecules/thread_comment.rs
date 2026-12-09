@@ -2,7 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, IconName, action_click, badge, icon, meta_text, press, pressable, text_action,
+    BadgeTone, IconName, action_click, avatar, badge, icon, meta_text, press, pressable,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -10,7 +11,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, ReviewThread,
-    ReviewThreadComment, ReviewThreadState, ThreadDisplay, ThreadSlot,
+    ReviewThreadComment, ReviewThreadState, ThreadDisplay, ThreadSlot, initials,
 };
 use crate::molecules::{ThreadAction, ThreadIntent, comment_body};
 use crate::theme::{self, ThemeStyle};
@@ -134,6 +135,10 @@ impl ThreadFace<'_> {
             .and_then(copy::author_association_label)
             .map(|label| badge(label, BadgeTone::Neutral));
         row()
+            .child(
+                avatar(initials(&comment.author), theme::ISSUE_AVATAR_PX)
+                    .image(comment.picture.clone()),
+            )
             .child(meta_text(comment.author.clone()))
             .children(association)
             .children(comment.edited.then(|| badge(copy::THREAD_EDITED, BadgeTone::Neutral)))

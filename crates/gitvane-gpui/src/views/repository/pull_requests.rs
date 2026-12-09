@@ -547,13 +547,8 @@ impl RepositoryView {
                 Ok(summary) => {
                     let outcome = sync_outcome(&summary);
                     view.repository_pull_requests.record_sync(outcome.failed);
-                    if let Some(line) = outcome.notice {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
-                        });
-                    }
                     view.messages.update(cx, |messages, cx| {
-                        messages.push_skipped_pull_requests(outcome.skipped, cx)
+                        messages.push_sync_outcome(outcome.notice, outcome.skipped, cx)
                     });
                     if outcome.reload && view.subview == RepositorySubview::PullRequests {
                         view.load_repository_pull_requests(false, cx);
@@ -616,9 +611,7 @@ impl RepositoryView {
                 view.update(cx, |view, cx| match event {
                     SyncProgress::PageDegraded { page_size } => {
                         let line = format!("{}{page_size}", copy::MESSAGE_SYNC_PAGE_SMALLER_RETRY);
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
-                        });
+                        view.messages.update(cx, |messages, cx| messages.push_warning(line, cx));
                     }
                     SyncProgress::PageIngested => view.refresh_synced_rows(cx),
                 });
@@ -844,9 +837,9 @@ impl RepositoryView {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }
             PullRequestBarEffect::Run(command) => self.run_pull_request_command(command, cx),
-            PullRequestBarEffect::Refused(reason) => self.messages.update(cx, |messages, cx| {
-                messages.push_severity(MessageSeverity::Warning, reason, None, None, cx)
-            }),
+            PullRequestBarEffect::Refused(reason) => {
+                self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
+            }
             PullRequestBarEffect::Failed(error) => {
                 push_failure(&self.messages, copy::PR_ACTION_FAILED_TO_START, &error, cx)
             }

@@ -14,8 +14,8 @@ use gpui::SharedString;
 use providers::avatar::AvatarOrigin;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
-    ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile, ProviderCheck,
-    ProviderCommentKind, ProviderCommentPage, ProviderCommentPermissions,
+    ProviderActorKind, ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile,
+    ProviderCheck, ProviderCommentKind, ProviderCommentPage, ProviderCommentPermissions,
     ProviderDeleteCommentRequest, ProviderDismissReviewRequest, ProviderEditCommentRequest,
     ProviderIssueCommentRequest, ProviderMinimizeChange, ProviderMinimizeRequest,
     ProviderMinimizedReason, ProviderNewThreadRequest, ProviderPendingReview,
@@ -29,14 +29,16 @@ use shared_types::{
     DiffFile, DiffFileStatus, DiffLine, DiffSide, ReviewAnalysisScope, SuggestionApplyRequest,
     TrackerIssuePreview, WorkspaceReview,
 };
+use unicode_segmentation::UnicodeSegmentation;
 use workspace_runtime::file_hotspots::FileHotspot;
 use workspace_runtime::review_inventory::LocalReviewFile;
 
-use crate::atoms::BadgeTone;
+use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::messages::escape_control;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
+use crate::model::person_picture::login_picture;
 use crate::model::rebase::short_oid;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, refused, verdict_block};
@@ -104,6 +106,8 @@ pub struct ReviewThreadComment {
     pub node_id: Option<String>,
     pub kind: Option<ProviderCommentKind>,
     pub author: SharedString,
+    pub picture: Option<AvatarSource>,
+    pub bot: bool,
     pub association: Option<ProviderAuthorAssociation>,
     pub created_at: SharedString,
     pub edited: bool,
@@ -197,6 +201,32 @@ pub struct SuggestionRange<'a> {
 }
 
 impl ReviewThread {
+    pub fn started_by_bot(&self) -> bool {
+        self.comments.first().is_some_and(|comment| comment.bot)
+    }
+
+    pub fn last_preview(&self) -> Option<String> {
+        let comment = self.comments.iter().rev().find(|comment| !comment.is_minimized())?;
+        let mut text = String::new();
+        for word in comment.body.split_whitespace() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(word);
+            if text.graphemes(true).nth(theme::REVIEW_THREAD_PREVIEW_GRAPHEMES).is_some() {
+                break;
+            }
+        }
+        let text = escape_control(&text);
+        let mut graphemes = text.graphemes(true);
+        let head: String =
+            graphemes.by_ref().take(theme::REVIEW_THREAD_PREVIEW_GRAPHEMES).collect();
+        Some(match graphemes.next() {
+            Some(_) => copy::truncated_preview(&head),
+            None => head,
+        })
+    }
+
     pub fn suggestion_range<'a>(
         &'a self,
         comment: &'a ReviewThreadComment,
@@ -1271,8 +1301,12 @@ impl ProviderReviewModel {
         let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) else {
             return Ok(Vec::new());
         };
-        let (threads, refusals) =
-            thread_rows(&page.items, &request.head_oid, self.target.can_write == Some(true));
+        let (threads, refusals) = thread_rows(
+            &page.items,
+            &request.head_oid,
+            self.target.can_write == Some(true),
+            &self.target.avatar_origin,
+        );
         self.pending_review = page.pending_review;
         self.set_threads(threads, ReviewThreadsStatus::Loaded)?;
         Ok(refusals)
@@ -1611,11 +1645,14 @@ fn thread_comment(
     comment: &ProviderReviewComment,
     original: Option<&[String]>,
     viewer_can_dismiss: bool,
+    origin: &AvatarOrigin,
 ) -> ReviewThreadComment {
     ReviewThreadComment {
         node_id: comment.node_id.clone(),
         kind: comment.kind,
         author: SharedString::from(comment.author.login.clone()),
+        picture: login_picture(origin, &comment.author.login),
+        bot: comment.author.kind == Some(ProviderActorKind::Bot),
         association: comment.author_association,
         created_at: SharedString::from(comment.created_at.clone()),
         edited: comment.last_edited_at.is_some(),
@@ -1656,6 +1693,7 @@ fn thread_rows(
     comments: &[ProviderReviewComment],
     head_oid: &str,
     viewer_can_dismiss: bool,
+    origin: &AvatarOrigin,
 ) -> (Vec<Arc<ReviewThread>>, Vec<ThreadRefusal>) {
     let mut refusals = Vec::new();
     let mut groups: Vec<ThreadGroup<'_>> = Vec::new();
@@ -1727,7 +1765,9 @@ fn thread_rows(
             raw_original,
             comments: std::iter::once(head)
                 .chain(group.replies.iter().copied())
-                .map(|comment| thread_comment(comment, original.as_deref(), viewer_can_dismiss))
+                .map(|comment| {
+                    thread_comment(comment, original.as_deref(), viewer_can_dismiss, origin)
+                })
                 .collect(),
         });
     }

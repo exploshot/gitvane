@@ -519,16 +519,22 @@ impl MessageCentre {
         }
     }
 
-    pub fn push_skipped_pull_requests(&mut self, skipped: usize, cx: &mut Context<Self>) {
-        if skipped > 0 {
-            self.push_severity(
-                MessageSeverity::Warning,
-                copy::pr_sync_skipped(skipped),
-                None,
-                None,
-                cx,
-            );
+    pub fn push_sync_outcome(
+        &mut self,
+        notice: Option<&'static str>,
+        skipped: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(line) = notice {
+            self.push_warning(line, cx);
         }
+        if skipped > 0 {
+            self.push_warning(copy::pr_sync_skipped(skipped), cx);
+        }
+    }
+
+    pub fn push_warning(&mut self, summary: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.push_severity(MessageSeverity::Warning, summary, None, None, cx);
     }
 
     pub fn push_severity(

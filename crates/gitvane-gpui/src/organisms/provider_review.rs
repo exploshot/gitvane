@@ -82,7 +82,6 @@ pub enum ReviewAction {
     TypeBody(String),
     InsertSuggestion,
     SelectSideTab(ReviewSideTab),
-    RevealThread(usize),
     OpenCheck(String),
     JumpToCheckError(String),
     OpenCheckUrl(String),

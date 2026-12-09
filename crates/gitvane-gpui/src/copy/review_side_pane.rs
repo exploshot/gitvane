@@ -280,3 +280,7 @@ pub fn author_association_label(association: ProviderAuthorAssociation) -> Optio
         ProviderAuthorAssociation::None => None,
     }
 }
+
+pub fn truncated_preview(head: &str) -> String {
+    format!("{head}\u{2026}")
+}

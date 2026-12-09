@@ -7,6 +7,7 @@ use shared_types::provider::{
 use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerSource};
 
 use crate::copy;
+use crate::element_ids::{ACCOUNT_SIGN_IN_GITHUB_ID, ACCOUNT_SIGN_IN_GITLAB_ID};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntegrationKind {
@@ -67,6 +68,13 @@ pub const DEPLOYMENTS: [ProviderDeployment; 2] =
     [ProviderDeployment::Cloud, ProviderDeployment::SelfHosted];
 pub const TOKEN_KINDS: [ProviderTokenKind; 2] =
     [ProviderTokenKind::PersonalAccess, ProviderTokenKind::OAuth];
+
+pub const fn sign_in_descriptor(kind: ProviderKind) -> (&'static str, &'static str) {
+    match kind {
+        ProviderKind::GitHub => (copy::ACCOUNT_SIGN_IN_GITHUB, ACCOUNT_SIGN_IN_GITHUB_ID),
+        ProviderKind::GitLab => (copy::ACCOUNT_SIGN_IN_GITLAB, ACCOUNT_SIGN_IN_GITLAB_ID),
+    }
+}
 
 pub fn deployment_text(deployment: ProviderDeployment) -> &'static str {
     match deployment {

@@ -51,9 +51,7 @@ pub use flow_list::{
     HScroll, flow_list, flow_top, flow_width_px, flow_window, hscrollbar, jump_to_row, keep_top,
     wrapped_styled,
 };
-pub use icon::{
-    IconAssets, IconName, IconSize, icon, icon_sized, provider_descriptor, provider_icon,
-};
+pub use icon::{IconAssets, IconName, IconSize, icon, icon_sized, provider_icon};
 pub use icon_button::{IconButtonKind, icon_button};
 pub use input_field::{
     CodeEditor, SearchInput, SearchKey, adorned_input_field, counted_input_field, input_field,

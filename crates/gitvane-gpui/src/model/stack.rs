@@ -798,13 +798,18 @@ fn pull_request_pill(node: &StackNode, summary: Option<&StackBranchSummary>) -> 
     };
     match live_pull_request(summary) {
         Some(request) => chip(
-            copy::stack_pull_request_chip(
-                binding.change_request_number,
-                pull_request_label(&request.state),
-            ),
-            pull_request_tone(&request.state),
+            copy::stack_pull_request_chip(binding.change_request_number),
+            table_pull_request_tone(request),
         ),
         None => chip(copy::STACK_PR_UNAVAILABLE, BadgeTone::Warning),
+    }
+}
+
+fn table_pull_request_tone(request: &StackBranchPullRequest) -> BadgeTone {
+    let ci_passed = request.ci_status.as_deref().map(ci_state) == Some(CiState::Success);
+    match request.state {
+        PrQueryState::Open if !ci_passed => BadgeTone::Neutral,
+        _ => pull_request_tone(&request.state),
     }
 }
 

@@ -143,7 +143,8 @@ use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter, select_rece
 pub use account_form::{
     AccountAction, AccountField, AccountForm, AccountMenu, AccountRequest, DEPLOYMENTS,
     IntegrationKind, SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, TrackerRequest,
-    deployment_text, sign_in_failure_detail, sign_in_finished, sign_in_line, token_kind_text,
+    deployment_text, sign_in_descriptor, sign_in_failure_detail, sign_in_finished, sign_in_line,
+    token_kind_text,
 };
 pub use agent_channels::{
     APPROVAL_SCOPES, AgentChannelsModel, ChannelAction, DETAIL_TAB_BUS, DETAIL_TAB_TOOLING,

@@ -355,8 +355,8 @@ pub fn stack_updated(relative: &str) -> String {
     format!("Updated {relative}")
 }
 
-pub fn stack_pull_request_chip(number: u64, state: &str) -> String {
-    format!("#{number}{STACK_DETAIL_SEPARATOR}{state}")
+pub fn stack_pull_request_chip(number: u64) -> String {
+    format!("#{number}")
 }
 
 pub fn stack_pull_request_line(number: u64) -> String {

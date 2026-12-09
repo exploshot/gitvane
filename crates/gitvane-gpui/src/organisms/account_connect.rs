@@ -4,7 +4,7 @@ use shared_types::provider::{ProviderKind, ProviderSignInStatus};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, press_if,
-    provider_descriptor, section_title, text_action, text_input,
+    section_title, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -17,7 +17,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     AccountAction, AccountField, AccountForm, AccountMenu, DEPLOYMENTS, IntegrationKind,
-    SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, deployment_text, sign_in_line, token_kind_text,
+    SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, deployment_text, sign_in_descriptor,
+    sign_in_line, token_kind_text,
 };
 use crate::molecules::{
     SelectState, cycle_row, empty_state, labeled_input, select_row, settings_group,
@@ -109,7 +110,7 @@ fn sign_in_panel(
             .all(|(_, availability)| *availability == SignInAvailability::NotConfigured)
             .then(|| muted_text(copy::ACCOUNT_SIGN_IN_NOT_CONFIGURED));
         let buttons = choices.into_iter().map(|(kind, availability)| {
-            let (_, label, id) = provider_descriptor(kind);
+            let (label, id) = sign_in_descriptor(kind);
             text_action(
                 id,
                 label,

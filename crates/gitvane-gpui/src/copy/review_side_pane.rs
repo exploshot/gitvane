@@ -201,6 +201,7 @@ pub const THREAD_COMPOSE_TOO_LONG: &str = "The comment is too long";
 pub const THREAD_COMPOSE_SEND: &str = "Send";
 pub const THREAD_COMPOSE_SAVE: &str = "Save";
 pub const THREAD_COMPOSE_BUSY: &str = "Sending\u{2026}";
+pub const THREAD_COMPOSE_OPEN: &str = "Finish or cancel the open reply before commenting now";
 pub const THREAD_WRITE_FAILED: &str = "Could not update the review comment";
 pub const THREAD_WRITE_UNCONFIRMED: &str = "The provider did not confirm the comment update";
 pub const THREAD_WRITE_UNAVAILABLE: &str = "The comment cannot be changed from this view";

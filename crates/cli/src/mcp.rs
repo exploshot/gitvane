@@ -124,6 +124,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "review.provider.edit",
     "review.provider.delete",
     "review.provider.react",
+    "review.provider.thread",
+    "review.provider.conversation",
     "review.provider.minimize",
     "review.analysis.start",
     "pr.browse",

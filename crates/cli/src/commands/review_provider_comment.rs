@@ -306,6 +306,16 @@ enum CommentWriteRequest {
     IssueComment(ProviderIssueCommentRequest),
 }
 
+fn anchor_text(anchor: &ProviderThreadAnchor) -> String {
+    match anchor {
+        ProviderThreadAnchor::File => "file".to_owned(),
+        ProviderThreadAnchor::Line { side, line, start_line, .. } => match start_line {
+            Some(start) => format!("lines\t{start}-{line}\t{side:?}"),
+            None => format!("line\t{line}\t{side:?}"),
+        },
+    }
+}
+
 impl CommentWriteRequest {
     fn repository(&self) -> &ProviderRepository {
         match self {
@@ -390,6 +400,13 @@ impl CommentWriteRequest {
             text.push_str(&views::sanitize(target));
         }
         text.push('\n');
+        if let Self::NewThread(request) = self {
+            text.push_str(&format!(
+                "head\t{}\n{}\n",
+                views::sanitize(&request.expected_head),
+                anchor_text(&request.anchor)
+            ));
+        }
         if let Some(body) = self.body() {
             text.push_str(&views::sanitize(body));
             text.push('\n');

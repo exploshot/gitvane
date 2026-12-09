@@ -2134,6 +2134,8 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "review.provider.edit",
         "review.provider.delete",
         "review.provider.react",
+        "review.provider.thread",
+        "review.provider.conversation",
         "review.provider.minimize",
         "pr.merge",
         "pr.close",

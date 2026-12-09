@@ -1743,6 +1743,11 @@ impl ReviewView {
         if composer.saving() || composer.block().is_some() {
             return;
         }
+        if self.thread_compose.is_some() {
+            let error = Error::Validation { reason: copy::THREAD_COMPOSE_OPEN.to_owned() };
+            self.report(copy::THREAD_WRITE_FAILED, &error, cx);
+            return;
+        }
         let mut compose = ThreadCompose::new(composer.thread_kind(), composer.body().to_owned());
         self.cancel_draft_composer();
         compose.begin_saving();

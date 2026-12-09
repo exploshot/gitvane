@@ -37,6 +37,7 @@ use crate::{transport::is_cloud_github_api, wire};
 
 pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
 pub const NEXT_UNVERIFIED_GHES_VERSION: [u32; 2] = [3, 22];
+pub(crate) const REVIEW_HEAD_CHANGED: &str = "review head changed";
 const NO_MIN_PROBE_INTERVAL_SECONDS: i64 = 0;
 const INBOX_MIN_PROBE_INTERVAL_SECONDS: i64 = 300;
 const INVALID_GHES_ORIGINS: &str =
@@ -566,17 +567,22 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<ChangeRequest> {
+        Ok(self.pull_request_value(repository, number).await?.1)
+    }
+
+    pub(crate) async fn pull_request_value(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<(Value, ChangeRequest)> {
         let mut path = self.repository_path(repository).await?;
         path.extend(["pulls".to_string(), positive_number(number)?]);
-        let change = parse_change_request(
-            &self.client.get(&borrow_path(&path)).await?,
-            self.scope().instance(),
-            repository.remote_id(),
-        )?;
+        let value = self.client.get(&borrow_path(&path)).await?;
+        let change = parse_change_request(&value, self.scope().instance(), repository.remote_id())?;
         if change.number != number {
             return Err(wire::rejected("pull request number"));
         }
-        Ok(change)
+        Ok((value, change))
     }
 
     pub async fn branch_tip(
@@ -912,7 +918,7 @@ impl GithubAdapter {
         if current.head_oid != expected_head
             || draft.commit_oid.as_ref().is_some_and(|oid| oid != &expected_head)
         {
-            return Err(wire::rejected("review head changed"));
+            return Err(wire::rejected(REVIEW_HEAD_CHANGED));
         }
         let event = crate::github_mutations::review_event(draft.verdict)?;
         let comments = draft
@@ -958,7 +964,7 @@ impl GithubAdapter {
         let target_branch = pre_send(wire::ref_name(target_branch, "target_branch"))?;
         let current = pre_send(self.change_request(repository, number).await)?;
         if current.head_oid != expected_head {
-            return pre_send(Err(wire::rejected("review head changed")));
+            return pre_send(Err(wire::rejected(REVIEW_HEAD_CHANGED)));
         }
         let mut path = pre_send(self.repository_path(repository).await)?;
         path.extend(["pulls".into(), pre_send(positive_number(number))?]);
@@ -997,7 +1003,7 @@ impl GithubAdapter {
         let payload = pre_send(action_payload(action, &expected_head))?;
         let current = pre_send(self.change_request(repository, number).await)?;
         if current.head_oid != expected_head {
-            return pre_send(Err(wire::rejected("review head changed")));
+            return pre_send(Err(wire::rejected(REVIEW_HEAD_CHANGED)));
         }
         let mut path = pre_send(self.repository_path(repository).await)?;
         match action {

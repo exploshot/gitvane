@@ -16,9 +16,7 @@ use providers::contract::{
 use providers::github::GithubAdapter;
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::github_conversation::GithubConversation;
-use providers::github_mutations::{
-    MinimizeClassifier, MutatedNode, NewThreadAnchor, ReactionContent,
-};
+use providers::github_mutations::{MinimizeClassifier, MutatedNode, ReactionContent};
 use providers::github_review_comment::{GithubCommentDetail, GithubThreadDetail};
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
 use providers::oauth::config::OAuthClientConfig;
@@ -45,7 +43,7 @@ use shared_types::provider::{
     ProviderMinimizeRequest, ProviderNewThreadRequest, ProviderProfile, ProviderPullRequestAction,
     ProviderPullRequestActionReceipt, ProviderReactRequest, ProviderReaction, ProviderReplyRequest,
     ProviderRepository, ProviderResolveThreadRequest, ProviderReviewComment, ProviderReviewReceipt,
-    ProviderThreadAnchor, ProviderTokenKind,
+    ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -83,7 +81,6 @@ const REVIEW_HEAD_CHANGED: &str = "The review head changed. Refresh before reply
 const COMMENT_NOT_IN_PULL_REQUEST: &str =
     "The comment or thread does not belong to this pull request.";
 const UNMINIMIZE_UNAVAILABLE: &str = "Restoring a minimized comment is not available yet.";
-const THREAD_RANGE_INCOMPLETE: &str = "a thread range needs both its start line and start side";
 const CONFIRMED_COMMENT_DETAIL: &str = "The provider confirmed the comment change";
 const CONFIRMED_REVIEW_DETAIL: &str = "The provider confirmed the review";
 const CONFIRMED_MERGE_DETAIL: &str = "The provider confirmed the merge";
@@ -1268,14 +1265,13 @@ pub async fn write_review_comment(
         }
         ProviderCommentWrite::Minimize(_) => return Err(invalid(UNMINIMIZE_UNAVAILABLE)),
         ProviderCommentWrite::NewThread(request) => {
-            let anchor = new_thread_anchor(request.anchor)?;
             github
                 .create_review_thread(
                     &repository,
                     request.number,
                     &request.expected_head,
                     &request.path,
-                    anchor,
+                    &request.anchor,
                     &request.body,
                 )
                 .await?
@@ -1297,27 +1293,6 @@ fn conversation_contains(conversation: &GithubConversation, id: &str, thread: bo
         .flat_map(|candidate| &candidate.comments)
         .chain(&conversation.issue_comments)
         .any(|comment| comment.detail.node_id.as_deref() == Some(id))
-}
-
-fn new_thread_anchor(anchor: ProviderThreadAnchor) -> Result<NewThreadAnchor, Error> {
-    match anchor {
-        ProviderThreadAnchor::File => Ok(NewThreadAnchor::File),
-        ProviderThreadAnchor::Line { side, line, start_line, start_side } => {
-            let range_start = match (start_line, start_side) {
-                (None, None) => None,
-                (Some(start), Some(start_side)) => Some((start, domain_side(start_side))),
-                _ => return Err(invalid(THREAD_RANGE_INCOMPLETE)),
-            };
-            Ok(NewThreadAnchor::Line { side: domain_side(side), line, range_start })
-        }
-    }
-}
-
-fn domain_side(side: DiffSide) -> domain::DiffSide {
-    match side {
-        DiffSide::Old => domain::DiffSide::Original,
-        DiffSide::New => domain::DiffSide::Modified,
-    }
 }
 
 fn reaction_content(reaction: ProviderReaction) -> ReactionContent {

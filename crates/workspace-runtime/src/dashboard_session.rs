@@ -316,7 +316,7 @@ impl DashboardSession {
             Arc::clone(&self.gate),
             GuardedMutationSettings {
                 environment: GitEnvironmentPolicy::ScrubInherited,
-                data_dir: data_dir::app_data_dir()?,
+                data_dir: crate::app_data::app_data_dir()?,
             },
         )
         .await
@@ -393,7 +393,7 @@ impl DashboardSession {
                 };
             return CredentialSettlement { result, warning: None };
         }
-        let data_dir = match data_dir::app_data_dir() {
+        let data_dir = match crate::app_data::app_data_dir() {
             Ok(data_dir) => data_dir,
             Err(error) => return CredentialSettlement { result: Err(error), warning: None },
         };

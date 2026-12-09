@@ -106,6 +106,7 @@ pub const COMPARE_FORM_ACTION: &str = "Compare revisions…";
 pub const COMPARE_LOAD: &str = "Load";
 pub const COMPARE_OLD_PLACEHOLDER: &str = "Old SHA or ref";
 pub const COMPARE_NEW_PLACEHOLDER: &str = "New SHA or ref";
+pub const COMPARE_PATH_PLACEHOLDER: &str = "Limit to path (optional)";
 pub const HISTORY_FIND_PLACEHOLDER: &str = "Filter commits by message, author or SHA";
 pub const CODE_SEARCH_PLACEHOLDER: &str = "Search added or removed code, or list a range A..B";
 pub const FIND_PREVIOUS: &str = "Previous match";

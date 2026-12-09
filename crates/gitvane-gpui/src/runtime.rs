@@ -2630,6 +2630,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         old_sha: String,
         new_sha: String,
+        limit: Option<String>,
     ) -> RuntimeFuture<RangeSummary> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
@@ -2640,7 +2641,10 @@ impl RepositoryRuntime {
             let new_sha = resolve(new_sha).await?.into_resolve_revision()?;
             let target = DiffTarget::TreeToTree { old_sha, new_sha };
             let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
-            let files = session.load(path, read).await?.into_diff_files()?;
+            let mut files = session.load(path, read).await?.into_diff_files()?;
+            if let Some(limit) = limit {
+                files.retain(|file| within_path(file, &limit));
+            }
             Ok(RangeSummary { target, files })
         })
     }
@@ -3694,4 +3698,10 @@ impl RepositoryRuntime {
             run_blocking(WATCH_OPERATION, move || hub.subscribe(&path)).await
         })
     }
+}
+
+fn within_path(file: &DiffFileSummary, limit: &str) -> bool {
+    [&file.old_path, &file.new_path].into_iter().flatten().any(|path| {
+        path.strip_prefix(limit).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
 }

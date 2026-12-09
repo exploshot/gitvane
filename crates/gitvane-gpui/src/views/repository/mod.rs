@@ -37,19 +37,19 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_SCOPE_ID, COMMIT_SEARCH_SCOPE_ID,
-    COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID,
-    COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID,
-    DEPENDENCIES_SEARCH_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID,
-    HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, INSIGHTS_OPEN_ID,
-    INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB,
-    MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID,
-    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
-    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
-    compare_file_id, hunk_discard_id, hunk_revert_id, hunk_stage_id, hunk_unstage_id,
-    view_menu_item_id,
+    COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPARE_PATH_INPUT_ID,
+    COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
+    COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID, DIFF_RESIZE_HANDLE_ID,
+    DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID,
+    HISTORY_COMPARE_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_ENTER,
+    KEY_ESCAPE, KEY_SPACE, KEY_TAB, MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
+    REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
+    REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
+    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID,
+    STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID,
+    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_revert_id, hunk_stage_id,
+    hunk_unstage_id, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -1747,7 +1747,8 @@ impl RepositoryView {
             return;
         };
         let subject = copy::compare_subject(&old, &new);
-        self.open_compare(subject, old, new, cx);
+        let path = self.compare_form.path_limit();
+        self.open_compare(subject, old, new, path, cx);
     }
 
     pub(super) fn edit_compare_field(
@@ -1773,6 +1774,7 @@ impl RepositoryView {
         let id = match field {
             CompareField::Old => COMPARE_OLD_INPUT_ID,
             CompareField::New => COMPARE_NEW_INPUT_ID,
+            CompareField::Path => COMPARE_PATH_INPUT_ID,
         };
         self.search_field(id).on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
             if event.keystroke.key == KEY_ENTER {
@@ -1935,27 +1937,41 @@ impl RepositoryView {
 
     pub(super) fn compare_commits(&mut self, old: String, new: String, cx: &mut Context<Self>) {
         let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new));
-        self.open_compare(subject, old, new, cx);
+        self.open_compare(subject, old, new, None, cx);
     }
 
-    fn open_compare(&mut self, subject: String, old: String, new: String, cx: &mut Context<Self>) {
-        self.load_compare(subject, old, new, cx);
+    fn open_compare(
+        &mut self,
+        subject: String,
+        old: String,
+        new: String,
+        path: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_compare(subject, old, new, path, cx);
         self.open_diff(cx);
         cx.notify();
     }
 
     fn load_short_compare(&mut self, old: String, new: String, cx: &mut Context<Self>) {
         let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new));
-        self.load_compare(subject, old, new, cx);
+        self.load_compare(subject, old, new, None, cx);
     }
 
-    fn load_compare(&mut self, subject: String, old: String, new: String, cx: &mut Context<Self>) {
+    fn load_compare(
+        &mut self,
+        subject: String,
+        old: String,
+        new: String,
+        path: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.dependencies_mut(DiffSlot::History).set_commit(&new, std::slice::from_ref(&old));
         self.compare_file = None;
         let generation = self.compare_files.begin(&subject);
         self.diff.begin(&subject);
         self.compare_subject = Some(subject);
-        let loading = self.runtime.compare_files(self.path.clone(), old, new);
+        let loading = self.runtime.compare_files(self.path.clone(), old, new, path);
         self.spawn_single_flight(
             LoadKind::Diff { review: false },
             copy::JOB_LOADING_DIFF,
@@ -5112,6 +5128,7 @@ impl RepositoryView {
             compare_form_panel(
                 self.compare_input(CompareField::Old, cx),
                 self.compare_input(CompareField::New, cx),
+                self.compare_input(CompareField::Path, cx),
                 &self.compare_form,
                 &compare_run,
             )

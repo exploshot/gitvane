@@ -156,6 +156,13 @@ pub struct PullRequestPanel {
     ci: Option<CiInsightsBody>,
 }
 
+#[derive(Clone, Copy)]
+enum SearchTarget {
+    Panel,
+    Nearby,
+    List,
+}
+
 impl PullRequestPanel {
     pub fn new(
         runtime: Arc<PullRequestRuntime>,
@@ -656,46 +663,33 @@ impl PullRequestPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if let Some(search) = self
-            .multiplan_search
-            .as_ref()
-            .filter(|search| search.state().focus_handle(cx).is_focused(window))
-        {
-            match search_key(event.keystroke.key.as_str(), self.multiplan.query_is_empty()) {
-                SearchKey::Release => window.focus(&self.focus, cx),
-                SearchKey::Clear => {
-                    search.set_value("", window, cx);
-                    self.multiplan.set_query(String::new());
-                }
-                SearchKey::Ignore => {}
-            }
-            cx.notify();
-            return true;
-        }
-        if let Some(search) = self
-            .nearby_search
-            .as_ref()
-            .filter(|search| search.state().focus_handle(cx).is_focused(window))
-        {
-            match search_key(event.keystroke.key.as_str(), self.multiplan.nearby_query_is_empty()) {
-                SearchKey::Release => window.focus(&self.focus, cx),
-                SearchKey::Clear => {
-                    search.set_value("", window, cx);
-                    self.multiplan.set_nearby_query(String::new());
-                }
-                SearchKey::Ignore => {}
-            }
-            cx.notify();
-            return true;
-        }
-        let Some(search) = self.search.as_ref().filter(|_| self.search_focused(window, cx)) else {
+        let key = event.keystroke.key.as_str();
+        let focused = [
+            (SearchTarget::Panel, &self.multiplan_search, self.multiplan.query_is_empty()),
+            (SearchTarget::Nearby, &self.nearby_search, self.multiplan.nearby_query_is_empty()),
+            (SearchTarget::List, &self.search, self.query.is_empty()),
+        ]
+        .into_iter()
+        .find_map(|(target, slot, query_empty)| {
+            let search = slot.as_ref()?;
+            search
+                .state()
+                .focus_handle(cx)
+                .is_focused(window)
+                .then(|| (target, search, search_key(key, query_empty)))
+        });
+        let Some((target, search, outcome)) = focused else {
             return false;
         };
-        match search_key(event.keystroke.key.as_str(), self.query.is_empty()) {
+        match outcome {
             SearchKey::Release => window.focus(&self.focus, cx),
             SearchKey::Clear => {
                 search.set_value("", window, cx);
-                self.query.clear();
+                match target {
+                    SearchTarget::Panel => self.multiplan.set_query(String::new()),
+                    SearchTarget::Nearby => self.multiplan.set_nearby_query(String::new()),
+                    SearchTarget::List => self.query.clear(),
+                }
             }
             SearchKey::Ignore => {}
         }

@@ -592,7 +592,13 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>
             .child(input_field(search))
             .children(
                 (tab.nearby_loaded && rows.is_empty())
-                    .then(|| muted_text(copy::MULTIPLAN_NEARBY_EMPTY)),
+                    .then(|| {
+                        muted_text(if tab.nearby_query_is_empty() {
+                            copy::MULTIPLAN_NEARBY_EMPTY
+                        } else {
+                            copy::MULTIPLAN_NO_MATCH
+                        })
+                    }),
             )
             .children(rows.iter().map(|(pr, repository)| {
                 inline_row()

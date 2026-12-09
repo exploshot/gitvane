@@ -112,7 +112,7 @@ fn entry_replaced(relative: &Path) -> Error {
 
 fn entry_errno(relative: &Path, path: &Path, error: Errno) -> Error {
     match error {
-        Errno::LOOP | Errno::NOTDIR | Errno::NOENT => entry_replaced(relative),
+        Errno::LOOP | Errno::NOTDIR | Errno::NOENT | Errno::INVAL => entry_replaced(relative),
         _ => Error::Repo {
             operation: OP_DIFF_WORKDIR_SIZE,
             path: Some(path.to_path_buf()),

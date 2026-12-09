@@ -923,41 +923,47 @@ impl SettingsView {
     }
 
     fn preview_editing(&mut self, cx: &mut Context<Self>) {
-        let editing =
-            self.editing.as_ref().and_then(|(key, buffer)| Some((self.model.row(key)?, buffer)));
-        let draft = match editing {
-            Some((row, buffer)) => appearance_draft(row, buffer),
-            None => Ok(None),
-        };
-        match draft {
-            Ok(Some(draft)) => {
-                theme::preview(draft, cx);
-                self.previewing = true;
-            }
-            Ok(None) | Err(_) => self.revert_preview(cx),
-        }
+        let pending = self.editing.clone();
+        self.preview_draft(pending, cx);
     }
 
     fn hover_preview(&mut self, key: &'static str, value: Option<String>, cx: &mut Context<Self>) {
-        if self.editing.is_some() {
-            return;
+        if self.editing.is_none() {
+            self.preview_draft(value.map(|value| (key, value)), cx);
         }
-        let draft = match (self.model.row(key), value) {
-            (Some(row), Some(value)) => appearance_draft(row, &value),
-            _ => Ok(None),
+    }
+
+    fn preview_draft(&mut self, pending: Option<(&'static str, String)>, cx: &mut Context<Self>) {
+        let Some((key, text)) = pending else {
+            return self.revert_preview(cx);
         };
+        let draft = self
+            .model
+            .row(key)
+            .ok_or(Error::SettingsEdit { key, reason: SettingsEditRejection::StoredValueMissing })
+            .and_then(|row| appearance_draft(row, &text));
         match draft {
             Ok(Some(draft)) => {
                 theme::preview(draft, cx);
                 self.previewing = true;
             }
-            Ok(None) | Err(_) => self.revert_preview(cx),
+            Ok(None) => self.revert_preview(cx),
+            Err(error) => {
+                self.revert_preview(cx);
+                self.report(
+                    MessageKind::SettingsFailed,
+                    Some(key.to_owned()),
+                    copy::SETTINGS_NUMBER_REJECTED,
+                    copy::labelled(error, text),
+                    cx,
+                );
+            }
         }
     }
 
     fn revert_preview(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.previewing) {
-            cx.emit(SettingsApplied);
+            theme::revert_preview(cx);
         }
     }
 
@@ -1000,6 +1006,7 @@ impl SettingsView {
             );
         }
         let Some((key, text)) = self.editing.take() else {
+            self.revert_preview(cx);
             return;
         };
         let Some(display) = self.model.display(key).cloned() else {

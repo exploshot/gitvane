@@ -85,14 +85,9 @@ fn hover_preview(
     handler: &HoverPreviewHandler,
     key: &'static str,
     value: &'static str,
-    enabled: bool,
 ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
     let handler = Rc::clone(handler);
-    move |hovered, _, cx| {
-        if enabled {
-            handler(key, hovered.then(|| value.to_owned()), cx);
-        }
-    }
+    move |hovered, _, cx| handler(key, hovered.then(|| value.to_owned()), cx)
 }
 
 fn accent_color(id: Option<SettingId>, option: SettingChoice) -> Option<u32> {
@@ -127,7 +122,9 @@ fn choice_control(
                         typed_click(&handlers.typed, key, Some(option.value().to_owned())),
                     ),
                 )
-                .on_hover(hover_preview(&handlers.hover, key, option.value(), enabled))
+                .when(enabled, |swatch| {
+                    swatch.on_hover(hover_preview(&handlers.hover, key, option.value()))
+                })
                 .hint(label)
                 .into_any_element(),
                 None => pressable(

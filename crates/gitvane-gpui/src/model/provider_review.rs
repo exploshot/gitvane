@@ -186,7 +186,10 @@ pub struct SuggestionRange<'a> {
 }
 
 impl ReviewThread {
-    pub fn suggestion_range(&self, comment: &ReviewThreadComment) -> Option<SuggestionRange<'_>> {
+    pub fn suggestion_range<'a>(
+        &'a self,
+        comment: &'a ReviewThreadComment,
+    ) -> Option<SuggestionRange<'a>> {
         let ThreadSlot::Line { side: DiffSide::New, first, line } = self.anchor.as_ref()?.slot
         else {
             return None;

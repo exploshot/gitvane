@@ -30,6 +30,18 @@ Target: x86_64. No aarch64 GPUI output exists.
 
 Copy `gitvane-gpui` to a directory on `PATH`, and copy `share/` into `~/.local/share/` (or `/usr/local/share/`) to get the application-menu entry and icon. The desktop entry runs `gitvane-gpui` (`packaging/linux/gitvane.desktop`).
 
+### Build from source
+
+`nix run .#gitvane-gpui` compiles the package first. Measured on an 8 vCPU, 16 GiB x86_64 VM without swap, using `--cores 4 --max-jobs 1` (NGG-2925):
+
+| Resource | First build |
+| --- | --- |
+| RAM | 8.6 GiB peak |
+| Disk | 10 GiB |
+| Time | 45 min |
+
+Later runs reuse the built store path.
+
 ### AppArmor
 
 The profile `packaging/linux/apparmor/gitvane` and its post-install script exist in the tree. The script attempts to load it when AppArmor is enabled and `apparmor_parser` is available. A load failure does not abort installation. The current GPUI output does not install the profile, and no package runs the script (NGG-3645).

@@ -6,8 +6,8 @@ use crate::atoms::{BadgeTone, ButtonKind, IconName, button, press};
 use crate::copy;
 use crate::element_ids::{
     MESSAGE_ACTION_ID, MESSAGE_CLEAR_ID, MESSAGE_CLEAR_SELECTOR, MESSAGE_COPY_ID,
-    MESSAGE_DISMISS_ID, MESSAGE_EMPTY_SELECTOR, MESSAGE_LIST_ID, MESSAGE_LIST_SELECTOR,
-    message_action_selector, message_copy_selector, message_count_selector,
+    MESSAGE_DISMISS_ID, MESSAGE_EMPTY_SELECTOR, MESSAGE_ENTRIES_ID, MESSAGE_LIST_ID,
+    MESSAGE_LIST_SELECTOR, message_action_selector, message_copy_selector, message_count_selector,
     message_dismiss_selector, message_entry_selector, message_time_selector,
 };
 use crate::messages::{MessageCentre, MessageSeverity};
@@ -126,7 +126,6 @@ pub fn message_list(
         .flex()
         .flex_col()
         .max_h(px(max_height_px))
-        .overflow_y_scroll()
         .p(px(theme::SPACE_8_PX))
         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .text_color(rgb(palette.text))
@@ -156,12 +155,23 @@ pub fn message_list(
                     ))
                 })),
         )
-        .children(rows.is_empty().then(|| {
-            icon_empty_state(IconName::MessageSquare, copy::MESSAGES_EMPTY, MESSAGE_EMPTY_SELECTOR)
-        }))
         .child(
             v_flex()
-                .gap(px(theme::SPACE_HAIRLINE_PX))
-                .children(rows.iter().map(|row| entry_row(row, centre))),
+                .id(MESSAGE_ENTRIES_ID)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .children(rows.is_empty().then(|| {
+                    icon_empty_state(
+                        IconName::MessageSquare,
+                        copy::MESSAGES_EMPTY,
+                        MESSAGE_EMPTY_SELECTOR,
+                    )
+                }))
+                .child(
+                    v_flex()
+                        .gap(px(theme::SPACE_HAIRLINE_PX))
+                        .children(rows.iter().map(|row| entry_row(row, centre))),
+                ),
         )
 }

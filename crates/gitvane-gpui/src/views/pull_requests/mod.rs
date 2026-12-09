@@ -35,10 +35,10 @@ use crate::model::{
     MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, PrFacet, PrListSort,
     PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCardState,
     PullRequestCommand, PullRequestKey, PullRequestNotice, PullRequestRowView,
-    PullRequestSummaryState, QuestionAction, QueueItem, Rect, RepositoryAction,
-    RepositoryPullRequestsAction, ReviewTarget, SavedPullRequests, SourceState, SplitDrag,
-    SplitLayout, SplitSide, check_items, cursor_target, escape_step, filter_chips, is_browsable,
-    local_pull_request_count, pull_request_notices, sync_failure_detail,
+    PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
+    RepositoryAction, RepositoryPullRequestsAction, ReviewTarget, SavedPullRequests, SourceState,
+    SplitDrag, SplitLayout, SplitSide, check_items, cursor_target, escape_step, filter_chips,
+    is_browsable, local_pull_request_count, pull_request_notices, sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, PanelHandlers,
@@ -129,6 +129,7 @@ pub struct PullRequestPanel {
     saved: SavedPullRequests,
     header_menu: Option<PrFacet>,
     sort: PrListSort,
+    state_filter: PullRequestStateFilter,
     focus: FocusHandle,
     pull_requests: Option<DashboardPullRequests>,
     now_seconds: i64,
@@ -179,6 +180,7 @@ impl PullRequestPanel {
             saved: SavedPullRequests::default(),
             header_menu: None,
             sort: PrListSort::default(),
+            state_filter: PullRequestStateFilter::default(),
             focus: cx.focus_handle(),
             pull_requests: None,
             now_seconds: 0,
@@ -301,6 +303,7 @@ impl PullRequestPanel {
                 self.now_seconds,
             )
             .with_sort(self.sort)
+            .with_state(self.state_filter)
             .with_chips(filter_chips(&self.inbox_filter));
         }
     }
@@ -358,7 +361,7 @@ impl PullRequestPanel {
         self.generation += 1;
         self.sweep_pending |= sweep_when_needed;
         let generation = self.generation;
-        let loading = self.runtime.load(self.inbox_filter.clone());
+        let loading = self.runtime.load(self.inbox_filter.clone(), self.state_filter.query_state());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = loading.await.and_then(|loaded| Ok((loaded, now_seconds()?)));
             let Some(panel) = this.upgrade() else {

@@ -22,6 +22,7 @@ use crate::molecules::{
     DropdownAlign, FacetOptionItem, OverflowItem, SwitcherPanel, empty_state, facet_option_row,
     filter_chip, switcher_panel,
 };
+use crate::organisms::repository_pull_request_header::states;
 use crate::organisms::{
     BrowserGroup, HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, PullRequestHeader,
     SavedHandler, ScopeRow, pull_request_browser, pull_request_header,
@@ -235,7 +236,9 @@ fn header(
                 open: menu == Some(PrFacet::Scope),
                 actions: menu_actions(PrFacet::Scope),
             },
-            states: None,
+            states: card.map(|view| {
+                states(view.state, &view.state_counts, on_action, SavedAction::SetState)
+            }),
             filters: HeaderDropdown {
                 id: PR_FILTERS_ID,
                 label: SharedString::from(copy::PR_NAV_FILTERS),

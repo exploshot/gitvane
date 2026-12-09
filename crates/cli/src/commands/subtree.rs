@@ -1,3 +1,4 @@
+use crate::commands::transport::TokenArgs;
 use crate::reply::{Failure, Output, expect_mutation, expect_read, expect_variant};
 use crate::target::Target;
 use crate::views;
@@ -50,6 +51,8 @@ pub enum SubtreeCommand {
         remote_url: String,
         #[arg(long = "branch", help = "Remote branch to update", value_parser = crate::parse_text)]
         git_ref: String,
+        #[command(flatten)]
+        token: TokenArgs,
     },
 }
 
@@ -88,19 +91,15 @@ pub async fn run(command: SubtreeCommand, target: &Target, mcp: bool) -> Result<
                 views::subtree_entry(PULL_COMPLETE, entry, &requested_remote),
             )
         }
-        SubtreeCommand::Push { prefix, remote_url, git_ref } => {
+        SubtreeCommand::Push { prefix, remote_url, git_ref, token } => {
             let prefix = target.subproject_path_argument(&prefix)?;
             require_mcp_remote_source(target, mcp, PUSH_COMMAND, &prefix, &remote_url)?;
             let view_prefix = prefix.clone();
             let view_remote = remote_url.clone();
             let request =
                 SubtreePushRequest { prefix, remote_url, git_ref, configured_remote: None };
-            let response = target
-                .transport(
-                    TransportOperation::PushSubtree { request },
-                    &crate::commands::transport::TokenArgs::default(),
-                )
-                .await?;
+            let response =
+                target.transport(TransportOperation::PushSubtree { request }, &token).await?;
             let result = &response.result;
             expect_variant!(result, TransportResult::PushSubtree(outcome), PUSH_COMMAND);
             Ok(Output::new(

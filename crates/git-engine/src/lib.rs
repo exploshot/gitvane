@@ -300,7 +300,7 @@ pub use remotes::{
     fetch_remote_with_checkpoint, list_remote_push_urls, list_remotes, list_remotes_pinned,
     missing_review_commits, push_branch, push_branch_with_checkpoint, push_refspec_with_checkpoint,
     remote_credential_identity, remote_tip, remove_remote, rename_remote, show_remote,
-    ssh_login_user,
+    ssh_login_user, subtree_push_credential_identity,
 };
 pub use repository::{
     RepositoryMetadata, configure_repository_selection, discover_repository_root,

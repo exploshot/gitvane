@@ -52,7 +52,7 @@ pub use flow_list::{
     wrapped_styled,
 };
 pub use icon::{
-    IconAssets, IconName, IconSize, icon, icon_sized, provider_descriptor, provider_icon,
+    IconAssets, IconName, IconSize, icon, icon_sized, provider_icon,
 };
 pub use icon_button::{IconButtonKind, icon_button};
 pub use input_field::{

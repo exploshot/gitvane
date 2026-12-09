@@ -2,8 +2,6 @@ use gpui::prelude::*;
 use gpui::{Svg, px, rgb, svg};
 use shared_types::provider::ProviderKind;
 
-use crate::copy;
-use crate::element_ids::{ACCOUNT_SIGN_IN_GITHUB_ID, ACCOUNT_SIGN_IN_GITLAB_ID};
 use crate::theme;
 pub use gpui_kit_assets::IconName;
 
@@ -70,19 +68,15 @@ pub fn icon_sized(name: IconName, size: IconSize, color: u32) -> Svg {
     svg().path(name.path()).flex_none().size(px(size.px())).text_color(rgb(color))
 }
 
-pub const fn provider_descriptor(kind: ProviderKind) -> (IconName, &'static str, &'static str) {
+pub const fn provider_icon_name(kind: ProviderKind) -> IconName {
     match kind {
-        ProviderKind::GitHub => {
-            (IconName::Github, copy::ACCOUNT_SIGN_IN_GITHUB, ACCOUNT_SIGN_IN_GITHUB_ID)
-        }
-        ProviderKind::GitLab => {
-            (IconName::Gitlab, copy::ACCOUNT_SIGN_IN_GITLAB, ACCOUNT_SIGN_IN_GITLAB_ID)
-        }
+        ProviderKind::GitHub => IconName::Github,
+        ProviderKind::GitLab => IconName::Gitlab,
     }
 }
 
 pub fn provider_icon(kind: ProviderKind) -> Svg {
-    icon_sized(provider_descriptor(kind).0, IconSize::Card, theme::palette().text)
+    icon_sized(provider_icon_name(kind), IconSize::Card, theme::palette().text)
 }
 
 pub fn icon(name: IconName, color: u32) -> Svg {

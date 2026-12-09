@@ -945,6 +945,7 @@ impl SettingsView {
             self.hover_owner = Some(value);
         } else if self.hover_owner == Some(value) {
             self.revert_preview(cx);
+            self.preview_editing(cx);
         }
     }
 

@@ -1,6 +1,6 @@
-use shared_errors::{AgentHistoryRejection, Error, Result};
+use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_run_metrics::AgentRunMetrics;
-use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_runtime::{AgentRunId, RunState};
 
 use crate::engine::Snapshot;
 use crate::sql::agent_run_usage::run_usage;
@@ -9,6 +9,14 @@ use crate::sql::worker::SqlStore;
 
 pub(crate) fn run_metrics(snapshot: &Snapshot, run_id: AgentRunId) -> Result<AgentRunMetrics> {
     let state = get_record(snapshot, run_id)?.run.state;
+    observe_run(snapshot, run_id, state)
+}
+
+fn observe_run(
+    snapshot: &Snapshot,
+    run_id: AgentRunId,
+    state: RunState,
+) -> Result<AgentRunMetrics> {
     let steps = steps_since(snapshot, run_id, None, AGENT_RUN_PAGE_LIMIT)?;
     Ok(AgentRunMetrics::observe(state, &steps, run_usage(snapshot, run_id)?))
 }
@@ -18,10 +26,13 @@ fn scoped_run_metrics(
     repository_id: &str,
     run_id: AgentRunId,
 ) -> Result<AgentRunMetrics> {
-    if get_record(snapshot, run_id)?.run.repository_id != repository_id {
-        return Err(Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest });
+    let run = get_record(snapshot, run_id)?.run;
+    if run.repository_id != repository_id {
+        return Err(Error::AgentRun {
+            reason: AgentRunError::NotFound { run_id: run_id.to_hex() },
+        });
     }
-    run_metrics(snapshot, run_id)
+    observe_run(snapshot, run_id, run.state)
 }
 
 impl SqlStore {

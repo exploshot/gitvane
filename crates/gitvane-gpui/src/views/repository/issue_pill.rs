@@ -2,6 +2,7 @@ use gitvane_core::issue_references::parse_issue_references;
 use std::rc::Rc;
 
 use gpui::{App, Context, Entity, Pixels, Point};
+use shared_errors::Error;
 use shared_types::TrackerIssueOutcome;
 
 use super::RepositoryView;
@@ -9,6 +10,8 @@ use crate::copy;
 use crate::model::{CardView, PillCardBody};
 use crate::molecules::SourcePicker;
 use crate::views::CardOpened;
+
+const ISSUE_SOURCES_EMPTY: &str = "no tracker returned an outcome for this issue";
 
 #[derive(Clone, Copy)]
 enum IssueCardOrigin {
@@ -111,9 +114,14 @@ impl RepositoryView {
                     let clicked = view.issue_pill.take_clicked(generation, &key)
                         || matches!(origin, IssueCardOrigin::Click);
                     if view.finish_issue_lookup(generation, key, None, origin, cx) && clicked {
-                        let line =
-                            outcomes.first().map_or(copy::ISSUE_PILL_NOT_FOUND, refusal_line);
-                        view.warn(line, None, cx);
+                        match outcomes.first() {
+                            Some(first) => view.warn(refusal_line(first), None, cx),
+                            None => view.report_operation_error(
+                                copy::ISSUE_PILL_FAILURE,
+                                &Error::Validation { reason: ISSUE_SOURCES_EMPTY.to_owned() },
+                                cx,
+                            ),
+                        }
                     }
                 }
                 Err(error) => {

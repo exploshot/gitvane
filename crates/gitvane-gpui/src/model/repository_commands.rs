@@ -432,8 +432,8 @@ impl CommandPlan {
 fn pull_detail_lines(outcome: &PullOutcome) -> Vec<String> {
     [
         outcome.upstream_ref.as_deref().map(copy::pull_upstream),
-        outcome.previous_oid.as_deref().map(copy::pull_previous),
-        outcome.target_oid.as_deref().map(copy::pull_target),
+        outcome.previous_oid.as_deref().map(|oid| copy::pull_previous(&short_oid(oid))),
+        outcome.target_oid.as_deref().map(|oid| copy::pull_target(&short_oid(oid))),
     ]
     .into_iter()
     .flatten()

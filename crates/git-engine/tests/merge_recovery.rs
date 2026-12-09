@@ -650,7 +650,7 @@ fn lane_merge_recovery_refuses_branch_integration_ownership() {
         git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT).unwrap_err();
     assert!(matches!(
         error,
-        Error::MergeRecovery { reason: MergeRecoveryRejection::UnsupportedState }
+        Error::MergeRecovery { reason: MergeRecoveryRejection::IncompatibleOperation { .. } }
     ));
     assert_eq!(fixture.repo.state(), RepositoryState::Merge);
 }
@@ -674,7 +674,9 @@ fn lane_merge_recovery_refuses_foreign_operation_markers() {
             };
             assert!(matches!(
                 result,
-                Err(Error::MergeRecovery { reason: MergeRecoveryRejection::UnsupportedState })
+                Err(Error::MergeRecovery {
+                    reason: MergeRecoveryRejection::IncompatibleOperation { .. }
+                })
             ));
             refused_population += 1;
         }

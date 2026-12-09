@@ -147,3 +147,25 @@ pub(super) fn append_guest_launch_arguments(
     }
     Ok(())
 }
+
+pub(super) fn append_guest_environment(
+    command: &mut GuestCommandSpec,
+    environment: &[(std::ffi::OsString, std::ffi::OsString)],
+) -> Result<()> {
+    for (name, value) in environment {
+        let name = name.to_str().ok_or_else(|| {
+            refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
+        })?;
+        let value = value.to_str().ok_or_else(|| {
+            refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
+        })?;
+        if command.environment.iter().any(|(key, _)| key == name) {
+            return Err(refused(
+                MicroVmStage::Preflight,
+                MicroVmRefusal::InvalidGuestLaunchEnvironment,
+            ));
+        }
+        command.environment.push((name.to_owned(), value.to_owned()));
+    }
+    Ok(())
+}

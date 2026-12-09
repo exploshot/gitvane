@@ -774,7 +774,7 @@ impl SavedPullRequests {
             let row = SavedRow { editable, ..SavedRow::rejected(&rejected.id, &rejected.name) };
             (rejected.sort_order, row)
         });
-        let mut ordered: Vec<(usize, i32, SavedRow)> = evaluable
+        let mut ordered: Vec<(Option<usize>, i32, SavedRow)> = evaluable
             .chain(rejected)
             .map(|(order, row)| (self.owner_rank(&row.id), order, row))
             .collect();
@@ -785,7 +785,7 @@ impl SavedPullRequests {
                 .then_with(|| left.id.cmp(&right.id))
         });
         let reorderable = !self.snapshot.views_truncated;
-        let ranks: Vec<usize> = ordered.iter().map(|(rank, ..)| *rank).collect();
+        let ranks: Vec<Option<usize>> = ordered.iter().map(|(rank, ..)| *rank).collect();
         ordered
             .into_iter()
             .enumerate()
@@ -798,12 +798,9 @@ impl SavedPullRequests {
             .collect()
     }
 
-    fn owner_rank(&self, view_id: &str) -> usize {
-        self.snapshot
-            .owners
-            .get(view_id)
-            .and_then(|owner| self.snapshot.accounts.iter().position(|account| account == owner))
-            .unwrap_or(self.snapshot.accounts.len())
+    fn owner_rank(&self, view_id: &str) -> Option<usize> {
+        let owner = self.snapshot.owners.get(view_id)?;
+        self.snapshot.accounts.iter().position(|account| account == owner)
     }
 
     pub fn moved_order(&self, id: &str, direction: ViewMove) -> Result<Vec<String>> {

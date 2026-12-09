@@ -44,7 +44,7 @@ const ANSI_TONES: [CheckLogTone; 8] = [
     CheckLogTone::Cyan,
     CheckLogTone::White,
 ];
-const MARKER_HASH: char = '#';
+const MARKER_HASHES: &str = "##";
 const MARKER_OPEN: char = '[';
 const MARKER_CLOSE: char = ']';
 const MARKERS: [(&str, Marker); 7] = [
@@ -285,8 +285,10 @@ fn extended_color(rest: &[Option<u16>], colon: bool) -> (Option<CheckLogTone>, u
 
 fn split_marker(body: &str) -> (Option<Marker>, &str) {
     let trimmed = body.trim_start();
-    let candidate = trimmed.trim_start_matches(MARKER_HASH);
-    let hashed = candidate.len() != trimmed.len();
+    let (hashed, candidate) = match trimmed.strip_prefix(MARKER_HASHES) {
+        Some(rest) => (true, rest),
+        None => (false, trimmed),
+    };
     let named =
         candidate.strip_prefix(MARKER_OPEN).and_then(|inner| inner.split_once(MARKER_CLOSE));
     for (name, marker) in MARKERS {
@@ -309,9 +311,17 @@ fn style(body: &str, tone: Option<CheckLogTone>) -> Styler {
             continue;
         }
         if characters.next() == Some(CSI_INTRODUCER) {
-            let params: String =
-                characters.by_ref().take_while(|next| *next != SGR_FINAL).collect();
-            styler.select_graphic_rendition(&params);
+            let mut params = String::new();
+            for next in characters.by_ref() {
+                if next == SGR_FINAL {
+                    styler.select_graphic_rendition(&params);
+                    break;
+                }
+                if !(next.is_ascii_digit() || next == ';' || next == ':') {
+                    break;
+                }
+                params.push(next);
+            }
         }
     }
     styler.flush();

@@ -2030,6 +2030,18 @@ impl<'a> AdapterPageSource<'a> {
             page_budget: SyncPageBudget::unbounded(),
         }
     }
+
+    async fn cached_pull_request(
+        &self,
+        number: u32,
+    ) -> Result<Option<store::PullRequestRecord>, Error> {
+        let number = i32::try_from(number).map_err(|_| Error::Validation {
+            reason: PULL_REQUEST_NUMBER_OUT_OF_RANGE.to_owned(),
+        })?;
+        self.store
+            .find_pull_request_by_provider_repository_and_number(self.repository_id.clone(), number)
+            .await
+    }
 }
 
 impl PullRequestPageSource for AdapterPageSource<'_> {
@@ -2097,16 +2109,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                     if item.state != providers::contract::sync::PullRequestSyncState::Open {
                         continue;
                     }
-                    let number = i32::try_from(item.number).map_err(|_| Error::Validation {
-                        reason: PULL_REQUEST_NUMBER_OUT_OF_RANGE.to_owned(),
-                    })?;
-                    let cached = self
-                        .store
-                        .find_pull_request_by_provider_repository_and_number(
-                            self.repository_id.clone(),
-                            number,
-                        )
-                        .await?;
+                    let cached = self.cached_pull_request(item.number).await?;
                     let cached_target_matches = cached.as_ref().is_some_and(|record| {
                         record.head_oid.as_str() == item.head_oid
                             && record.base_oid.as_ref().map(store::CommitOid::as_str)
@@ -2243,16 +2246,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                     if !item.facts.presence.has_conflict || item.facts.has_conflict.is_some() {
                         continue;
                     }
-                    let number = i32::try_from(item.number).map_err(|_| Error::Validation {
-                        reason: PULL_REQUEST_NUMBER_OUT_OF_RANGE.to_owned(),
-                    })?;
-                    let cached = self
-                        .store
-                        .find_pull_request_by_provider_repository_and_number(
-                            self.repository_id.clone(),
-                            number,
-                        )
-                        .await?;
+                    let cached = self.cached_pull_request(item.number).await?;
                     let backoff = conflict_backoff(
                         cached.as_ref().filter(|record| {
                             record.base_oid.as_ref().map(store::CommitOid::as_str)

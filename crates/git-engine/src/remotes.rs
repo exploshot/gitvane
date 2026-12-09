@@ -1497,6 +1497,26 @@ pub(crate) fn push_commit_to_url(
     }
 }
 
+fn fetch_refspecs(
+    repo: &Repository,
+    remote_name: &str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<Vec<String>, Error> {
+    if environment == crate::GitEnvironmentPolicy::HonourCaller {
+        return caller_fetch_values(
+            repo,
+            &format!("remote.{remote_name}{FETCH_CONFIG_SUFFIX}"),
+            environment,
+        );
+    }
+    let remote = find_remote(repo, remote_name)?;
+    remote
+        .refspecs()
+        .filter(|spec| spec.direction() == Direction::Fetch)
+        .map(|spec| spec.str().map(str::to_owned).map_err(|error| git_err(OP_PUSH, error)))
+        .collect()
+}
+
 fn update_pushed_tracking_refs(
     repo: &Repository,
     remote_name: &str,
@@ -1504,20 +1524,7 @@ fn update_pushed_tracking_refs(
     oid: Oid,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let refspecs = if environment == crate::GitEnvironmentPolicy::HonourCaller {
-        caller_fetch_values(
-            repo,
-            &format!("remote.{remote_name}{FETCH_CONFIG_SUFFIX}"),
-            environment,
-        )?
-    } else {
-        let remote = find_remote(repo, remote_name)?;
-        remote
-            .refspecs()
-            .filter(|spec| spec.direction() == Direction::Fetch)
-            .map(|spec| spec.str().map(str::to_owned).map_err(|error| git_err(OP_PUSH, error)))
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let refspecs = fetch_refspecs(repo, remote_name, environment)?;
     if excluded_by_refspecs(&refspecs, destination_ref) {
         return Ok(());
     }
@@ -1538,20 +1545,7 @@ fn tracking_refs_match(
     expected: Option<Oid>,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<bool, Error> {
-    let refspecs = if environment == crate::GitEnvironmentPolicy::HonourCaller {
-        caller_fetch_values(
-            repo,
-            &format!("remote.{remote_name}{FETCH_CONFIG_SUFFIX}"),
-            environment,
-        )?
-    } else {
-        let remote = find_remote(repo, remote_name)?;
-        remote
-            .refspecs()
-            .filter(|spec| spec.direction() == Direction::Fetch)
-            .map(|spec| spec.str().map(str::to_owned).map_err(|error| git_err(OP_PUSH, error)))
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let refspecs = fetch_refspecs(repo, remote_name, environment)?;
     if excluded_by_refspecs(&refspecs, destination_ref) {
         return Ok(true);
     }
@@ -1575,20 +1569,7 @@ fn remove_deleted_tracking_refs(
     destination_ref: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let refspecs = if environment == crate::GitEnvironmentPolicy::HonourCaller {
-        caller_fetch_values(
-            repo,
-            &format!("remote.{remote_name}{FETCH_CONFIG_SUFFIX}"),
-            environment,
-        )?
-    } else {
-        let remote = find_remote(repo, remote_name)?;
-        remote
-            .refspecs()
-            .filter(|spec| spec.direction() == Direction::Fetch)
-            .map(|spec| spec.str().map(str::to_owned).map_err(|error| git_err(OP_PUSH, error)))
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let refspecs = fetch_refspecs(repo, remote_name, environment)?;
     if excluded_by_refspecs(&refspecs, destination_ref) {
         return Ok(());
     }

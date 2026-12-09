@@ -9,6 +9,7 @@ use crate::copy;
 pub struct RangeSummary {
     pub target: DiffTarget,
     pub files: Vec<DiffFileSummary>,
+    pub old_is_ancestor: bool,
 }
 
 #[derive(Debug, Default)]
@@ -17,6 +18,7 @@ pub struct CompareFiles {
     subject: String,
     limited: bool,
     target: Option<DiffTarget>,
+    old_is_ancestor: bool,
     entries: Vec<FileEntry>,
 }
 
@@ -41,6 +43,7 @@ impl CompareFiles {
         Some(outcome.map(|range| {
             self.entries = range.files.iter().map(entry).collect();
             self.target = Some(range.target);
+            self.old_is_ancestor = range.old_is_ancestor;
         }))
     }
 
@@ -66,6 +69,10 @@ impl CompareFiles {
 
     pub fn subject(&self) -> &str {
         &self.subject
+    }
+
+    pub fn old_is_ancestor(&self) -> bool {
+        self.old_is_ancestor
     }
 
     pub fn target(&self) -> Option<&DiffTarget> {

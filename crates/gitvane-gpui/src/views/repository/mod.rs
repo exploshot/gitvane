@@ -2060,6 +2060,11 @@ impl RepositoryView {
                 self.diff.apply(generation, Ok(Vec::new()));
             }
             Some(Ok(())) => {
+                let ancestry = copy::compare_ancestry(
+                    self.compare_files.subject(),
+                    self.compare_files.old_is_ancestor(),
+                );
+                push_note(&self.messages, ancestry, None, cx);
                 self.load_compare_stats(generation, cx);
                 self.load_dependencies(DiffSlot::History, cx);
                 self.select_compare_file(0, cx);

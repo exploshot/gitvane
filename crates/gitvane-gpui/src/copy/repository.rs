@@ -140,6 +140,11 @@ pub fn compare_subject(old: &str, new: &str, path: Option<&str>) -> String {
         None => format!("{old}..{new}"),
     }
 }
+
+pub fn compare_ancestry(subject: &str, old_is_ancestor: bool) -> String {
+    let relation = if old_is_ancestor { "an ancestor of" } else { "not an ancestor of" };
+    format!("{subject}: the first revision is {relation} the second")
+}
 pub const SEARCH_FIELD_CLEAR: &str = "Clear";
 pub const COMMIT_SEARCH_SCOPE: &str = "Commits";
 pub const CODE_SEARCH_SCOPE: &str = "Code changes";

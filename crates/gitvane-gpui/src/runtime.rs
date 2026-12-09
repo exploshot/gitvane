@@ -2654,13 +2654,23 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let old_sha = resolve_revision(&session, &path, old_sha).await?;
             let new_sha = resolve_revision(&session, &path, new_sha).await?;
+            let old_is_ancestor = session
+                .load(
+                    path.clone(),
+                    ReadOperation::IsAncestor {
+                        ancestor_sha: old_sha.clone(),
+                        descendant_sha: new_sha.clone(),
+                    },
+                )
+                .await?
+                .into_is_ancestor()?;
             let target = DiffTarget::TreeToTree { old_sha, new_sha };
             let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
             let mut files = session.load(path, read).await?.into_diff_files()?;
             if let Some(limit) = limit {
                 files.retain(|file| within_path(file, &limit));
             }
-            Ok(RangeSummary { target, files })
+            Ok(RangeSummary { target, files, old_is_ancestor })
         })
     }
 

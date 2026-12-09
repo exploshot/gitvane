@@ -19,6 +19,7 @@ pub enum ThreadIntent {
     Expand(CommentRef),
     React(CommentRef, ProviderReaction),
     Edit(CommentRef),
+    ApplySuggestion(CommentRef),
     Ask(CommentRef, CommentPromptKind),
     Dismiss,
     Delete(CommentRef),

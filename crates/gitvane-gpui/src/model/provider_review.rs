@@ -24,7 +24,10 @@ use shared_types::provider::{
     ProviderReviewSubmit,
 };
 use shared_types::review_marks::ReviewMarkSet;
-use shared_types::{DiffFile, DiffFileStatus, DiffLine, ReviewAnalysisScope, WorkspaceReview};
+use shared_types::{
+    DiffFile, DiffFileStatus, DiffLine, DiffSide, ReviewAnalysisScope, SuggestionApplyRequest,
+    WorkspaceReview,
+};
 use workspace_runtime::file_hotspots::FileHotspot;
 use workspace_runtime::review_inventory::LocalReviewFile;
 
@@ -173,7 +176,33 @@ pub struct ReviewThread {
     pub comments: Vec<ReviewThreadComment>,
 }
 
+pub struct SuggestionRange<'a> {
+    pub first: u32,
+    pub last: u32,
+    pub original: &'a [String],
+    pub suggested: &'a [String],
+}
+
 impl ReviewThread {
+    pub fn suggestion_range(&self, comment: &ReviewThreadComment) -> Option<SuggestionRange<'_>> {
+        let ThreadSlot::Line { side: DiffSide::New, first, line } = self.anchor.as_ref()?.slot
+        else {
+            return None;
+        };
+        let mut suggestions = comment.segments.iter().filter_map(|segment| match segment {
+            BodySegment::Suggestion { original, suggested } => Some((original, suggested)),
+            BodySegment::Markdown(_) => None,
+        });
+        let (original, suggested) = suggestions.next().filter(|_| suggestions.next().is_none())?;
+        let anchored = usize::try_from(line.checked_sub(first)?.checked_add(1)?).ok()?;
+        (original.len() == anchored).then_some(SuggestionRange {
+            first,
+            last: line,
+            original: original.as_slice(),
+            suggested: suggested.as_slice(),
+        })
+    }
+
     pub fn replyable(&self) -> bool {
         self.can_reply == Some(true) && self.id.is_some() && self.root_comment_id.is_some()
     }
@@ -541,6 +570,25 @@ impl ProviderReviewModel {
         let id = comment.node_id.clone().ok_or_else(thread_write_unavailable)?;
         let kind = comment.kind.ok_or_else(thread_write_unavailable)?;
         Ok((id, kind, comment))
+    }
+
+    pub fn suggestion_request(
+        &self,
+        at: CommentRef,
+        head: Option<String>,
+    ) -> Result<SuggestionApplyRequest> {
+        let thread = self.thread_at(at.thread)?;
+        let comment = thread.comments.get(at.comment).ok_or_else(thread_write_unavailable)?;
+        let range = thread.suggestion_range(comment).ok_or_else(thread_write_unavailable)?;
+        let path = thread.anchor.as_ref().ok_or_else(thread_write_unavailable)?.path.clone();
+        Ok(SuggestionApplyRequest {
+            path,
+            line_start: range.first,
+            line_end: range.last,
+            expected_head: head.ok_or_else(thread_write_unavailable)?,
+            expected_lines: range.original.to_vec(),
+            replacement: range.suggested.to_vec(),
+        })
     }
 
     pub fn reply_target(&self, thread: usize) -> Result<ThreadComposeKind> {

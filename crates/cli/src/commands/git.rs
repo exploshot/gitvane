@@ -11,7 +11,8 @@ use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
     ConflictResolution, DestructiveOperation, DiffContextRequest, DiffTarget, HistoryEdit,
-    PatchApplyRequest, RebasePause, RebasePlan, WorkingFileRead, WorkingFileSaveRequest,
+    PatchApplyRequest, RebasePause, RebasePlan, SuggestionApplyRequest, WorkingFileRead,
+    WorkingFileSaveRequest,
 };
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -24,6 +25,7 @@ const INVALID_JSON: &str = "invalid structured request";
 const STRUCTURED_TEXT_OPERATION: &str = "cli_structured_text";
 const FILE_READ: &str = "git.file.read";
 const FILE_SAVE: &str = "git.file.save";
+const FILE_APPLY_SUGGESTION: &str = "git.file.apply-suggestion";
 const FILE_IGNORE: &str = "git.file.ignore";
 const FILE_OPEN: &str = "git.file.open";
 const FILE_REVEAL: &str = "git.file.reveal";
@@ -49,6 +51,8 @@ const REBASE_ABOUT: &str = "Parse, execute or continue a rebase plan";
 const CONFLICTS_ABOUT: &str = "Resolve a plan of merge conflicts";
 const FILE_READ_ABOUT: &str = "Read a working file and its version";
 const FILE_SAVE_ABOUT: &str = "Save a version checked working file";
+const FILE_APPLY_SUGGESTION_ABOUT: &str =
+    "Apply a review suggestion to the checked out pull request head";
 const FILE_IGNORE_ABOUT: &str = "Add a working file to Git ignore rules";
 const FILE_OPEN_ABOUT: &str = "Open a working file with the system default application";
 const FILE_REVEAL_ABOUT: &str = "Reveal a working file in the system file manager";
@@ -145,6 +149,13 @@ pub enum FileCommand {
     },
     #[command(about = FILE_SAVE_ABOUT)]
     Save {
+        #[arg(help = JSON_HELP, value_parser = parse_text, required_unless_present = "input_file", conflicts_with = "input_file")]
+        request: Option<String>,
+        #[arg(long, help = INPUT_FILE_HELP, required_unless_present = "request", allow_hyphen_values = true)]
+        input_file: Option<PathBuf>,
+    },
+    #[command(about = FILE_APPLY_SUGGESTION_ABOUT)]
+    ApplySuggestion {
         #[arg(help = JSON_HELP, value_parser = parse_text, required_unless_present = "input_file", conflicts_with = "input_file")]
         request: Option<String>,
         #[arg(long, help = INPUT_FILE_HELP, required_unless_present = "request", allow_hyphen_values = true)]
@@ -483,6 +494,16 @@ async fn file(
             expect_mutation!(result, SaveWorkingFile(saved), FILE_SAVE);
             let text = format!("Saved {}\n", views::sanitize(&saved.path));
             Output::new(FILE_SAVE, &saved, text)
+        }
+        FileCommand::ApplySuggestion { request, input_file } => {
+            let request =
+                read_input(request, input_file, FILE_SAVE_INPUT_BYTES, target, mcp_input_scope)?;
+            let mut request: SuggestionApplyRequest = json_request(&request)?;
+            request.path = target.repository_path_argument(&request.path)?;
+            let result = target.mutate(MutationOperation::ApplySuggestion { request }).await?;
+            expect_mutation!(result, ApplySuggestion(saved), FILE_APPLY_SUGGESTION);
+            let text = format!("Applied suggestion to {}\n", views::sanitize(&saved.path));
+            Output::new(FILE_APPLY_SUGGESTION, &saved, text)
         }
         FileCommand::Ignore { path } => {
             let path = target.path_argument(&path)?;

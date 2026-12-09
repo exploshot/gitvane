@@ -80,6 +80,23 @@ pub fn body_segments(body: &str) -> Vec<BodySegment> {
     segments
 }
 
+pub fn suggestion_block(lines: &[String]) -> String {
+    let fence = FENCE_MARK.to_string().repeat(
+        lines
+            .iter()
+            .map(|line| fence_length(line.trim()))
+            .max()
+            .map_or(FENCE_MIN_LENGTH, |longest| (longest + 1).max(FENCE_MIN_LENGTH)),
+    );
+    let mut block = format!("{fence}{SUGGESTION_INFO}\n");
+    for line in lines {
+        block.push_str(line);
+        block.push('\n');
+    }
+    block.push_str(&fence);
+    block
+}
+
 pub fn anchor_segments(
     segments: Vec<BodySegment>,
     anchored: Option<&[String]>,

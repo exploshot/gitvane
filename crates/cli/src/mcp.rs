@@ -59,6 +59,7 @@ const OPTION_LIKE_POSITIONAL: &str =
 const OPTION_PREFIX: char = '-';
 pub(crate) const MCP_STDIN_UNAVAILABLE: &str = "MCP tool input_file must name a file";
 const FILE_SAVE_TOOL: &str = "git.file.save";
+const FILE_APPLY_SUGGESTION_TOOL: &str = "git.file.apply-suggestion";
 const LAYER_FETCH_TOOL: &str = "layer.fetch";
 const LAYER_REMOVE_TOOL: &str = "layer.remove";
 const FILE_READ_TOOL: &str = "git.file.read";
@@ -722,7 +723,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
         );
     }
     let source = match tool {
-        FILE_SAVE_TOOL => Some("request"),
+        FILE_SAVE_TOOL | FILE_APPLY_SUGGESTION_TOOL => Some("request"),
         PATCH_APPLY_TOOL => Some("patch"),
         REBASE_PARSE_TOOL | REBASE_EXECUTE_TOOL => Some("plan"),
         CONFLICT_RESOLVE_TOOL => Some("resolutions"),

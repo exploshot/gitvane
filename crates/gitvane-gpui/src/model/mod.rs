@@ -178,7 +178,7 @@ pub use command_palette::{
     CommandPalette, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
     PaletteTarget, palette_entries,
 };
-pub use comment_body::{BodySegment, anchor_segments, body_segments};
+pub use comment_body::{BodySegment, anchor_segments, body_segments, suggestion_block};
 pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
     scroll_into_view,

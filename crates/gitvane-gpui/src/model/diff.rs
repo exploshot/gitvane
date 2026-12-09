@@ -703,6 +703,25 @@ impl RangeSource for DiffModel {
 }
 
 impl DiffModel {
+    pub fn new_side_lines(&self, path: &str, first: u32, last: u32) -> Option<Vec<String>> {
+        let file = self.files.iter().find(|file| file.new_path.as_deref() == Some(path))?;
+        let numbered: Vec<(u32, &DiffLine)> = file
+            .hunks
+            .iter()
+            .flat_map(|hunk| hunk.lines.iter())
+            .filter_map(|line| match comment_line(line)? {
+                (shared_types::DiffSide::New, number) if (first..=last).contains(&number) => {
+                    Some((number, line))
+                }
+                _ => None,
+            })
+            .collect();
+        let complete = numbered.len()
+            == usize::try_from(last.checked_sub(first)?.checked_add(1)?).ok()?
+            && numbered.iter().zip(first..=last).all(|((number, _), expected)| *number == expected);
+        complete.then(|| numbered.iter().map(|(_, line)| line_text(line).to_owned()).collect())
+    }
+
     pub fn hunk_selection(&self, file: usize, hunk: usize) -> Option<HunkSelection> {
         let selection = self.files.get(file)?.hunks.get(hunk)?.selection.clone()?;
         match self.chosen.get(&(file, hunk)) {

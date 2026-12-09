@@ -2183,6 +2183,7 @@ const THREAD_CONTROL_SIDE_PREFIX: &str = "review-thread-control-";
 const THREAD_CONTROL_EXPAND: &str = "expand";
 const THREAD_CONTROL_HIDE: &str = "hide";
 const THREAD_CONTROL_EDIT: &str = "edit";
+const THREAD_CONTROL_APPLY: &str = "apply";
 const THREAD_CONTROL_REPLY: &str = "reply";
 const THREAD_CONTROL_RESOLVE: &str = "resolve";
 const THREAD_CONTROL_MINIMIZE: &str = "minimize";
@@ -2217,6 +2218,7 @@ pub enum ThreadControl {
     Expand,
     Hide,
     Edit,
+    Apply,
     Reply,
     Resolve,
     Minimize,
@@ -2233,6 +2235,7 @@ impl ThreadControl {
             Self::Expand => THREAD_CONTROL_EXPAND.to_owned(),
             Self::Hide => THREAD_CONTROL_HIDE.to_owned(),
             Self::Edit => THREAD_CONTROL_EDIT.to_owned(),
+            Self::Apply => THREAD_CONTROL_APPLY.to_owned(),
             Self::Reply => THREAD_CONTROL_REPLY.to_owned(),
             Self::Resolve => THREAD_CONTROL_RESOLVE.to_owned(),
             Self::Minimize => THREAD_CONTROL_MINIMIZE.to_owned(),
@@ -2335,6 +2338,7 @@ pub const REVIEW_VERDICT_PREFIX: &str = "review-verdict-";
 pub const REVIEW_SUBMIT_BODY_ID: &str = "review-submit-body";
 pub const REVIEW_COMPOSER_FIELD_ID: &str = "review-composer-field";
 pub const REVIEW_COMPOSER_SAVE_ID: &str = "review-composer-save";
+pub const REVIEW_COMPOSER_SUGGEST_ID: &str = "review-composer-suggest";
 pub const REVIEW_COMPOSER_CANCEL_ID: &str = "review-composer-cancel";
 pub const REVIEW_SUBMIT_CANCEL_ID: &str = "review-submit-cancel";
 pub const REVIEW_SUBMIT_CONFIRM_ID: &str = "review-submit-confirm";

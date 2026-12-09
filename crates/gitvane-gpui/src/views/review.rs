@@ -16,14 +16,14 @@ use gpui_base::v_flex;
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 
 use crate::atoms::{
-    RangeAction, SearchInput, action_click, flow_width_px, jump_to_row, keep_top, muted_text,
-    split_pane_handle,
+    ButtonKind, RangeAction, SearchInput, action_click, button, flow_width_px, jump_to_row,
+    keep_top, muted_text, press_if, split_pane_handle,
 };
 use crate::copy;
 use crate::element_ids::{
     KEY_ESCAPE, REVIEW_COMPOSER_CANCEL_ID, REVIEW_COMPOSER_FIELD_ID, REVIEW_COMPOSER_SAVE_ID,
-    REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_INSTALL_CONFIRMATION, REVIEW_SIDE_HANDLE_ID,
-    REVIEW_TREE_HANDLE_ID, hunk_revert_id,
+    REVIEW_COMPOSER_SUGGEST_ID, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_INSTALL_CONFIRMATION,
+    REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID, hunk_revert_id,
 };
 use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
@@ -33,14 +33,15 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, escape_control,
 };
 use crate::model::{
-    BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentTarget, CommitCard, ComposerSurface,
-    ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout,
-    DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange, OwnershipEffect,
-    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestCommand, RangeGesture,
-    RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab,
-    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute,
-    ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre, is_browsable, node_file,
-    ownership_window_start, patch_download_name, sync_outcome, thread_slot,
+    BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget, CommitCard,
+    ComposerSurface, ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect,
+    DiffLayout, DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange,
+    OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel,
+    PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
+    ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
+    SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre,
+    is_browsable, node_file, ownership_window_start, patch_download_name, sync_outcome,
+    thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -72,7 +73,7 @@ use shared_types::provider::{
     ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
 };
 use shared_types::{
-    DiffLine, DiffTarget, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress,
+    DiffLine, DiffSide, DiffTarget, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -1506,6 +1507,25 @@ impl ReviewView {
         }
     }
 
+    fn insert_suggestion(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.drafts.diff_composer().map(|composer| composer.target().clone())
+        else {
+            return;
+        };
+        let lines = (target.side == DiffSide::New)
+            .then(|| self.model.diff().new_side_lines(&target.path, target.first, target.line))
+            .flatten();
+        match (lines, self.drafts.composer_mut()) {
+            (Some(lines), Some(composer)) => composer.append_suggestion(&lines),
+            _ => {
+                let error = Error::Validation {
+                    reason: copy::REVIEW_DRAFT_SUGGESTION_UNAVAILABLE.to_owned(),
+                };
+                self.report(copy::SUGGESTION_AUTHOR_FAILED, &error, cx);
+            }
+        }
+    }
+
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.model.selected() == Some(index) {
             return;
@@ -1710,6 +1730,7 @@ impl ReviewView {
                 let target = self.model.edit_target(at);
                 self.open_thread_compose(target, cx);
             }
+            ThreadIntent::ApplySuggestion(at) => self.apply_suggestion(at, cx),
             ThreadIntent::Resolve(thread) => self.write_thread(ThreadWrite::Resolve { thread }, cx),
             ThreadIntent::React(at, reaction) => {
                 self.write_thread(ThreadWrite::React(at, reaction), cx)
@@ -1720,6 +1741,28 @@ impl ReviewView {
             }
         }
         cx.notify();
+    }
+
+    fn apply_suggestion(&mut self, at: CommentRef, cx: &mut Context<Self>) {
+        let Some(checkout) = self.drafts.checkout_path().map(PathBuf::from) else {
+            let error = Error::Validation { reason: copy::SUGGESTION_APPLY_UNLINKED.to_owned() };
+            self.report(copy::SUGGESTION_APPLY_FAILED, &error, cx);
+            return;
+        };
+        let request = match self.model.suggestion_request(at, self.current_head()) {
+            Ok(request) => request,
+            Err(error) => {
+                self.report(copy::SUGGESTION_APPLY_FAILED, &error, cx);
+                return;
+            }
+        };
+        let applying = self.runtime.apply_suggestion(checkout, request);
+        self.spawn_tracked(copy::JOB_APPLYING_SUGGESTION, applying, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report(copy::SUGGESTION_APPLY_FAILED, &error, cx);
+            }
+            cx.notify();
+        });
     }
 
     fn open_thread_compose(
@@ -2461,6 +2504,7 @@ impl ReviewView {
             }
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
             ReviewAction::TypeBody(body) => self.type_body(body),
+            ReviewAction::InsertSuggestion => self.insert_suggestion(cx),
             ReviewAction::Thread(intent) => self.thread_intent(intent, cx),
             ReviewAction::SubmitThreadCompose => self.submit_thread_compose(cx),
             ReviewAction::CancelThreadCompose => self.cancel_thread_compose(),
@@ -2702,6 +2746,12 @@ impl Render for ReviewView {
                             cancel: ReviewAction::CancelDraftComment,
                         },
                         &on_action,
+                    ))
+                    .child(button(
+                        ButtonKind::Secondary,
+                        REVIEW_COMPOSER_SUGGEST_ID,
+                        copy::REVIEW_DRAFT_INSERT_SUGGESTION,
+                        press_if(!busy, action_click(&on_action, ReviewAction::InsertSuggestion)),
                     ))
                     .into_any_element()
             }) as ComposerBuilder

@@ -18,6 +18,9 @@ pub const REVIEW_PENDING_EDIT_PLACEHOLDER: &str = "Edit the pending comment";
 pub const REVIEW_PENDING_STALE: &str = "Stale";
 pub const REVIEW_DRAFT_CANCEL: &str = "Cancel";
 pub const REVIEW_DRAFT_DISCARDED: &str = "The unsaved comment text was discarded";
+pub const REVIEW_DRAFT_INSERT_SUGGESTION: &str = "Insert suggestion";
+pub const REVIEW_DRAFT_SUGGESTION_UNAVAILABLE: &str =
+    "The selected lines are not fully visible in the diff";
 pub const REVIEW_DRAFT_SAVE: &str = "Save comment";
 pub const REVIEW_DRAFT_SAVING: &str = "Saving\u{2026}";
 pub const REVIEW_DRAFT_PLACEHOLDER: &str = "Write the comment";

@@ -768,6 +768,17 @@ pub struct WorkingFileSaveRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SuggestionApplyRequest {
+    pub path: String,
+    pub line_start: u32,
+    pub line_end: u32,
+    pub expected_head: String,
+    pub expected_lines: Vec<String>,
+    pub replacement: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectFileWrite {
     pub path: String,
     pub content: String,

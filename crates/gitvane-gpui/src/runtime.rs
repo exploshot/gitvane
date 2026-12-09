@@ -107,8 +107,8 @@ use shared_types::{
     OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
     RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
     ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
-    SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceReview,
+    SubmoduleInspection, SuggestionApplyRequest, SyncAdvisoryCorpusRequest, WorkingFileRead,
+    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
@@ -3512,6 +3512,21 @@ impl RepositoryRuntime {
                 .mutate(path, MutationOperation::SaveWorkingFile { request })
                 .await?
                 .into_save_working_file()
+        })
+    }
+
+    pub fn apply_suggestion(
+        &self,
+        path: PathBuf,
+        request: SuggestionApplyRequest,
+    ) -> RuntimeFuture<WorkingFileSave> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            session
+                .mutate(path, MutationOperation::ApplySuggestion { request })
+                .await?
+                .into_apply_suggestion()
         })
     }
 

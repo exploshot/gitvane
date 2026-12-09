@@ -69,6 +69,7 @@ pub enum ReviewAction {
     SubmitReview,
     CancelSubmit,
     TypeBody(String),
+    InsertSuggestion,
     SelectSideTab(ReviewSideTab),
     RevealThread(usize),
     OpenCheck(String),

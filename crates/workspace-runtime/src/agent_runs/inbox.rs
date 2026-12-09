@@ -238,6 +238,7 @@ pub(super) async fn deliver_inbox_doorbell(
     progress: &mut DoorbellProgress,
 ) -> Result<DoorbellOutcome> {
     let mut next_attempt = tokio::time::Instant::now();
+    progress.first_attempt.get_or_insert(next_attempt);
     let mut retry_interval = INBOX_DOORBELL_RETRY_INTERVAL;
     loop {
         let notified = mcp_host_exit.notify.notified();
@@ -278,13 +279,10 @@ pub(super) async fn deliver_inbox_doorbell(
                 if relay_closed(mcp_host_exit) {
                     std::future::pending().await
                 } else {
-                    let started_at = tokio::time::Instant::now();
-                    (started_at, handle.send_inbox_doorbell(fence, revision).await)
+                    handle.send_inbox_doorbell(fence, revision).await
                 }
             } => {
-                let (attempt_started, result) = result;
                 progress.attempts += 1;
-                progress.first_attempt.get_or_insert(attempt_started);
                 match result {
                     Ok(()) => return Ok(DoorbellOutcome::Delivered),
                     Err(error) => {

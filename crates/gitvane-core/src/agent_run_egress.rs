@@ -348,6 +348,13 @@ impl SessionGateway for ProviderSessionGateway {
 }
 
 impl ProviderSessionGateway {
+    async fn run_injected(&self, run_id: AgentRunId) -> Result<bool> {
+        match &self.profile_store {
+            Some(store) => store.agent_run_injected(run_id).await,
+            None => self.injected_credentials.holds(run_id),
+        }
+    }
+
     fn configured_egress(
         &self,
         store: &store::SqlStore,
@@ -471,7 +478,7 @@ impl ProviderSessionGateway {
         }
         let pending_refresh = if request.url == CODEX_REFRESH_URL {
             if let Some(run_id) = run_id
-                && self.injected_credentials.holds(run_id)?
+                && self.run_injected(run_id).await?
             {
                 return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
             }

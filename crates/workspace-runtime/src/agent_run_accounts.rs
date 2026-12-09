@@ -20,6 +20,12 @@ pub fn tool_for_cli(cli: AgentCli) -> AccountToolKind {
     }
 }
 
+pub fn tool_for_cli_id(id: &str) -> Option<AccountToolKind> {
+    [AccountToolKind::Codex, AccountToolKind::ClaudeCode]
+        .into_iter()
+        .find(|tool| model_family(*tool) == id)
+}
+
 pub fn model_family(tool: AccountToolKind) -> &'static str {
     match tool {
         AccountToolKind::ClaudeCode => CLAUDE_MODEL_FAMILY,

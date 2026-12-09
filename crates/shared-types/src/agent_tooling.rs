@@ -306,8 +306,20 @@ fn normalized_credential_name(value: &str) -> String {
 }
 
 pub fn is_tool_credential_key(value: &str) -> bool {
-    literal_credential_key(value)
-        || value.contains('\\') && literal_credential_key(&decoded_view(value).0)
+    let mut current = value.to_owned();
+    loop {
+        if literal_credential_key(&current) {
+            return true;
+        }
+        if !current.contains('\\') {
+            return false;
+        }
+        let decoded = decoded_view(&current).0;
+        if decoded == current {
+            return false;
+        }
+        current = decoded;
+    }
 }
 
 fn literal_credential_key(value: &str) -> bool {

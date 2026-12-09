@@ -49,7 +49,10 @@ impl RunServices {
                     Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => {}
                     Err(error) => return Err(error),
                 }
-                let tool = tool_for_cli(self.cli_for_run(request.kind, Some(&request.input))?);
+                let run_tool = tool_for_cli(self.cli_for_run(request.kind, Some(&request.input))?);
+                let tool = tool_for_cli_id(credential.cli())
+                    .filter(|tool| *tool == run_tool)
+                    .ok_or_else(|| run_error(AgentRunError::AccountCredentialUnavailable))?;
                 let account = request
                     .input
                     .account_pin()

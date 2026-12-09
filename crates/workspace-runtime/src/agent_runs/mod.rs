@@ -8,7 +8,7 @@ use crate::agent_bus::BusService;
 use crate::agent_environment::AgentEnvironmentPlan;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
 use crate::agent_history::AgentHistoryService;
-use crate::agent_run_accounts::{model_family, tool_for_cli};
+use crate::agent_run_accounts::{model_family, tool_for_cli, tool_for_cli_id};
 use crate::agent_run_credential::InjectedCredentials;
 use crate::agent_run_launch::RunLaunchConfig;
 use crate::dispatch_backoff::DispatchBackoff;

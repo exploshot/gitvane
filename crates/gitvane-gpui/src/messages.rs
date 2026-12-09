@@ -133,7 +133,7 @@ impl MessageKey {
 }
 
 pub(crate) fn needs_escape(character: char) -> bool {
-    character.is_control() || shared_types::text_safety::is_bidi_control(character)
+    character.is_control() || shared_types::text_safety::is_invisible_format(character)
 }
 
 pub(crate) fn escape_control(text: &str) -> String {

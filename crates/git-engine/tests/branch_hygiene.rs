@@ -182,6 +182,21 @@ fn unrelated_root_commit(repo: &Repository, path: &str, content: &str) -> Oid {
     repo.commit(None, &signature, &signature, FEATURE_MESSAGE, &tree, &[]).unwrap()
 }
 
+fn merge_commit(repo: &Repository, first: Oid, side: Oid, message: &str) -> Oid {
+    let first_commit = repo.find_commit(first).unwrap();
+    let side_commit = repo.find_commit(side).unwrap();
+    let signature = test_signature();
+    repo.commit(
+        None,
+        &signature,
+        &signature,
+        message,
+        &first_commit.tree().unwrap(),
+        &[&first_commit, &side_commit],
+    )
+    .unwrap()
+}
+
 fn set_branch(repo: &Repository, name: &str, tip: Oid) {
     let commit = repo.find_commit(tip).unwrap();
     repo.branch(name, &commit, true).unwrap();
@@ -343,6 +358,56 @@ fn squashed_branch_is_landed_by_tree_equivalence() {
     assert_eq!(evidence.matched[0].branch_commit_oid, branch_tip.to_string());
     assert_eq!(evidence.matched[0].upstream_commit_oid, base_tip.to_string());
     assert_eq!(entry.commits_since_fork, Some(2));
+}
+
+#[test]
+fn side_parent_descending_from_the_fork_point_counts_the_branch_commits() {
+    let scratch = init_repo("hygiene-side-descends");
+    let repo = &scratch.repo;
+    let root = root_commit(repo);
+    let first = commit_with_files(repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let branch_tip =
+        commit_with_files(repo, first, FOLLOWUP_FILE, &[(FOLLOWUP_FILE, FOLLOWUP_CONTENT)]);
+    let diverged = commit_with_files(repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    let base_tip = merge_commit(repo, diverged, branch_tip, OTHER_MESSAGE);
+    set_branch(repo, BASE_BRANCH, base_tip);
+    set_branch(repo, WIP_BRANCH, branch_tip);
+
+    assert_eq!(repo.merge_base(diverged, branch_tip).unwrap(), root);
+
+    let report = classify(&scratch);
+    assert_eq!(report.entries.len(), 1);
+    let entry = entry(&report, WIP_BRANCH);
+    let BranchHygieneVerdict::Landed { evidence } = &entry.verdict else {
+        panic!("expected landed, got {:?}", entry.verdict);
+    };
+    assert_eq!(evidence.equivalence, BranchContentEquivalence::Reachable);
+    assert_eq!(entry.commits_since_fork, Some(2));
+}
+
+#[test]
+fn side_parent_unrelated_to_the_fork_point_is_not_mistaken_for_the_branch() {
+    let scratch = init_repo("hygiene-side-unrelated");
+    let repo = &scratch.repo;
+    let root = root_commit(repo);
+    let branch_tip =
+        commit_with_files(repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let unrelated = unrelated_root_commit(repo, UNIQUE_FILE, UNIQUE_CONTENT);
+    let merged = merge_commit(repo, branch_tip, unrelated, OTHER_MESSAGE);
+    let base_tip = commit_with_files(repo, merged, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    set_branch(repo, BASE_BRANCH, base_tip);
+    set_branch(repo, WIP_BRANCH, branch_tip);
+
+    assert!(repo.merge_base(unrelated, branch_tip).is_err());
+
+    let report = classify(&scratch);
+    assert_eq!(report.entries.len(), 1);
+    let entry = entry(&report, WIP_BRANCH);
+    let BranchHygieneVerdict::Landed { evidence } = &entry.verdict else {
+        panic!("expected landed, got {:?}", entry.verdict);
+    };
+    assert_eq!(evidence.equivalence, BranchContentEquivalence::Reachable);
+    assert_ne!(entry.commits_since_fork, Some(0));
 }
 
 #[test]

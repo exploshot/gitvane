@@ -723,7 +723,11 @@ fn reachable_since_fork_count(
     if base_tip == branch_tip {
         return since_branch_creation_count(repository, branch_ref, branch_tip);
     }
-    let descendants = descendants_of_tip(repository, base_tip, branch_tip)?;
+    let DescendantScan::Complete(descendants) =
+        descendants_of_tip(repository, base_tip, branch_tip, max_walk_commits)?
+    else {
+        return Ok(None);
+    };
     let mut current =
         repository.find_commit(base_tip).map_err(|error| git_err(OPERATION, error))?;
     for _ in 0..max_walk_commits {
@@ -748,11 +752,17 @@ fn reachable_since_fork_count(
     Ok(None)
 }
 
+enum DescendantScan {
+    Complete(BTreeSet<Oid>),
+    Exceeded,
+}
+
 fn descendants_of_tip(
     repository: &Repository,
     base_tip: Oid,
     branch_tip: Oid,
-) -> Result<BTreeSet<Oid>, Error> {
+    max_walk_commits: usize,
+) -> Result<DescendantScan, Error> {
     let mut walk = repository.revwalk().map_err(|error| git_err(OPERATION, error))?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
         .map_err(|error| git_err(OPERATION, error))?;
@@ -762,14 +772,17 @@ fn descendants_of_tip(
         walk.hide(parent).map_err(|error| git_err(OPERATION, error))?;
     }
     let mut descendants = BTreeSet::new();
-    for oid in walk {
+    for (walked, oid) in walk.enumerate() {
+        if walked >= max_walk_commits {
+            return Ok(DescendantScan::Exceeded);
+        }
         let oid = oid.map_err(|error| git_err(OPERATION, error))?;
         let commit = repository.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         if oid == branch_tip || commit.parent_ids().any(|parent| descendants.contains(&parent)) {
             descendants.insert(oid);
         }
     }
-    Ok(descendants)
+    Ok(DescendantScan::Complete(descendants))
 }
 
 fn since_branch_creation_count(

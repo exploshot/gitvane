@@ -3375,7 +3375,14 @@ fn cleanup_branch_inner(
             }
             let base =
                 base_reference.peel_to_commit().map_err(|error| git_err(OPERATION, error))?;
-            if base.id().to_string() != *base_tip_oid {
+            let reported_base =
+                Oid::from_str(base_tip_oid).map_err(|error| git_err(OPERATION, error))?;
+            let base_unchanged = base.id() == reported_base;
+            if !base_unchanged
+                && !repo
+                    .graph_descendant_of(base.id(), reported_base)
+                    .map_err(|error| git_err(OPERATION, error))?
+            {
                 return Err(refused(&candidate.branch_name, BASE_MOVED));
             }
             let classified = crate::branch_hygiene::classify_local_branch(
@@ -3384,11 +3391,11 @@ fn cleanup_branch_inner(
                 &candidate.branch_name,
                 crate::branch_hygiene::BranchHygieneLimits::standard(),
             )?;
-            if &classified != verdict.as_ref() {
+            if base_unchanged && &classified != verdict.as_ref() {
                 return Err(refused(&candidate.branch_name, CLASSIFICATION_CHANGED));
             }
             if !matches!(
-                verdict.as_ref(),
+                &classified,
                 BranchHygieneVerdict::Landed { .. } | BranchHygieneVerdict::Superseded { .. }
             ) {
                 return Err(refused(&candidate.branch_name, CLASSIFICATION_CHANGED));

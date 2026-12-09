@@ -4,6 +4,7 @@ use std::rc::Rc;
 use gitvane_core::model_providers::{ModelProviderLoginPhase, ModelProviderLoginStatus};
 use gpui::{AsyncApp, ClipboardItem, Context, Div, WeakEntity};
 use shared_errors::Error;
+use shared_types::AgentRunId;
 use shared_types::account_registry::AccountToolKind;
 use shared_types::settings_schema::SettingScope;
 
@@ -323,7 +324,11 @@ impl SettingsView {
         Some(backend.load(ManagedPage::ModelProviders, None, SettingScope::Global))
     }
 
-    pub(crate) fn agent_runs_changed(&mut self, active: HashSet<AgentRunId>, cx: &mut Context<Self>) {
+    pub(crate) fn agent_runs_changed(
+        &mut self,
+        active: HashSet<AgentRunId>,
+        cx: &mut Context<Self>,
+    ) {
         if self.models.active_runs == active {
             return;
         }

@@ -36,7 +36,6 @@ pub const BUS_RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(3_600);
 pub const BUS_STARTUP_EXPIRY_BATCH: u32 = 256;
 pub const BUS_MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
 pub const BUS_MAX_ID_BYTES: usize = 256;
-pub const AGENT_BUS_RECONCILE_FAILED_EVENT: &str = "agent-bus-reconcile-failed";
 pub const BUS_RECONCILE_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(250);
 pub const BUS_RECONCILE_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(8);
 const BUS_RECONCILE_RETRY_GROWTH: u32 = 2;

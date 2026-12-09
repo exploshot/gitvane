@@ -218,7 +218,12 @@ fn main() {
             let sweep_messages = messages.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Some(detail) = sweep_failure_inbox.recv().await {
-                    deliver_from_task(&sweep_messages, BUS_RETENTION_SWEEP_FAILED, Some(detail), cx);
+                    deliver_from_task(
+                        &sweep_messages,
+                        BUS_RETENTION_SWEEP_FAILED,
+                        Some(detail),
+                        cx,
+                    );
                 }
             })
             .detach();

@@ -19,7 +19,8 @@ use store::{
 use tempfile::TempDir;
 use workspace_runtime::agent_bus::{
     BUS_LEASE_MS, BUS_MAX_HOPS_PER_THREAD, BUS_MAX_LIVE_SUBSCRIPTIONS, BUS_MAX_SENDS_PER_WINDOW,
-    BUS_MAX_SIGNAL_RECIPIENTS, BUS_RECENT_PAGE_CURSOR, BUS_RETENTION_MS, BusService,
+    BUS_MAX_SIGNAL_RECIPIENTS, BUS_RECENT_PAGE_CURSOR, BUS_RETENTION_MS, BusReconcileReport,
+    BusService,
 };
 
 const BASE_TIME: i64 = 1_700_000_000_000;
@@ -1243,7 +1244,7 @@ async fn scheduled_retention_sweep_runs_a_bounded_batch() {
     let (_stop, stopped) = tokio::sync::watch::channel(false);
     let scheduled = tokio::time::timeout(
         SCHEDULER_TEST_TIMEOUT,
-        fixture.service.run_retention_sweeps(SCHEDULER_TEST_INTERVAL, stopped),
+        fixture.service.run_retention_sweeps(SCHEDULER_TEST_INTERVAL, stopped, &ignored_report()),
     )
     .await;
     assert!(scheduled.is_err());
@@ -1259,7 +1260,7 @@ async fn retention_task_stops_after_signal() {
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let service = fixture.service.clone();
     let task = tokio::spawn(async move {
-        service.run_retention_sweeps(SCHEDULER_TEST_INTERVAL, stopped).await
+        service.run_retention_sweeps(SCHEDULER_TEST_INTERVAL, stopped, &ignored_report()).await
     });
     stop.send(true).expect("stop signal");
     tokio::time::timeout(SCHEDULER_TEST_TIMEOUT, task)
@@ -1365,4 +1366,8 @@ async fn agent_can_address_human_without_explicit_grant() {
         .expect("send to human");
     assert_eq!(table_count(&fixture.connection, "bus_grants"), 0);
     assert_eq!(state_count(&fixture.connection, "held"), EXPECTED_ONE);
+}
+
+fn ignored_report() -> BusReconcileReport {
+    Arc::new(|_: &Error| {})
 }

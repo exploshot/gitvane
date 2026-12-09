@@ -84,4 +84,7 @@ async fn create_surfaces_a_publish_failure_after_the_reference_is_written() {
     )
     .await;
     assert!(matches!(outcome, Err(Error::Validation { .. })));
+    let repository = git2::Repository::open(fixture.root.path()).expect("repository reopened");
+    let reference = format!("{}review-1", git_engine::LOCAL_PULL_REQUEST_REF_PREFIX);
+    assert!(repository.find_reference(&reference).is_ok());
 }

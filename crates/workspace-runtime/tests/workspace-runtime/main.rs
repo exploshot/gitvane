@@ -120,6 +120,8 @@ mod local_check_definitions;
 mod local_checks;
 #[path = "../local_clone.rs"]
 mod local_clone;
+#[path = "../local_review_create_publish.rs"]
+mod local_review_create_publish;
 #[path = "../local_review_quality_conversions.rs"]
 mod local_review_quality_conversions;
 #[path = "../long_read_status.rs"]

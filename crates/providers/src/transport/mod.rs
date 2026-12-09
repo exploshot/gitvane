@@ -258,7 +258,6 @@ const GRAPHQL_ERROR_UNKNOWN: &str = "unknown";
 const GRAPHQL_SEGMENT: &str = "graphql";
 const GRAPHQL_ERROR_FORBIDDEN: &str = "forbidden";
 const GRAPHQL_ERROR_NOT_FOUND: &str = "not_found";
-const RATE_LIMIT_KIND_MISSING: &str = "provider rate limit ledger lost the limit kind";
 const GRAPHQL_ERROR_RATE_LIMITED: &str = "rate_limited";
 const GRAPHQL_RATE_LIMIT_FIELD: &str = "rateLimit";
 const GRAPHQL_RESET_AT_FIELD: &str = "resetAt";
@@ -1880,7 +1879,11 @@ impl ApiClient {
             drop(permit);
             let rate_limited = failure == ConnectionFailure::RateLimited
                 || matches!(verdict.status, RateLimitStatus::Limited { .. });
-            rate_limited_kind = rate_limited.then(|| response_limit_kind(&response));
+            rate_limited_kind = match verdict.status {
+                RateLimitStatus::Limited { kind, .. } => Some(kind),
+                RateLimitStatus::Available { .. } => (failure == ConnectionFailure::RateLimited)
+                    .then(|| response_limit_kind(&response)),
+            };
             observed_reset_at = if rate_limited {
                 cool_off_reset(&response.headers, &now, &verdict.status)
                     .map_err(|error| refused(error, delivery))?
@@ -1967,17 +1970,13 @@ impl ApiClient {
         now: &Timestamp,
     ) -> Result<()> {
         let verdict = self.rate_limits.verdict_for(self.scope(), route.resource(), now)?;
-        if let RateLimitStatus::Limited { until, retry_in_seconds, .. } = &verdict.status {
+        if let RateLimitStatus::Limited { until, retry_in_seconds, kind, .. } = &verdict.status {
             let mut detail =
                 format!("{RATE_LIMIT_COOLOFF_ACTIVE}; retry in {retry_in_seconds} seconds");
             append_header_faults(&mut detail, &verdict.header_faults);
-            let Some(kind) = self.rate_limits.limited_kind_for(self.scope(), route.resource())?
-            else {
-                return Err(Error::Validation { reason: RATE_LIMIT_KIND_MISSING.to_owned() });
-            };
             return Err(rate_limited_refusal(
                 self.scope().instance().kind().label(),
-                kind,
+                *kind,
                 &route.endpoint_template(),
                 Some(call),
                 detail,

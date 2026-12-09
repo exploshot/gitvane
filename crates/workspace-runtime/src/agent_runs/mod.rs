@@ -940,7 +940,7 @@ fn invalid_transition(from: RunState, to: RunState) -> Error {
     })
 }
 
-fn run_state_name(state: RunState) -> &'static str {
+pub fn run_state_name(state: RunState) -> &'static str {
     match state {
         RunState::Queued => "queued",
         RunState::WaitingForAccount => "waiting for an account",

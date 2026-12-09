@@ -16,7 +16,7 @@ use shared_types::{
 };
 use store::SqlStore;
 use workspace_runtime::agent_history::AgentHistoryService;
-use workspace_runtime::agent_runs::RunServices;
+use workspace_runtime::agent_runs::{RunServices, run_state_name};
 use workspace_runtime::conflict_agent::{
     ConflictAgentAdmission, bundle_for_paused_node, proposal_from_output, verified_paused_node,
 };
@@ -210,14 +210,6 @@ pub async fn readout(
     Ok(ConflictAgentReadout { lane, draft })
 }
 
-fn stopped_label(state: RunState) -> &'static str {
-    match state {
-        RunState::Cancelled => "cancelled",
-        RunState::RecoveryBlocked => "recovery blocked",
-        _ => "failed",
-    }
-}
-
 pub async fn follow(
     store: Arc<SqlStore>,
     services: &RunServices,
@@ -235,7 +227,7 @@ pub async fn follow(
                 return Err(Error::AgentRun {
                     reason: AgentRunError::RunFailed {
                         run_id: run_id.to_hex(),
-                        failure: stopped_label(state).to_owned(),
+                        failure: run_state_name(state).to_owned(),
                     },
                 });
             }

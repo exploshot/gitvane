@@ -208,10 +208,7 @@ impl GithubAdapter {
         let after =
             github_start_without_compare(self, &repository_path, repository, number).await?;
         if !same_acquisition(&before, &after) {
-            return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture {
-                before: before.tuple,
-                after: after.tuple,
-            }));
+            return Ok(changed_during_capture(before.tuple, after.tuple));
         }
         Ok(capture_outcome(before, after.tuple, comparison_candidate, collected))
     }
@@ -261,13 +258,17 @@ impl GitlabAdapter {
                 .await?;
         let after = gitlab_start(self, repository, number).await?;
         if !same_acquisition(&before, &after) {
-            return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture {
-                before: before.tuple,
-                after: after.tuple,
-            }));
+            return Ok(changed_during_capture(before.tuple, after.tuple));
         }
         Ok(capture_outcome(before, after.tuple, comparison_candidate, collected))
     }
+}
+
+fn changed_during_capture(
+    before: ReviewCaptureTuple,
+    after: ReviewCaptureTuple,
+) -> ReviewCaptureOutcome {
+    ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture { before, after })
 }
 
 fn exact_inventory_count(
@@ -296,10 +297,7 @@ async fn gitlab_truncated_capture(
 ) -> Result<ReviewCaptureOutcome> {
     let after = gitlab_start(adapter, repository, number).await?;
     if !same_acquisition(&before, &after) {
-        return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture {
-            before: before.tuple,
-            after: after.tuple,
-        }));
+        return Ok(changed_during_capture(before.tuple, after.tuple));
     }
     Ok(truncated_capture(
         before,
@@ -361,10 +359,7 @@ async fn github_truncated_capture(
 ) -> Result<ReviewCaptureOutcome> {
     let after = github_start_without_compare(adapter, repository_path, repository, number).await?;
     if !same_acquisition(&before, &after) {
-        return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture {
-            before: before.tuple,
-            after: after.tuple,
-        }));
+        return Ok(changed_during_capture(before.tuple, after.tuple));
     }
     Ok(truncated_capture(
         before,

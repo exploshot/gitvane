@@ -213,16 +213,7 @@ impl TrackerClient {
                 Ok(response) => response,
                 Err(_) => return Ok(Err(TrackerIssueListFailure::Network)),
             };
-            let failure = match response.status() {
-                StatusCode::OK => None,
-                StatusCode::UNAUTHORIZED => Some(TrackerIssueListFailure::SignInRequired),
-                StatusCode::FORBIDDEN => Some(TrackerIssueListFailure::PermissionDenied),
-                StatusCode::TOO_MANY_REQUESTS => Some(TrackerIssueListFailure::RateLimited {
-                    retry_after_seconds: issue_retry_after::cooldown(response.headers()),
-                }),
-                _ => Some(TrackerIssueListFailure::ConnectionUnavailable),
-            };
-            if let Some(reason) = failure {
+            if let Some(reason) = list_response_failure(&response) {
                 return Ok(Err(reason));
             }
             let value = match read_body(response).await {
@@ -303,16 +294,7 @@ impl TrackerClient {
             Ok(response) => response,
             Err(_) => return Ok(TrackerIssueFetch::Failed(TrackerIssueListFailure::Network)),
         };
-        let failure = match response.status() {
-            StatusCode::OK => None,
-            StatusCode::UNAUTHORIZED => Some(TrackerIssueListFailure::SignInRequired),
-            StatusCode::FORBIDDEN => Some(TrackerIssueListFailure::PermissionDenied),
-            StatusCode::TOO_MANY_REQUESTS => Some(TrackerIssueListFailure::RateLimited {
-                retry_after_seconds: issue_retry_after::cooldown(response.headers()),
-            }),
-            _ => Some(TrackerIssueListFailure::ConnectionUnavailable),
-        };
-        if let Some(reason) = failure {
+        if let Some(reason) = list_response_failure(&response) {
             return Ok(TrackerIssueFetch::Failed(reason));
         }
         let value = match read_body(response).await {
@@ -593,6 +575,18 @@ fn set_issue_comments(
     let issue = value.as_object_mut().ok_or(TrackerUnavailableReason::InvalidResponse)?;
     issue.insert("comments".to_owned(), comments);
     Ok(())
+}
+
+fn list_response_failure(response: &Response) -> Option<TrackerIssueListFailure> {
+    match response.status() {
+        StatusCode::OK => None,
+        StatusCode::UNAUTHORIZED => Some(TrackerIssueListFailure::SignInRequired),
+        StatusCode::FORBIDDEN => Some(TrackerIssueListFailure::PermissionDenied),
+        StatusCode::TOO_MANY_REQUESTS => Some(TrackerIssueListFailure::RateLimited {
+            retry_after_seconds: issue_retry_after::cooldown(response.headers()),
+        }),
+        _ => Some(TrackerIssueListFailure::ConnectionUnavailable),
+    }
 }
 
 fn issue_list_failure(error: &Error) -> TrackerIssueListFailure {

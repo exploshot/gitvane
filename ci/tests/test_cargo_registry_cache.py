@@ -20,7 +20,7 @@ CARGO_COMMAND_FLOOR = 9
 REGISTRY_MOUNT = '.withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME)'
 OFFLINE_ENV = '.withEnvVariable(CARGO_NET_OFFLINE, CARGO_NET_OFFLINE_VALUE)'
 METHOD_CALL = re.compile(r'this\.(\w+)\s*\(')
-CARGO_COMMAND = re.compile(r"cargo(?:',\s*'|\s+)(fetch|install|generate-lockfile|update|metadata)")
+CARGO_COMMAND = re.compile(r"cargo(?:',\s*'|\s+)(fetch|install|update|metadata)")
 LOCK_FILES = ('.package-cache', '.package-cache-mutate')
 LOCK_SETUP = '.withExec(CARGO_CACHE_LOCK_LINKS)'
 TOKENS_SPEC = importlib.util.spec_from_file_location(
@@ -265,7 +265,7 @@ class CargoRegistryCache(unittest.TestCase):
         commands = [(name, match.group(1), body[:match.start()], command_segment(body, match.start()))
                     for name, body in methods.items() for match in CARGO_COMMAND.finditer(body)]
         self.assertGreaterEqual(len(commands), CARGO_COMMAND_FLOOR)
-        for verb in ('fetch', 'install', 'generate-lockfile', 'update', 'metadata'):
+        for verb in ('fetch', 'install', 'update', 'metadata'):
             self.assertGreaterEqual(sum(command == verb for _, command, _, _ in commands), 1, verb)
         registry_mounts = [(name, body, match.start()) for name, body in methods.items()
                            for match in re.finditer(re.escape(REGISTRY_MOUNT), body)]
@@ -283,7 +283,7 @@ class CargoRegistryCache(unittest.TestCase):
         self.assertNotIn(OFFLINE_ENV, methods['fetchCargoRegistry'])
         self.assertIn('.withoutEnvVariable(CARGO_NET_OFFLINE)', methods['cargoLockBody'])
         self.assertLess(methods['cargoLockBody'].index('.withoutEnvVariable(CARGO_NET_OFFLINE)'),
-                        methods['cargoLockBody'].index(".withExec(['cargo', 'generate-lockfile'])"))
+                        methods['cargoLockBody'].index(".withExec(['cargo', 'update', '--workspace'])"))
         self.assertIn(".withExec(['cargo', 'fetch', '--locked'])", methods['fetchCargoRegistry'])
         self.assertIn(".withExec(['cargo', 'fetch', '--locked', '--target', target])", methods['fetchCargoRegistry'])
         self.assertIn('for (const target of CARGO_FETCH_TARGETS)', methods['fetchCargoRegistry'])

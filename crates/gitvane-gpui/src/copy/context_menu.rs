@@ -12,6 +12,10 @@ pub fn batch_item_failed(failure: &str, name: &str) -> String {
     format!("{failure}: {name}")
 }
 
+pub fn batch_failed(failure: &str, count: usize) -> String {
+    format!("{failure} ({count})")
+}
+
 pub fn remote_branch_deleted(remote: &str, branch: &str) -> String {
     format!("Deleted {branch} on {remote}")
 }

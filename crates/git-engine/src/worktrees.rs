@@ -2073,17 +2073,7 @@ fn remove_checkout_with_retry(
         };
         match attempt() {
             Ok(()) => Ok(true),
-            Err(error)
-                if !crate::merge_cleanup::is_staged_tree_depth_error(&error)
-                    && matches!(
-                        error.kind(),
-                        std::io::ErrorKind::DirectoryNotEmpty
-                            | std::io::ErrorKind::InvalidData
-                            | std::io::ErrorKind::NotFound
-                    ) =>
-            {
-                Ok(false)
-            }
+            Err(error) if is_declined_removal_attempt(&error) => Ok(false),
             Err(error) => Err(error),
         }
     })?;
@@ -2364,26 +2354,31 @@ fn clear_snapshot_checkout_quarantine(
     checkout_identity: (u64, u64),
     preserve_present: bool,
 ) -> std::io::Result<()> {
+    let snapshot_quarantine_removed = |quarantine: &RemovalQuarantine| -> std::io::Result<bool> {
+        if !(quarantine.snapshot_tree && quarantine.snapshot_checkout) {
+            return Ok(false);
+        }
+        if (quarantine.staging_device, quarantine.staging_inode) != checkout_identity
+            || !matches!(
+                crate::staged_directory_removal::reconcile_snapshot_quarantine(
+                    staged,
+                    &quarantine.path,
+                    &recorded_quarantine_identity(quarantine),
+                    None,
+                    preserve_present,
+                )?,
+                crate::staged_directory_removal::QuarantineReconciliation::Removed
+            )
+        {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        Ok(true)
+    };
     match read_removal_record(marker) {
         RemovalRecordRead::Checkout(mut record) => {
             if let Some(quarantine) = &record.quarantine
-                && quarantine.snapshot_tree
-                && quarantine.snapshot_checkout
+                && snapshot_quarantine_removed(quarantine)?
             {
-                if (quarantine.staging_device, quarantine.staging_inode) != checkout_identity
-                    || !matches!(
-                        crate::staged_directory_removal::reconcile_snapshot_quarantine(
-                            staged,
-                            &quarantine.path,
-                            &recorded_quarantine_identity(quarantine),
-                            None,
-                            preserve_present,
-                        )?,
-                        crate::staged_directory_removal::QuarantineReconciliation::Removed
-                    )
-                {
-                    return Err(std::io::ErrorKind::InvalidData.into());
-                }
                 record.quarantine = None;
                 let bytes = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
                 persist_removal_marker(marker, &bytes, MAX_REMOVAL_RECORD_BYTES)?;
@@ -2391,23 +2386,8 @@ fn clear_snapshot_checkout_quarantine(
         }
         RemovalRecordRead::Provenance(mut provenance) => {
             if let Some(quarantine) = &provenance.quarantine
-                && quarantine.snapshot_tree
-                && quarantine.snapshot_checkout
+                && snapshot_quarantine_removed(quarantine)?
             {
-                if (quarantine.staging_device, quarantine.staging_inode) != checkout_identity
-                    || !matches!(
-                        crate::staged_directory_removal::reconcile_snapshot_quarantine(
-                            staged,
-                            &quarantine.path,
-                            &recorded_quarantine_identity(quarantine),
-                            None,
-                            preserve_present,
-                        )?,
-                        crate::staged_directory_removal::QuarantineReconciliation::Removed
-                    )
-                {
-                    return Err(std::io::ErrorKind::InvalidData.into());
-                }
                 provenance.quarantine = None;
                 let bytes = serde_json::to_vec(&provenance).map_err(std::io::Error::other)?;
                 persist_removal_marker(marker, &bytes, MAX_REMOVAL_PROVENANCE_BYTES)?;
@@ -3659,17 +3639,7 @@ fn remove_identity_bound_staging_tree(
         };
         match attempt() {
             Ok(()) => Ok(true),
-            Err(error)
-                if !crate::merge_cleanup::is_staged_tree_depth_error(&error)
-                    && matches!(
-                        error.kind(),
-                        std::io::ErrorKind::DirectoryNotEmpty
-                            | std::io::ErrorKind::InvalidData
-                            | std::io::ErrorKind::NotFound
-                    ) =>
-            {
-                Ok(false)
-            }
+            Err(error) if is_declined_removal_attempt(&error) => Ok(false),
             Err(error) => Err(error),
         }
     })
@@ -5554,3 +5524,14 @@ fn worktree_err(operation: &'static str, detail: &str) -> Error {
 #[cfg(all(test, unix))]
 #[path = "../tests/unit/worktrees.rs"]
 mod tests;
+
+#[cfg(unix)]
+fn is_declined_removal_attempt(error: &std::io::Error) -> bool {
+    !crate::merge_cleanup::is_staged_tree_depth_error(error)
+        && matches!(
+            error.kind(),
+            std::io::ErrorKind::DirectoryNotEmpty
+                | std::io::ErrorKind::InvalidData
+                | std::io::ErrorKind::NotFound
+        )
+}

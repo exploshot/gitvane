@@ -1178,6 +1178,7 @@ impl MultiplanTab {
     }
 
     pub fn select_approval_pr(&mut self, id: &str) -> Result<()> {
+        find_pr(self.loaded_snapshot()?, id)?;
         if self.analysis.as_ref().is_some_and(|view| view.graph.contains(id)) {
             self.graph_focus = Some(id.to_owned());
         }

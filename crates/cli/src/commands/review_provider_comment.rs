@@ -198,13 +198,13 @@ pub enum CommentWriteCommand {
         expected_head: String,
         #[arg(long, value_parser = crate::parse_text, help = PATH_HELP)]
         path: String,
-        #[arg(long, help = FILE_HELP)]
+        #[arg(long, help = FILE_HELP, conflicts_with_all = ["line", "start_line", "side"])]
         file: bool,
-        #[arg(long, help = LINE_HELP)]
+        #[arg(long, help = LINE_HELP, required_unless_present = "file", requires = "side")]
         line: Option<u64>,
-        #[arg(long, help = START_LINE_HELP)]
+        #[arg(long, help = START_LINE_HELP, requires = "line")]
         start_line: Option<u64>,
-        #[arg(long, value_enum, help = SIDE_HELP)]
+        #[arg(long, value_enum, help = SIDE_HELP, requires = "line")]
         side: Option<SideArg>,
         #[command(flatten)]
         body: CommentBodyArgs,
@@ -561,9 +561,9 @@ impl CommentWriteCommand {
                 body,
                 confirm,
             } => {
-                let anchor = match (file, line, side, start_line) {
-                    (true, None, None, None) => ProviderThreadAnchor::File,
-                    (false, Some(line), Some(side), start_line) => {
+                let anchor = match (file, line, side) {
+                    (true, _, _) => ProviderThreadAnchor::File,
+                    (false, Some(line), Some(side)) => {
                         let side: shared_types::DiffSide = side.into();
                         ProviderThreadAnchor::Line {
                             side,

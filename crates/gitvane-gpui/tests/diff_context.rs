@@ -238,6 +238,7 @@ impl Render for GapHost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let hunk_step: HunkStepAction = Rc::new(|_, _| {});
         let props = DiffViewer {
+            relation: None,
             model: &self.model,
             scroll: &self.scroll,
             hunk_action: None,

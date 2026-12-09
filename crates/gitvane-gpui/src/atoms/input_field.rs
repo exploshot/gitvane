@@ -14,6 +14,7 @@ use super::text_field::{field_frame, sync_value};
 use crate::atoms::{IconButtonKind, IconName, icon, icon_button, press};
 use crate::copy;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, SEARCH_FIELD_CLEAR_ID_PREFIX};
+use crate::shortcuts::CODE_EDITOR_CONTEXT;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::h_flex;
 
@@ -262,6 +263,9 @@ impl CodeEditor {
     }
 
     pub fn element(&self, readonly: bool) -> Div {
-        field_frame(Editor::new(&self.state).readonly(readonly).h_full()).h_full()
+        div()
+            .key_context(CODE_EDITOR_CONTEXT)
+            .h_full()
+            .child(field_frame(Editor::new(&self.state).readonly(readonly).h_full()).h_full())
     }
 }

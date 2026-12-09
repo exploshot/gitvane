@@ -430,7 +430,7 @@ fn editing_the_source_tracks_dirt_and_saves_with_the_read_version() {
     assert_eq!(model.phase(), SourcePhase::Saving);
     let saved = Ok(WorkingFileSave { path: EDIT_PATH.to_owned(), version: version() });
     assert_eq!(model.apply_save(generation, saved), SourceEffect::Saved);
-    assert!(!model.open_editor());
+    assert_eq!(model.phase(), SourcePhase::Closed);
 }
 
 #[test]
@@ -470,11 +470,11 @@ fn unavailable_files_and_superseded_reads_never_open_the_editor() {
         reason: WorkingFileUnavailable::Binary,
     });
     assert!(matches!(model.apply_read(second, binary), SourceEffect::Refused(_)));
-    assert!(!model.open_editor());
+    assert_eq!(model.phase(), SourcePhase::Closed);
     let third = model.begin_open(EDIT_PATH);
     model.close();
     assert_eq!(model.apply_read(third, editable()), SourceEffect::Stale);
-    assert!(!model.open_editor());
+    assert_eq!(model.phase(), SourcePhase::Closed);
 }
 
 #[test]
@@ -491,7 +491,7 @@ fn a_dirty_edit_refuses_to_close_and_keeps_its_text() {
 fn a_clean_edit_closes_when_the_selection_or_a_refresh_moves_on() {
     let (mut model, _) = opened();
     assert!(model.close_unless_dirty());
-    assert!(!model.open_editor());
+    assert_eq!(model.phase(), SourcePhase::Closed);
     assert!(model.close_unless_dirty());
 }
 

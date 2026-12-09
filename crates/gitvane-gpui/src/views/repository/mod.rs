@@ -3271,7 +3271,7 @@ impl RepositoryView {
     fn key_context(&self, window: &Window, cx: &App) -> KeyContext {
         let mut context = KeyContext::default();
         context.add(REPOSITORY_CONTEXT);
-        if self.switcher_menu.is_some() || self.source_editor.is_some() {
+        if self.switcher_menu.is_some() {
             context.add(TEXT_FIELD_CONTEXT);
         }
         if self.switcher_menu.is_some() || self.pull_request_search_focused(window, cx) {

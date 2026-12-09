@@ -102,6 +102,8 @@ pub const REPOSITORY_CONTEXT: &str = "RepositoryView";
 pub const ISSUES_LIST_CONTEXT: &str = "IssuesList";
 const ISSUES_LIST_SCOPE: &str = "IssuesList && !TextField";
 const OUTSIDE_TEXT_FIELD: &str = "!TextField";
+const OUTSIDE_CODE_EDITOR: &str = "!CodeEditor";
+pub const CODE_EDITOR_CONTEXT: &str = "CodeEditor";
 const FOCUS_TRAVERSAL_SCOPE: &str = "AppShell && !TabOwner";
 const TEXT_FIELD_SAFE_KEYS: [&str; 2] = ["f8", "shift-f8"];
 const FOCUS_NEXT_KEYSTROKE: &str = "tab";
@@ -443,7 +445,7 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
         repo::<PullRepository>(PULL_REPOSITORY_ID, copy::SHORTCUT_PULL_LABEL, primary_shift("l")),
         repo::<PushRepository>(PUSH_REPOSITORY_ID, copy::SHORTCUT_PUSH_LABEL, primary_alt("p")),
         nav::<FocusSearch>(FOCUS_SEARCH_ID, copy::SHORTCUT_FOCUS_SEARCH_LABEL, primary("f"))
-            .outside_text(),
+            .scoped(OUTSIDE_CODE_EDITOR),
         repo::<RefreshRepositories>(
             REFRESH_REPOSITORY_ID,
             copy::SHORTCUT_REFRESH_LABEL,

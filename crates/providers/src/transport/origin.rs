@@ -21,6 +21,9 @@ const CROSS_ORIGIN: &str = "url does not belong to the configured provider origi
 const INVALID_GITLAB_API_ORIGIN: &str = "GitLab API origin must end in /api/v4";
 const GITLAB_REST_SUFFIX: &str = "/api/v4";
 const GITLAB_GRAPHQL_SUFFIX: &str = "/api/graphql";
+const GHES_REST_SUFFIX: &str = "/api/v3";
+const GHES_GRAPHQL_SUFFIX: &str = "/api/graphql";
+const INVALID_GHES_API_ORIGIN: &str = "GitHub Enterprise Server API origin must end in /api/v3";
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct InstanceOrigin {
@@ -92,6 +95,30 @@ impl InstanceOrigin {
         let mut url = Url::parse(&self.canonical()).map_err(|_| refused(MALFORMED_ORIGIN))?;
         url.set_path(&format!("{prefix}{GITLAB_GRAPHQL_SUFFIX}"));
         Ok(url)
+    }
+
+    pub fn ghes_rest_prefix(&self) -> Result<&str> {
+        self.base_path
+            .strip_suffix(GHES_REST_SUFFIX)
+            .ok_or_else(|| refused(INVALID_GHES_API_ORIGIN))
+    }
+
+    pub fn ghes_graphql_url(&self) -> Result<Url> {
+        let prefix = self.ghes_rest_prefix()?;
+        let mut url = Url::parse(&self.canonical()).map_err(|_| refused(MALFORMED_ORIGIN))?;
+        url.set_path(&format!("{prefix}{GHES_GRAPHQL_SUFFIX}"));
+        Ok(url)
+    }
+
+    pub fn is_ghes_graphql_url(&self, url: &Url) -> bool {
+        self.base_path.strip_suffix(GHES_REST_SUFFIX).is_some_and(|prefix| {
+            url.scheme() == HTTPS_SCHEME
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.host_str() == Some(self.host.as_str())
+                && url.port_or_known_default() == Some(self.port)
+                && url.path() == format!("{prefix}{GHES_GRAPHQL_SUFFIX}")
+        })
     }
 
     pub fn resolve(&self, segments: &[&str], query: &[(&str, String)]) -> Result<Url> {

@@ -33,7 +33,7 @@ use crate::contract::{
     auth::BoundCredential,
     capability::{Capability, CapabilityOutcome},
     dto::{UNCERTAIN_WRITE, WriteOutcome},
-    identity::{AccountScope, ProviderKind, RemoteRepositoryId},
+    identity::{AccountScope, Deployment, ProviderKind, RemoteRepositoryId},
     inbox::checked_inbox_cursor,
     sync::{PullRequestSyncPass, SYNC_PAGE_SIZE_DIVISOR, SYNC_PAGE_SIZE_FLOOR, SyncPageBudget},
     time::{Clock, Sleeper, SystemClock, Timestamp, TokioSleeper},
@@ -128,6 +128,8 @@ impl<'a> ApiRoute<'a> {
             origin.base_path()
         } else if kind == ProviderKind::GitLab && origin.gitlab_graphql_url()? == *url {
             origin.gitlab_rest_prefix()?
+        } else if kind == ProviderKind::GitHub && origin.is_ghes_graphql_url(url) {
+            origin.ghes_rest_prefix()?
         } else {
             return Err(invalid(INVALID_API_ROUTE));
         };
@@ -1559,9 +1561,17 @@ impl ApiClient {
         &self,
         request: &GitHubGraphQlRequest,
     ) -> Result<GraphQlResponse> {
-        let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
+        let url = self.github_graphql_url()?;
         self.execute_graphql(url, request.payload()?, request.operation(), BackoffPolicy::bounded())
             .await
+    }
+
+    fn github_graphql_url(&self) -> Result<Url> {
+        let origin = self.credential.origin();
+        match self.scope().instance().deployment() {
+            Deployment::SelfHosted => origin.ghes_graphql_url(),
+            Deployment::Cloud => origin.resolve(&[GRAPHQL_SEGMENT], &[]),
+        }
     }
 
     pub(crate) async fn execute_github_query<Q: ReadQuery>(
@@ -1575,7 +1585,7 @@ impl ApiClient {
         &self,
         variables: Q::Variables,
     ) -> Result<GraphQlResponse> {
-        let url = self.credential.origin().resolve(&[GRAPHQL_SEGMENT], &[])?;
+        let url = self.github_graphql_url()?;
         let body = Q::build_query(variables);
         let payload = serde_json::to_value(&body).map_err(|_| invalid(REQUEST_NOT_ENCODABLE))?;
         self.execute_graphql(url, payload, body.operation_name, BackoffPolicy::bounded()).await

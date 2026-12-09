@@ -36,6 +36,7 @@ use crate::{transport::is_cloud_github_api, wire};
 
 pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
 pub const NEXT_UNVERIFIED_GHES_VERSION: [u32; 2] = [3, 22];
+pub const GHES_3_21_REVIEW_THREAD_FIELDS_VERSION: [u32; 2] = [3, 21];
 const NO_MIN_PROBE_INTERVAL_SECONDS: i64 = 0;
 const INBOX_MIN_PROBE_INTERVAL_SECONDS: i64 = 300;
 const GHES_REST_SUFFIX: &str = "/api/v3";
@@ -231,6 +232,7 @@ impl GithubAdapter {
             Capability::ForkRelationship,
             Capability::DraftChangeRequest,
             Capability::ReviewSummaries,
+            Capability::ReviewThreads,
             Capability::ReviewSubmission,
             Capability::InlineComment,
             Capability::CheckRuns,
@@ -277,11 +279,15 @@ impl GithubAdapter {
         if self.scope().instance().deployment() == Deployment::Cloud {
             return Ok(crate::contract::capability::ServerVersion::Cloud);
         }
-        let value = self.client.get(&["meta"]).await?;
-        let release = wire::text(&value, "installed_version")?;
-        let version = ServerVersion::SelfHosted { release };
+        let version = self.read_self_hosted_version().await?;
         self.capabilities_for_version(&version)?;
         Ok(version)
+    }
+
+    pub(crate) async fn read_self_hosted_version(&self) -> Result<ServerVersion> {
+        let value = self.client.get(&["meta"]).await?;
+        let release = wire::text(&value, "installed_version")?;
+        Ok(ServerVersion::SelfHosted { release })
     }
 
     pub async fn verify_account(&self) -> Result<AccountId> {

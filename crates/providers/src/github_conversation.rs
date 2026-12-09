@@ -6,12 +6,12 @@ use shared_types::provider::ProviderKind;
 
 use crate::contract::{
     dto::{ReviewComment, ReviewSummary, ReviewVerdict},
-    identity::{RemoteRepositoryId, RepositoryIdentity},
+    identity::{Deployment, RemoteRepositoryId, RepositoryIdentity},
     time::Timestamp,
 };
 use crate::github::{
-    GithubAdapter, borrow_path, login_or_ghost, page_query, parse_comment, parse_review,
-    positive_number,
+    GHES_3_21_REVIEW_THREAD_FIELDS_VERSION, GithubAdapter, borrow_path, login_or_ghost, page_query,
+    parse_comment, parse_review, positive_number,
 };
 use crate::github_graphql::{
     PullRequestReviewThreads, ReviewThreadComments, pull_request_review_threads,
@@ -78,13 +78,23 @@ impl GithubAdapter {
         base: &[String],
         number_segment: String,
     ) -> Result<Vec<GithubReviewThread>> {
-        if self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN)? {
+        if self.graphql_review_threads_available().await? {
             return self.graphql_review_threads(repository, number).await;
         }
         let mut path = base.to_vec();
         path.extend(["pulls".into(), number_segment, "comments".into()]);
         let comments = self.collect_pages(&path, parse_rest_comment).await?;
         group_rest_threads(comments)
+    }
+
+    async fn graphql_review_threads_available(&self) -> Result<bool> {
+        match self.scope().instance().deployment() {
+            Deployment::Cloud => self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN),
+            Deployment::SelfHosted => self
+                .read_self_hosted_version()
+                .await?
+                .at_least(&GHES_3_21_REVIEW_THREAD_FIELDS_VERSION),
+        }
     }
 
     async fn graphql_review_threads(

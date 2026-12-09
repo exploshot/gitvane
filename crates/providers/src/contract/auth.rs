@@ -160,11 +160,15 @@ impl BoundCredential {
         self.authorize_with(url, &self.token)
     }
 
+    fn is_provider_graphql_url(&self, url: &Url) -> Result<bool> {
+        match self.scope.instance().kind() {
+            ProviderKind::GitLab => Ok(self.origin.gitlab_graphql_url()? == *url),
+            ProviderKind::GitHub => Ok(self.origin.is_ghes_graphql_url(url)),
+        }
+    }
+
     pub fn authorize_with(&self, url: &Url, token: &ApiToken) -> Result<(HeaderName, HeaderValue)> {
-        if !self.origin.contains(url)
-            && (self.scope.instance().kind() != ProviderKind::GitLab
-                || self.origin.gitlab_graphql_url()? != *url)
-        {
+        if !self.origin.contains(url) && !self.is_provider_graphql_url(url)? {
             return Err(Error::Validation { reason: CROSS_ORIGIN_CREDENTIAL.to_owned() });
         }
         match self.scheme {

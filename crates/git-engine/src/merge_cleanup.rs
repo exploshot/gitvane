@@ -265,6 +265,17 @@ fn cleanup_step(
 }
 
 #[cfg(unix)]
+fn restore_checkout_head(record: &MergeCleanupQuarantineRecord) -> std::io::Result<()> {
+    let linked = open_repository_path(&record.checkout).map_err(|error| {
+        cleanup_step(&record.checkout, cleanup_check::REPOSITORY_OPEN, std::io::Error::other(error))
+    })?;
+    linked.set_head(&record.branch_ref).map_err(|error| {
+        cleanup_step(&record.checkout, cleanup_check::HEAD_RESTORE, std::io::Error::other(error))
+    })?;
+    Ok(())
+}
+
+#[cfg(unix)]
 fn sync_cleanup_directory(path: &std::path::Path) -> std::io::Result<()> {
     let directory = std::fs::File::open(path)
         .map_err(|error| cleanup_step(path, cleanup_check::DIRECTORY_OPEN, error))?;
@@ -2250,20 +2261,7 @@ fn replay_merge_cleanup_record(
                 rename_cleanup_checkout(&backup.path, &record.checkout)?;
             }
         }
-        let linked = open_repository_path(&record.checkout).map_err(|error| {
-            cleanup_step(
-                &record.checkout,
-                cleanup_check::REPOSITORY_OPEN,
-                std::io::Error::other(error),
-            )
-        })?;
-        linked.set_head(&record.branch_ref).map_err(|error| {
-            cleanup_step(
-                &record.checkout,
-                cleanup_check::HEAD_RESTORE,
-                std::io::Error::other(error),
-            )
-        })?;
+        restore_checkout_head(&record)?;
     }
     if let Some(quarantine) = &record.quarantine {
         validate_cleanup(
@@ -2356,20 +2354,7 @@ fn replay_merge_cleanup_record(
                 &record.checkout,
                 cleanup_check::CHECKOUT_IDENTITY,
             )?;
-            let linked = open_repository_path(&record.checkout).map_err(|error| {
-                cleanup_step(
-                    &record.checkout,
-                    cleanup_check::REPOSITORY_OPEN,
-                    std::io::Error::other(error),
-                )
-            })?;
-            linked.set_head(&record.branch_ref).map_err(|error| {
-                cleanup_step(
-                    &record.checkout,
-                    cleanup_check::HEAD_RESTORE,
-                    std::io::Error::other(error),
-                )
-            })?;
+            restore_checkout_head(&record)?;
         }
     }
     record_incomplete_merge_cleanup_backup(&mut record)?;

@@ -328,14 +328,7 @@ pub fn put_commit_index_tips(
     let write = db.begin_write().map_err(failure)?;
     {
         let metadata = write.open_table(META).map_err(failure)?;
-        let status: CommitIndexStatus = decode(
-            metadata
-                .get(repository_key.as_slice())
-                .map_err(failure)?
-                .ok_or_else(|| failure("commit index has not begun"))?
-                .value(),
-            MAX_METADATA_BYTES,
-        )?;
+        let status: CommitIndexStatus = require_status(&metadata, &repository_key)?;
         require_snapshot(&status, &overlay.snapshot)?;
         if !status.is_complete {
             return Err(failure("commit index tip overlay is incomplete"));
@@ -375,6 +368,17 @@ pub fn get_repository_indexed_commit_nodes(
     Ok(result)
 }
 
+fn require_status(
+    table: &impl ReadableTable<&'static [u8], &'static [u8]>,
+    key: &[u8; 32],
+) -> Result<CommitIndexStatus, Error> {
+    let value = table
+        .get(key.as_slice())
+        .map_err(failure)?
+        .ok_or_else(|| failure("commit index has not begun"))?;
+    decode(value.value(), MAX_METADATA_BYTES)
+}
+
 fn require_snapshot(status: &CommitIndexStatus, snapshot: &str) -> Result<(), Error> {
     validate_snapshot(snapshot)?;
     if status.snapshot != snapshot {
@@ -383,13 +387,19 @@ fn require_snapshot(status: &CommitIndexStatus, snapshot: &str) -> Result<(), Er
     Ok(())
 }
 
-fn row_order(read: &ReadTransaction, repository_key: &[u8; 32]) -> Result<RowOrder, Error> {
-    let table = read.open_table(ROW_ORDER).map_err(failure)?;
+fn require_row_order(
+    table: &impl ReadableTable<&'static [u8], &'static [u8]>,
+    repository_key: &[u8; 32],
+) -> Result<RowOrder, Error> {
     let value = table
         .get(repository_key.as_slice())
         .map_err(failure)?
         .ok_or_else(|| failure("commit row order is missing"))?;
     decode(value.value(), MAX_ROW_ORDER_BYTES)
+}
+
+fn row_order(read: &ReadTransaction, repository_key: &[u8; 32]) -> Result<RowOrder, Error> {
+    require_row_order(&read.open_table(ROW_ORDER).map_err(failure)?, repository_key)
 }
 
 fn physical_row(origin: u64, ordinal: u64) -> Result<u64, Error> {
@@ -567,13 +577,7 @@ pub fn append_indexed_commits(
     let status;
     {
         let mut metadata = write.open_table(META).map_err(failure)?;
-        let mut current: CommitIndexStatus = {
-            let value = metadata
-                .get(key.as_slice())
-                .map_err(failure)?
-                .ok_or_else(|| failure("commit index has not begun"))?;
-            decode(value.value(), MAX_METADATA_BYTES)?
-        };
+        let mut current: CommitIndexStatus = require_status(&metadata, &key)?;
         require_snapshot(&current, snapshot)?;
         if current.is_complete || start != current.indexed_count {
             return Err(failure("commit index append is not the next incomplete range"));
@@ -723,14 +727,7 @@ pub fn append_indexed_commits(
             positions.insert((key.as_slice(), ""), end).map_err(failure)?;
         }
         let mut orders = write.open_table(ROW_ORDER).map_err(failure)?;
-        let mut order: RowOrder = decode(
-            orders
-                .get(key.as_slice())
-                .map_err(failure)?
-                .ok_or_else(|| failure("commit row order is missing"))?
-                .value(),
-            MAX_ROW_ORDER_BYTES,
-        )?;
+        let mut order: RowOrder = require_row_order(&orders, &key)?;
         if order.count()? != start {
             return Err(failure("commit row order coverage differs"));
         }
@@ -800,14 +797,7 @@ pub fn append_pinned_layout(
     let write = begin_rebuildable_write(db)?;
     {
         let metadata = write.open_table(META).map_err(failure)?;
-        let status: CommitIndexStatus = decode(
-            metadata
-                .get(key.as_slice())
-                .map_err(failure)?
-                .ok_or_else(|| failure("commit index has not begun"))?
-                .value(),
-            MAX_METADATA_BYTES,
-        )?;
+        let status: CommitIndexStatus = require_status(&metadata, &key)?;
         require_snapshot(&status, snapshot)?;
         if end > status.indexed_count {
             return Err(failure("pinned layout exceeds indexed rows"));
@@ -824,14 +814,7 @@ pub fn append_pinned_layout(
         let nodes = write.open_table(NODES).map_err(failure)?;
         let base_layouts = write.open_table(LAYOUT).map_err(failure)?;
         let orders = write.open_table(ROW_ORDER).map_err(failure)?;
-        let mapping: RowOrder = decode(
-            orders
-                .get(key.as_slice())
-                .map_err(failure)?
-                .ok_or_else(|| failure("commit row order is missing"))?
-                .value(),
-            MAX_ROW_ORDER_BYTES,
-        )?;
+        let mapping: RowOrder = require_row_order(&orders, &key)?;
         if mapping.count()? != status.indexed_count {
             return Err(failure("pinned layout order population differs"));
         }
@@ -944,14 +927,7 @@ pub fn get_pinned_layout_coverage(
     let pin = pin_key(snapshot, pin)?;
     let read = db.begin_read().map_err(failure)?;
     let metadata = read.open_table(META).map_err(failure)?;
-    let status: CommitIndexStatus = decode(
-        metadata
-            .get(key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index has not begun"))?
-            .value(),
-        MAX_METADATA_BYTES,
-    )?;
+    let status: CommitIndexStatus = require_status(&metadata, &key)?;
     require_snapshot(&status, snapshot)?;
     read_pin_coverage(&read, &key, &pin)
 }
@@ -964,14 +940,7 @@ pub fn get_commit_index_membership(
     let key = key(repo_id)?;
     let read = db.begin_read().map_err(failure)?;
     let metadata = read.open_table(META).map_err(failure)?;
-    let status: CommitIndexStatus = decode(
-        metadata
-            .get(key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index has not begun"))?
-            .value(),
-        MAX_METADATA_BYTES,
-    )?;
+    let status: CommitIndexStatus = require_status(&metadata, &key)?;
     require_snapshot(&status, snapshot)?;
     if !status.is_complete {
         return Err(failure("commit index membership is incomplete"));
@@ -1008,14 +977,7 @@ pub fn get_commit_layout_inputs(
     let key = key(repo_id)?;
     let read = db.begin_read().map_err(failure)?;
     let metadata = read.open_table(META).map_err(failure)?;
-    let status: CommitIndexStatus = decode(
-        metadata
-            .get(key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index has not begun"))?
-            .value(),
-        MAX_METADATA_BYTES,
-    )?;
+    let status: CommitIndexStatus = require_status(&metadata, &key)?;
     require_snapshot(&status, snapshot)?;
     if start >= status.indexed_count {
         return Ok(Vec::new());
@@ -1296,14 +1258,7 @@ pub fn get_commit_index_order(
     let repository_key = key(repo_id)?;
     let read = db.begin_read().map_err(failure)?;
     let metadata = read.open_table(META).map_err(failure)?;
-    let status: CommitIndexStatus = decode(
-        metadata
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index has not begun"))?
-            .value(),
-        MAX_METADATA_BYTES,
-    )?;
+    let status: CommitIndexStatus = require_status(&metadata, &repository_key)?;
     require_snapshot(&status, snapshot)?;
     if !status.is_complete {
         return Err(failure("commit index order is incomplete"));
@@ -1357,27 +1312,13 @@ pub fn replace_commit_index_order(
     let repository_key = key(repo_id)?;
     let write = db.begin_write().map_err(failure)?;
     let mut metadata = write.open_table(META).map_err(failure)?;
-    let mut status: CommitIndexStatus = decode(
-        metadata
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index has not begun"))?
-            .value(),
-        MAX_METADATA_BYTES,
-    )?;
+    let mut status: CommitIndexStatus = require_status(&metadata, &repository_key)?;
     require_snapshot(&status, previous)?;
     if !status.is_complete {
         return Err(failure("commit index replacement requires a complete history"));
     }
     let mut orders = write.open_table(ROW_ORDER).map_err(failure)?;
-    let mut order: RowOrder = decode(
-        orders
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit row order is missing"))?
-            .value(),
-        MAX_ROW_ORDER_BYTES,
-    )?;
+    let mut order: RowOrder = require_row_order(&orders, &repository_key)?;
     if order.count()? != status.indexed_count {
         return Err(failure("commit row order population differs"));
     }
@@ -1735,14 +1676,7 @@ pub fn get_commit_range_with_pin(
         .ok_or_else(|| failure("pinned range ordinal overflow"))?;
     let read = db.begin_read().map_err(failure)?;
     let metadata = read.open_table(META).map_err(failure)?;
-    let status: CommitIndexStatus = decode(
-        metadata
-            .get(key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index has not begun"))?
-            .value(),
-        MAX_METADATA_BYTES,
-    )?;
+    let status: CommitIndexStatus = require_status(&metadata, &key)?;
     require_snapshot(&status, snapshot)?;
     if end > read_pin_coverage(&read, &key, &pin_key_bytes)? {
         range.nodes.clear();
@@ -1826,24 +1760,11 @@ pub fn finish_commit_index(
     let status;
     {
         let mut metadata = write.open_table(META).map_err(failure)?;
-        let mut current: CommitIndexStatus = {
-            let value = metadata
-                .get(key.as_slice())
-                .map_err(failure)?
-                .ok_or_else(|| failure("commit index has not begun"))?;
-            decode(value.value(), MAX_METADATA_BYTES)?
-        };
+        let mut current: CommitIndexStatus = require_status(&metadata, &key)?;
         require_snapshot(&current, snapshot)?;
         let rows = write.open_table(ROWS).map_err(failure)?;
         let mut orders = write.open_table(ROW_ORDER).map_err(failure)?;
-        let mut order: RowOrder = decode(
-            orders
-                .get(key.as_slice())
-                .map_err(failure)?
-                .ok_or_else(|| failure("commit row order is missing"))?
-                .value(),
-            MAX_ROW_ORDER_BYTES,
-        )?;
+        let mut order: RowOrder = require_row_order(&orders, &key)?;
         if order.count()? < current.indexed_count {
             return Err(failure("commit row order population differs"));
         }
@@ -2029,14 +1950,7 @@ fn cleanup_commit_index_key(
         let mut origins = write.open_table(ROW_ORIGIN).map_err(failure)?;
         let active = if snapshot.is_some() {
             let orders = write.open_table(ROW_ORDER).map_err(failure)?;
-            let order: RowOrder = decode(
-                orders
-                    .get(key.as_slice())
-                    .map_err(failure)?
-                    .ok_or_else(|| failure("commit row order is missing"))?
-                    .value(),
-                MAX_ROW_ORDER_BYTES,
-            )?;
+            let order: RowOrder = require_row_order(&orders, &key)?;
             if order.count()? != start {
                 return Err(failure("commit row order population differs"));
             }

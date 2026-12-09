@@ -412,12 +412,19 @@ fn failure_line(failure: &TrackerIssueListFailure) -> String {
     }
 }
 
-fn source_failure_line(failure: &SourceFailure, connections: &[TrackerConnection]) -> String {
-    let source = match connections
+fn connection_label_in<'a>(
+    connections: &'a [TrackerConnection],
+    connection_id: &str,
+) -> Option<&'a str> {
+    connections
         .iter()
-        .find(|connection| connection.connection_id == failure.connection_id)
-    {
-        Some(connection) => connection.label.as_str(),
+        .find(|connection| connection.connection_id == connection_id)
+        .map(|connection| connection.label.as_str())
+}
+
+fn source_failure_line(failure: &SourceFailure, connections: &[TrackerConnection]) -> String {
+    let source = match connection_label_in(connections, &failure.connection_id) {
+        Some(label) => label,
         None => copy::ISSUES_FAILURE_UNKNOWN_SOURCE,
     };
     let reason = match &failure.reason {
@@ -683,12 +690,7 @@ impl IssuesModel {
     }
 
     pub fn connection_label(&self, connection_id: &str) -> Option<String> {
-        self.listing
-            .as_ref()?
-            .connections
-            .iter()
-            .find(|connection| connection.connection_id == connection_id)
-            .map(|connection| connection.label.clone())
+        connection_label_in(&self.listing.as_ref()?.connections, connection_id).map(str::to_owned)
     }
 
     pub fn branches_mentioning(&self, issue_id: &str) -> Vec<String> {

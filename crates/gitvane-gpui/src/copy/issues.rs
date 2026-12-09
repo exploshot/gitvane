@@ -159,10 +159,8 @@ pub fn provider_card_checks(success: i64, failure: i64, neutral: i64, pending: i
 const ISSUE_SOURCE_CHOSEN_MARK: &str = "\u{2713}";
 
 pub fn issue_source_label(connection: &str, project: &str) -> String {
-    format!("{connection}{ISSUE_SOURCE_LABEL_SEPARATOR}{project}")
+    format!("{connection}{}{project}", super::DETAIL_SEPARATOR)
 }
-
-const ISSUE_SOURCE_LABEL_SEPARATOR: &str = " \u{b7} ";
 
 pub fn issue_source_chosen(label: &str) -> String {
     format!("{ISSUE_SOURCE_CHOSEN_MARK} {label}")

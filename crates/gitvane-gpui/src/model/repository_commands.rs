@@ -481,7 +481,7 @@ impl CommandPlan {
         require(outcome.branch_name.as_deref().is_none_or(branch_matches))?;
         require(outcome.remote_name.as_deref().is_none_or(remote_listed))?;
         require(
-            outcome.status == PullStatus::Refused
+            matches!(outcome.status, PullStatus::Refused | PullStatus::Cancelled)
                 || (outcome.branch_name.is_some() && outcome.remote_name.is_some()),
         )
     }

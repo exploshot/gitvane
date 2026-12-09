@@ -12,8 +12,8 @@ use shared_types::provider::ProviderAccount;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
-    JobCancelRequest, JobCancellationReason, JobId, JobProgress, RepositoryCommandOptions,
-    RepositorySettings, RepositoryStatus,
+    JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobProgress,
+    RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
 };
 use tokio::sync::watch;
 
@@ -25,7 +25,7 @@ use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource};
 use crate::grant_restoration::{EntryRestoration, GrantRestoration};
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::HistoryIndexService;
-use crate::jobs::{GitScheduler, cancelled_progress, JobContext, JobLane, MutationInterruption};
+use crate::jobs::{GitScheduler, JobContext, JobLane, MutationInterruption, cancelled_progress_at};
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::mutations::{
     MutationAdmission, MutationOperation, MutationResult, execute_guarded_mutation,
@@ -358,7 +358,11 @@ impl DashboardSession {
 
     pub fn cancel_job(&self, job: JobId) -> Result<JobProgress> {
         if self.reopen.cancel_transport(&job)? {
-            return Ok(cancelled_progress(&job, JobCancellationReason::RequestedByUser));
+            return Ok(cancelled_progress_at(
+                &job,
+                JobCancellationReason::RequestedByUser,
+                JobCancellationPoint::SafePoint,
+            ));
         }
         self.scheduler
             .cancel(&JobCancelRequest { job, reason: JobCancellationReason::RequestedByUser })
@@ -372,10 +376,13 @@ impl DashboardSession {
         job: Option<JobId>,
     ) -> CredentialSettlement<TransportResult> {
         if let Some(endpoint) = remote_endpoint(&path) {
-            return CredentialSettlement {
-                result: self.reopen.transport(endpoint, operation, job).await,
-                warning: None,
+            let early =
+                job.as_ref().map_or(Ok(()), |job| self.scheduler.reject_if_cancelled_early(job));
+            let result = match early {
+                Ok(()) => self.reopen.transport(endpoint, operation, job).await,
+                Err(error) => Err(error),
             };
+            return CredentialSettlement { result, warning: None };
         }
         let source = credentials.for_repository(&path);
         let result = execute_guarded_transport(

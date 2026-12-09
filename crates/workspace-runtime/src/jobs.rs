@@ -586,6 +586,20 @@ impl GitScheduler {
         self.cancel_with_repository(request, None)
     }
 
+    pub(crate) fn reject_if_cancelled_early(&self, job: &JobId) -> Result<(), Error> {
+        let mut registry = lock(&self.inner.state)?;
+        prune_cancellation_tombstones(&mut registry.cancellation_tombstones);
+        let Some(index) = registry
+            .cancellation_tombstones
+            .iter()
+            .position(|entry| entry.job == *job && entry.repository.is_none())
+        else {
+            return Ok(());
+        };
+        registry.cancellation_tombstones.remove(index);
+        Err(cancelled_error(job, JobCancellationReason::RequestedByUser))
+    }
+
     pub fn cancel_for_repository(
         &self,
         request: &JobCancelRequest,
@@ -2179,9 +2193,16 @@ fn terminal(phase: &JobPhase) -> bool {
     matches!(phase, JobPhase::Succeeded | JobPhase::Failed { .. } | JobPhase::Cancelled { .. })
 }
 pub(crate) fn cancelled_progress(job: &JobId, reason: JobCancellationReason) -> JobProgress {
+    cancelled_progress_at(job, reason, JobCancellationPoint::BeforeExecution)
+}
+pub(crate) fn cancelled_progress_at(
+    job: &JobId,
+    reason: JobCancellationReason,
+    point: JobCancellationPoint,
+) -> JobProgress {
     JobProgress {
         job: job.clone(),
-        phase: JobPhase::Cancelled { reason, point: JobCancellationPoint::BeforeExecution },
+        phase: JobPhase::Cancelled { reason, point },
         completed_units: 0,
         total_units: None,
     }

@@ -312,10 +312,25 @@ pub fn spawn_tracked<V: 'static, T: 'static>(
     cx: &mut Context<V>,
     apply: impl FnOnce(&mut V, Result<T>, &mut Context<V>) + 'static,
 ) {
+    spawn_tracked_with(jobs, messages, label, None, work, cx, apply);
+}
+
+pub fn spawn_tracked_with<V: 'static, T: 'static>(
+    jobs: Entity<BackgroundJobs>,
+    messages: Entity<MessageCentre>,
+    label: Option<&'static str>,
+    canceller: Option<JobCanceller>,
+    work: impl Future<Output = Result<T>> + 'static,
+    cx: &mut Context<V>,
+    apply: impl FnOnce(&mut V, Result<T>, &mut Context<V>) + 'static,
+) {
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
-        let outcome = match label {
-            Some(label) => track(&jobs, &messages, label, work, cx).await,
-            None => work.await,
+        let outcome = match (label, canceller) {
+            (Some(label), Some(canceller)) => {
+                track_cancellable(&jobs, &messages, label, canceller, work, cx).await
+            }
+            (Some(label), None) => track(&jobs, &messages, label, work, cx).await,
+            (None, _) => work.await,
         };
         if let Some(view) = this.upgrade() {
             view.update(cx, |view, cx| {

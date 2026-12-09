@@ -1,9 +1,13 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::Context;
 
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::copy;
-use crate::model::AgentTaskDraft;
+use crate::jobs::JobCanceller;
+use crate::model::{AgentTaskDraft, RunControl};
 use crate::runtime::RuntimeFuture;
 use shared_types::{AgentRun, AgentRunId};
 
@@ -59,21 +63,31 @@ impl AgentsView {
         on_failed: fn(&mut Self),
         cx: &mut Context<Self>,
     ) {
-        self.runs_job(
+        let cancel_requested = Rc::new(Cell::new(false));
+        let canceller: JobCanceller = {
+            let cancel_requested = Rc::clone(&cancel_requested);
+            Rc::new(move |_, _| cancel_requested.set(true))
+        };
+        self.runs_job_cancellable(
             RunsJob::new(
                 Some(copy::JOB_STARTING_AGENT_RUN),
                 copy::AGENT_RUNS_START_FAILED,
                 copy::AGENT_RUNS_START_GROUP,
             )
             .failing(on_failed),
+            Some(canceller),
             work,
             move |view, run, cx| {
                 on_started(view);
-                let run_id = run.run_id;
+                let (run_id, revision) = (run.run_id, run.revision);
                 view.runs.apply_run(run);
                 view.runs.select(run_id);
                 view.reload_runs(cx);
-                view.load_detail(run_id, false, cx);
+                if cancel_requested.get() {
+                    view.run_control((run_id, revision, RunControl::Cancel), cx);
+                } else {
+                    view.load_detail(run_id, false, cx);
+                }
             },
             cx,
         );

@@ -2067,11 +2067,14 @@ impl RepositoryView {
                 self.diff.apply(generation, Ok(Vec::new()));
             }
             Some(Ok(())) => {
-                let ancestry = copy::compare_ancestry(
-                    self.compare_files.subject(),
-                    self.compare_files.old_is_ancestor(),
-                );
-                push_note(&self.messages, ancestry, None, cx);
+                if let Some(error) = self.compare_files.take_ancestry_error() {
+                    push_note(
+                        &self.messages,
+                        copy::COMPARE_ANCESTRY_FAILED,
+                        Some(error.to_string()),
+                        cx,
+                    );
+                }
                 self.load_compare_stats(generation, cx);
                 self.load_dependencies(DiffSlot::History, cx);
                 self.select_compare_file(0, cx);
@@ -4709,6 +4712,14 @@ impl RepositoryView {
             }),
             on_thread: None,
             review_mark: None,
+            relation: self
+                .range_files()
+                .filter(|_| self.shown_slot() == DiffSlot::History)
+                .and_then(CompareFiles::old_is_ancestor)
+                .map(|ancestor| match ancestor {
+                    true => copy::COMPARE_OLD_IS_ANCESTOR,
+                    false => copy::COMPARE_OLD_NOT_ANCESTOR,
+                }),
         };
         let diff = diff_viewer(&viewer, &on_layout)
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {

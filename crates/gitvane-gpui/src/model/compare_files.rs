@@ -9,7 +9,7 @@ use crate::copy;
 pub struct RangeSummary {
     pub target: DiffTarget,
     pub files: Vec<DiffFileSummary>,
-    pub old_is_ancestor: bool,
+    pub old_is_ancestor: Result<bool>,
 }
 
 #[derive(Debug, Default)]
@@ -18,7 +18,8 @@ pub struct CompareFiles {
     subject: String,
     limited: bool,
     target: Option<DiffTarget>,
-    old_is_ancestor: bool,
+    old_is_ancestor: Option<bool>,
+    ancestry_error: Option<shared_errors::Error>,
     entries: Vec<FileEntry>,
 }
 
@@ -32,6 +33,8 @@ impl CompareFiles {
 
     pub fn cancel(&mut self) {
         self.target = None;
+        self.old_is_ancestor = None;
+        self.ancestry_error = None;
         self.entries.clear();
         self.gate.begin();
     }
@@ -43,7 +46,10 @@ impl CompareFiles {
         Some(outcome.map(|range| {
             self.entries = range.files.iter().map(entry).collect();
             self.target = Some(range.target);
-            self.old_is_ancestor = range.old_is_ancestor;
+            match range.old_is_ancestor {
+                Ok(ancestor) => self.old_is_ancestor = Some(ancestor),
+                Err(error) => self.ancestry_error = Some(error),
+            }
         }))
     }
 
@@ -71,8 +77,12 @@ impl CompareFiles {
         &self.subject
     }
 
-    pub fn old_is_ancestor(&self) -> bool {
+    pub fn old_is_ancestor(&self) -> Option<bool> {
         self.old_is_ancestor
+    }
+
+    pub fn take_ancestry_error(&mut self) -> Option<shared_errors::Error> {
+        self.ancestry_error.take()
     }
 
     pub fn target(&self) -> Option<&DiffTarget> {

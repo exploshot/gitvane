@@ -120,6 +120,7 @@ pub struct DiffViewer<'a> {
     pub agent_markers: Option<AgentMarkers<'a>>,
     pub on_thread: Option<&'a ThreadAction>,
     pub review_mark: Option<ReviewMarkControl<'a>>,
+    pub relation: Option<&'static str>,
 }
 
 fn agent_marker(
@@ -617,6 +618,13 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .child(div().flex().flex_1().min_w_0().children(model.file_paths_at(top).map(breadcrumb)))
+        .children(props.relation.map(|relation| {
+            div()
+                .whitespace_nowrap()
+                .type_secondary()
+                .text_color(rgb(theme::palette().text_muted))
+                .child(relation)
+        }))
         .children(model.file_stats_at(top).map(stat_cells))
         .children(props.on_edit.map(|edit| {
             let edit = Rc::clone(edit);

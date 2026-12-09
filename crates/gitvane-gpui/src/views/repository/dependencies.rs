@@ -15,7 +15,8 @@ use crate::jobs::{BackgroundJobs, JobOutcome, settle};
 use crate::messages::MessageCentre;
 use crate::messages::MessageSeverity;
 use crate::model::{
-    DependencyAction, DependencyConfigDialog, DependencyInsightsModel, DependencySettled, epoch_day,
+    BannerSurface, DependencyAction, DependencyConfigDialog, DependencyInsightsModel,
+    DependencySettled, epoch_day,
 };
 use crate::molecules::{DetailsAction, dependency_banner};
 use crate::organisms::{
@@ -138,8 +139,12 @@ impl RepositoryView {
 
     pub(super) fn dependency_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
         let slot = self.shown_slot();
-        let path = self.dependency_path().filter(|_| slot == DiffSlot::History)?;
-        let view = self.dependencies_in(slot).banner_view(path)?;
+        let path = self.dependency_path()?;
+        let surface = match slot {
+            DiffSlot::Review => BannerSurface::LocalReview,
+            DiffSlot::History => BannerSurface::History,
+        };
+        let view = self.dependencies_in(slot).banner_view(path, surface)?;
         Some(dependency_banner(&view, &self.dependency_handler(cx)))
     }
 

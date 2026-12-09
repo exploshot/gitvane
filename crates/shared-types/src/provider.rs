@@ -313,7 +313,7 @@ pub struct ProviderPullRequestTimeline {
 pub struct ProviderChangedFile {
     pub path: String,
     pub previous_path: Option<String>,
-    pub kind: String,
+    pub kind: crate::DiffFileStatus,
     pub additions: Option<u64>,
     pub deletions: Option<u64>,
     pub binary: Option<bool>,

@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use gpui::SharedString;
+use providers::contract::dto::visible_text;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderJobLog;
 
@@ -376,7 +377,13 @@ impl CheckLog {
 
     pub fn apply(&mut self, searched: Option<String>, log: ProviderJobLog) {
         let previous = std::mem::take(&mut self.collapsed);
-        self.raw = log.lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n");
+        self.raw.clear();
+        for (index, line) in log.lines.iter().enumerate() {
+            if index > 0 {
+                self.raw.push('\n');
+            }
+            self.raw.push_str(&visible_text(&line.text));
+        }
         self.parsed = ParsedCheckLog::parse(&log.lines);
         self.collapsed = self
             .parsed

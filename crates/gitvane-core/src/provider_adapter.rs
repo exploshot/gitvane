@@ -761,11 +761,24 @@ pub(crate) fn source_repository(
     ))
 }
 
+fn diff_status(kind: domain::FileChangeKind) -> shared_types::DiffFileStatus {
+    use domain::FileChangeKind as Kind;
+    use shared_types::DiffFileStatus as Status;
+    match kind {
+        Kind::Added => Status::Added,
+        Kind::Modified => Status::Modified,
+        Kind::Removed => Status::Deleted,
+        Kind::Renamed => Status::Renamed,
+        Kind::Copied => Status::Copied,
+        Kind::TypeChanged => Status::TypeChanged,
+    }
+}
+
 fn file_dto(value: domain::ChangedFile) -> ProviderChangedFile {
     ProviderChangedFile {
         path: value.path,
         previous_path: value.previous_path,
-        kind: format!("{:?}", value.kind).to_ascii_lowercase(),
+        kind: diff_status(value.kind),
         additions: value.additions,
         deletions: value.deletions,
         binary: value.binary,

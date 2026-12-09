@@ -273,9 +273,28 @@ pub(crate) fn claim_scroll(hitbox: HitboxId, cx: &mut App) {
     cx.default_global::<ScrollOwner>().0 = Some(hitbox);
 }
 
-fn owns_scroll(hitbox: HitboxId, cx: &App) -> bool {
-    cx.try_global::<ScrollOwner>()
-        .is_some_and(|owner| owner.0 == Some(hitbox))
+fn take_scroll(hitbox: HitboxId, cx: &mut App) -> bool {
+    let owner = &mut cx.default_global::<ScrollOwner>().0;
+    let owned = *owner == Some(hitbox);
+    if owned {
+        *owner = None;
+    }
+    owned
+}
+
+fn is_horizontal(delta: Point<Pixels>) -> bool {
+    delta.x.abs() > delta.y.abs()
+}
+
+fn max_extent_along(handle: &dyn ScrollbarHandle, delta: Point<Pixels>) -> Pixels {
+    let content = handle.content_size();
+    let viewport = handle.viewport_bounds().size;
+    let extent = if is_horizontal(delta) {
+        content.width - viewport.width
+    } else {
+        content.height - viewport.height
+    };
+    extent.max(px(0.))
 }
 
 /// `ScrollbarHandle` has no `max_offset`; recover it from the definition
@@ -408,13 +427,11 @@ impl Element for ScrollBounce {
             let handle = self.handle.clone();
             let yield_exhausted = self.yield_exhausted;
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                let delta = event.delta.pixel_delta(window.line_height());
                 let consumable = if yield_exhausted {
-                    can_consume(
-                        handle.as_ref(),
-                        event.delta.pixel_delta(window.line_height()),
-                    )
+                    can_consume(handle.as_ref(), delta)
                 } else {
-                    max_scroll_extent(handle.as_ref()) > px(0.)
+                    max_extent_along(handle.as_ref(), delta) > px(0.)
                 };
                 if phase == DispatchPhase::Capture
                     && hitbox.should_handle_scroll(window)
@@ -587,7 +604,7 @@ impl Element for ScrollBounce {
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase != DispatchPhase::Capture
                     || !hitbox.should_handle_scroll(window)
-                    || !owns_scroll(hitbox, cx)
+                    || !take_scroll(hitbox, cx)
                 {
                     return;
                 }
@@ -596,12 +613,27 @@ impl Element for ScrollBounce {
                 state
                     .ongoing_scroll
                     .lock_axis(&mut delta, event.touch_phase);
+                if is_horizontal(delta) {
+                    drop(state);
+                    let max = max_extent_along(handle.as_ref(), delta);
+                    if max <= px(0.) {
+                        return;
+                    }
+                    let before = handle.offset();
+                    let x = (before.x + delta.x).clamp(-max, px(0.));
+                    handle.set_offset(point(x, before.y));
+                    cx.stop_propagation();
+                    if handle.offset() != before {
+                        cx.notify(view);
+                        if let Some(handler) = &on_scroll {
+                            handler(window, cx);
+                        }
+                    }
+                    return;
+                }
                 let max = max_scroll_extent(handle.as_ref());
                 if max <= px(0.) {
                     state.overscroll.reset();
-                    return;
-                }
-                if delta.x.abs() > delta.y.abs() {
                     return;
                 }
                 let before = handle.offset();

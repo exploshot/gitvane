@@ -7,7 +7,6 @@ use shared_types::guest_artifact::{
 };
 use std::collections::HashSet;
 use std::io::{Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use store::guest_layer_cache::GuestLayerStaging;
@@ -432,11 +431,14 @@ fn read_local_manifest(root: &Path, digest: &str) -> Result<Vec<u8>> {
 }
 
 fn open_local_blob(path: &Path, limit: u64) -> Result<std::fs::File> {
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(path)
-        .map_err(|_| unavailable())?;
+    let file = std::fs::File::from(
+        rustix::fs::open(
+            path,
+            rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+        )
+        .map_err(|_| unavailable())?,
+    );
     let metadata = file.metadata().map_err(|_| unavailable())?;
     if !metadata.is_file() || metadata.len() > limit {
         return Err(unavailable());

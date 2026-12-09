@@ -6,10 +6,10 @@ use shared_errors::Result;
 use shared_types::{PrInboxBucket, pull_request_inbox::ConditionalValidatorRecord};
 
 use crate::contract::inbox::InboxSignal;
-use crate::gitlab::GitlabAdapter;
+use crate::gitlab::{GITLAB_QUERY_STATE_OPENED, GitlabAdapter};
 use crate::gitlab_inbox::{
-    ACCOUNT_ID_FIELD, MERGE_REQUESTS_SEGMENT, ORDER_BY_KEY, SORT_DESCENDING, SORT_KEY,
-    open_merge_request_filter,
+    ACCOUNT_ID_FIELD, MERGE_REQUESTS_SEGMENT, ORDER_BY_KEY, ORDER_BY_UPDATED_AT, SORT_DESCENDING,
+    SORT_KEY, merge_request_filter,
 };
 use crate::transport::conditional::{ConditionalOutcome, InboxSignalPoll, ValidatorCapture};
 use crate::transport::headers::{HeaderReading, read_numeric_header};
@@ -18,7 +18,6 @@ use crate::wire::{self, invalid};
 const PER_PAGE_PARAMETER: &str = "per_page";
 const SIGNAL_PAGE_SIZE: &str = "1";
 const SIGNAL_PAGE_LIMIT: usize = 1;
-const ORDER_BY_UPDATED_AT: &str = "updated_at";
 const TOTAL_HEADER: &str = "x-total";
 const EMPTY_PAGE_MARKER: &str = "none";
 const ID_FIELD: &str = "id";
@@ -73,7 +72,7 @@ impl GitlabAdapter {
     }
 
     async fn probe(&self, bucket: PrInboxBucket, account_id: &str) -> Result<ProbeSignal> {
-        let mut query = open_merge_request_filter(bucket, account_id);
+        let mut query = merge_request_filter(bucket, account_id, GITLAB_QUERY_STATE_OPENED);
         query.push((PER_PAGE_PARAMETER, SIGNAL_PAGE_SIZE.to_owned()));
         query.push((ORDER_BY_KEY, ORDER_BY_UPDATED_AT.to_owned()));
         query.push((SORT_KEY, SORT_DESCENDING.to_owned()));

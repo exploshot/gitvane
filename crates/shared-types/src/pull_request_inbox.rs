@@ -1,7 +1,7 @@
 use shared_errors::{Error, Result};
 
 use crate::{
-    pr_query::PrQuery,
+    pr_query::{PrQuery, PrQueryState},
     pull_request_ipc::NormalizedPullRequest,
     saved_pr_view_ipc::{SavedPrViewOrigin, SavedPrViewRejectionReason},
     team_membership::PrTeamMembershipStatus,
@@ -9,6 +9,9 @@ use crate::{
 
 // see NGG-3539
 pub const MAX_PR_INBOX_PAGES_PER_BUCKET: u32 = 17;
+// see NGG-2755
+pub const DASHBOARD_RECENT_PR_WINDOW_DAYS: i64 = 30;
+pub const DASHBOARD_RECENT_PR_MAX_PAGES: u32 = 4;
 pub const MIN_PR_INBOX_LIST_LIMIT: u32 = 1;
 pub const PR_INBOX_LIST_LIMIT: u32 = 1_000;
 pub const MAX_CONDITIONAL_REQUEST_KEY_BYTES: usize = 2_048;
@@ -28,6 +31,24 @@ const MISSING_VALIDATOR: &str = "conditional validator record carries no validat
 pub enum PrInboxBucket {
     Authored,
     ReviewRequested,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum PrInboxStateScope {
+    Open,
+    Recent,
+}
+
+pub const PR_INBOX_STATE_SCOPES: [PrInboxStateScope; 2] =
+    [PrInboxStateScope::Open, PrInboxStateScope::Recent];
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrInboxStateCounts {
+    pub open: usize,
+    pub closed: usize,
+    pub merged: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -109,6 +130,7 @@ pub struct PrInboxPage {
     pub authored_count: usize,
     pub review_requested_count: usize,
     pub all_count: usize,
+    pub state_counts: PrInboxStateCounts,
     pub truncated: bool,
     pub accounts: Vec<PrInboxAccountStatus>,
 }
@@ -163,6 +185,7 @@ pub struct PrInboxFilter {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxListRequest {
     pub bucket: PrInboxBucket,
+    pub state: PrQueryState,
     pub filter: PrInboxFilter,
     pub limit: u32,
     #[serde(default)]

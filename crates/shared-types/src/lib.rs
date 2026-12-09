@@ -162,12 +162,13 @@ pub use pr_query::{
 };
 pub use pull::{PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus};
 pub use pull_request_inbox::{
-    ConditionalValidatorRecord, MAX_CONDITIONAL_ACCOUNT_SCOPE_BYTES,
-    MAX_CONDITIONAL_REQUEST_KEY_BYTES, MAX_CONDITIONAL_VALIDATOR_BYTES, MAX_CONDITIONAL_VALIDATORS,
-    MAX_PR_INBOX_PAGES_PER_BUCKET, MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT,
-    PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxFilter, PrInboxLastUsedFilter,
-    PrInboxListRequest, PrInboxPage, PrInboxPollOutcome, PrInboxRow, PrInboxSyncSummary,
-    SavedPrInboxFilterDto, SavedPrInboxFilterInput, SavedPrInboxFilterPage,
+    ConditionalValidatorRecord, DASHBOARD_RECENT_PR_MAX_PAGES, DASHBOARD_RECENT_PR_WINDOW_DAYS,
+    MAX_CONDITIONAL_ACCOUNT_SCOPE_BYTES, MAX_CONDITIONAL_REQUEST_KEY_BYTES,
+    MAX_CONDITIONAL_VALIDATOR_BYTES, MAX_CONDITIONAL_VALIDATORS, MAX_PR_INBOX_PAGES_PER_BUCKET,
+    MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT, PR_INBOX_STATE_SCOPES, PrInboxAccountState,
+    PrInboxAccountStatus, PrInboxBucket, PrInboxFilter, PrInboxLastUsedFilter, PrInboxListRequest,
+    PrInboxPage, PrInboxPollOutcome, PrInboxRow, PrInboxStateCounts, PrInboxStateScope,
+    PrInboxSyncSummary, SavedPrInboxFilterDto, SavedPrInboxFilterInput, SavedPrInboxFilterPage,
     SavedPrInboxFilterRejectionDto,
 };
 pub use pull_request_ipc::{

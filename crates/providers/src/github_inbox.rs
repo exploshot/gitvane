@@ -1,13 +1,14 @@
 use std::collections::BTreeSet;
 
 use shared_errors::{Error, Result};
-use shared_types::PrInboxBucket;
+use shared_types::{PrInboxBucket, PrInboxStateScope};
 
 use crate::contract::{
     capability::{Capability, CapabilityOutcome},
     identity::AccountScope,
     inbox::{
         InboxRepositoryRef, PullRequestInboxCursor, PullRequestInboxItem, PullRequestInboxPage,
+        recent_since,
     },
     sync::{MAX_PULL_REQUESTS_PER_PAGE, PullRequestReviewerKind, PullRequestSyncState},
 };
@@ -48,9 +49,11 @@ impl GithubAdapter {
         if !self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN)? {
             return Ok(CapabilityOutcome::unavailable(Capability::ChangeRequestSync));
         }
-        cursor.verify(self.scope(), bucket)?;
-        let request = GitHubInboxRequest::new(bucket, cursor.checkpoint())?;
-        let key = (bucket, cursor.checkpoint().map(str::to_owned));
+        let state = cursor.state();
+        cursor.verify(self.scope(), bucket, state)?;
+        let since = recent_since(self.client().clock.as_ref())?;
+        let request = GitHubInboxRequest::new(bucket, state, since, cursor.checkpoint())?;
+        let key = (bucket, state, cursor.checkpoint().map(str::to_owned));
         let probe = async {
             self.client()
                 .execute_github_response::<PullRequestInboxProbe>(request.probe_variables()?)
@@ -78,7 +81,7 @@ impl GithubAdapter {
         {
             return Err(Error::Validation { reason: VIEWER_MISMATCH.to_owned() });
         }
-        let items = parse_search_nodes(data.search.nodes, bucket, &data.viewer.login)?;
+        let items = parse_search_nodes(data.search.nodes, bucket, state, &data.viewer.login)?;
         let next = parse_next_cursor(
             self.scope(),
             data.search.page_info.has_next_page,
@@ -95,6 +98,7 @@ impl GithubAdapter {
 fn parse_search_nodes(
     nodes: Option<Vec<Option<SearchNode>>>,
     bucket: PrInboxBucket,
+    state: PrInboxStateScope,
     viewer_login: &str,
 ) -> Result<Vec<PullRequestInboxItem>> {
     let nodes = nodes.ok_or_else(|| wire::rejected(SEARCH_NODES))?;
@@ -105,7 +109,7 @@ fn parse_search_nodes(
     let mut items = Vec::with_capacity(nodes.len());
     for node in nodes {
         let node = node.ok_or_else(|| wire::rejected(SEARCH_NODES))?;
-        let (inbox, listed) = parse_search_node(node, bucket, viewer_login)?;
+        let (inbox, listed) = parse_search_node(node, bucket, state, viewer_login)?;
         if !seen.insert(inbox.item.full_database_id.as_i64()) {
             return Err(Error::Validation { reason: DUPLICATE_PULL_REQUEST.to_owned() });
         }
@@ -120,6 +124,7 @@ fn parse_search_nodes(
 fn parse_search_node(
     node: SearchNode,
     bucket: PrInboxBucket,
+    state: PrInboxStateScope,
     viewer_login: &str,
 ) -> Result<(PullRequestInboxItem, bool)> {
     let node = match node {
@@ -154,8 +159,15 @@ fn parse_search_node(
         &remote.name_with_owner,
     )?;
     repository.locator().require_flat()?;
-    let listed = !remote.is_archived && item.state == PullRequestSyncState::Open;
+    let listed = !remote.is_archived && state_in_scope(item.state, state);
     Ok((PullRequestInboxItem { repository, item, is_draft }, listed))
+}
+
+pub(crate) fn state_in_scope(state: PullRequestSyncState, scope: PrInboxStateScope) -> bool {
+    match scope {
+        PrInboxStateScope::Open => state == PullRequestSyncState::Open,
+        PrInboxStateScope::Recent => state != PullRequestSyncState::Open,
+    }
 }
 
 fn inbox_requested(reviewer: Option<InboxReviewer>) -> Option<Requested> {

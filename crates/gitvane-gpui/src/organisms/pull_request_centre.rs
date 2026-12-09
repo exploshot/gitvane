@@ -9,15 +9,19 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HEADER_SAVE_VIEW_ID, PR_HIDDEN_COUNT_SELECTOR,
-    PR_MULTIPLAN_SCROLL_ID, PR_PLAN_STACK_ID, PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID,
-    pull_request_filter_chip_id, pull_request_filter_id,
+    PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HEADER_SAVE_VIEW_ID, PR_HEADER_SORT_ID,
+    PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_SCROLL_ID, PR_PLAN_STACK_ID, PR_SEARCH_ID,
+    PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, pull_request_filter_chip_id, pull_request_filter_id,
+    pull_request_sort_option_id,
 };
 use crate::model::{
-    PrFacet, PullRequestCardState, PullRequestCardView, PullRequestRowView, SavedAction,
-    filter_label,
+    PrFacet, PrListSort, PullRequestCardState, PullRequestCardView, PullRequestRowView,
+    SavedAction, filter_label,
 };
-use crate::molecules::{DropdownAlign, OverflowItem, empty_state, filter_chip};
+use crate::molecules::{
+    DropdownAlign, FacetOptionItem, OverflowItem, SwitcherPanel, empty_state, facet_option_row,
+    filter_chip, switcher_panel,
+};
 use crate::organisms::{
     BrowserGroup, HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, PullRequestHeader,
     SavedHandler, ScopeRow, pull_request_browser, pull_request_header,
@@ -30,6 +34,7 @@ pub struct PullRequestCentreHandlers<'a> {
     pub on_sync: ClickHandler,
     pub on_plan_stack: ClickHandler,
     pub menu: Option<PrFacet>,
+    pub sort: PrListSort,
     pub filters_panel: Option<AnyElement>,
     pub on_row: &'a dyn Fn(&PullRequestRowView) -> ClickHandler,
     pub query: &'a str,
@@ -130,6 +135,46 @@ fn scope_rows(view: Option<&PullRequestCardView>) -> Vec<ScopeRow<SavedAction>> 
         .collect()
 }
 
+fn sort_dropdown(
+    sort: PrListSort,
+    open: bool,
+    on_action: &SavedHandler,
+) -> HeaderDropdown<SavedAction> {
+    HeaderDropdown {
+        id: PR_HEADER_SORT_ID,
+        label: SharedString::from(format!("{}{}", copy::PR_FACET_SORT_PREFIX, sort.label())),
+        badge: None,
+        align: DropdownAlign::End,
+        width_px: theme::MENU_WIDTH_PX,
+        panel: open.then(|| {
+            switcher_panel(SwitcherPanel {
+                title: PrFacet::Sort.title(),
+                search: None,
+                rows: PrListSort::ORDERED
+                    .iter()
+                    .enumerate()
+                    .map(|(index, option)| {
+                        facet_option_row(
+                            FacetOptionItem {
+                                id: pull_request_sort_option_id(index),
+                                label: SharedString::from(option.label()),
+                                leading: None,
+                                selected: *option == sort,
+                                count: None,
+                                on_click: SavedAction::SetSort(*option),
+                            },
+                            on_action,
+                        )
+                    })
+                    .collect(),
+                empty: copy::PR_FACET_EMPTY,
+                footer: Vec::new(),
+            })
+        }),
+        actions: menu_actions(PrFacet::Sort),
+    }
+}
+
 fn menu_actions(menu: PrFacet) -> MenuActions<SavedAction> {
     MenuActions { open: SavedAction::OpenHeaderMenu(menu), close: SavedAction::CloseHeaderMenu }
 }
@@ -140,6 +185,7 @@ struct HeaderInputs<'a> {
     on_plan_stack: ClickHandler,
     filters_panel: Option<AnyElement>,
     menu: Option<PrFacet>,
+    sort: PrListSort,
     search: &'a Entity<InputState>,
 }
 
@@ -149,7 +195,8 @@ fn header(
     active: usize,
     inputs: HeaderInputs<'_>,
 ) -> Div {
-    let HeaderInputs { on_action, on_sync, on_plan_stack, filters_panel, menu, search } = inputs;
+    let HeaderInputs { on_action, on_sync, on_plan_stack, filters_panel, menu, sort, search } =
+        inputs;
     pull_request_header(
         PullRequestHeader {
             title: copy::PR_CARD_TITLE,
@@ -201,7 +248,7 @@ fn header(
                     close: SavedAction::CloseFilters,
                 },
             },
-            sort: None,
+            sort: Some(sort_dropdown(sort, menu == Some(PrFacet::Sort), on_action)),
         },
         on_action,
     )
@@ -217,6 +264,7 @@ pub fn pull_request_centre(
         on_sync,
         on_plan_stack,
         menu,
+        sort,
         filters_panel,
         on_row,
         query,
@@ -262,7 +310,15 @@ pub fn pull_request_centre(
                 card,
                 syncing,
                 active,
-                HeaderInputs { on_action, on_sync, on_plan_stack, filters_panel, menu, search },
+                HeaderInputs {
+                    on_action,
+                    on_sync,
+                    on_plan_stack,
+                    filters_panel,
+                    menu,
+                    sort,
+                    search,
+                },
             ))
             .child(body),
     })

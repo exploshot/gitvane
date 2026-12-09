@@ -299,6 +299,7 @@ pub const PR_HEADER_SAVE_VIEW_ID: &str = "pull-request-header-save-view";
 pub const PR_HEADER_OVERFLOW_ID: &str = "pull-request-header-overflow";
 pub const PR_HEADER_SCOPE_ID: &str = "pull-request-header-scope";
 pub const PR_HEADER_SORT_ID: &str = "pull-request-header-sort";
+pub const PR_SORT_OPTION_PREFIX: &str = "pull-request-sort-option-";
 pub const PR_FILTER_POPOVER_SELECTOR: &str = "pull-request-filter-popover";
 pub const PR_FILTER_DRAFTS_ID: &str = "pull-request-filter-drafts";
 pub const PR_FILTER_CLEAR_ID: &str = "pull-request-filter-clear";
@@ -405,6 +406,10 @@ pub fn pull_request_filter_selector(filter: DashboardPullRequestFilter) -> Strin
         DashboardPullRequestFilter::Authored => "authored",
     };
     format!("{PR_FILTER_PREFIX}{name}")
+}
+
+pub fn pull_request_sort_option_id(option: usize) -> SharedString {
+    SharedString::from(format!("{PR_SORT_OPTION_PREFIX}{option}"))
 }
 
 pub fn pull_request_filter_id(filter: DashboardPullRequestFilter) -> SharedString {

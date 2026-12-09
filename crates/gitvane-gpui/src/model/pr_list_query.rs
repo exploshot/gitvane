@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -214,6 +215,27 @@ pub enum PrListSort {
 }
 
 impl PrListSort {
+    pub const ORDERED: &'static [Self] = <Self as Vocabulary>::ALL;
+
+    pub fn sort_rows<R: Borrow<PullRequestRowView>>(self, rows: &mut [R]) {
+        match self {
+            Self::Newest => rows.sort_by_key(|row| Reverse(row.borrow().number)),
+            Self::Oldest => rows.sort_by_key(|row| row.borrow().number),
+            Self::Updated => rows.sort_by_key(|row| {
+                let row = row.borrow();
+                Reverse((row.facts.updated_at, row.number))
+            }),
+            Self::Comments => rows.sort_by_key(|row| {
+                let row = row.borrow();
+                Reverse((row.facts.comment_count, row.number))
+            }),
+            Self::Size => rows.sort_by_key(|row| {
+                let row = row.borrow();
+                Reverse((row_size(row), row.number))
+            }),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Newest => copy::PR_FACET_SORT_NEWEST,
@@ -751,17 +773,7 @@ impl PrListQuery {
     }
 
     pub fn sort(&self, rows: &mut [&PullRequestRowView]) {
-        match self.sort {
-            PrListSort::Newest => rows.sort_by_key(|row| Reverse(row.number)),
-            PrListSort::Oldest => rows.sort_by_key(|row| row.number),
-            PrListSort::Updated => {
-                rows.sort_by_key(|row| Reverse((row.facts.updated_at, row.number)))
-            }
-            PrListSort::Comments => {
-                rows.sort_by_key(|row| Reverse((row.facts.comment_count, row.number)))
-            }
-            PrListSort::Size => rows.sort_by_key(|row| Reverse((row_size(row), row.number))),
-        }
+        self.sort.sort_rows(rows);
     }
 }
 

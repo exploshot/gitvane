@@ -32,13 +32,13 @@ use crate::messages::{
 };
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, LocalPullRequestGroup,
-    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, PrFacet, PullRequestBarAction,
-    PullRequestBarEffect, PullRequestBarState, PullRequestCardState, PullRequestCommand,
-    PullRequestKey, PullRequestNotice, PullRequestRowView, PullRequestSummaryState, QuestionAction,
-    QueueItem, Rect, RepositoryAction, RepositoryPullRequestsAction, ReviewTarget,
-    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
-    escape_step, filter_chips, is_browsable, local_pull_request_count, pull_request_notices,
-    sync_failure_detail,
+    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, PrFacet, PrListSort,
+    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCardState,
+    PullRequestCommand, PullRequestKey, PullRequestNotice, PullRequestRowView,
+    PullRequestSummaryState, QuestionAction, QueueItem, Rect, RepositoryAction,
+    RepositoryPullRequestsAction, ReviewTarget, SavedPullRequests, SourceState, SplitDrag,
+    SplitLayout, SplitSide, check_items, cursor_target, escape_step, filter_chips, is_browsable,
+    local_pull_request_count, pull_request_notices, sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, PanelHandlers,
@@ -128,6 +128,7 @@ pub struct PullRequestPanel {
     inbox_filter: PrInboxFilter,
     saved: SavedPullRequests,
     header_menu: Option<PrFacet>,
+    sort: PrListSort,
     focus: FocusHandle,
     pull_requests: Option<DashboardPullRequests>,
     now_seconds: i64,
@@ -177,6 +178,7 @@ impl PullRequestPanel {
             inbox_filter: dashboard_default_filter(),
             saved: SavedPullRequests::default(),
             header_menu: None,
+            sort: PrListSort::default(),
             focus: cx.focus_handle(),
             pull_requests: None,
             now_seconds: 0,
@@ -298,6 +300,7 @@ impl PullRequestPanel {
                 self.filter,
                 self.now_seconds,
             )
+            .with_sort(self.sort)
             .with_chips(filter_chips(&self.inbox_filter));
         }
     }
@@ -910,6 +913,7 @@ impl Render for PullRequestPanel {
                 cx.emit(PlanStackRequested)
             })),
             menu: self.header_menu,
+            sort: self.sort,
             filters_panel: filter_popover(
                 &self.saved,
                 self.inbox_filter.query.is_some(),

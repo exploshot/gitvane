@@ -13,7 +13,6 @@ pub const DIFF_FILE_UNAVAILABLE: &str =
     "The selected changed file is no longer available. Refresh the file list.";
 pub const DIFF_MODE_FILE: &str = "File";
 pub const DIFF_WRAP: &str = "Wrap";
-pub const DIFF_VIEW_OPTIONS: &str = "View options";
 pub const DIFF_IGNORE_WHITESPACE: &str = "Ignore whitespace";
 pub const JOB_LOADING_FILE_VIEW: &str = "Loading file";
 pub const FILE_VIEW_FAILED: &str = "Could not load the file";

@@ -140,6 +140,14 @@ def elapsed_budget_names(source, parser, features):
     return names
 
 
+def repin_module():
+    path = MODULE_PATH.parent / 'repin.py'
+    spec = importlib.util.spec_from_file_location('repin', path)
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
 def additional_count(package, target):
     matches = [count for owner, name, count in module.ADDITIONAL_TESTS if owner == package and name == target]
     if len(matches) != 1:
@@ -366,10 +374,7 @@ pub(crate) fn conditional() {}
 
     def test_agent_process_inventory_matches_source(self):
         source = Path(__file__).resolve().parents[3] / 'crates/agents/tests/process.rs'
-        names = re.findall(
-            r'#\[(?:tokio::)?test(?:\([^]]*\))?\]\s*(?:async\s+)?fn\s+(\w+)',
-            source.read_text(),
-        )
+        names = repin_module().source_tests(source)
         self.assertEqual(len(names), additional_count('agents', 'process'))
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),

@@ -846,7 +846,6 @@ async fn dependency_list_refuses_git_replacement_after_target_selection() {
             vulnerable: false,
         },
         &gitvane_cli::target::Target::Local(Box::new(local)),
-        false,
     )
     .await;
     assert!(matches!(

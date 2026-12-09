@@ -1216,7 +1216,7 @@ def explain_engine_cache(raw, engine):
     try:
         message = probe_command([sys.executable, str(GATE_SUMMARY), 'engine-cache', str(raw),
                                  '--engine', engine or ''], check=True).stdout
-    except (OSError, subprocess.SubprocessError, GateSilenceTimeout) as error:
+    except (OSError, subprocess.SubprocessError) as error:
         message = f'Cannot classify lane failure ({error})\n'.encode()
     sys.stderr.buffer.write(message)
 

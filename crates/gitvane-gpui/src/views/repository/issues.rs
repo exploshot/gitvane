@@ -359,7 +359,7 @@ impl RepositoryView {
             copy::JOB_LOADING_PROVIDER_ISSUE_DETAIL,
             reading,
             cx,
-            |view, outcome, cx| match outcome {
+            move |view, outcome, cx| match outcome {
                 Ok(issue) => {
                     view.issues.apply_provider_detail(generation, &issue);
                     cx.notify();

@@ -130,11 +130,7 @@ fn an_http_date_retry_after_sets_the_cool_off() {
     let dated = headers(&[("retry-after", RETRY_AFTER_DATE)]);
     assert_eq!(
         retry_advice(&dated, &now()).unwrap(),
-        RetryAdvice::Wait {
-            seconds: RETRY_AFTER_DATE_WAIT_SECONDS,
-            clamped: false,
-            kind: RateLimitKind::Primary
-        }
+        RetryAdvice::Wait { seconds: RETRY_AFTER_DATE_WAIT_SECONDS, clamped: false }
     );
     assert_eq!(cool_off(&dated), RETRY_AFTER_DATE_WAIT_SECONDS);
     let ledger = RateLimitLedger::new().unwrap();
@@ -155,7 +151,7 @@ fn past_and_distant_http_dates_are_bounded() {
     let past = headers(&[("retry-after", "Wed, 21 Oct 2015 07:28:00 GMT")]);
     assert_eq!(
         retry_advice(&past, &now()).unwrap(),
-        RetryAdvice::Wait { seconds: 0, clamped: false, kind: RateLimitKind::Primary }
+        RetryAdvice::Wait { seconds: 0, clamped: false }
     );
     assert_eq!(cool_off(&past), MIN_RATE_LIMIT_COOLOFF_SECONDS);
     let distant = headers(&[("retry-after", "Tue, 14 Nov 2023 22:23:20 GMT")]);

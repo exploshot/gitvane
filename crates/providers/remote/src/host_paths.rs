@@ -13,7 +13,7 @@ const PATH_SEPARATOR: char = '/';
 
 pub(crate) struct HostPaths {
     roots: Vec<String>,
-    home: Option<String>,
+    homes: Vec<String>,
 }
 
 fn root_form(path: &str) -> Option<String> {
@@ -26,6 +26,21 @@ fn canonical_root(path: &str) -> Option<String> {
         .ok()
         .and_then(|canonical| canonical.into_os_string().into_string().ok())
         .and_then(|text| root_form(&text))
+}
+
+fn quoted_form(text: &str) -> String {
+    let mut quoted = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'"' | b'\\' => {
+                quoted.push('\\');
+                quoted.push(char::from(byte));
+            }
+            0x20..=0x7e => quoted.push(char::from(byte)),
+            other => quoted.push_str(&format!("\\{other:03o}")),
+        }
+    }
+    quoted
 }
 
 fn continues_component(character: char) -> bool {
@@ -53,10 +68,10 @@ fn redact_path(text: &str, needle: &str, replacement: &str, strip_separator: boo
     redacted
 }
 
-fn host_home() -> Result<Option<String>> {
+fn host_homes() -> Result<Vec<String>> {
     match std::env::var(HOME_VARIABLE) {
-        Ok(home) => Ok(root_form(&home)),
-        Err(VarError::NotPresent) => Ok(None),
+        Ok(home) => Ok(root_form(&home).into_iter().chain(canonical_root(&home)).collect()),
+        Err(VarError::NotPresent) => Ok(Vec::new()),
         Err(VarError::NotUnicode(_)) => Err(transport("host home is not valid UTF-8")),
     }
 }
@@ -68,15 +83,26 @@ impl HostPaths {
             roots.extend(root_form(&repository.repository_path));
             roots.extend(canonical_root(&repository.repository_path));
         }
+        let quoted: Vec<String> = roots
+            .iter()
+            .map(|root| quoted_form(root))
+            .filter(|form| !roots.contains(form))
+            .collect();
+        roots.extend(quoted);
         roots.sort_by(|left, right| {
             Reverse(left.len()).cmp(&Reverse(right.len())).then(left.cmp(right))
         });
         roots.dedup();
-        Ok(Self { roots, home: host_home()? })
+        let mut homes = host_homes()?;
+        homes.sort_by(|left, right| {
+            Reverse(left.len()).cmp(&Reverse(right.len())).then(left.cmp(right))
+        });
+        homes.dedup();
+        Ok(Self { roots, homes })
     }
 
     pub(crate) fn longest_needle_bytes(&self) -> usize {
-        self.roots.iter().chain(&self.home).map(String::len).fold(0, usize::max)
+        self.roots.iter().chain(&self.homes).map(String::len).fold(0, usize::max)
     }
 
     pub(crate) fn redact(&self, text: &str) -> String {
@@ -84,10 +110,10 @@ impl HostPaths {
         for root in &self.roots {
             redacted = redact_path(&redacted, root, REDACTED_REPOSITORY, true);
         }
-        match &self.home {
-            Some(home) => redact_path(&redacted, home, REDACTED_HOME, false),
-            None => redacted,
+        for home in &self.homes {
+            redacted = redact_path(&redacted, home, REDACTED_HOME, false);
         }
+        redacted
     }
 
     pub(crate) fn relative_worktree(&self, worktree: &str) -> String {

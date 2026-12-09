@@ -6,8 +6,9 @@ mod sections;
 mod side;
 mod table;
 
-use gpui::prelude::*;
 use std::rc::Rc;
+
+use gpui::prelude::*;
 
 use gpui::{App, Div, FocusHandle, KeyDownEvent, Stateful, div, px, rgb};
 

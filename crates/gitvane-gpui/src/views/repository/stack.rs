@@ -13,7 +13,7 @@ use crate::jobs::{JobAction, JobOutcome};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     ConflictScope, SidebarKey, SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal,
-    import_issues, submission_notice,
+    import_issues, is_browsable, submission_notice,
 };
 use crate::organisms::{
     IntentAction, StackFormView, StackHandler, StackSide, StackTree, stack_panel,

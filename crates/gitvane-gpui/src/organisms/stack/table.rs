@@ -1,5 +1,6 @@
-use gpui::prelude::*;
 use std::rc::Rc;
+
+use gpui::prelude::*;
 
 use gpui::{Div, FontWeight, MouseButton, SharedString, div, px};
 

@@ -65,6 +65,18 @@ pub enum RepositoryPullRequests {
     Linked(Box<LinkedPullRequests>),
 }
 
+impl RepositoryPullRequests {
+    pub fn local_listing_problem(&self) -> Option<&LocalListing> {
+        match self {
+            Self::Linked(linked) => match &linked.local {
+                LocalListing::Listed(_) => None,
+                problem => Some(problem),
+            },
+            _ => None,
+        }
+    }
+}
+
 fn utf8(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_owned() })
 }

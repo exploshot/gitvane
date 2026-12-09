@@ -33,8 +33,8 @@ use crate::model::{
     RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewTarget,
     RunDraft, SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation,
     ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey,
-    TabModel, TabRect, TabStatus, TaskBase, palette_entries, repository_display, shell_entries,
-    unavailable_line, unavailable_reason,
+    TabModel, TabRect, TabStatus, TaskBase, not_linked_line, palette_entries, repository_display,
+    shell_entries, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -66,6 +66,7 @@ use crate::views::{
     ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
     StatusFooter,
 };
+use gitvane_core::repository_pull_requests::LocalListing;
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::{ProviderKind, ProviderRepository};
@@ -869,8 +870,16 @@ impl AppShell {
             for (path, label, load) in loads {
                 match load.await {
                     Ok(loaded) => {
-                        if let Some(refusal) = loaded.local_refusal() {
-                            failures.push(Error::Validation { reason: refusal.to_owned() });
+                        match loaded.local_listing_problem() {
+                            Some(LocalListing::Refused(reason)) => {
+                                failures.push(Error::Validation { reason: reason.clone() });
+                            }
+                            Some(LocalListing::Unavailable(reason)) => {
+                                failures.push(Error::Validation {
+                                    reason: not_linked_line(*reason).to_owned(),
+                                });
+                            }
+                            Some(LocalListing::Listed(_)) | None => {}
                         }
                         groups.extend(LocalPullRequestGroup::of(path, label, &loaded));
                     }

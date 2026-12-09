@@ -406,7 +406,7 @@ fn clicking_any_ref_beyond_the_first_window_reveals_it_and_the_whole_history_sta
     }
     mounted.scroll_until_visible(&first, SCROLL_PIXELS);
     mounted.scroll_until_visible(&last, -SCROLL_PIXELS);
-    assert_eq!(mounted.message_count(), 0);
+    assert_eq!(mounted.message_count(), 0, "{}", mounted.diagnostic());
 }
 
 #[test]
@@ -434,7 +434,7 @@ fn a_watch_refresh_before_and_after_a_reveal_lands_keeps_the_target_selected_and
     );
     mounted.wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
     mounted.reveal_lands(&target, "after the refresh after landing");
-    assert_eq!(mounted.message_count(), 0);
+    assert_eq!(mounted.message_count(), 0, "{}", mounted.diagnostic());
 }
 
 #[test]
@@ -464,7 +464,7 @@ fn a_watch_reload_while_revealed_shows_a_commit_added_after_the_reveal() {
         |mounted| mounted.visible(&added),
         "the reload kept the pre-refresh history and never showed the added commit",
     );
-    assert_eq!(mounted.message_count(), 0);
+    assert_eq!(mounted.message_count(), 0, "{}", mounted.diagnostic());
 }
 
 #[test]
@@ -526,7 +526,7 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
     );
     click_support::click(mounted.cx, ref_row_selector(&id));
     mounted.reveal_lands(&deep, "a reveal after a local selection");
-    assert_eq!(mounted.message_count(), 0);
+    assert_eq!(mounted.message_count(), 0, "{}", mounted.diagnostic());
 }
 
 #[test]
@@ -550,7 +550,7 @@ fn a_reveal_against_a_cold_or_stale_index_answers_without_a_store_error() {
     let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
     click_support::click(mounted.cx, ref_row_selector(&id));
     mounted.reveal_lands(&target, "after a cold index");
-    assert_eq!(mounted.message_count(), 0);
+    assert_eq!(mounted.message_count(), 0, "{}", mounted.diagnostic());
 }
 
 #[test]
@@ -583,7 +583,7 @@ fn a_reveal_superseded_during_a_reload_and_a_view_closed_mid_reveal_leave_no_job
         |mounted| mounted.active_jobs() == 0,
         "closing the view mid-reveal left a job running",
     );
-    assert_eq!(mounted.message_count(), 0);
+    assert_eq!(mounted.message_count(), 0, "{}", mounted.diagnostic());
 }
 
 #[test]
@@ -619,5 +619,5 @@ fn revealing_a_tip_a_mid_history_commit_and_the_root_over_a_warm_index_lands_on_
         }
         mounted.wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
     }
-    assert_eq!(mounted.message_count(), 0);
+    assert_eq!(mounted.message_count(), 0, "{}", mounted.diagnostic());
 }

@@ -68,9 +68,11 @@ use crate::views::{
     RepositoryView, dependency_card_host, dependency_token_hover, drive_hover_card,
     pull_request_command_work, spawn_ci_insights, spawn_pull_request_command,
 };
+use gitvane_core::repository_pull_requests::FIRST_PAGE;
 use providers::contract::capability::CapabilityOutcome;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
+use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
     ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
 };
@@ -142,7 +144,7 @@ pub struct ReviewView {
     noticed: HashSet<ReviewNotice>,
     credential_pending: bool,
     overflow_open: bool,
-    issue_menu_open: bool,
+    verdict_menu_open: bool,
     issue_read: u64,
     issue_writes_pending: usize,
     mode: ReviewMode,
@@ -157,6 +159,8 @@ pub struct ReviewView {
     analysis: Option<ReviewIntent>,
     analysis_groups: ReviewGroups,
     stack: ReviewStackNav,
+    provider_stack: ReviewStackNav,
+    stack_open: bool,
     ownership: OwnershipGapsModel,
     saving_marks: bool,
     check_log: Option<CheckLog>,
@@ -216,7 +220,7 @@ impl ReviewView {
             noticed: HashSet::new(),
             credential_pending: false,
             overflow_open: false,
-            issue_menu_open: false,
+            verdict_menu_open: false,
             issue_read: 0,
             issue_writes_pending: 0,
             mode: ReviewMode::Files,
@@ -231,6 +235,8 @@ impl ReviewView {
             analysis: None,
             analysis_groups: ReviewGroups::default(),
             stack: ReviewStackNav::default(),
+            provider_stack: ReviewStackNav::default(),
+            stack_open: false,
             ownership: OwnershipGapsModel::default(),
             saving_marks: false,
             check_log: None,
@@ -370,6 +376,7 @@ impl ReviewView {
                             view.load_review_marks(false, cx);
                             view.load_stored_issues(generation, cx);
                             view.load_linked_repository(cx);
+                            view.load_provider_stack(cx);
                         }
                         Ok(false) => {}
                         Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
@@ -784,6 +791,46 @@ impl ReviewView {
         self.complete_capped_files(cx);
     }
 
+    fn stack_nav(&self) -> &ReviewStackNav {
+        if self.stack.layers().is_empty() && !self.provider_stack.layers().is_empty() {
+            &self.provider_stack
+        } else {
+            &self.stack
+        }
+    }
+
+    fn load_provider_stack(&mut self, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_STACK_LOAD_FAILED, cx) else {
+            return;
+        };
+        let generation = self.model.generation();
+        let number = self.model.target().number;
+        let loading = self.runtime.repository_pull_requests_page(
+            repository,
+            Some(PrQueryState::Open),
+            FIRST_PAGE,
+        );
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_STACK,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.model.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(page) => {
+                        if let Some(stack) = ReviewStackNav::from_pull_requests(&page.items, number)
+                        {
+                            view.provider_stack = stack;
+                        }
+                    }
+                    Err(error) => view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx),
+                }
+            },
+        );
+    }
+
     fn repository_unlinked(&self) -> bool {
         self.linked.is_none() && self.stack == ReviewStackNav::Unlinked
     }
@@ -1139,15 +1186,7 @@ impl ReviewView {
         );
     }
 
-    fn set_issue_menu(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.issue_menu_open = open;
-        if open && !self.model.issue_options_loaded() {
-            self.load_issue_options(cx);
-        }
-    }
-
     fn toggle_issue(&mut self, key: String, link: bool, cx: &mut Context<Self>) {
-        self.issue_menu_open = false;
         let generation = self.model.generation();
         self.issue_writes_pending += 1;
         let saving = self.runtime.set_pull_request_issue(self.model.target().clone(), key, link);
@@ -2570,41 +2609,50 @@ impl ReviewView {
     }
 
     pub fn handle(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
+        if !matches!(action, ReviewAction::SetOverflow(_) | ReviewAction::SetVerdictMenu(_)) {
+            self.overflow_open = false;
+            self.verdict_menu_open = false;
+        }
         match action {
             ReviewAction::Back => cx.emit(ReviewEvent::Closed),
             ReviewAction::ToggleReviewed => self.toggle_reviewed(cx),
             ReviewAction::Refresh => {
-                self.overflow_open = false;
                 self.refresh(cx);
             }
             ReviewAction::OpenProvider => {
-                self.overflow_open = false;
                 self.open_provider(cx);
             }
             ReviewAction::CopyOid => {
-                self.overflow_open = false;
                 if let Some(request) = self.model.request() {
                     cx.write_to_clipboard(ClipboardItem::new_string(request.head_oid.clone()));
                 }
             }
             ReviewAction::CopyBranch(side) => self.copy_branch(side, cx),
             ReviewAction::CopyLink => {
-                self.overflow_open = false;
                 if let Some(request) = self.model.request() {
                     cx.write_to_clipboard(ClipboardItem::new_string(request.web_url.clone()));
                 }
             }
             ReviewAction::LinkRepository => cx.emit(ReviewEvent::OpenRepository),
             ReviewAction::Reanalyze => {
-                self.overflow_open = false;
                 self.load_constellation(cx);
             }
             ReviewAction::Preview => self.preview(cx),
             ReviewAction::ConfirmInstallPreviewRuntime => self.install_preview_runtime(cx),
             ReviewAction::CancelInstallPreviewRuntime => self.install_confirm = false,
             ReviewAction::DownloadPatch => self.download_patch(cx),
-            ReviewAction::SetOverflow(open) => self.overflow_open = open,
-            ReviewAction::SetIssueMenu(open) => self.set_issue_menu(open, cx),
+            ReviewAction::SetOverflow(open) => {
+                self.overflow_open = open;
+                self.verdict_menu_open = false;
+                if open && !self.model.issue_options_loaded() {
+                    self.load_issue_options(cx);
+                }
+            }
+            ReviewAction::SetVerdictMenu(open) => {
+                self.verdict_menu_open = open;
+                self.overflow_open = false;
+            }
+            ReviewAction::SetStackModal(open) => self.stack_open = open,
             ReviewAction::ToggleIssue { key, link } => self.toggle_issue(key, link, cx),
             ReviewAction::SelectFile(index) => self.select(index, cx),
             ReviewAction::ToggleDirectory(path) => {
@@ -2726,10 +2774,11 @@ impl ReviewView {
                 _ => self.toggle_reviewed(cx),
             },
             ReviewAction::StackNeighbour(delta) => {
-                match self.stack.neighbour(delta, self.model.target()) {
+                let stack = self.stack_nav();
+                match stack.neighbour(delta, self.model.target()) {
                     Some(target) => cx.emit(ReviewEvent::OpenReview(target)),
                     None => {
-                        let reason = match self.stack {
+                        let reason = match stack {
                             ReviewStackNav::Absent => copy::REVIEW_STACK_ABSENT,
                             ReviewStackNav::Unlinked => copy::REVIEW_LINK_REQUIRED,
                             _ => copy::REVIEW_STACK_NO_NEIGHBOUR,
@@ -2750,7 +2799,8 @@ impl ReviewView {
                 }
             }
             ReviewAction::OpenStackLayer(index) => {
-                if let Some(target) = self.stack.sibling(index, self.model.target()) {
+                self.stack_open = false;
+                if let Some(target) = self.stack_nav().sibling(index, self.model.target()) {
                     cx.emit(ReviewEvent::OpenReview(target));
                 }
             }
@@ -3144,7 +3194,8 @@ impl Render for ReviewView {
                 availability: self.model.availability(),
                 loading: self.loading,
                 overflow_open: self.overflow_open,
-                issue_menu_open: self.issue_menu_open,
+                verdict_menu_open: self.verdict_menu_open,
+                stack: self.stack_nav().layers(),
                 issue_entries: &issue_entries,
                 tree_width: self.tree.width(),
                 side_width: self.side.width(),
@@ -3203,7 +3254,6 @@ impl Render for ReviewView {
                     group_files: &group_files,
                     selected_file: self.model.selected(),
                     analysis_state: self.constellation.state(),
-                    stack: &self.stack,
                     ownership: self.ownership.rows(),
                     comparison: comparison.as_ref().map(|(view, handler)| (view, handler)),
                 },
@@ -3224,6 +3274,7 @@ impl Render for ReviewView {
         .children(self.range_held().then(|| Self::gesture_tracker(entity.clone())))
         .children(dialog)
         .children(install_dialog)
+        .children(self.stack_open.then(|| stack_modal(self.stack_nav().layers(), &on_action)))
         .children(preview_card)
         .children(dependency_card)
         .children(check_log_dialog)

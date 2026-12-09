@@ -19,9 +19,9 @@ use crate::element_ids::{
     DIFF_BLAME_ID, DIFF_CLOSE_ID, DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID,
     DIFF_HEADER_SELECTOR, DIFF_HISTORY_ID, DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID,
     DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID,
-    DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID,
-    DIFF_WRAP_ID, FILE_VIEW_ID, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, KEY_ESCAPE,
-    REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_line_id, diff_line_selector,
+    DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID, DIFF_VIEW_OPTIONS_ID,
+    DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR,
+    KEY_ESCAPE, REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_line_id, diff_line_selector,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, DependencyInsightsModel, DiffLayout, DiffLineView,
@@ -30,9 +30,10 @@ use crate::model::{
     RowHeights,
 };
 use crate::molecules::{
-    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, blame_cell,
-    context_gap, empty_state, file_stat_cells, hunk_header, hunk_stepper, image_compare,
-    inline_thread, inspection_row, review_mark_toggle, segmented_control,
+    BlameCell, DropdownAlign, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction,
+    blame_cell, context_gap, dropdown_host, empty_state, file_stat_cells, hunk_header,
+    hunk_stepper, image_compare, inline_thread, inspection_row, menu_highlight, menu_row,
+    review_mark_toggle, segmented_control,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
@@ -538,6 +539,83 @@ fn view_switch(props: &DiffViewer, layout: DiffLayout, on_layout: &LayoutAction)
     )
 }
 
+#[derive(IntoElement)]
+struct DiffViewOptions {
+    layout: DiffLayout,
+    wrap: bool,
+    on_layout: LayoutAction,
+    on_wrap: FocusAction,
+}
+
+impl RenderOnce for DiffViewOptions {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let open = window.use_keyed_state(DIFF_VIEW_OPTIONS_ID, cx, |_, _| false);
+        let is_open = *open.read(cx);
+        let setter = |value: bool| {
+            let open = open.clone();
+            move |cx: &mut App| {
+                open.update(cx, |state, cx| {
+                    *state = value;
+                    cx.notify();
+                })
+            }
+        };
+        let layout_row = |id: &'static str, candidate: DiffLayout| {
+            let on_layout = Rc::clone(&self.on_layout);
+            let close = setter(false);
+            let row = menu_row(
+                id,
+                candidate.label(),
+                false,
+                press(move |_, _, cx| {
+                    on_layout(candidate, cx);
+                    close(cx);
+                }),
+            );
+            menu_highlight(row, self.layout == candidate)
+        };
+        let wrap_row = {
+            let on_wrap = Rc::clone(&self.on_wrap);
+            let close = setter(false);
+            menu_highlight(
+                menu_row(
+                    DIFF_WRAP_ID,
+                    copy::DIFF_WRAP,
+                    false,
+                    press(move |_, _, cx| {
+                        on_wrap(cx);
+                        close(cx);
+                    }),
+                ),
+                self.wrap,
+            )
+        };
+        let panel = is_open.then(|| {
+            v_flex()
+                .child(layout_row(DIFF_LAYOUT_UNIFIED_ID, DiffLayout::Unified))
+                .child(layout_row(DIFF_LAYOUT_SPLIT_ID, DiffLayout::Split))
+                .child(wrap_row)
+                .into_any_element()
+        });
+        let toggle = setter(!is_open);
+        let dismiss = setter(false);
+        dropdown_host(
+            DIFF_VIEW_OPTIONS_ID,
+            icon_button(
+                DIFF_VIEW_OPTIONS_ID,
+                IconName::Settings,
+                copy::DIFF_VIEW_OPTIONS,
+                IconButtonKind::Compact,
+                press(move |_, _, cx| toggle(cx)),
+            ),
+            panel,
+            theme::MENU_WIDTH_PX,
+            DropdownAlign::End,
+            move |_, _, cx| dismiss(cx),
+        )
+    }
+}
+
 fn stat_cells(stats: FileStats) -> Div {
     div().flex().flex_none().items_center().gap_1().type_primary().children(
         file_stat_cells(stats)
@@ -624,7 +702,16 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
                 edit(cx)
             })
         }))
-        .child(view_switch(props, model.layout(), on_layout))
+        .child(match props.tools {
+            Some(_) => view_switch(props, model.layout(), on_layout).into_any_element(),
+            None => DiffViewOptions {
+                layout: model.layout(),
+                wrap: model.flow().wrap(),
+                on_layout: Rc::clone(on_layout),
+                on_wrap: Rc::clone(props.on_wrap),
+            }
+            .into_any_element(),
+        })
         .child(
             div()
                 .flex()
@@ -648,7 +735,9 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
                         .filter(|_| diff_mode)
                         .map(|tools| whitespace_toggle(model, tools.on_whitespace)),
                 )
-                .children(diff_mode.then(|| wrap_toggle(model, props.on_wrap)))
+                .children(
+                    (diff_mode && props.tools.is_some()).then(|| wrap_toggle(model, props.on_wrap)),
+                )
                 .children(props.review_mark.map(review_mark_control))
                 .child(icon_button(
                     DIFF_FOCUS_ID,

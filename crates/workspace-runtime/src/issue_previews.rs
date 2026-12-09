@@ -23,6 +23,10 @@ pub enum TrackerPreviewOperation {
         issue_id: String,
         request_id: String,
     },
+    Sources {
+        repo_path: String,
+        issue_id: String,
+    },
     Cancel {
         request_id: String,
     },
@@ -32,6 +36,7 @@ pub enum TrackerPreviewOperation {
 pub enum TrackerPreviewResult {
     Preview(TrackerIssueOutcome),
     Warmed(Vec<TrackerIssueOutcome>),
+    Sourced(Vec<TrackerIssueOutcome>),
     Cancelled,
 }
 
@@ -46,6 +51,13 @@ impl TrackerPreviewResult {
     pub fn into_warmed(self) -> Result<Vec<TrackerIssueOutcome>> {
         match self {
             Self::Warmed(outcomes) => Ok(outcomes),
+            _ => Err(Error::Validation { reason: UNEXPECTED_PREVIEW_RESULT.to_owned() }),
+        }
+    }
+
+    pub fn into_sourced(self) -> Result<Vec<TrackerIssueOutcome>> {
+        match self {
+            Self::Sourced(outcomes) => Ok(outcomes),
             _ => Err(Error::Validation { reason: UNEXPECTED_PREVIEW_RESULT.to_owned() }),
         }
     }

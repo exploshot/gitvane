@@ -10,7 +10,7 @@ use shared_types::{
 use crate::issue_trackers::{
     JiraIssueAction, TrackerService, jira_action_admitted, list_assigned_admitted,
     list_connections_impl, list_open_admitted, open_issue_admitted, preview_admitted,
-    put_binding_impl,
+    put_binding_impl, sources_admitted,
 };
 
 pub const WORK_BRANCH_PREFIX: &str = "issue/";
@@ -22,7 +22,6 @@ pub const PROVIDER_ISSUE_PREFIX: char = '#';
 const INVALID_ISSUE_ID: &str = "issue id is not a tracker key";
 const INVALID_PREFIX: &str = "issue prefix is not a tracker key prefix";
 const STORAGE_TASK_FAILED: &str = "issue intake storage task failed";
-const PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
 const OPEN_FAILED: &str = "could not open the issue in the browser";
 
 pub type IssueSource = (String, String);
@@ -278,21 +277,14 @@ impl IssueIntake {
         issue_id: &str,
         configured: Vec<RepositoryTrackerBinding>,
     ) -> Result<Vec<TrackerIssueOutcome>> {
-        let prefix = crate::issue_trackers::issue_prefix(issue_id)?;
-        let connections = configured
-            .iter()
-            .filter(|binding| binding.prefixes.iter().any(|known| known == prefix))
-            .map(|binding| binding.connection_id.clone())
-            .collect::<Vec<_>>();
-        if connections.is_empty() {
-            return Err(Error::Validation { reason: PREFIX_UNBOUND.to_owned() });
-        }
-        let mut outcomes = Vec::with_capacity(connections.len());
-        for connection_id in connections {
-            outcomes
-                .push(self.preview(repo_path, &connection_id, issue_id, configured.clone()).await?);
-        }
-        Ok(outcomes)
+        sources_admitted(
+            &self.service,
+            repo_path.to_owned(),
+            issue_id.to_owned(),
+            move |_, _| async move { Ok::<_, AdmittedFailure>(configured) },
+        )
+        .await
+        .map_err(|AdmittedFailure(error)| error)
     }
 
     pub async fn jira(

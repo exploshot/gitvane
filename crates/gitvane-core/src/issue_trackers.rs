@@ -26,6 +26,7 @@ const PREFIX_NOT_CONFIGURED: &str = "issue prefix is not configured for this rep
 const CONNECTION_NOT_CONFIGURED: &str = "issue tracker connection is not configured";
 const STORAGE_TASK_FAILED: &str = "issue tracker storage task failed";
 const INVALID_ISSUE_KEY: &str = "invalid issue key";
+const PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
 const JIRA_CONNECTION_REQUIRED: &str = "connection is not Jira Cloud";
 const JIRA_LIST_FILTER: &str = "AND statusCategory != Done ORDER BY updated DESC";
 const CONNECTION_ORIGIN_CHANGED: &str = "remove the connection before changing its base URL";
@@ -1634,6 +1635,44 @@ where
         );
     }
     Ok(Some((binding, context)))
+}
+
+pub async fn sources_admitted<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    issue_id: String,
+    admitted: F,
+) -> Result<Vec<TrackerIssueOutcome>, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error> + for<'a> From<&'a Error>,
+{
+    let prefix = issue_prefix(&issue_id)?;
+    let configured = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
+    let connections = configured
+        .iter()
+        .filter(|binding| binding.prefixes.iter().any(|known| known == prefix))
+        .map(|binding| binding.connection_id.clone())
+        .collect::<Vec<_>>();
+    if connections.is_empty() {
+        return Err(invalid(PREFIX_UNBOUND).into());
+    }
+    let mut outcomes = Vec::with_capacity(connections.len());
+    for connection_id in connections {
+        let configured = configured.clone();
+        outcomes.push(
+            preview_admitted(
+                service,
+                repo_path.clone(),
+                connection_id,
+                issue_id.clone(),
+                move |_, _| async move { Ok::<_, E>(configured) },
+            )
+            .await?,
+        );
+    }
+    Ok(outcomes)
 }
 
 pub async fn preview_admitted<F, Fut, E>(

@@ -251,6 +251,11 @@ pub enum TrackerCommand {
         #[arg(long, value_parser = crate::parse_text, required = true, help = "Issue keys to inspect together")]
         issue_id: Vec<String>,
     },
+    #[command(about = "Preview an issue key in every tracker bound to its prefix")]
+    Sources {
+        #[arg(value_parser = crate::parse_text, help = "Issue key to resolve")]
+        issue_id: String,
+    },
     #[command(about = "Retrieve a preview asset as base64")]
     Asset {
         #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
@@ -531,6 +536,23 @@ fn preview_text(result: &TrackerIssueOutcome) -> String {
     }
 }
 
+fn source_text(result: &TrackerIssueOutcome) -> String {
+    match result {
+        TrackerIssueOutcome::Found { issue } => {
+            format!("{}  {}", issue.connection_id, issue_line(issue))
+        }
+        TrackerIssueOutcome::NotFound { connection_id, issue_id } => {
+            format!("{connection_id}  {issue_id}  not found\n")
+        }
+        TrackerIssueOutcome::SignInRequired { connection_id, .. } => {
+            format!("{connection_id}  sign in to preview this issue\n")
+        }
+        TrackerIssueOutcome::Unavailable { connection_id, issue_id, reason } => {
+            format!("{connection_id}  {issue_id}  unavailable: {reason:?}\n")
+        }
+    }
+}
+
 fn issue_list_text(result: &TrackerIssueListOutcome) -> String {
     match result {
         TrackerIssueListOutcome::Fresh { issues, .. } => {
@@ -754,6 +776,19 @@ async fn run_repository_tracker(
             .into_warmed()?;
             let text = result.iter().map(preview_text).collect::<String>();
             Output::new("issue.tracker.previews", &result, text)
+        }
+        TrackerCommand::Sources { issue_id } => {
+            let result = gitvane_core::issue_previews::execute(
+                service,
+                TrackerPreviewOperation::Sources { repo_path, issue_id },
+                |store, repo_path| async move {
+                    bindings(store, repo_path).await.map_err(Failure::from)
+                },
+            )
+            .await?
+            .into_sourced()?;
+            let text = result.iter().map(source_text).collect::<String>();
+            Output::new("issue.tracker.sources", &result, text)
         }
         TrackerCommand::Asset { connection_id, issue_id, asset_id } => {
             let preview = gitvane_core::issue_previews::execute(

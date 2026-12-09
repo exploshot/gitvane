@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock, Weak};
 
 use serde_json::{Value, json};
+use sha1::{Digest, Sha1};
 use shared_errors::{DispatchPhase, Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::IssueDetails;
 use shared_types::provider::{
@@ -185,7 +186,24 @@ impl GitlabDraftNote {
             DiffSide::Original => position["old_line"] = json!(comment.line),
             DiffSide::Modified => position["new_line"] = json!(comment.line),
         }
+        if let Some(start_line) = comment.start_line.filter(|start| *start != comment.line) {
+            if start_line == 0 || start_line > comment.line {
+                return Err(wire::rejected("comment start line"));
+            }
+            position["line_range"] = json!({
+                "start": line_range_end(&file, comment.side, start_line),
+                "end": line_range_end(&file, comment.side, comment.line),
+            });
+        }
         Ok(Self { payload: json!({"note":comment.body,"position":position}) })
+    }
+}
+
+fn line_range_end(file: &str, side: DiffSide, line: u64) -> Value {
+    let line_code = format!("{:x}_{line}_{line}", Sha1::digest(file.as_bytes()));
+    match side {
+        DiffSide::Original => json!({"line_code":line_code,"type":"old","old_line":line}),
+        DiffSide::Modified => json!({"line_code":line_code,"type":"new","new_line":line}),
     }
 }
 

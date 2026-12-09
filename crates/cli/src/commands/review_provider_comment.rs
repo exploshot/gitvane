@@ -373,8 +373,8 @@ fn anchor_text(anchor: &ProviderThreadAnchor) -> String {
     match anchor {
         ProviderThreadAnchor::File => "file".to_owned(),
         ProviderThreadAnchor::Line { side, line, start_line, .. } => match start_line {
-            Some(start) => format!("lines\t{start}-{line}\t{side:?}"),
-            None => format!("line\t{line}\t{side:?}"),
+            Some(start) => format!("lines\t{start}-{line}\t{side}"),
+            None => format!("line\t{line}\t{side}"),
         },
     }
 }

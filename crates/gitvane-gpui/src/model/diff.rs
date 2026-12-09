@@ -190,7 +190,6 @@ pub enum DiffRow {
 pub enum DiffEffect {
     Stale,
     Applied,
-    Refused,
     Failed(String),
 }
 
@@ -930,7 +929,7 @@ impl DiffModel {
             }
             Err(Error::OutputLimitExceeded { .. }) => {
                 self.status = DiffStatus::TooLarge;
-                DiffEffect::Refused
+                DiffEffect::Failed(copy::DIFF_TOO_LARGE.to_owned())
             }
             Err(error) => {
                 self.status = DiffStatus::Failed;

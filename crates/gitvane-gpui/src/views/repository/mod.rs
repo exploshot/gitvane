@@ -2291,12 +2291,6 @@ impl RepositoryView {
             DiffEffect::Failed(detail) => {
                 push_note(&self.messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
             }
-            DiffEffect::Refused => push_note(
-                &self.messages,
-                copy::DIFF_LOAD_FAILED,
-                Some(copy::DIFF_TOO_LARGE.to_owned()),
-                cx,
-            ),
             DiffEffect::Stale => {}
         }
         cx.notify();

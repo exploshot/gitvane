@@ -472,7 +472,6 @@ pub async fn serve(
     global: &GlobalArgs,
     authorize_conflict_operations: bool,
     authorize_retention_set: bool,
-    host_network_allowed: bool,
     allow_path_inspection: bool,
 ) -> Result<(), Error> {
     let stdin = std::io::stdin();
@@ -490,17 +489,7 @@ pub async fn serve(
     let served = async {
         while let Some(frame) = read_frame(&mut input)? {
             let response = match frame {
-                Ok(bytes) => {
-                    process(
-                        &bytes,
-                        global,
-                        &tools,
-                        &mut receipts,
-                        &conflict_host,
-                        host_network_allowed,
-                    )
-                    .await?
-                }
+                Ok(bytes) => process(&bytes, global, &tools, &mut receipts, &conflict_host).await?,
                 Err(Some(id)) => Some(rpc_error(id, INVALID_REQUEST, OVERSIZED_FRAME)),
                 Err(None) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
             };
@@ -950,7 +939,6 @@ async fn process(
     tools: &[Tool],
     receipts: &mut PreviewReceipts,
     conflict_host: &OnceCell<agent_conflict::ConflictHost>,
-    host_network_allowed: bool,
 ) -> Result<Option<Value>, Error> {
     let value: Value = match serde_json::from_slice(bytes) {
         Ok(value) => value,
@@ -980,17 +968,9 @@ async fn process(
         }),
         "tools/list" => json!({"tools": tools}),
         "tools/call" => {
-            return call(
-                id,
-                request.params,
-                global,
-                tools,
-                receipts,
-                conflict_host,
-                host_network_allowed,
-            )
-            .await
-            .map(Some);
+            return call(id, request.params, global, tools, receipts, conflict_host)
+                .await
+                .map(Some);
         }
         _ => return Ok(Some(rpc_error(id, METHOD_NOT_FOUND, UNKNOWN_METHOD))),
     };
@@ -1008,7 +988,6 @@ async fn call(
     tools: &[Tool],
     receipts: &mut PreviewReceipts,
     conflict_host: &OnceCell<agent_conflict::ConflictHost>,
-    host_network_allowed: bool,
 ) -> Result<Value, Error> {
     let mut call: ToolCall = match params {
         Some(value) => match serde_json::from_value(value) {
@@ -1043,9 +1022,7 @@ async fn call(
         Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
     };
     let (mut reply, is_error) =
-        match run_tool(&call.name, arguments, global, tools, conflict_host, host_network_allowed)
-            .await
-        {
+        match run_tool(&call.name, arguments, global, tools, conflict_host).await {
             Ok(output) if call.name == TRACKER_ASSET_TOOL => {
                 return asset_tool_response(id, output);
             }
@@ -1737,7 +1714,6 @@ async fn run_tool(
     global: &GlobalArgs,
     tools: &[Tool],
     conflict_host: &OnceCell<agent_conflict::ConflictHost>,
-    host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     let cli = parse_tool(name, arguments, global)?;
     match cli.command {
@@ -1781,8 +1757,7 @@ async fn run_tool(
             }
             let target = Target::open(&cli.global).await?;
             let output = lease::take_in_process(&target, &owner, &task, |handoff| async move {
-                run_contained(nested.command, &nested.global, Some(handoff), host_network_allowed)
-                    .await
+                run_contained(nested.command, &nested.global, Some(handoff)).await
             })
             .await;
             let closed = target.close().await;
@@ -1831,11 +1806,10 @@ async fn run_tool(
                 },
                 &cli.global,
                 None,
-                host_network_allowed,
             )
             .await
         }
-        command => run_contained(command, &cli.global, None, host_network_allowed).await,
+        command => run_contained(command, &cli.global, None).await,
     }
 }
 
@@ -1866,7 +1840,6 @@ async fn run_contained(
     mut command: Command,
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
-    host_network_allowed: bool,
 ) -> Result<Output, Failure> {
     if matches!(&command, Command::Account { command: AccountCommand::Model { .. } }) {
         return Err(Error::Validation {
@@ -1917,7 +1890,6 @@ async fn run_contained(
         git_engine::WorktreePlacement::ContainedInRepository,
         lease,
         true,
-        host_network_allowed,
     )
     .await
 }

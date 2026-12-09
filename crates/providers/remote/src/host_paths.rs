@@ -13,6 +13,7 @@ const HOME_VARIABLE: &str = "HOME";
 const PATH_SEPARATOR: char = '/';
 
 pub(crate) struct HostPaths {
+    worktree_roots: Vec<String>,
     roots: Vec<String>,
     homes: Vec<String>,
 }
@@ -36,26 +37,33 @@ fn canonical_root(path: &str) -> Result<Option<String>> {
     }
 }
 
-fn quoted_form(text: &str) -> String {
+fn quoted_form(text: &str, escape_non_ascii: bool) -> String {
     let mut quoted = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        match byte {
-            0x07 => quoted.push_str("\\a"),
-            0x08 => quoted.push_str("\\b"),
-            b'\t' => quoted.push_str("\\t"),
-            b'\n' => quoted.push_str("\\n"),
-            0x0b => quoted.push_str("\\v"),
-            0x0c => quoted.push_str("\\f"),
-            b'\r' => quoted.push_str("\\r"),
-            b'"' | b'\\' => {
-                quoted.push('\\');
-                quoted.push(char::from(byte));
-            }
-            0x20..=0x7e => quoted.push(char::from(byte)),
-            other => {
-                quoted.push('\\');
-                for shift in [6, 3, 0] {
-                    quoted.push(char::from(b'0' + ((other >> shift) & 0o7)));
+    let mut utf8 = [0; 4];
+    for character in text.chars() {
+        if !escape_non_ascii && !character.is_ascii() {
+            quoted.push(character);
+            continue;
+        }
+        for byte in character.encode_utf8(&mut utf8).bytes() {
+            match byte {
+                0x07 => quoted.push_str("\\a"),
+                0x08 => quoted.push_str("\\b"),
+                b'\t' => quoted.push_str("\\t"),
+                b'\n' => quoted.push_str("\\n"),
+                0x0b => quoted.push_str("\\v"),
+                0x0c => quoted.push_str("\\f"),
+                b'\r' => quoted.push_str("\\r"),
+                b'"' | b'\\' => {
+                    quoted.push('\\');
+                    quoted.push(char::from(byte));
+                }
+                0x20..=0x7e => quoted.push(char::from(byte)),
+                other => {
+                    quoted.push('\\');
+                    for shift in [6, 3, 0] {
+                        quoted.push(char::from(b'0' + ((other >> shift) & 0o7)));
+                    }
                 }
             }
         }
@@ -63,14 +71,19 @@ fn quoted_form(text: &str) -> String {
     quoted
 }
 
-fn with_quoted_forms(mut paths: Vec<String>) -> Vec<String> {
-    let quoted: Vec<String> = paths.iter().map(|path| quoted_form(path)).collect();
-    paths.extend(quoted);
+fn longest_first(paths: &mut Vec<String>) {
     paths.sort_by(|left, right| {
         Reverse(left.len()).cmp(&Reverse(right.len())).then(left.cmp(right))
     });
     paths.dedup();
-    paths
+}
+
+fn with_quoted_forms(paths: &[String]) -> Vec<String> {
+    let mut needles = paths.to_vec();
+    needles
+        .extend(paths.iter().flat_map(|path| [quoted_form(path, true), quoted_form(path, false)]));
+    longest_first(&mut needles);
+    needles
 }
 
 fn continues_component(character: char) -> bool {
@@ -114,7 +127,9 @@ impl HostPaths {
             roots.extend(canonical_root(&repository.repository_path)?);
         }
         let homes = host_homes()?;
-        Ok(Self { roots: with_quoted_forms(roots), homes: with_quoted_forms(homes) })
+        let needles = with_quoted_forms(&roots);
+        longest_first(&mut roots);
+        Ok(Self { worktree_roots: roots, roots: needles, homes: with_quoted_forms(&homes) })
     }
 
     pub(crate) fn longest_needle_bytes(&self) -> usize {
@@ -135,7 +150,7 @@ impl HostPaths {
     pub(crate) fn relative_worktree(&self, worktree: &str) -> String {
         let path = Path::new(worktree);
         let below_root = self
-            .roots
+            .worktree_roots
             .iter()
             .find_map(|root| path.strip_prefix(root).ok())
             .filter(|relative| !relative.as_os_str().is_empty());

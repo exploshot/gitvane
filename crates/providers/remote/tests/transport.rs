@@ -59,8 +59,10 @@ const SCRIPTED_INCARNATION: &str = "scripted-incarnation";
 const SCRIPTED_VERSION: &str = "scripted-version";
 const AFTER_TERMINAL_READ_VALUE: u32 = 2;
 const GRANT: &str = "fixture-grant-one";
-const HOST_REPOSITORY_ROOT: &str = "/fixture/repo\tsitory\u{e9}";
-const HOST_REPOSITORY_ROOT_QUOTED: &str = "/fixture/repo\\tsitory\\303\\251";
+const HOST_REPOSITORY_ROOT: &str = "/fixture/repository";
+const CANONICAL_TARGET_NAME: &str = "canon\tsitory\u{e9}";
+const CANONICAL_TARGET_QUOTED: &str = "canon\\tsitory\\303\\251";
+const CANONICAL_TARGET_MIXED: &str = "canon\\tsitory\u{e9}";
 const HOST_WORKTREE_RELATIVE: &str = "worktrees/feature";
 const HOST_GRANT: &str = "fixture-host-grant-one";
 const LOWER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION - 1;
@@ -147,6 +149,26 @@ struct State {
     finished: AtomicUsize,
     release: Notify,
     close_on_open: Mutex<Option<StdUnixStream>>,
+    symlinked_grant: Mutex<Option<(String, String)>>,
+}
+
+impl State {
+    fn granted_root(&self) -> String {
+        match self.symlinked_grant.lock().expect("symlinked grant lock").as_ref() {
+            Some((granted, _)) => granted.clone(),
+            None => HOST_REPOSITORY_ROOT.to_owned(),
+        }
+    }
+    fn git_exit_stderr(&self) -> String {
+        let root = self.granted_root();
+        let canonical = self.symlinked_grant.lock().expect("symlinked grant lock").clone();
+        match canonical {
+            Some((_, directory)) => format!(
+                "fatal: cannot lock {root}/.git/index.lock \"{directory}/{CANONICAL_TARGET_QUOTED}/x\" {directory}/{CANONICAL_TARGET_MIXED}/y"
+            ),
+            None => format!("fatal: cannot lock {root}/.git/index.lock"),
+        }
+    }
 }
 
 struct Handler(Arc<State>);
@@ -225,14 +247,12 @@ impl ReadHandler for Handler {
                     operation: "fixture",
                     exit_code: 128,
                     stdout: String::new(),
-                    stderr: format!(
-                        "fatal: cannot lock {HOST_REPOSITORY_ROOT}/.git/index.lock \"{HOST_REPOSITORY_ROOT_QUOTED}/x\""
-                    ),
+                    stderr: self.0.git_exit_stderr(),
                 });
             }
             Operation::OccupiedMutation { .. } => {
                 return Err(Error::WorktreeOccupiedByAgent {
-                    worktree_path: format!("{HOST_REPOSITORY_ROOT}/{HOST_WORKTREE_RELATIVE}"),
+                    worktree_path: format!("{}/{HOST_WORKTREE_RELATIVE}", self.0.granted_root()),
                     owner: "remote:fixture-owner".to_owned(),
                     task_id: "occupying-task".to_owned(),
                 });
@@ -1821,7 +1841,7 @@ impl ReadHandler for EventHandler {
             repositories: vec![GrantedRepository {
                 grant_id: grant()?,
                 label: ProtocolText::try_from("Fixture repository".to_owned())?,
-                repository_path: HOST_REPOSITORY_ROOT.to_owned(),
+                repository_path: self.reads.0.granted_root(),
             }],
         }))
     }
@@ -2444,11 +2464,19 @@ async fn remote_mutation_preserves_missing_mainline_refusal() -> TestResult {
 
 #[tokio::test]
 async fn remote_git_exit_and_occupied_refusal_carry_no_host_path() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let canonical_directory = directory.path().canonicalize()?;
+    let target = canonical_directory.join(CANONICAL_TARGET_NAME);
+    std::fs::create_dir(&target)?;
+    let granted = canonical_directory.join("granted");
+    std::os::unix::fs::symlink(&target, &granted)?;
+    let state = Arc::new(State::default());
+    *state.symlinked_grant.lock().expect("symlinked grant lock") = Some((
+        granted.to_str().ok_or("granted path")?.to_owned(),
+        canonical_directory.to_str().ok_or("canonical directory")?.to_owned(),
+    ));
     let server = Arc::new(RemoteServer::new(
-        EventHandler {
-            reads: Handler(Arc::new(State::default())),
-            events: std::sync::Mutex::new(None),
-        },
+        EventHandler { reads: Handler(state), events: std::sync::Mutex::new(None) },
         AuthSecret::from_bytes([7; 32]),
         RemoteIncarnationId::try_from("fixture-incarnation".to_owned())?,
         ProtocolText::try_from("fixture".to_owned())?,
@@ -2476,11 +2504,13 @@ async fn remote_git_exit_and_occupied_refusal_carry_no_host_path() -> TestResult
     assert!(!exit.stderr.is_empty());
     assert!(exit.stderr.contains(".git/index.lock"));
     assert!(!exit.stderr.contains("sitory"), "{}", exit.stderr);
+    assert!(!exit.stderr.contains(canonical_directory.to_str().ok_or("canonical directory")?));
     let refusal = occupied.error.data.as_ref().ok_or("missing occupied payload")?;
     assert_eq!(refusal.worktree, HOST_WORKTREE_RELATIVE);
     for failure in [&git, &occupied] {
         let wire = serde_json::to_string(&failure.error)?;
         assert!(!wire.contains(HOST_REPOSITORY_ROOT), "{wire}");
+        assert!(!wire.contains("sitory"), "{wire}");
     }
     client.close().await?;
     timeout(WAIT, task).await???;

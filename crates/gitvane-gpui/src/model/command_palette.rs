@@ -46,6 +46,7 @@ impl CommandPalette {
 }
 
 pub const PALETTE_RESULT_LIMIT: usize = 8;
+const COMMAND_PREFIX: char = '>';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteAction {
@@ -184,6 +185,10 @@ fn entity(
 }
 
 pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<PaletteEntry> {
+    let (commands_only, query) = match query.trim_start().strip_prefix(COMMAND_PREFIX) {
+        Some(rest) => (true, rest),
+        None => (false, query),
+    };
     let term = query.trim().to_lowercase();
     let platform = sources.registry.platform();
     let commands = sources.registry.commands(query).into_iter().map(|command| PaletteEntry {
@@ -207,11 +212,12 @@ pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<Palette
                 PaletteTarget::Action(spec.action),
             )
         });
+    let entity_limit = if commands_only { 0 } else { PALETTE_RESULT_LIMIT };
     let repositories = sources
         .repositories
         .iter()
         .filter(|row| matches(&term, &[&row.title, &row.display_path]))
-        .take(PALETTE_RESULT_LIMIT)
+        .take(entity_limit)
         .map(|row| {
             entity(
                 &row.path,
@@ -221,25 +227,23 @@ pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<Palette
                 PaletteTarget::Repository(PathBuf::from(&row.path)),
             )
         });
-    let refs = sources
-        .refs
-        .iter()
-        .filter(|row| matches(&term, &[&row.label]))
-        .take(PALETTE_RESULT_LIMIT)
-        .map(|row| {
-            entity(
-                &row.id,
-                copy::PALETTE_SECTION_REFS,
-                row.label.clone(),
-                None,
-                PaletteTarget::Ref(row.id.clone()),
-            )
-        });
+    let refs =
+        sources.refs.iter().filter(|row| matches(&term, &[&row.label])).take(entity_limit).map(
+            |row| {
+                entity(
+                    &row.id,
+                    copy::PALETTE_SECTION_REFS,
+                    row.label.clone(),
+                    None,
+                    PaletteTarget::Ref(row.id.clone()),
+                )
+            },
+        );
     let pull_requests = sources
         .pull_requests
         .iter()
         .filter(|row| matches(&term, &[&row.title, &row.reference, &row.repository]))
-        .take(PALETTE_RESULT_LIMIT)
+        .take(entity_limit)
         .map(|row| {
             entity(
                 &row.key,

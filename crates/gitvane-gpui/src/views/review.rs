@@ -2081,13 +2081,14 @@ impl ReviewView {
             }
         };
         self.model.start_rerun(&job_id);
+        let settled_job = job_id.clone();
         spawn_pull_request_command(
             &command,
             work,
             self.jobs.clone(),
             self.messages.clone(),
-            |view: &mut Self, delivered, cx| {
-                view.model.end_rerun(delivered);
+            move |view: &mut Self, delivered, cx| {
+                view.model.end_rerun(&settled_job, delivered);
                 if delivered {
                     view.ci = None;
                     view.load_ci(cx);
@@ -3068,7 +3069,7 @@ impl Render for ReviewView {
                     state: check.map(|check| check.state),
                     outdated: check.is_some_and(|check| check.outdated),
                     rerun: RerunUi {
-                        in_flight: self.model.rerun_in_flight(),
+                        in_flight: self.model.rerun_in_flight(log.job_id()),
                         confirming: self.model.rerun_confirming(),
                     },
                     focus: &self.check_log_focus,

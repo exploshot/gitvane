@@ -1028,8 +1028,17 @@ class GateSupervisorTests(unittest.TestCase):
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
                              silence_seconds=LAUNCH_SILENCE_SECONDS, stream=False,
                              command=[sys.executable, '-c', script, str(pid)])
-            token = gate.SILENCE_DEADLINE.set(time.monotonic() + LAUNCH_SILENCE_SECONDS)
+            token = gate.SILENCE_DEADLINE.set(
+                time.monotonic() + PROCESS_START_SECONDS + LAUNCH_SILENCE_SECONDS)
+
+            def arm_alarm_after_start():
+                ready = time.monotonic() + PROCESS_START_SECONDS
+                while not pid.exists() and time.monotonic() < ready:
+                    time.sleep(ARCHIVE_POLL_SECONDS)
+                signal.setitimer(signal.ITIMER_REAL, LAUNCH_SILENCE_SECONDS)
+
             try:
+                threading.Thread(target=arm_alarm_after_start, daemon=True).start()
                 with gate.preparation_deadline():
                     self.assertEqual(gate.run(args), 1)
                 self.assertTrue(pid.exists())

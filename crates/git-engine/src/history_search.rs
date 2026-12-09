@@ -86,7 +86,7 @@ pub fn search_history(
         let mut diff = repo
             .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)
             .map_err(|error| git_err(OPERATION, error))?;
-        if diff.deltas().count() > MAX_DELTAS {
+        if diff.deltas().filter(|delta| within_path(&delta, path.as_deref())).count() > MAX_DELTAS {
             truncated = true;
             continue;
         }
@@ -146,6 +146,15 @@ enum Verdict {
     Oversized,
 }
 
+fn within_path(delta: &git2::DiffDelta<'_>, path: Option<&Path>) -> bool {
+    path.is_none_or(|path| {
+        [delta.old_file().path(), delta.new_file().path()]
+            .into_iter()
+            .flatten()
+            .any(|candidate| candidate.starts_with(path))
+    })
+}
+
 fn commit_matches(
     repo: &git2::Repository,
     diff: &Diff<'_>,
@@ -161,10 +170,7 @@ fn commit_matches(
         {
             continue;
         }
-        if path.is_some_and(|path| {
-            !delta.old_file().path().is_some_and(|candidate| candidate.starts_with(path))
-                && !delta.new_file().path().is_some_and(|candidate| candidate.starts_with(path))
-        }) {
+        if !within_path(&delta, path) {
             continue;
         }
         match request.mode {

@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Div, Entity, SharedString, Stateful, div, px};
+use gpui::{AnyElement, Div, Entity, SharedString, Stateful, div, px};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, IconSize, TooltipExt, action_click,
-    button, chevron_action, icon_button, input_field, muted_text, press, press_if, section_title,
-    toggle,
+    button, chevron_action, icon_button, icon_sized, input_field, muted_text, press, press_if,
+    section_title, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -56,14 +56,14 @@ fn data_row(
     label: &'static str,
     id: &'static str,
     tooltip: &'static str,
-    status: Option<String>,
+    status: Option<AnyElement>,
     enabled: bool,
     action: DependencyAction,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     labelled_row(
         label,
-        div().flex().items_center().gap_2().children(status.map(muted_text)).child(icon_button(
+        div().flex().items_center().gap_2().children(status).child(icon_button(
             id,
             IconName::RefreshCw,
             tooltip,
@@ -73,11 +73,12 @@ fn data_row(
     )
 }
 
-fn manifests_status(view: &DependencyInventoryView) -> String {
+fn manifests_status(view: &DependencyInventoryView) -> AnyElement {
     if matches!(view.body, DependencyInventoryBody::Loading) {
-        copy::DEPENDENCY_DATA_SCANNING.to_owned()
+        icon_sized(IconName::LoaderCircle, IconSize::Chip, theme::palette().text_faint)
+            .into_any_element()
     } else {
-        copy::dependency_data_manifests(view.manifests)
+        muted_text(copy::dependency_data_manifests(view.manifests)).into_any_element()
     }
 }
 
@@ -242,7 +243,11 @@ fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
                 copy::DEPENDENCY_DATA_ADVISORIES,
                 DEPENDENCIES_REFRESH_ADVISORIES_ID,
                 copy::DEPENDENCY_DATA_REFRESH_ADVISORIES,
-                props.view.advisories_status.clone(),
+                props
+                    .view
+                    .advisories_status
+                    .clone()
+                    .map(|status| muted_text(status).into_any_element()),
                 props.view.online,
                 DependencyAction::SyncCorpus,
                 on_action,

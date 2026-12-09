@@ -262,7 +262,7 @@ pub struct DependencyDetailRowView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyOriginView {
-    pub line: String,
+    pub line: Option<String>,
     pub openable: bool,
 }
 
@@ -2196,18 +2196,20 @@ impl DependencyInsightsModel {
         view.facts = self.package_facts();
         let (line, openable) = match &self.inventory.origin {
             OriginLoad::Idle => return Some(view),
-            OriginLoad::Loading => (copy::DEPENDENCY_LOADING.to_owned(), false),
+            OriginLoad::Loading => (None, false),
             OriginLoad::Found(origin) => (
-                copy::dependency_origin_found(
+                Some(copy::dependency_origin_found(
                     &super::rebase::short_oid(&origin.commit_oid),
                     &origin.summary,
                     origin.truncated,
-                ),
+                )),
                 true,
             ),
-            OriginLoad::Absent => (copy::DEPENDENCY_ORIGIN_ABSENT.to_owned(), false),
-            OriginLoad::Unknown => (copy::DEPENDENCY_ORIGIN_UNKNOWN.to_owned(), false),
-            OriginLoad::Unavailable => (copy::DEPENDENCY_ORIGIN_UNAVAILABLE.to_owned(), false),
+            OriginLoad::Absent => (Some(copy::DEPENDENCY_ORIGIN_ABSENT.to_owned()), false),
+            OriginLoad::Unknown => (Some(copy::DEPENDENCY_ORIGIN_UNKNOWN.to_owned()), false),
+            OriginLoad::Unavailable => {
+                (Some(copy::DEPENDENCY_ORIGIN_UNAVAILABLE.to_owned()), false)
+            }
         };
         view.origin = Some(DependencyOriginView { line, openable });
         Some(view)

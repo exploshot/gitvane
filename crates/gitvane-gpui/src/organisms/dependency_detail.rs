@@ -5,7 +5,7 @@ use super::dependency_package_facts::{comparison_section, dependency_package_fac
 use super::dependency_policy_form::PolicyHost;
 use crate::atoms::{
     ActionHandler, ChipSize, IconButtonKind, IconName, action_click, badge, icon_button, meta_text,
-    mono_text, muted_text, outline_chip, press, pressable,
+    mono_text, muted_text, outline_chip, press, pressable, skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -26,16 +26,18 @@ fn origin_row(
     origin: &DependencyOriginView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> AnyElement {
-    let line = SharedString::from(origin.line.clone());
-    let body = if origin.openable {
-        pressable(
+    let body = match origin.line.clone().map(SharedString::from) {
+        None => div()
+            .flex_1()
+            .child(skeleton_line(theme::DEPENDENCY_ORIGIN_SKELETON_WIDTH))
+            .into_any_element(),
+        Some(line) if origin.openable => pressable(
             div().text_color(rgb(theme::palette().accent)).child(line),
             DEPENDENCIES_ORIGIN_ID,
             press(action_click(on_action, DependencyAction::OpenOrigin)),
         )
-        .into_any_element()
-    } else {
-        muted_text(line).into_any_element()
+        .into_any_element(),
+        Some(line) => muted_text(line).into_any_element(),
     };
     div()
         .flex()

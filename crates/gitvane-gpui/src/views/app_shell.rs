@@ -50,8 +50,8 @@ use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
     FocusNext, FocusPrev, FocusSearch, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
     NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
-    PullRepository, PushRepository, RefreshRepositories, ReviewDismissRerun, ReviewFit,
-    ReviewMarkRead, ReviewNextCheckError, ReviewNextFile, ReviewNextStack, ReviewNextThread,
+    PullRepository, PushRepository, RefreshRepositories, ReviewFit, ReviewMarkRead,
+    ReviewNextCheckError, ReviewNextFile, ReviewNextStack, ReviewNextThread,
     ReviewPreviousCheckError, ReviewPreviousFile, ReviewPreviousStack, ReviewPreviousThread,
     ReviewShortcutHelp, ReviewShowConstellation, ReviewShowFiles, ReviewToggleCheckWrap,
     ReviewToggleNode, ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository,
@@ -2627,10 +2627,6 @@ impl Render for AppShell {
             ))
             .on_action(Self::review_listener::<ReviewPreviousThread>(
                 ReviewAction::StepThread { forward: false },
-                cx,
-            ))
-            .on_action(Self::review_listener::<ReviewDismissRerun>(
-                ReviewAction::CancelRerunCheckJob,
                 cx,
             ))
             .on_action(cx.listener(|this, _: &ReviewShortcutHelp, window, cx| {

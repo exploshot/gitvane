@@ -83,8 +83,8 @@ class LaneOptionTests(unittest.TestCase):
         makefile = (ROOT / 'Makefile').read_text()
         forwarded = re.search(r'override GATE_LANE_ARGS = (.*)', makefile).group(1)
         self.assertIn('$(or $(LANE_PACKAGE),$(LANE_TESTS))', forwarded)
-        self.assertIn('--lane-package="$(LANE_PACKAGE)"', forwarded)
-        self.assertIn('--lane-tests="$(LANE_TESTS)"', forwarded)
+        self.assertIn('--lane-package=$(call shell-quote,$(LANE_PACKAGE))', forwarded)
+        self.assertIn('--lane-tests=$(call shell-quote,$(LANE_TESTS))', forwarded)
         self.assertGreaterEqual(makefile.count('$(GATE_LANE_ARGS)'), 2)
 
 

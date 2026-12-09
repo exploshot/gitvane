@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
+use shared_types::settings_id::SettingChoice;
 use shared_types::settings_schema::{
-    SETTING_DESCRIPTORS, SettingDescriptor, SettingKind, SettingOption, SettingScope,
+    SETTING_DESCRIPTORS, SettingDescriptor, SettingKind, SettingScope,
 };
 use shared_types::{AppSettings, RepositorySettings};
 
@@ -93,7 +94,7 @@ fn repository_descriptor_keys_equal_the_serialized_leaves_of_repository_settings
 #[test]
 fn every_choice_option_deserializes_into_its_field_and_other_strings_do_not() {
     let defaults = serde_json::to_value(AppSettings::default()).expect("serialize defaults");
-    let choices: Vec<(&str, &[SettingOption])> = rows(SettingScope::Global)
+    let choices: Vec<(&str, &[SettingChoice])> = rows(SettingScope::Global)
         .into_iter()
         .filter_map(|descriptor| match descriptor.kind {
             SettingKind::Choice { options } => Some((descriptor.key, options)),
@@ -105,11 +106,11 @@ fn every_choice_option_deserializes_into_its_field_and_other_strings_do_not() {
         assert!(!options.is_empty(), "{key} has no options");
         for option in options {
             let mut candidate = defaults.clone();
-            set_path(&mut candidate, key, Value::String(option.value.to_owned()));
+            set_path(&mut candidate, key, Value::String(option.value().to_owned()));
             assert!(
                 serde_json::from_value::<AppSettings>(candidate).is_ok(),
                 "{key} option {} does not deserialize",
-                option.value
+                option.value()
             );
         }
         let mut rejected = defaults.clone();

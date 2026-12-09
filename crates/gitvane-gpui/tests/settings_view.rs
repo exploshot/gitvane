@@ -32,8 +32,9 @@ use gpui::{Context, TestAppContext, VisualTestContext, Window};
 use shared_errors::Error;
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
+use shared_types::settings_id::{SettingChoice, find_choice};
 use shared_types::settings_schema::{
-    SETTING_DESCRIPTORS, SettingCategory, SettingKind, SettingOption, SettingScope, option_label,
+    SETTING_DESCRIPTORS, SettingCategory, SettingKind, SettingScope,
 };
 use shared_types::{
     AppSettings, EffectiveSigningValues, RepositorySettings, SigningFormat, SigningSettings,
@@ -150,9 +151,9 @@ fn search_narrows_categories_and_rows_over_label_key_and_description() {
         let descriptor = row.descriptor;
         assert!(
             [
-                descriptor.label,
+                copy::setting_label(descriptor.id),
                 descriptor.key,
-                descriptor.description,
+                copy::setting_description(descriptor.id),
                 descriptor.keywords,
                 descriptor.section,
                 copy::category_label(descriptor.category),
@@ -473,9 +474,9 @@ fn cached_matches_follow_scope_and_query_changes() {
             .filter(|descriptor| {
                 descriptor.scope == scope
                     && [
-                        descriptor.label,
+                        copy::setting_label(descriptor.id),
                         descriptor.key,
-                        descriptor.description,
+                        copy::setting_description(descriptor.id),
                         descriptor.keywords,
                         descriptor.section,
                         copy::category_label(descriptor.category),
@@ -891,8 +892,8 @@ fn live_effect_names_the_current_density() {
     let SettingDisplay::Choice { options, current } = &density.display else {
         panic!("density is a choice")
     };
-    let label = option_label(options, current).expect("density label");
-    assert!(cards[0].lines.contains(&copy::effect_line(density.descriptor.label, label)));
+    let label = copy::choice_label(find_choice(options, current).expect("density choice"));
+    assert!(cards[0].lines.contains(&copy::effect_line(density.copy::setting_label(descriptor.id), label)));
 }
 
 #[test]
@@ -1073,7 +1074,7 @@ fn number_bounds(model: &SettingsModel, key: &str) -> NumberBounds {
     }
 }
 
-fn accent_options() -> &'static [SettingOption] {
+fn accent_options() -> &'static [SettingChoice] {
     SETTING_DESCRIPTORS
         .iter()
         .find_map(|descriptor| match (descriptor.key == ACCENT_KEY, &descriptor.kind) {
@@ -1114,8 +1115,10 @@ fn appearance_drafts_cover_font_and_scale_only_and_only_in_range() {
 fn every_accent_option_has_a_distinct_swatch() {
     let options = accent_options();
     assert!(options.len() > 1);
-    let swatches: Vec<u32> =
-        options.iter().map(|option| theme::accent_swatch(option.value).expect("swatch")).collect();
+    let swatches: Vec<u32> = options
+        .iter()
+        .map(|option| theme::accent_swatch(option.value()).expect("swatch"))
+        .collect();
     assert_eq!(swatches.len(), options.len());
     let mut distinct = swatches.clone();
     distinct.sort_unstable();

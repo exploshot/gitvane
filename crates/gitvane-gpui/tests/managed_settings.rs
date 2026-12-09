@@ -39,9 +39,9 @@ use shared_types::provider::{
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::{RemoteDeploymentConsentGrant, RemoteDeploymentConsentList};
+use shared_types::settings_id::SettingChoice;
 use shared_types::settings_schema::{
     AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION, SETTING_DESCRIPTORS, SettingCategory,
-    SettingOption,
 };
 use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{
@@ -509,7 +509,8 @@ fn no_secret_value_is_reachable_from_managed_rows_or_the_settings_file() {
     let offenders: Vec<&str> = SETTING_DESCRIPTORS
         .iter()
         .filter(|descriptor| {
-            let text = format!("{} {}", descriptor.key, descriptor.label).to_lowercase();
+            let text =
+                format!("{} {}", descriptor.key, copy::setting_label(descriptor.id)).to_lowercase();
             SECRET_WORDS.iter().any(|word| text.contains(word))
         })
         .map(|descriptor| descriptor.key)
@@ -833,11 +834,7 @@ fn signing_edits_child(cx: &mut TestAppContext) {
         )
     });
     let ssh = SettingDisplay::Choice {
-        options: &[
-            SettingOption { value: "openpgp", label: "OpenPGP" },
-            SettingOption { value: "ssh", label: "SSH" },
-            SettingOption { value: "x509", label: "X.509" },
-        ],
+        options: &[SettingChoice::OpenPgp, SettingChoice::Ssh, SettingChoice::X509],
         current: SSH_FORMAT.to_owned(),
     };
     assert!(settle(window_cx, |cx| signing_display(&fixture, SigningKey::Format, cx)

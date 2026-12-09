@@ -5,16 +5,13 @@ use git_engine::signing::{
     TRUE, X509,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
-use shared_types::settings_schema::SettingOption;
+use shared_types::settings_id::SettingChoice;
 use shared_types::{SigningFormat, SigningSettings, SourcedSigningValue};
 
 use crate::settings_document::{SettingDisplay, SettingValue};
 
-const FORMATS: [SettingOption; 3] = [
-    SettingOption { value: OPENPGP, label: "OpenPGP" },
-    SettingOption { value: SSH, label: "SSH" },
-    SettingOption { value: X509, label: "X.509" },
-];
+const FORMATS: [SettingChoice; 3] =
+    [SettingChoice::OpenPgp, SettingChoice::Ssh, SettingChoice::X509];
 const PATH_UNREADABLE: &str = "the repository path is not valid UTF-8";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -3,7 +3,8 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, MouseButton, Window, div, px};
 use shared_types::AgentSettingsStatus;
-use shared_types::settings_schema::{SettingDescriptor, SettingOption, SettingScope};
+use shared_types::settings_id::SettingChoice;
+use shared_types::settings_schema::{SettingDescriptor, SettingScope};
 use workspace_runtime::settings_document::{
     NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
 };
@@ -78,13 +79,13 @@ fn typed_click(
     }
 }
 
-fn accent_color(key: &'static str, option: &SettingOption) -> Option<u32> {
-    (key == ACCENT_KEY).then(|| theme::accent_swatch(option.value)).flatten()
+fn accent_color(key: &'static str, option: SettingChoice) -> Option<u32> {
+    (key == ACCENT_KEY).then(|| theme::accent_swatch(option.value())).flatten()
 }
 
 fn choice_control(
     key: &'static str,
-    options: &'static [SettingOption],
+    options: &'static [SettingChoice],
     current: &str,
     editing: Option<&str>,
     status: Option<&AgentSettingsStatus>,
@@ -96,18 +97,18 @@ fn choice_control(
         None => current,
     };
     let choices =
-        div().flex().whitespace_nowrap().gap_2().children(options.iter().filter_map(|option| {
-            let label = copy::setting_option_label(key, option.value)?;
-            let gate = cli_gate(key, option.value, status);
-            let selected = option.value == shown;
-            let id = setting_control_id(key, option.value);
-            Some(match accent_color(key, option) {
+        div().flex().whitespace_nowrap().gap_2().children(options.iter().copied().map(|option| {
+            let label = copy::choice_label(option);
+            let gate = cli_gate(key, option.value(), status);
+            let selected = option.value() == shown;
+            let id = setting_control_id(key, option.value());
+            match accent_color(key, option) {
                 Some(color) => pressable(
                     color_swatch(color, selected),
                     id,
                     press_if(
                         enabled,
-                        typed_click(&handlers.typed, key, Some(option.value.to_owned())),
+                        typed_click(&handlers.typed, key, Some(option.value().to_owned())),
                     ),
                 )
                 .hint(label)
@@ -123,12 +124,12 @@ fn choice_control(
                         set_click(
                             &handlers.edit,
                             key,
-                            SettingValue::Choice(option.value.to_owned()),
+                            SettingValue::Choice(option.value().to_owned()),
                         ),
                     ),
                 )
                 .into_any_element(),
-            })
+            }
         }));
     choices.when(key == ACCENT_KEY, pending_edit)
 }
@@ -280,10 +281,8 @@ fn control(
             press(set_click(&handlers.edit, key, SettingValue::Toggle(!on))),
         )),
         SettingDisplay::UnsetToggle => unset_toggle_control(key, handlers),
-        SettingDisplay::Choice { options: [only], current } if only.value == current.as_str() => {
-            div().children(
-                copy::setting_option_label(key, only.value).map(|label| muted_text(label)),
-            )
+        SettingDisplay::Choice { options: [only], current } if only.value() == current.as_str() => {
+            div().child(muted_text(copy::choice_label(*only)))
         }
         SettingDisplay::Choice { options, current } => {
             choice_control(key, options, current, editing, state.agent_status, enabled, handlers)
@@ -335,11 +334,8 @@ pub fn setting_row(
     host: SettingRowHost,
 ) -> Div {
     let key = row.descriptor.key;
-    let (Some(label), Some(description)) =
-        (copy::setting_label(key), copy::setting_description(key))
-    else {
-        return div();
-    };
+    let id = row.descriptor.id;
+    let (label, description) = (copy::setting_label(id), copy::setting_description(id));
     let reset = row.modified.then(|| {
         icon_button(
             setting_reset_id(key),

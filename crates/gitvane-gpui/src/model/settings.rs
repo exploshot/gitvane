@@ -153,16 +153,13 @@ fn search_text() -> &'static [String] {
             .iter()
             .map(|descriptor| {
                 [
-                    copy::setting_label(descriptor.key),
-                    Some(descriptor.key),
-                    copy::setting_description(descriptor.key),
-                    Some(descriptor.keywords),
-                    Some(descriptor.section),
-                    Some(copy::category_label(descriptor.category)),
+                    copy::setting_label(descriptor.id),
+                    descriptor.key,
+                    copy::setting_description(descriptor.id),
+                    descriptor.keywords,
+                    descriptor.section,
+                    copy::category_label(descriptor.category),
                 ]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
                 .join(SEARCH_FIELD_SEPARATOR)
                 .to_lowercase()
             })

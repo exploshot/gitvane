@@ -1,3 +1,4 @@
+use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{NumberUnit, SettingCategory, SettingGroup, SettingScope};
 use shared_types::{Ecosystem, SourcedSigningValue};
 use workspace_runtime::settings_document::NumberBounds;
@@ -118,302 +119,138 @@ pub const APPEARANCE_PREVIEW_TEXT: &str =
     "The quick brown fox jumps over the lazy dog. Changes show here before they are saved.";
 pub const APPEARANCE_PREVIEW_ACTION: &str = "Primary action";
 
-const SETTING_TEXTS: &[SettingText] = &[
-    SettingText {
-        key: "general.restoreSessionOnLaunch",
-        label: "Restore session",
-        description: "Reopen the previous tabs on launch.",
-        options: &[],
-    },
-    SettingText {
-        key: "appearance.density",
-        label: "Row density",
-        description: "Compact shows more rows, spacious is easier to hit.",
-        options: &[("compact", "Compact"), ("comfortable", "Standard"), ("spacious", "Spacious")],
-    },
-    SettingText {
-        key: "appearance.theme",
-        label: "Theme",
-        description: "Light, dark or follow the system.",
-        options: &[("system", "System"), ("light", "Light"), ("dark", "Dark")],
-    },
-    SettingText {
-        key: "appearance.accent",
-        label: "Accent",
-        description: "Accent colour of the interface.",
-        options: &[
-            ("violet", "Violet"),
-            ("blue", "Blue"),
-            ("teal", "Teal"),
-            ("rose", "Rose"),
-            ("amber", "Amber"),
-        ],
-    },
-    SettingText {
-        key: "appearance.fontSizePx",
-        label: "Font size",
-        description: "Base interface font size.",
-        options: &[],
-    },
-    SettingText {
-        key: "appearance.scalePercent",
-        label: "Interface scale",
-        description: "Zoom of the whole interface.",
-        options: &[],
-    },
-    SettingText {
-        key: "appearance.contentWidth",
-        label: "Content width",
-        description: "Fluid or readable page width.",
-        options: &[("fluid", "Fluid"), ("readable", "Readable")],
-    },
-    SettingText {
-        key: "appearance.graphHoverLineage",
-        label: "Graph hover highlight",
-        description: "Which commits stay bright while hovering a commit in the graph.",
-        options: &[
-            ("ancestors", "Ancestors only"),
-            ("descendants", "Descendants only"),
-            ("both", "Ancestors and descendants"),
-        ],
-    },
-    SettingText {
-        key: "diffLayout",
-        label: "Diff layout",
-        description: "Unified or split diff.",
-        options: &[("unified", "Unified"), ("split", "Split")],
-    },
-    SettingText {
-        key: "reviewOrder",
-        label: "Review order",
-        description: "Rules that order files in a review.",
-        options: &[],
-    },
-    SettingText {
-        key: "dependencyInsights.offlineOnly",
-        label: "Offline only",
-        description: "Never contact advisory sources.",
-        options: &[],
-    },
-    SettingText {
-        key: "dependencyInsights.enabledEcosystems",
-        label: "Ecosystems",
-        description: "Package ecosystems to scan.",
-        options: &[],
-    },
-    SettingText {
-        key: "dependencyInsights.onlineScanEnabled",
-        label: "Online scan",
-        description: "Query advisory sources online.",
-        options: &[],
-    },
-    SettingText {
-        key: "dependencyInsights.syncCadenceHours",
-        label: "Sync cadence",
-        description: "Hours between advisory syncs.",
-        options: &[],
-    },
-    SettingText {
-        key: "dependencyInsights.corpusBudgetBytes",
-        label: "Corpus budget",
-        description: "Disk budget of the advisory corpus.",
-        options: &[],
-    },
-    SettingText {
-        key: "branchIntegration.defaultOperation",
-        label: "Default integration",
-        description: "Operation used to integrate a branch.",
-        options: &[
-            ("fastForwardOrMerge", "Fast-forward or merge"),
-            ("merge", "Merge commit"),
-            ("rebase", "Rebase"),
-        ],
-    },
-    SettingText {
-        key: "branchIntegration.showChoiceMenu",
-        label: "Show choice menu",
-        description: "Offer the other integration operations.",
-        options: &[],
-    },
-    SettingText {
-        key: "performance.graphPageSize",
-        label: "Graph page size",
-        description: "Commits loaded per graph page.",
-        options: &[],
-    },
-    SettingText {
-        key: "performance.graphNodeLimit",
-        label: "Graph node limit",
-        description: "Commits kept in a graph snapshot.",
-        options: &[],
-    },
-    SettingText {
-        key: "performance.refreshIntervalMs",
-        label: "Refresh interval",
-        description: "Delay between status refreshes.",
-        options: &[],
-    },
-    SettingText {
-        key: "performance.reconciliationIntervalMs",
-        label: "Reconciliation interval",
-        description: "Delay between full reconciliations.",
-        options: &[],
-    },
-    SettingText {
-        key: "keyboard.bindings",
-        label: "Shortcuts",
-        description: "Chord bound to each shortcut id.",
-        options: &[],
-    },
-    SettingText {
-        key: "agents.reviewerCli",
-        label: "Reviewer CLI",
-        description: "Agent CLI for review runs.",
-        options: &[("codex", "Codex"), ("claudeCode", "Claude Code")],
-    },
-    SettingText {
-        key: "agents.featureCli",
-        label: "Feature CLI",
-        description: "Agent CLI for feature runs.",
-        options: &[("codex", "Codex"), ("claudeCode", "Claude Code")],
-    },
-    SettingText {
-        key: "agents.conflictCli",
-        label: "Conflict CLI",
-        description: "Agent CLI for conflict runs.",
-        options: &[("codex", "Codex"), ("claudeCode", "Claude Code")],
-    },
-    SettingText {
-        key: "agents.codexModel",
-        label: "Codex model",
-        description: "Model used by the Codex CLI.",
-        options: &[],
-    },
-    SettingText {
-        key: "agents.claudeCodeModel",
-        label: "Claude Code model",
-        description: "Model used by the Claude Code CLI.",
-        options: &[],
-    },
-    SettingText {
-        key: "agents.maxConcurrentAgents",
-        label: "Concurrent agents",
-        description: "Agent runs executing at once.",
-        options: &[],
-    },
-    SettingText {
-        key: "sandboxing.isolationBackend",
-        label: "Isolation backend",
-        description: "Sandbox that isolates agent runs.",
-        options: &[("microVm", "Micro VM")],
-    },
-    SettingText {
-        key: "sandboxing.networkPolicy",
-        label: "Network policy",
-        description: "Network access of agent runs.",
-        options: &[("off", "Off"), ("allowlist", "Allowlist")],
-    },
-    SettingText {
-        key: "sandboxing.microvmScratchRoot",
-        label: "Scratch root",
-        description: "Directory on an external disk for micro VM scratch space.",
-        options: &[],
-    },
-    SettingText {
-        key: "sandboxing.cpuCount",
-        label: "vCPUs",
-        description: "Virtual CPUs per agent run.",
-        options: &[],
-    },
-    SettingText {
-        key: "sandboxing.memoryBytes",
-        label: "Memory",
-        description: "Memory per agent run.",
-        options: &[],
-    },
-    SettingText {
-        key: "sandboxing.runtimeSeconds",
-        label: "Runtime limit",
-        description: "Wall-clock limit per agent run.",
-        options: &[],
-    },
-    SettingText {
-        key: "sandboxing.outputBytes",
-        label: "Output limit",
-        description: "Output kept per agent run.",
-        options: &[],
-    },
-    SettingText {
-        key: "worktrees.defaultParentTemplate",
-        label: "Parent directory",
-        description: "Where new worktrees are created.",
-        options: &[],
-    },
-    SettingText {
-        key: "worktrees.branchPrefix",
-        label: "Branch prefix",
-        description: "Prefix of new worktree branches.",
-        options: &[],
-    },
-    SettingText {
-        key: "worktrees.pruneStaleOnOpen",
-        label: "Prune on open",
-        description: "Prune stale worktrees on open.",
-        options: &[],
-    },
-    SettingText {
-        key: "structuralMergeEnabled",
-        label: "Structural merge",
-        description: "Resolve merges structurally.",
-        options: &[],
-    },
-    SettingText {
-        key: "osSandboxAgentsEnabled",
-        label: "OS sandbox",
-        description: "Run agents in an OS sandbox.",
-        options: &[],
-    },
-    SettingText {
-        key: "pullRequests.automaticSync",
-        label: "Automatic sync",
-        description: "Sync pull requests in the background.",
-        options: &[],
-    },
-    SettingText {
-        key: "git.fetch.prune",
-        label: "Prune on fetch",
-        description: "Prune deleted remote branches.",
-        options: &[],
-    },
-    SettingText {
-        key: "git.fetch.tags",
-        label: "Fetch tags",
-        description: "Fetch tags with every fetch.",
-        options: &[],
-    },
-];
-
-struct SettingText {
-    key: &'static str,
-    label: &'static str,
-    description: &'static str,
-    options: &'static [(&'static str, &'static str)],
+pub const fn setting_label(id: SettingId) -> &'static str {
+    match id {
+        SettingId::RestoreSessionOnLaunch => "Restore session",
+        SettingId::Density => "Row density",
+        SettingId::Theme => "Theme",
+        SettingId::Accent => "Accent",
+        SettingId::FontSizePx => "Font size",
+        SettingId::ScalePercent => "Interface scale",
+        SettingId::ContentWidth => "Content width",
+        SettingId::GraphHoverLineage => "Graph hover highlight",
+        SettingId::DiffLayout => "Diff layout",
+        SettingId::ReviewOrder => "Review order",
+        SettingId::OfflineOnly => "Offline only",
+        SettingId::EnabledEcosystems => "Ecosystems",
+        SettingId::OnlineScanEnabled => "Online scan",
+        SettingId::SyncCadenceHours => "Sync cadence",
+        SettingId::CorpusBudgetBytes => "Corpus budget",
+        SettingId::DefaultIntegration => "Default integration",
+        SettingId::ShowIntegrationChoiceMenu => "Show choice menu",
+        SettingId::GraphPageSize => "Graph page size",
+        SettingId::GraphNodeLimit => "Graph node limit",
+        SettingId::RefreshIntervalMs => "Refresh interval",
+        SettingId::ReconciliationIntervalMs => "Reconciliation interval",
+        SettingId::KeyboardBindings => "Shortcuts",
+        SettingId::ReviewerCli => "Reviewer CLI",
+        SettingId::FeatureCli => "Feature CLI",
+        SettingId::ConflictCli => "Conflict CLI",
+        SettingId::CodexModel => "Codex model",
+        SettingId::ClaudeCodeModel => "Claude Code model",
+        SettingId::MaxConcurrentAgents => "Concurrent agents",
+        SettingId::IsolationBackend => "Isolation backend",
+        SettingId::NetworkPolicy => "Network policy",
+        SettingId::MicrovmScratchRoot => "Scratch root",
+        SettingId::CpuCount => "vCPUs",
+        SettingId::MemoryBytes => "Memory",
+        SettingId::RuntimeSeconds => "Runtime limit",
+        SettingId::OutputBytes => "Output limit",
+        SettingId::WorktreeParentTemplate => "Parent directory",
+        SettingId::WorktreeBranchPrefix => "Branch prefix",
+        SettingId::PruneStaleOnOpen => "Prune on open",
+        SettingId::StructuralMerge => "Structural merge",
+        SettingId::OsSandboxAgents => "OS sandbox",
+        SettingId::PullRequestsAutomaticSync => "Automatic sync",
+        SettingId::FetchPrune => "Prune on fetch",
+        SettingId::FetchTags => "Fetch tags",
+    }
 }
 
-fn setting_text(key: &str) -> Option<&'static SettingText> {
-    SETTING_TEXTS.iter().find(|text| text.key == key)
+pub const fn setting_description(id: SettingId) -> &'static str {
+    match id {
+        SettingId::RestoreSessionOnLaunch => "Reopen the previous tabs on launch.",
+        SettingId::Density => "Compact shows more rows, spacious is easier to hit.",
+        SettingId::Theme => "Light, dark or follow the system.",
+        SettingId::Accent => "Accent colour of the interface.",
+        SettingId::FontSizePx => "Base interface font size.",
+        SettingId::ScalePercent => "Zoom of the whole interface.",
+        SettingId::ContentWidth => "Fluid or readable page width.",
+        SettingId::GraphHoverLineage => {
+            "Which commits stay bright while hovering a commit in the graph."
+        }
+        SettingId::DiffLayout => "Unified or split diff.",
+        SettingId::ReviewOrder => "Rules that order files in a review.",
+        SettingId::OfflineOnly => "Never contact advisory sources.",
+        SettingId::EnabledEcosystems => "Package ecosystems to scan.",
+        SettingId::OnlineScanEnabled => "Query advisory sources online.",
+        SettingId::SyncCadenceHours => "Hours between advisory syncs.",
+        SettingId::CorpusBudgetBytes => "Disk budget of the advisory corpus.",
+        SettingId::DefaultIntegration => "Operation used to integrate a branch.",
+        SettingId::ShowIntegrationChoiceMenu => "Offer the other integration operations.",
+        SettingId::GraphPageSize => "Commits loaded per graph page.",
+        SettingId::GraphNodeLimit => "Commits kept in a graph snapshot.",
+        SettingId::RefreshIntervalMs => "Delay between status refreshes.",
+        SettingId::ReconciliationIntervalMs => "Delay between full reconciliations.",
+        SettingId::KeyboardBindings => "Chord bound to each shortcut id.",
+        SettingId::ReviewerCli => "Agent CLI for review runs.",
+        SettingId::FeatureCli => "Agent CLI for feature runs.",
+        SettingId::ConflictCli => "Agent CLI for conflict runs.",
+        SettingId::CodexModel => "Model used by the Codex CLI.",
+        SettingId::ClaudeCodeModel => "Model used by the Claude Code CLI.",
+        SettingId::MaxConcurrentAgents => "Agent runs executing at once.",
+        SettingId::IsolationBackend => "Sandbox that isolates agent runs.",
+        SettingId::NetworkPolicy => "Network access of agent runs.",
+        SettingId::MicrovmScratchRoot => {
+            "Directory on an external disk for micro VM scratch space."
+        }
+        SettingId::CpuCount => "Virtual CPUs per agent run.",
+        SettingId::MemoryBytes => "Memory per agent run.",
+        SettingId::RuntimeSeconds => "Wall-clock limit per agent run.",
+        SettingId::OutputBytes => "Output kept per agent run.",
+        SettingId::WorktreeParentTemplate => "Where new worktrees are created.",
+        SettingId::WorktreeBranchPrefix => "Prefix of new worktree branches.",
+        SettingId::PruneStaleOnOpen => "Prune stale worktrees on open.",
+        SettingId::StructuralMerge => "Resolve merges structurally.",
+        SettingId::OsSandboxAgents => "Run agents in an OS sandbox.",
+        SettingId::PullRequestsAutomaticSync => "Sync pull requests in the background.",
+        SettingId::FetchPrune => "Prune deleted remote branches.",
+        SettingId::FetchTags => "Fetch tags with every fetch.",
+    }
 }
 
-pub fn setting_label(key: &str) -> Option<&'static str> {
-    setting_text(key).map(|text| text.label)
-}
-
-pub fn setting_description(key: &str) -> Option<&'static str> {
-    setting_text(key).map(|text| text.description)
-}
-
-pub fn setting_option_label(key: &str, value: &str) -> Option<&'static str> {
-    setting_text(key)?.options.iter().find(|(option, _)| *option == value).map(|(_, label)| *label)
+pub const fn choice_label(choice: SettingChoice) -> &'static str {
+    match choice {
+        SettingChoice::Compact => "Compact",
+        SettingChoice::Comfortable => "Standard",
+        SettingChoice::Spacious => "Spacious",
+        SettingChoice::System => "System",
+        SettingChoice::Light => "Light",
+        SettingChoice::Dark => "Dark",
+        SettingChoice::Violet => "Violet",
+        SettingChoice::Blue => "Blue",
+        SettingChoice::Teal => "Teal",
+        SettingChoice::Rose => "Rose",
+        SettingChoice::Amber => "Amber",
+        SettingChoice::Fluid => "Fluid",
+        SettingChoice::Readable => "Readable",
+        SettingChoice::Ancestors => "Ancestors only",
+        SettingChoice::Descendants => "Descendants only",
+        SettingChoice::Both => "Ancestors and descendants",
+        SettingChoice::Unified => "Unified",
+        SettingChoice::Split => "Split",
+        SettingChoice::FastForwardOrMerge => "Fast-forward or merge",
+        SettingChoice::Merge => "Merge commit",
+        SettingChoice::Rebase => "Rebase",
+        SettingChoice::Codex => "Codex",
+        SettingChoice::ClaudeCode => "Claude Code",
+        SettingChoice::MicroVm => "Micro VM",
+        SettingChoice::Off => "Off",
+        SettingChoice::Allowlist => "Allowlist",
+        SettingChoice::OpenPgp => "OpenPGP",
+        SettingChoice::Ssh => "SSH",
+        SettingChoice::X509 => "X.509",
+    }
 }
 
 pub fn number_rejection(reason: &str, text: &str) -> String {

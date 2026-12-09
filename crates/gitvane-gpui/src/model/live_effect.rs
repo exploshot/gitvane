@@ -3,6 +3,7 @@ use std::path::Path;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
+use shared_types::settings_id::find_choice;
 use shared_types::settings_schema::{NumberUnit, SettingCategory, SettingScope};
 use workspace_runtime::settings_document::{NumberBounds, SettingDisplay};
 use workspace_runtime::signing_rows::SigningKey;
@@ -90,9 +91,9 @@ fn display_text(key: &'static str, display: &SettingDisplay) -> Result<String> {
     match display {
         SettingDisplay::Toggle(true) => Ok(copy::EFFECT_ENABLED.to_owned()),
         SettingDisplay::Toggle(false) => Ok(copy::EFFECT_DISABLED.to_owned()),
-        SettingDisplay::Choice { current, .. } => {
-            copy::setting_option_label(key, current).map(str::to_owned).ok_or(mismatch(key))
-        }
+        SettingDisplay::Choice { options, current } => find_choice(options, current)
+            .map(|choice| copy::choice_label(choice).to_owned())
+            .ok_or(mismatch(key)),
         SettingDisplay::Number { value, bounds } => Ok(copy::number_value(bounds.unit, *value)),
         SettingDisplay::Text(text) => Ok(text.clone()),
         SettingDisplay::UnsetText => Ok(copy::VALUE_UNSET.to_owned()),
@@ -114,7 +115,7 @@ fn category_lines(model: &SettingsModel, category: SettingCategory) -> Result<Ve
         .filter(|row| !is_blank(&row.display))
         .map(|row| {
             let key = row.descriptor.key;
-            let label = copy::setting_label(key).ok_or(mismatch(key))?;
+            let label = copy::setting_label(row.descriptor.id);
             display_text(key, &row.display).map(|text| match row.display {
                 SettingDisplay::Number {
                     bounds: NumberBounds { unit: NumberUnit::Count(unit), .. },
@@ -130,11 +131,9 @@ fn appearance_lines(model: &SettingsModel) -> Result<Vec<String>> {
     let mut lines = category_lines(model, SettingCategory::Appearance)?;
     for (key, describe) in APPEARANCE_EFFECTS {
         match model.display(key).ok_or(missing(key))? {
-            SettingDisplay::Choice { current, .. } => {
-                lines.push(describe(current).ok_or(mismatch(key))?.to_owned());
-            }
-            _ => return Err(mismatch(key)),
-        }
+        SettingDisplay::Choice { options, current } => find_choice(options, current)
+            .map(|choice| copy::choice_label(choice).to_owned())
+            .ok_or(mismatch(key)),
     }
     Ok(lines)
 }
@@ -148,8 +147,7 @@ fn worktree_lines(model: &SettingsModel) -> Result<Vec<String>> {
         if let Some((_, fallback)) =
             WORKTREE_FALLBACKS.iter().find(|(key, _)| *key == row.descriptor.key)
         {
-            let key = row.descriptor.key;
-            let label = copy::setting_label(key).ok_or(mismatch(key))?;
+            let label = copy::setting_label(row.descriptor.id);
             lines.push(copy::effect_line(label, fallback));
         }
     }

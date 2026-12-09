@@ -196,6 +196,7 @@ pub mod recovery;
 pub mod repository_command_options;
 pub mod repository_configuration;
 pub mod repository_settings;
+pub mod settings_id;
 pub mod settings_schema;
 
 pub use repository_command_options::RepositoryCommandOptions;

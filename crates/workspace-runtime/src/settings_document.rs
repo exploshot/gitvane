@@ -5,9 +5,10 @@ use serde::Serialize;
 use serde_json::Value;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::durable::check_keyboard_bindings;
+use shared_types::settings_id::SettingChoice;
 use shared_types::settings_schema::{
     MICROVM_SCRATCH_ROOT_KEY, NumberUnit, OS_SANDBOX_AGENTS_KEY, SETTING_DESCRIPTORS,
-    STRUCTURAL_MERGE_KEY, SettingDescriptor, SettingKind, SettingOption, SettingScope,
+    STRUCTURAL_MERGE_KEY, SettingDescriptor, SettingKind, SettingScope,
 };
 use shared_types::{
     AppSettings, Ecosystem, REVIEW_RELATION_KINDS, RepositorySettings, ReviewDerivationRule,
@@ -115,7 +116,7 @@ impl NumberBounds {
 pub enum SettingDisplay {
     Toggle(bool),
     UnsetToggle,
-    Choice { options: &'static [SettingOption], current: String },
+    Choice { options: &'static [SettingChoice], current: String },
     Number { value: u64, bounds: NumberBounds },
     Text(String),
     UnsetText,

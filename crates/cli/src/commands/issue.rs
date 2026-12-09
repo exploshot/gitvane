@@ -16,6 +16,7 @@ use shared_types::{
 };
 
 use workspace_runtime::issue_previews::{TrackerPreviewOperation, TrackerPreviewResult};
+use workspace_runtime::reads::{IssuePrefixSources, ReadOperation};
 
 use crate::GlobalArgs;
 use crate::commands::account::token;
@@ -23,7 +24,6 @@ use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 
-const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const TRACKER_TOKEN_ENV_MISSING: &str = "issue tracker token environment variable is unavailable";
 const MAX_INLINE_TRACKER_ASSETS: usize = 8;
 const MAX_INLINE_TRACKER_BYTES: usize = 32 * 1024;
@@ -497,32 +497,34 @@ fn tracker_service() -> Result<TrackerService, Failure> {
     Ok(TrackerService::new(store))
 }
 
-fn repository_path(target: &Target) -> Result<String, Failure> {
-    target
-        .local()?
-        .path()
-        .to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }.into())
+async fn prefix_sources(target: &Target) -> Result<IssuePrefixSources, Failure> {
+    Ok(target.read(ReadOperation::IssuePrefixSources {}).await?.into_issue_prefix_sources()?)
+}
+
+fn bindings<'a>(
+    sources: &'a IssuePrefixSources,
+) -> impl Fn(
+    Arc<store::SqlStore>,
+    String,
+) -> std::future::Ready<Result<Vec<RepositoryTrackerBinding>, Error>>
++ 'a {
+    move |store, repo_path| {
+        std::future::ready(issue_trackers::bindings_from_sources(&store, &repo_path, sources))
+    }
 }
 
 async fn execute_preview(
     service: &TrackerService,
+    sources: &IssuePrefixSources,
     operation: TrackerPreviewOperation,
 ) -> Result<TrackerPreviewResult, Failure> {
-    gitvane_core::issue_previews::execute(service, operation, |store, repo_path| async move {
-        bindings(store, repo_path).await.map_err(Failure::from)
+    gitvane_core::issue_previews::execute(service, operation, |store, repo_path| {
+        std::future::ready(
+            issue_trackers::bindings_from_sources(&store, &repo_path, sources)
+                .map_err(Failure::from),
+        )
     })
     .await
-}
-
-async fn bindings(
-    store: Arc<store::SqlStore>,
-    repo_path: String,
-) -> Result<Vec<RepositoryTrackerBinding>, Error> {
-    tokio::task::spawn_blocking(move || issue_trackers::get_bindings_impl(&store, &repo_path))
-        .await
-        .map_err(|error| Error::Validation { reason: error.to_string() })?
 }
 
 fn issue_line(issue: &TrackerIssuePreview) -> String {
@@ -686,7 +688,9 @@ async fn run_repository_tracker(
     service: &TrackerService,
     target: &Target,
 ) -> Result<Output, Failure> {
-    let repo_path = repository_path(target)?;
+    let repo_path = target.repository_path()?.to_owned();
+    let sources = prefix_sources(target).await?;
+    let bindings = bindings(&sources);
     match command {
         TrackerCommand::Bindings { refresh } => {
             let candidates = bindings(service.store(), repo_path.clone()).await?;
@@ -737,6 +741,7 @@ async fn run_repository_tracker(
         TrackerCommand::Preview { connection_id, issue_id } => {
             let result = execute_preview(
                 service,
+                &sources,
                 TrackerPreviewOperation::Lookup {
                     repo_path: repo_path.clone(),
                     connection_id: connection_id.clone(),
@@ -769,6 +774,7 @@ async fn run_repository_tracker(
         TrackerCommand::Previews { connection_id, issue_id } => {
             let result = execute_preview(
                 service,
+                &sources,
                 TrackerPreviewOperation::Warm {
                     repo_path,
                     connection_id,
@@ -782,16 +788,20 @@ async fn run_repository_tracker(
             Output::new("issue.tracker.previews", &result, text)
         }
         TrackerCommand::Sources { issue_id } => {
-            let result =
-                execute_preview(service, TrackerPreviewOperation::Sources { repo_path, issue_id })
-                    .await?
-                    .into_sourced()?;
+            let result = execute_preview(
+                service,
+                &sources,
+                TrackerPreviewOperation::Sources { repo_path, issue_id },
+            )
+            .await?
+            .into_sourced()?;
             let text = result.iter().map(source_text).collect::<String>();
             Output::new("issue.tracker.sources", &result, text)
         }
         TrackerCommand::Asset { connection_id, issue_id, asset_id } => {
             let preview = execute_preview(
                 service,
+                &sources,
                 TrackerPreviewOperation::Lookup {
                     repo_path: repo_path.clone(),
                     connection_id: connection_id.clone(),
@@ -883,7 +893,9 @@ async fn run_jira(command: JiraIssueCommand, global: &GlobalArgs) -> Result<Outp
     };
     let target = Target::open(global).await?;
     let output = async {
-        let repo_path = repository_path(&target)?;
+        let repo_path = target.repository_path()?.to_owned();
+        let sources = prefix_sources(&target).await?;
+        let bindings = bindings(&sources);
         let service = tracker_service()?;
         jira_action_output(command_name, action, |action| async {
             issue_trackers::jira_action_admitted(

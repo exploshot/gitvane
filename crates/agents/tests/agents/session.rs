@@ -11344,11 +11344,17 @@ async fn live_microvm_subscription_reaches_ready() {
             sidecar_bytes: sidecar.as_ref().map(|(path, _)| directory_bytes(path)),
         },
     };
-    let keep_dir = std::env::var_os("NGG_MICROVM_BENCH_KEEP_DIR").map(PathBuf::from);
-    if let Some(directory) = &keep_dir {
-        assert!(directory.is_absolute(), "benchmark keep directory must be absolute");
-        fs::create_dir_all(directory).expect("benchmark keep directory");
-    }
+    let keep_dir = std::env::var_os("NGG_MICROVM_BENCH_KEEP_DIR").map(|base| {
+        let base = PathBuf::from(base);
+        assert!(base.is_absolute(), "benchmark keep directory must be absolute");
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("benchmark keep directory timestamp")
+            .as_nanos();
+        let directory = base.join(format!("run-{started}"));
+        fs::create_dir_all(&directory).expect("benchmark keep directory");
+        directory
+    });
     let roots = Mutex::new(Vec::<TempDir>::new());
     let shared_scratch = Mutex::new(None);
     let consoles: Vec<_> =

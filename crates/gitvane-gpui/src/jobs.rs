@@ -312,30 +312,31 @@ pub fn spawn_tracked<V: 'static, T: 'static>(
     cx: &mut Context<V>,
     apply: impl FnOnce(&mut V, Result<T>, &mut Context<V>) + 'static,
 ) {
-    spawn_tracked_with(
-        jobs,
-        messages,
-        label,
-        None,
-        |_| JobOutcome::Finished,
-        |_| None,
-        work,
-        cx,
-        apply,
-    );
+    spawn_tracked_with(jobs, messages, label, JobTracking::finished(), work, cx, apply);
+}
+
+pub struct JobTracking<T> {
+    pub canceller: Option<JobCanceller>,
+    pub classify: fn(&T) -> JobOutcome,
+    pub residual: fn(&T) -> Option<(&'static str, String)>,
+}
+
+impl<T> JobTracking<T> {
+    pub fn finished() -> Self {
+        Self { canceller: None, classify: |_| JobOutcome::Finished, residual: |_| None }
+    }
 }
 
 pub fn spawn_tracked_with<V: 'static, T: 'static>(
     jobs: Entity<BackgroundJobs>,
     messages: Entity<MessageCentre>,
     label: Option<&'static str>,
-    canceller: Option<JobCanceller>,
-    classify: fn(&T) -> JobOutcome,
-    residual: fn(&T) -> Option<(&'static str, String)>,
+    tracking: JobTracking<T>,
     work: impl Future<Output = Result<T>> + 'static,
     cx: &mut Context<V>,
     apply: impl FnOnce(&mut V, Result<T>, &mut Context<V>) + 'static,
 ) {
+    let JobTracking { canceller, classify, residual } = tracking;
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
         let outcome = match (label, canceller) {
             (Some(label), Some(canceller)) => {

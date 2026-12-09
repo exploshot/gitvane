@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use gpui::{Image, ImageFormat, SharedString, SvgRenderer};
 use shared_errors::{Error, Result};
+use shared_types::provider::ProviderThreadAnchor;
 use shared_types::{
     DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffFileStatus, DiffHunk, DiffLine,
     DiffLineOrigin, DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
@@ -22,7 +23,7 @@ use crate::model::diff_threads::{LineKey, marked_lines, weave_threads};
 use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::{
     CommentPrompt, ConsequenceView, LoadGate, ManagementConfirmation, ReviewThread, RowHeights,
-    TextFlow, ThreadAnchor, ThreadBlock, ThreadSlot, ThreadUi, char_count,
+    TextFlow, ThreadAnchor, ThreadBlock, ThreadComposeKind, ThreadSlot, ThreadUi, char_count,
 };
 use crate::theme;
 
@@ -44,6 +45,19 @@ pub struct CommentTarget {
 }
 
 impl CommentTarget {
+    pub fn thread_kind(&self) -> ThreadComposeKind {
+        let (start, end) = (self.first.min(self.line), self.first.max(self.line));
+        ThreadComposeKind::NewThread {
+            path: self.path.clone(),
+            anchor: ProviderThreadAnchor::Line {
+                side: self.side,
+                line: u64::from(end),
+                start_line: (start != end).then_some(u64::from(start)),
+                start_side: (start != end).then_some(self.side),
+            },
+        }
+    }
+
     pub fn anchor(&self) -> ThreadAnchor {
         ThreadAnchor {
             path: self.path.clone(),

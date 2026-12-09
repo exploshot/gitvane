@@ -157,7 +157,7 @@ pub use dependency_row::{
 pub use dependency_status_pills::{dependency_status_pills, severity_badge, update_badge};
 pub use derivation_editor::derivation_editor;
 pub use directory_row::directory_row;
-pub use draft_editor::{DraftEditor, draft_editor};
+pub use draft_editor::{DraftEditor, DraftEditorExtra, draft_editor};
 pub use ecosystem_editor::ecosystem_editor;
 pub use empty_state::{
     agent_no_repository, centred_empty_state, centred_notice_state, empty_state, icon_empty_state,

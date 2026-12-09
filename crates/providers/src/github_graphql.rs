@@ -32,6 +32,21 @@ pub(crate) struct AddPullRequestReviewThreadReply;
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/add_pull_request_review_thread.graphql",
+    extern_enums("DiffSide", "PullRequestReviewThreadSubjectType")
+)]
+pub(crate) struct AddPullRequestReviewThread;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/add_comment.graphql"
+)]
+pub(crate) struct AddComment;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
     query_path = "graphql/github/resolve_review_thread.graphql"
 )]
 pub(crate) struct ResolveReviewThread;

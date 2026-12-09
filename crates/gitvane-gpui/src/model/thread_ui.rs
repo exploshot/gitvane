@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use shared_types::provider::{ProviderCommentKind, ProviderMinimizeClassifier, ProviderReaction};
+use shared_types::provider::{
+    ProviderCommentKind, ProviderMinimizeClassifier, ProviderReaction, ProviderThreadAnchor,
+};
 
 use crate::copy;
 use crate::model::review_actions::MAX_REVIEW_BODY_BYTES;
@@ -160,11 +162,19 @@ pub enum ThreadWrite {
     Delete(CommentRef),
     React(CommentRef, ProviderReaction),
     Minimize(CommentRef, ProviderMinimizeClassifier),
+    NewThread { path: String, anchor: ProviderThreadAnchor, body: String },
+    Conversation { body: String },
 }
 
 impl ThreadWrite {
     pub fn is_compose(&self) -> bool {
-        matches!(self, Self::Reply { .. } | Self::Edit { .. })
+        matches!(
+            self,
+            Self::Reply { .. }
+                | Self::Edit { .. }
+                | Self::NewThread { .. }
+                | Self::Conversation { .. }
+        )
     }
 }
 
@@ -172,6 +182,8 @@ impl ThreadWrite {
 pub enum ThreadComposeKind {
     Reply { thread_id: String, root_comment_id: String },
     Edit { comment_id: String, kind: ProviderCommentKind },
+    NewThread { path: String, anchor: ProviderThreadAnchor },
+    Conversation,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,12 +224,16 @@ impl ThreadCompose {
         match self.kind {
             ThreadComposeKind::Reply { .. } => copy::THREAD_REPLY_TITLE,
             ThreadComposeKind::Edit { .. } => copy::THREAD_EDIT_TITLE,
+            ThreadComposeKind::NewThread { .. } => copy::THREAD_NEW_TITLE,
+            ThreadComposeKind::Conversation => copy::THREAD_CONVERSATION_TITLE,
         }
     }
 
     pub fn confirm_label(&self) -> &'static str {
         match self.kind {
-            ThreadComposeKind::Reply { .. } => copy::THREAD_COMPOSE_SEND,
+            ThreadComposeKind::Reply { .. }
+            | ThreadComposeKind::NewThread { .. }
+            | ThreadComposeKind::Conversation => copy::THREAD_COMPOSE_SEND,
             ThreadComposeKind::Edit { .. } => copy::THREAD_COMPOSE_SAVE,
         }
     }
@@ -241,6 +257,10 @@ impl ThreadCompose {
             ThreadComposeKind::Edit { comment_id, kind } => {
                 ThreadWrite::Edit { comment_id, kind, body }
             }
+            ThreadComposeKind::NewThread { path, anchor } => {
+                ThreadWrite::NewThread { path, anchor, body }
+            }
+            ThreadComposeKind::Conversation => ThreadWrite::Conversation { body },
         }
     }
 }

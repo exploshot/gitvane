@@ -54,6 +54,7 @@ pub fn review_submit_dialog(
                         type_text: ReviewAction::TypeBody,
                         save: dialog.confirm.clone(),
                         cancel: dialog.cancel.clone(),
+                        extra: None,
                     },
                     on_action,
                 ),

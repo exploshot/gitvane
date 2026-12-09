@@ -2,16 +2,19 @@ use graphql_client::GraphQLQuery;
 use serde::{Deserialize, Serialize};
 use shared_errors::{DispatchPhase, Error, Result};
 
-use crate::contract::dto::{ReviewVerdict, WriteOutcome};
-use crate::github::{GithubAdapter, map_write};
+use crate::contract::dto::{DiffSide, ReviewVerdict, WriteOutcome};
+use crate::contract::identity::RepositoryIdentity;
+use crate::github::{GithubAdapter, borrow_path, map_write, parse_change_request, positive_number};
 use crate::github_graphql::{
-    AddPullRequestReviewThreadReply, AddReaction, DeletePullRequestReviewComment,
-    MarkPullRequestReadyForReview, MinimizeComment, RemoveReaction, ResolveReviewThread,
-    UnresolveReviewThread, UpdatePullRequestReviewComment, add_pull_request_review_thread_reply,
-    add_reaction, delete_pull_request_review_comment, mark_pull_request_ready_for_review,
-    minimize_comment, remove_reaction, resolve_review_thread, unresolve_review_thread,
+    AddComment, AddPullRequestReviewThread, AddPullRequestReviewThreadReply, AddReaction,
+    DeletePullRequestReviewComment, MarkPullRequestReadyForReview, MinimizeComment, RemoveReaction,
+    ResolveReviewThread, UnresolveReviewThread, UpdatePullRequestReviewComment, add_comment,
+    add_pull_request_review_thread, add_pull_request_review_thread_reply, add_reaction,
+    delete_pull_request_review_comment, mark_pull_request_ready_for_review, minimize_comment,
+    remove_reaction, resolve_review_thread, unresolve_review_thread,
     update_pull_request_review_comment,
 };
+use crate::github_review_comment::{ThreadDiffSide, ThreadSubjectType};
 use crate::wire;
 
 const MAX_NODE_ID_BYTES: usize = 256;
@@ -25,6 +28,12 @@ const SUBJECT_ID_FIELD: &str = "subject id";
 const BODY_FIELD: &str = "body";
 const MUTATED_ID_FIELD: &str = "mutated node id";
 const PULL_REQUEST_ID_FIELD: &str = "pull request id";
+const THREAD_PATH_FIELD: &str = "thread path";
+const THREAD_LINE_FIELD: &str = "thread line";
+const THREAD_RANGE_FIELD: &str = "thread range";
+const EXPECTED_HEAD_FIELD: &str = "expected_head";
+const NODE_ID_KEY: &str = "node_id";
+const HEAD_CHANGED: &str = "review head changed";
 const REVIEW_VERDICT_FIELD: &str = "review verdict";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +91,12 @@ impl From<PullRequestReviewState> for ReviewVerdict {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewThreadAnchor {
+    File,
+    Line { side: DiffSide, line: u64, range_start: Option<(u64, DiffSide)> },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MutatedNode {
     pub id: String,
@@ -93,6 +108,20 @@ pub(crate) fn review_event(verdict: ReviewVerdict) -> Result<PullRequestReviewEv
         ReviewVerdict::ChangesRequested => Ok(PullRequestReviewEvent::RequestChanges),
         ReviewVerdict::Commented => Ok(PullRequestReviewEvent::Comment),
         _ => Err(wire::rejected(REVIEW_VERDICT_FIELD)),
+    }
+}
+
+fn thread_side(side: DiffSide) -> ThreadDiffSide {
+    match side {
+        DiffSide::Original => ThreadDiffSide::Left,
+        DiffSide::Modified => ThreadDiffSide::Right,
+    }
+}
+
+fn thread_line(line: u64) -> Result<i64> {
+    match i64::try_from(line) {
+        Ok(line) if line > 0 => Ok(line),
+        _ => Err(invalid_input(THREAD_LINE_FIELD)),
     }
 }
 
@@ -165,6 +194,111 @@ impl GithubAdapter {
         parse: impl FnOnce(&Q::ResponseData) -> Result<T>,
     ) -> Result<WriteOutcome<T>> {
         map_write(self.client().execute_github_mutation::<Q>(variables).await?, parse)
+    }
+
+    async fn pull_request_node(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<(String, String)> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["pulls".to_owned(), positive_number(number)?]);
+        let value = self.client().get(&borrow_path(&path)).await?;
+        let change = parse_change_request(&value, self.scope().instance(), repository.remote_id())?;
+        if change.number != number {
+            return Err(wire::rejected("pull request number"));
+        }
+        let id = node_id(&wire::text(&value, NODE_ID_KEY)?, PULL_REQUEST_ID_FIELD)?;
+        Ok((id, change.head_oid))
+    }
+
+    pub async fn create_review_thread(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        path: &str,
+        anchor: NewThreadAnchor,
+        body: &str,
+    ) -> Result<WriteOutcome<MutatedNode>> {
+        let expected_head = wire::commit_oid(expected_head, EXPECTED_HEAD_FIELD)?;
+        let path = wire::repository_relative_path(path, THREAD_PATH_FIELD)
+            .map_err(|_| invalid_input(THREAD_PATH_FIELD))?;
+        let body = comment_body(body, BODY_FIELD)?;
+        let (subject_type, line, side, start_line, start_side) = match anchor {
+            NewThreadAnchor::File => (ThreadSubjectType::File, None, None, None, None),
+            NewThreadAnchor::Line { side, line: end, range_start } => {
+                let end_line = thread_line(end)?;
+                let (start_line, start_side) = match range_start {
+                    Some((start, start_side)) => {
+                        let start = thread_line(start)?;
+                        if start >= end_line {
+                            return Err(invalid_input(THREAD_RANGE_FIELD));
+                        }
+                        (Some(start), Some(thread_side(start_side)))
+                    }
+                    None => (None, None),
+                };
+                (
+                    ThreadSubjectType::Line,
+                    Some(end_line),
+                    Some(thread_side(side)),
+                    start_line,
+                    start_side,
+                )
+            }
+        };
+        let (pull_request_id, head_oid) = self
+            .pull_request_node(repository, number)
+            .await
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        if head_oid != expected_head {
+            return Err(Error::Validation { reason: HEAD_CHANGED.to_owned() }
+                .with_dispatch_phase(DispatchPhase::PreSend));
+        }
+        let variables = add_pull_request_review_thread::Variables {
+            pull_request_id,
+            path,
+            body,
+            subject_type,
+            line,
+            side,
+            start_line,
+            start_side,
+        };
+        self.write_mutation::<AddPullRequestReviewThread, _>(variables, |data| {
+            let id = data
+                .add_pull_request_review_thread
+                .as_ref()
+                .and_then(|payload| payload.thread.as_ref())
+                .map(|thread| thread.id.as_str());
+            confirmed_node("thread", id, None)
+        })
+        .await
+    }
+
+    pub async fn create_issue_comment(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        body: &str,
+    ) -> Result<WriteOutcome<MutatedNode>> {
+        let body = comment_body(body, BODY_FIELD)?;
+        let (subject_id, _) = self
+            .pull_request_node(repository, number)
+            .await
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        let variables = add_comment::Variables { subject_id, body };
+        self.write_mutation::<AddComment, _>(variables, |data| {
+            let id = data
+                .add_comment
+                .as_ref()
+                .and_then(|payload| payload.comment_edge.as_ref())
+                .and_then(|edge| edge.node.as_ref())
+                .map(|node| node.id.as_str());
+            confirmed_node("commentEdge", id, None)
+        })
+        .await
     }
 
     pub async fn reply_to_review_thread(

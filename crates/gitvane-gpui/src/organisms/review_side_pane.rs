@@ -568,6 +568,7 @@ fn pending_editor(
             type_text: ReviewAction::TypeDraftEdit,
             save: ReviewAction::SaveDraftComment,
             cancel: ReviewAction::CancelDraftEdit,
+            extra: None,
         },
         on_action,
     )

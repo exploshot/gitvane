@@ -21,9 +21,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ESCAPE, REVIEW_COMPOSER_CANCEL_ID, REVIEW_COMPOSER_FIELD_ID, REVIEW_COMPOSER_SAVE_ID,
-    REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_INSTALL_CONFIRMATION, REVIEW_SIDE_HANDLE_ID,
-    REVIEW_TREE_HANDLE_ID, hunk_revert_id,
+    KEY_ESCAPE, REVIEW_COMPOSER_CANCEL_ID, REVIEW_COMPOSER_FIELD_ID, REVIEW_COMPOSER_NOW_ID,
+    REVIEW_COMPOSER_SAVE_ID, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_INSTALL_CONFIRMATION,
+    REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID, hunk_revert_id,
 };
 use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
@@ -44,8 +44,8 @@ use crate::model::{
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
-    CardReview, DraftEditor, GapAction, ThreadAction, ThreadIntent, draft_editor, hovercard_host,
-    hunk_actions, keyed_hover, preview_runtime_hovercard,
+    CardReview, DraftEditor, DraftEditorExtra, GapAction, ThreadAction, ThreadIntent, draft_editor,
+    hovercard_host, hunk_actions, keyed_hover, preview_runtime_hovercard,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
@@ -1736,6 +1736,21 @@ impl ReviewView {
         }
     }
 
+    fn comment_now(&mut self, cx: &mut Context<Self>) {
+        let Some(composer) = self.drafts.diff_composer() else {
+            return;
+        };
+        if composer.saving() || composer.block().is_some() {
+            return;
+        }
+        let mut compose = ThreadCompose::new(composer.thread_kind(), composer.body().to_owned());
+        self.cancel_draft_composer();
+        compose.begin_saving();
+        let write = compose.write();
+        self.thread_compose = Some(compose);
+        self.write_thread(write, cx);
+    }
+
     fn submit_thread_compose(&mut self, cx: &mut Context<Self>) {
         let Some(compose) = self.thread_compose.as_mut() else {
             return;
@@ -2509,6 +2524,10 @@ impl ReviewView {
                 self.with_check_log(|log| log.select_group(group))
             }
             ReviewAction::SaveDraftComment => self.save_draft_comment(cx),
+            ReviewAction::CommentNow => self.comment_now(cx),
+            ReviewAction::OpenConversationComment => {
+                self.open_thread_compose(Ok((ThreadComposeKind::Conversation, String::new())), cx)
+            }
             ReviewAction::CancelDraftComment => self.cancel_draft_composer(),
             ReviewAction::BeginDraftEdit(index) => self.drafts.begin_inline_edit(index),
             ReviewAction::TypeDraftEdit(buffer) => self.drafts.set_inline_buffer(buffer),
@@ -2700,6 +2719,11 @@ impl Render for ReviewView {
                             type_text: ReviewAction::TypeBody,
                             save: ReviewAction::SaveDraftComment,
                             cancel: ReviewAction::CancelDraftComment,
+                            extra: Some(DraftEditorExtra {
+                                id: REVIEW_COMPOSER_NOW_ID.into(),
+                                label: copy::REVIEW_COMMENT_NOW,
+                                action: ReviewAction::CommentNow,
+                            }),
                         },
                         &on_action,
                     ))

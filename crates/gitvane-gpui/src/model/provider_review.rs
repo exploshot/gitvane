@@ -16,12 +16,12 @@ use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile, ProviderCheck,
     ProviderCommentKind, ProviderCommentPage, ProviderCommentPermissions,
-    ProviderDeleteCommentRequest, ProviderEditCommentRequest, ProviderMinimizeChange,
-    ProviderMinimizeRequest, ProviderMinimizedReason, ProviderPullRequestTimeline,
-    ProviderReactRequest, ProviderReactionGroup, ProviderReplyRequest, ProviderRepository,
-    ProviderRequestState, ProviderResolveThreadRequest, ProviderReviewAction,
-    ProviderReviewComment, ProviderReviewDetail, ProviderReviewDiagnosticKind,
-    ProviderReviewSubmit,
+    ProviderDeleteCommentRequest, ProviderEditCommentRequest, ProviderIssueCommentRequest,
+    ProviderMinimizeChange, ProviderMinimizeRequest, ProviderMinimizedReason,
+    ProviderNewThreadRequest, ProviderPullRequestTimeline, ProviderReactRequest,
+    ProviderReactionGroup, ProviderReplyRequest, ProviderRepository, ProviderRequestState,
+    ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
+    ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewSubmit,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{DiffFile, DiffFileStatus, DiffLine, ReviewAnalysisScope, WorkspaceReview};
@@ -616,6 +616,23 @@ impl ProviderReviewModel {
                     comment_id,
                     content: *content,
                     add: !reacted,
+                }))
+            }
+            ThreadWrite::NewThread { path, anchor, body } => {
+                Ok(ProviderCommentWrite::NewThread(ProviderNewThreadRequest {
+                    repository,
+                    number,
+                    expected_head: head.ok_or_else(thread_write_unavailable)?,
+                    path: path.clone(),
+                    anchor: *anchor,
+                    body: body.clone(),
+                }))
+            }
+            ThreadWrite::Conversation { body } => {
+                Ok(ProviderCommentWrite::IssueComment(ProviderIssueCommentRequest {
+                    repository,
+                    number,
+                    body: body.clone(),
                 }))
             }
             ThreadWrite::Minimize(at, classifier) => {

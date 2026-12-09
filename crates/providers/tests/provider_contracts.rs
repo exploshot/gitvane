@@ -1047,6 +1047,8 @@ fn cloud_capability_sets_match_supported_adapter_operations() {
                 Capability::ReviewCommentEdit,
                 Capability::ReviewCommentDelete,
                 Capability::ReviewCommentMinimize,
+                Capability::ReviewThreadCreate,
+                Capability::IssueCommentCreate,
             ][..],
         ),
         (

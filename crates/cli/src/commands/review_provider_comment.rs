@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::provider::{
     ProviderCommentKind, ProviderDeleteCommentRequest, ProviderEditCommentRequest,
-    ProviderMinimizeChange, ProviderMinimizeClassifier, ProviderMinimizeRequest,
-    ProviderReactRequest, ProviderReaction, ProviderReplyRequest, ProviderRepository,
-    ProviderResolveThreadRequest,
+    ProviderIssueCommentRequest, ProviderMinimizeChange, ProviderMinimizeClassifier,
+    ProviderMinimizeRequest, ProviderNewThreadRequest, ProviderReactRequest, ProviderReaction,
+    ProviderReplyRequest, ProviderRepository, ProviderResolveThreadRequest, ProviderThreadAnchor,
 };
 
 use super::git::read_text_file;
@@ -24,6 +24,8 @@ use crate::reply::{Failure, Output};
 use crate::target::Local;
 use crate::views;
 
+const THREAD_ANCHOR_INVALID: &str =
+    "a thread needs either --file or --line with --side, and --start-line only with --line";
 const INVALID_REPOSITORY: &str = "provider review repository is invalid";
 const COMMENT_BODY_UNREADABLE: &str = "the review comment body file could not be read";
 const COMMENT_BODY_EMPTY: &str = "the review comment body is empty";
@@ -38,6 +40,11 @@ const EXPECTED_HEAD_HELP: &str = "Commit expected at the pull request head";
 const KIND_HELP: &str = "Kind of comment to act on";
 const BODY_HELP: &str = "Comment text";
 const BODY_FILE_HELP: &str = "Read the comment text from this file";
+const PATH_HELP: &str = "Repository-relative path of the file";
+const FILE_HELP: &str = "Comment on the whole file instead of a line";
+const LINE_HELP: &str = "Last line of the commented range";
+const START_LINE_HELP: &str = "First line of a multi-line range";
+const SIDE_HELP: &str = "Diff side the lines belong to";
 const REACTION_HELP: &str = "Reaction to change";
 const REMOVE_HELP: &str = "Remove the reaction instead of adding it";
 const CLASSIFIER_HELP: &str = "Reason for minimizing";
@@ -55,6 +62,12 @@ const DELETE_NAMES: ActionNames =
     ActionNames { command: "review.provider.delete", preview: "review.provider.delete-preview" };
 const REACT_NAMES: ActionNames =
     ActionNames { command: "review.provider.react", preview: "review.provider.react-preview" };
+const THREAD_NAMES: ActionNames =
+    ActionNames { command: "review.provider.thread", preview: "review.provider.thread-preview" };
+const CONVERSATION_NAMES: ActionNames = ActionNames {
+    command: "review.provider.conversation",
+    preview: "review.provider.conversation-preview",
+};
 const MINIMIZE_NAMES: ActionNames = ActionNames {
     command: "review.provider.minimize",
     preview: "review.provider.minimize-preview",
@@ -153,6 +166,36 @@ pub enum CommentWriteCommand {
         #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
         confirm: Option<String>,
     },
+    #[command(about = "Start a review thread on a line, a line range or a file")]
+    Thread {
+        #[command(flatten)]
+        target: ReviewTargetArgs,
+        #[arg(long, value_parser = crate::parse_text, help = EXPECTED_HEAD_HELP)]
+        expected_head: String,
+        #[arg(long, value_parser = crate::parse_text, help = PATH_HELP)]
+        path: String,
+        #[arg(long, help = FILE_HELP)]
+        file: bool,
+        #[arg(long, help = LINE_HELP)]
+        line: Option<u64>,
+        #[arg(long, help = START_LINE_HELP)]
+        start_line: Option<u64>,
+        #[arg(long, value_enum, help = SIDE_HELP)]
+        side: Option<SideArg>,
+        #[command(flatten)]
+        body: CommentBodyArgs,
+        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+        confirm: Option<String>,
+    },
+    #[command(about = "Add a comment to the pull request conversation")]
+    Conversation {
+        #[command(flatten)]
+        target: ReviewTargetArgs,
+        #[command(flatten)]
+        body: CommentBodyArgs,
+        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+        confirm: Option<String>,
+    },
     #[command(about = "Minimize a review comment")]
     Minimize {
         #[command(flatten)]
@@ -179,6 +222,21 @@ impl From<CommentKindArg> for ProviderCommentKind {
             CommentKindArg::ReviewThreadComment => Self::ReviewThreadComment,
             CommentKindArg::ReviewSummary => Self::ReviewSummary,
             CommentKindArg::IssueComment => Self::IssueComment,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum SideArg {
+    Old,
+    New,
+}
+
+impl From<SideArg> for shared_types::DiffSide {
+    fn from(value: SideArg) -> Self {
+        match value {
+            SideArg::Old => Self::Old,
+            SideArg::New => Self::New,
         }
     }
 }
@@ -244,6 +302,8 @@ enum CommentWriteRequest {
     Delete(ProviderDeleteCommentRequest),
     React(ProviderReactRequest),
     Minimize(ProviderMinimizeRequest),
+    NewThread(ProviderNewThreadRequest),
+    IssueComment(ProviderIssueCommentRequest),
 }
 
 impl CommentWriteRequest {
@@ -255,6 +315,8 @@ impl CommentWriteRequest {
             Self::Delete(request) => &request.repository,
             Self::React(request) => &request.repository,
             Self::Minimize(request) => &request.repository,
+            Self::NewThread(request) => &request.repository,
+            Self::IssueComment(request) => &request.repository,
         }
     }
 
@@ -266,6 +328,8 @@ impl CommentWriteRequest {
             Self::Delete(request) => request.number,
             Self::React(request) => request.number,
             Self::Minimize(request) => request.number,
+            Self::NewThread(request) => request.number,
+            Self::IssueComment(request) => request.number,
         }
     }
 
@@ -278,17 +342,21 @@ impl CommentWriteRequest {
             Self::Delete(_) => DELETE_NAMES,
             Self::React(_) => REACT_NAMES,
             Self::Minimize(_) => MINIMIZE_NAMES,
+            Self::NewThread(_) => THREAD_NAMES,
+            Self::IssueComment(_) => CONVERSATION_NAMES,
         }
     }
 
-    fn target(&self) -> &str {
+    fn target(&self) -> Option<&str> {
         match self {
-            Self::Reply(request) => &request.thread_id,
-            Self::Resolve(request) => &request.thread_id,
-            Self::Edit(request) => &request.comment_id,
-            Self::Delete(request) => &request.comment_id,
-            Self::React(request) => &request.comment_id,
-            Self::Minimize(request) => &request.comment_id,
+            Self::Reply(request) => Some(&request.thread_id),
+            Self::Resolve(request) => Some(&request.thread_id),
+            Self::Edit(request) => Some(&request.comment_id),
+            Self::Delete(request) => Some(&request.comment_id),
+            Self::React(request) => Some(&request.comment_id),
+            Self::Minimize(request) => Some(&request.comment_id),
+            Self::NewThread(request) => Some(&request.path),
+            Self::IssueComment(_) => None,
         }
     }
 
@@ -296,6 +364,8 @@ impl CommentWriteRequest {
         match self {
             Self::Reply(request) => Some(&request.body),
             Self::Edit(request) => Some(&request.body),
+            Self::NewThread(request) => Some(&request.body),
+            Self::IssueComment(request) => Some(&request.body),
             Self::Resolve(_) | Self::Delete(_) | Self::React(_) | Self::Minimize(_) => None,
         }
     }
@@ -308,16 +378,18 @@ impl CommentWriteRequest {
             Self::Delete(request) => ProviderCommentWrite::Delete(request),
             Self::React(request) => ProviderCommentWrite::React(request),
             Self::Minimize(request) => ProviderCommentWrite::Minimize(request),
+            Self::NewThread(request) => ProviderCommentWrite::NewThread(request),
+            Self::IssueComment(request) => ProviderCommentWrite::IssueComment(request),
         }
     }
 
     fn preview_text(&self, token: &str) -> String {
-        let mut text = format!(
-            "{}\t#{}\t{}\n",
-            self.names().command,
-            self.number(),
-            views::sanitize(self.target())
-        );
+        let mut text = format!("{}\t#{}", self.names().command, self.number());
+        if let Some(target) = self.target() {
+            text.push('\t');
+            text.push_str(&views::sanitize(target));
+        }
+        text.push('\n');
         if let Some(body) = self.body() {
             text.push_str(&views::sanitize(body));
             text.push('\n');
@@ -397,6 +469,52 @@ impl CommentWriteCommand {
                     add: !remove,
                 };
                 Ok((CommentWriteRequest::React(request), confirm))
+            }
+            Self::Thread {
+                target,
+                expected_head,
+                path,
+                file,
+                line,
+                start_line,
+                side,
+                body,
+                confirm,
+            } => {
+                let anchor = match (file, line, side, start_line) {
+                    (true, None, None, None) => ProviderThreadAnchor::File,
+                    (false, Some(line), Some(side), start_line) => {
+                        let side: shared_types::DiffSide = side.into();
+                        ProviderThreadAnchor::Line {
+                            side,
+                            line,
+                            start_line,
+                            start_side: start_line.map(|_| side),
+                        }
+                    }
+                    _ => {
+                        return Err(
+                            Error::Validation { reason: THREAD_ANCHOR_INVALID.to_owned() }.into()
+                        );
+                    }
+                };
+                let request = ProviderNewThreadRequest {
+                    repository: repository(&target)?,
+                    number: target.number,
+                    expected_head,
+                    path,
+                    anchor,
+                    body: comment_body(body)?,
+                };
+                Ok((CommentWriteRequest::NewThread(request), confirm))
+            }
+            Self::Conversation { target, body, confirm } => {
+                let request = ProviderIssueCommentRequest {
+                    repository: repository(&target)?,
+                    number: target.number,
+                    body: comment_body(body)?,
+                };
+                Ok((CommentWriteRequest::IssueComment(request), confirm))
             }
             Self::Minimize { target, comment, classifier, confirm } => {
                 let request = ProviderMinimizeRequest {

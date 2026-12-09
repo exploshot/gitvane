@@ -9,7 +9,8 @@ use shared_types::review_draft_ipc::{
 use crate::copy;
 use crate::model::review_actions::MAX_REVIEW_BODY_BYTES;
 use crate::model::{
-    CardNote, CommentTarget, ReviewVerdict, ThreadAnchor, draft_anchor, draft_lines,
+    CardNote, CommentTarget, ReviewVerdict, ThreadAnchor, ThreadComposeKind, draft_anchor,
+    draft_lines,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,6 +159,10 @@ impl DraftComposer {
 
     pub fn title(&self) -> &str {
         &self.title
+    }
+
+    pub fn thread_kind(&self) -> ThreadComposeKind {
+        self.target.thread_kind()
     }
 
     pub fn body(&self) -> &str {

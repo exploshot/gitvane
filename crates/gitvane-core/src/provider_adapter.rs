@@ -16,7 +16,9 @@ use providers::contract::{
 use providers::github::GithubAdapter;
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::github_conversation::GithubConversation;
-use providers::github_mutations::{MinimizeClassifier, MutatedNode, ReactionContent};
+use providers::github_mutations::{
+    MinimizeClassifier, MutatedNode, NewThreadAnchor, ReactionContent,
+};
 use providers::github_review_comment::{GithubCommentDetail, GithubThreadDetail};
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
 use providers::oauth::config::OAuthClientConfig;
@@ -39,10 +41,11 @@ use shared_types::provider::{
     ProviderAccount, ProviderActor, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
     ProviderCheckPage, ProviderCommentKind, ProviderCommentPage, ProviderCompatibility,
     ProviderDeleteCommentRequest, ProviderEditCommentRequest, ProviderFilePage, ProviderIssue,
-    ProviderKind, ProviderMinimizeChange, ProviderMinimizeClassifier, ProviderMinimizeRequest,
-    ProviderProfile, ProviderPullRequestAction, ProviderPullRequestActionReceipt,
-    ProviderReactRequest, ProviderReaction, ProviderReplyRequest, ProviderRepository,
-    ProviderResolveThreadRequest, ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
+    ProviderIssueCommentRequest, ProviderKind, ProviderMinimizeChange, ProviderMinimizeClassifier,
+    ProviderMinimizeRequest, ProviderNewThreadRequest, ProviderProfile, ProviderPullRequestAction,
+    ProviderPullRequestActionReceipt, ProviderReactRequest, ProviderReaction, ProviderReplyRequest,
+    ProviderRepository, ProviderResolveThreadRequest, ProviderReviewComment, ProviderReviewReceipt,
+    ProviderThreadAnchor, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -80,6 +83,7 @@ const REVIEW_HEAD_CHANGED: &str = "The review head changed. Refresh before reply
 const COMMENT_NOT_IN_PULL_REQUEST: &str =
     "The comment or thread does not belong to this pull request.";
 const UNMINIMIZE_UNAVAILABLE: &str = "Restoring a minimized comment is not available yet.";
+const THREAD_RANGE_INCOMPLETE: &str = "a thread range needs both its start line and start side";
 const CONFIRMED_COMMENT_DETAIL: &str = "The provider confirmed the comment change";
 const CONFIRMED_REVIEW_DETAIL: &str = "The provider confirmed the review";
 const CONFIRMED_MERGE_DETAIL: &str = "The provider confirmed the merge";
@@ -1130,6 +1134,8 @@ pub enum ProviderCommentWrite {
     Delete(ProviderDeleteCommentRequest),
     React(ProviderReactRequest),
     Minimize(ProviderMinimizeRequest),
+    NewThread(ProviderNewThreadRequest),
+    IssueComment(ProviderIssueCommentRequest),
 }
 
 impl ProviderCommentWrite {
@@ -1141,6 +1147,8 @@ impl ProviderCommentWrite {
             Self::Delete(request) => &request.repository,
             Self::React(request) => &request.repository,
             Self::Minimize(request) => &request.repository,
+            Self::NewThread(request) => &request.repository,
+            Self::IssueComment(request) => &request.repository,
         }
     }
 
@@ -1152,17 +1160,20 @@ impl ProviderCommentWrite {
             Self::Delete(request) => request.number,
             Self::React(request) => request.number,
             Self::Minimize(request) => request.number,
+            Self::NewThread(request) => request.number,
+            Self::IssueComment(request) => request.number,
         }
     }
 
-    fn target(&self) -> &str {
+    fn target(&self) -> Option<&str> {
         match self {
-            Self::Reply(request) => &request.thread_id,
-            Self::Resolve(request) => &request.thread_id,
-            Self::Edit(request) => &request.comment_id,
-            Self::Delete(request) => &request.comment_id,
-            Self::React(request) => &request.comment_id,
-            Self::Minimize(request) => &request.comment_id,
+            Self::Reply(request) => Some(&request.thread_id),
+            Self::Resolve(request) => Some(&request.thread_id),
+            Self::Edit(request) => Some(&request.comment_id),
+            Self::Delete(request) => Some(&request.comment_id),
+            Self::React(request) => Some(&request.comment_id),
+            Self::Minimize(request) => Some(&request.comment_id),
+            Self::NewThread(_) | Self::IssueComment(_) => None,
         }
     }
 
@@ -1178,6 +1189,8 @@ impl ProviderCommentWrite {
             Self::Delete(_) => Capability::ReviewCommentDelete,
             Self::React(_) => Capability::ReviewCommentReaction,
             Self::Minimize(_) => Capability::ReviewCommentMinimize,
+            Self::NewThread(_) => Capability::ReviewThreadCreate,
+            Self::IssueComment(_) => Capability::IssueCommentCreate,
         }
     }
 }
@@ -1214,9 +1227,11 @@ pub async fn write_review_comment(
             return Err(invalid(REVIEW_HEAD_CHANGED));
         }
     }
-    let conversation = github.conversation(&repository, write.number()).await?;
-    if !conversation_contains(&conversation, write.target(), write.targets_thread()) {
-        return Err(invalid(COMMENT_NOT_IN_PULL_REQUEST));
+    if let Some(target) = write.target() {
+        let conversation = github.conversation(&repository, write.number()).await?;
+        if !conversation_contains(&conversation, target, write.targets_thread()) {
+            return Err(invalid(COMMENT_NOT_IN_PULL_REQUEST));
+        }
     }
     let outcome = match write {
         ProviderCommentWrite::Reply(request) => {
@@ -1252,6 +1267,22 @@ pub async fn write_review_comment(
             minimized_node(outcome, comment_id)
         }
         ProviderCommentWrite::Minimize(_) => return Err(invalid(UNMINIMIZE_UNAVAILABLE)),
+        ProviderCommentWrite::NewThread(request) => {
+            let anchor = new_thread_anchor(request.anchor)?;
+            github
+                .create_review_thread(
+                    &repository,
+                    request.number,
+                    &request.expected_head,
+                    &request.path,
+                    anchor,
+                    &request.body,
+                )
+                .await?
+        }
+        ProviderCommentWrite::IssueComment(request) => {
+            github.create_issue_comment(&repository, request.number, &request.body).await?
+        }
     };
     Ok(receipt(outcome, CONFIRMED_COMMENT_DETAIL, |node| node.id))
 }
@@ -1266,6 +1297,27 @@ fn conversation_contains(conversation: &GithubConversation, id: &str, thread: bo
         .flat_map(|candidate| &candidate.comments)
         .chain(&conversation.issue_comments)
         .any(|comment| comment.detail.node_id.as_deref() == Some(id))
+}
+
+fn new_thread_anchor(anchor: ProviderThreadAnchor) -> Result<NewThreadAnchor, Error> {
+    match anchor {
+        ProviderThreadAnchor::File => Ok(NewThreadAnchor::File),
+        ProviderThreadAnchor::Line { side, line, start_line, start_side } => {
+            let range_start = match (start_line, start_side) {
+                (None, None) => None,
+                (Some(start), Some(start_side)) => Some((start, domain_side(start_side))),
+                _ => return Err(invalid(THREAD_RANGE_INCOMPLETE)),
+            };
+            Ok(NewThreadAnchor::Line { side: domain_side(side), line, range_start })
+        }
+    }
+}
+
+fn domain_side(side: DiffSide) -> domain::DiffSide {
+    match side {
+        DiffSide::Old => domain::DiffSide::Original,
+        DiffSide::New => domain::DiffSide::Modified,
+    }
 }
 
 fn reaction_content(reaction: ProviderReaction) -> ReactionContent {

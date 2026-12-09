@@ -162,6 +162,8 @@ pub const REVIEW_COMMENT_BODY_REQUIRED: &str = "Write a comment before submittin
 pub const REVIEW_BODY_TOO_LONG: &str = "The review summary is too long";
 
 pub const REVIEW_PREVIEW: &str = "Preview";
+pub const REVIEW_COMMENT_NOW: &str = "Comment now";
+pub const REVIEW_CONVERSATION_COMMENT: &str = "Comment on the pull request";
 pub const REVIEW_PREVIEW_UNLINKED: &str = "Link a local repository to preview this pull request";
 pub const REVIEW_PREVIEW_REPOSITORY_CLOSED: &str =
     "Open the linked repository to preview this pull request";

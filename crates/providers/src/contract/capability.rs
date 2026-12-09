@@ -29,15 +29,19 @@ pub enum Capability {
     ReviewCommentEdit,
     ReviewCommentDelete,
     ReviewCommentMinimize,
+    ReviewThreadCreate,
+    IssueCommentCreate,
 }
 
-pub const GITHUB_REVIEW_COMMENT_CAPABILITIES: [Capability; 6] = [
+pub const GITHUB_REVIEW_COMMENT_CAPABILITIES: [Capability; 8] = [
     Capability::ReviewCommentReply,
     Capability::ReviewThreadResolve,
     Capability::ReviewCommentReaction,
     Capability::ReviewCommentEdit,
     Capability::ReviewCommentDelete,
     Capability::ReviewCommentMinimize,
+    Capability::ReviewThreadCreate,
+    Capability::IssueCommentCreate,
 ];
 
 const LABEL_REVIEW_COMMENT_REPLY: &str = "review comment reply";
@@ -46,6 +50,8 @@ const LABEL_REVIEW_COMMENT_REACTION: &str = "review comment reaction";
 const LABEL_REVIEW_COMMENT_EDIT: &str = "review comment edit";
 const LABEL_REVIEW_COMMENT_DELETE: &str = "review comment deletion";
 const LABEL_REVIEW_COMMENT_MINIMIZE: &str = "review comment minimization";
+const LABEL_REVIEW_THREAD_CREATE: &str = "review thread creation";
+const LABEL_ISSUE_COMMENT_CREATE: &str = "conversation comment creation";
 const LABEL_PROVIDER_WIRE_CAPABILITY: &str = "provider capability";
 
 impl Capability {
@@ -83,7 +89,9 @@ impl Capability {
             | Self::ReviewCommentReaction
             | Self::ReviewCommentEdit
             | Self::ReviewCommentDelete
-            | Self::ReviewCommentMinimize => None,
+            | Self::ReviewCommentMinimize
+            | Self::ReviewThreadCreate
+            | Self::IssueCommentCreate => None,
         }
     }
 
@@ -95,6 +103,8 @@ impl Capability {
             Self::ReviewCommentEdit => LABEL_REVIEW_COMMENT_EDIT,
             Self::ReviewCommentDelete => LABEL_REVIEW_COMMENT_DELETE,
             Self::ReviewCommentMinimize => LABEL_REVIEW_COMMENT_MINIMIZE,
+            Self::ReviewThreadCreate => LABEL_REVIEW_THREAD_CREATE,
+            Self::IssueCommentCreate => LABEL_ISSUE_COMMENT_CREATE,
             Self::RepositoryDiscovery
             | Self::ChangeRequestList
             | Self::ChangeRequestSync

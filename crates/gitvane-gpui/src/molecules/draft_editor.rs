@@ -22,6 +22,13 @@ pub struct DraftEditor<'a, A> {
     pub type_text: fn(String) -> A,
     pub save: A,
     pub cancel: A,
+    pub extra: Option<DraftEditorExtra<A>>,
+}
+
+pub struct DraftEditorExtra<A> {
+    pub id: ElementId,
+    pub label: &'static str,
+    pub action: A,
 }
 
 pub fn draft_editor<A: Clone + 'static>(
@@ -68,6 +75,17 @@ pub fn draft_editor<A: Clone + 'static>(
                     )
                     .when_some(editor.blocked.filter(|_| !busy), |save, reason| save.hint(reason)),
                 )
+                .children(editor.extra.map(|extra| {
+                    button(
+                        ButtonKind::Secondary,
+                        extra.id,
+                        extra.label,
+                        press_if(
+                            editor.blocked.is_none() && !busy,
+                            action_click(on_action, extra.action),
+                        ),
+                    )
+                }))
                 .child(button(
                     ButtonKind::Secondary,
                     editor.cancel_id,

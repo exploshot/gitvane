@@ -442,7 +442,8 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
         ),
         repo::<PullRepository>(PULL_REPOSITORY_ID, copy::SHORTCUT_PULL_LABEL, primary_shift("l")),
         repo::<PushRepository>(PUSH_REPOSITORY_ID, copy::SHORTCUT_PUSH_LABEL, primary_alt("p")),
-        nav::<FocusSearch>(FOCUS_SEARCH_ID, copy::SHORTCUT_FOCUS_SEARCH_LABEL, primary("f")),
+        nav::<FocusSearch>(FOCUS_SEARCH_ID, copy::SHORTCUT_FOCUS_SEARCH_LABEL, primary("f"))
+            .outside_text(),
         repo::<RefreshRepositories>(
             REFRESH_REPOSITORY_ID,
             copy::SHORTCUT_REFRESH_LABEL,

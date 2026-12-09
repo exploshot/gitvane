@@ -3271,7 +3271,7 @@ impl RepositoryView {
     fn key_context(&self, window: &Window, cx: &App) -> KeyContext {
         let mut context = KeyContext::default();
         context.add(REPOSITORY_CONTEXT);
-        if self.switcher_menu.is_some() {
+        if self.switcher_menu.is_some() || self.source_editor.is_some() {
             context.add(TEXT_FIELD_CONTEXT);
         }
         if self.switcher_menu.is_some() || self.pull_request_search_focused(window, cx) {
@@ -4481,7 +4481,7 @@ impl RepositoryView {
             .children(dependency_card)
             .children(blame_card);
         match self.source.path() {
-            Some(path) if history && self.source.open_editor() => {
+            Some(path) if history && self.source.phase() != SourcePhase::Closed => {
                 let on_save = Self::view_action(&entity, Self::save_source);
                 let on_cancel = Self::view_action(&entity, Self::cancel_source);
                 let on_reload = Self::view_action(&entity, Self::open_source);

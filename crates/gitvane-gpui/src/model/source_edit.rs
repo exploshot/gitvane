@@ -81,10 +81,6 @@ impl SourceEditModel {
         self.version.is_some() && self.content != self.original
     }
 
-    pub fn open_editor(&self) -> bool {
-        self.phase != SourcePhase::Closed
-    }
-
     pub fn begin_open(&mut self, path: &str) -> u64 {
         self.reset(SourcePhase::Loading);
         self.path = Some(path.to_owned());

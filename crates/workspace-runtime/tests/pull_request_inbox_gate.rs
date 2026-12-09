@@ -1,5 +1,5 @@
 use shared_types::pr_query::PrQueryState;
-use shared_types::pull_request_inbox::PrInboxStateScope;
+use shared_types::pull_request_inbox::{PR_INBOX_STATE_SCOPES, PrInboxStateScope};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::{future::Future, pin::Pin};
@@ -230,7 +230,7 @@ async fn inbox_status_and_failure_transitions_emit_change_without_items() {
     let now = || Ok(BASE_TIMESTAMP);
 
     let complete = sweep_account(&store, &account, &source, &now).await.expect("complete sweep");
-    assert_eq!(complete.len(), PR_INBOX_BUCKETS.len());
+    assert_eq!(complete.len(), PR_INBOX_BUCKETS.len() * PR_INBOX_STATE_SCOPES.len());
     assert!(!complete.is_empty(), "bucket population");
     assert!(complete.iter().all(|bucket| bucket.changed));
     assert!(complete.iter().all(|bucket| bucket.state.status == PullRequestInboxStatus::Complete));

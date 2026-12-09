@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use git2::{Branch, BranchType, Config, ErrorCode, Oid, Reference, Repository, Sort};
+use git2::{Branch, BranchType, Config, ErrorCode, Oid, Reference, Repository};
 use shared_errors::{BranchHygieneRejection, Error, StackRejection};
 use shared_types::{
     BranchCommitSummary, BranchContentEquivalence, BranchContentVerdict, BranchDivergedEvidence,
@@ -764,22 +764,29 @@ fn descendants_of_tip(
     max_walk_commits: usize,
 ) -> Result<DescendantScan, Error> {
     let mut walk = repository.revwalk().map_err(|error| git_err(OPERATION, error))?;
-    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
-        .map_err(|error| git_err(OPERATION, error))?;
     walk.push(base_tip).map_err(|error| git_err(OPERATION, error))?;
     let tip = repository.find_commit(branch_tip).map_err(|error| git_err(OPERATION, error))?;
     for parent in tip.parent_ids() {
         walk.hide(parent).map_err(|error| git_err(OPERATION, error))?;
     }
-    let mut descendants = BTreeSet::new();
+    let mut children: BTreeMap<Oid, Vec<Oid>> = BTreeMap::new();
     for (walked, oid) in walk.enumerate() {
         if walked >= max_walk_commits {
             return Ok(DescendantScan::Exceeded);
         }
         let oid = oid.map_err(|error| git_err(OPERATION, error))?;
         let commit = repository.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
-        if oid == branch_tip || commit.parent_ids().any(|parent| descendants.contains(&parent)) {
-            descendants.insert(oid);
+        for parent in commit.parent_ids() {
+            children.entry(parent).or_default().push(oid);
+        }
+    }
+    let mut descendants = BTreeSet::from([branch_tip]);
+    let mut pending = vec![branch_tip];
+    while let Some(oid) = pending.pop() {
+        for child in children.get(&oid).into_iter().flatten() {
+            if descendants.insert(*child) {
+                pending.push(*child);
+            }
         }
     }
     Ok(DescendantScan::Complete(descendants))

@@ -407,7 +407,7 @@ fn side_parent_unrelated_to_the_fork_point_is_not_mistaken_for_the_branch() {
         panic!("expected landed, got {:?}", entry.verdict);
     };
     assert_eq!(evidence.equivalence, BranchContentEquivalence::Reachable);
-    assert_ne!(entry.commits_since_fork, Some(0));
+    assert_eq!(entry.commits_since_fork, None);
 }
 
 #[test]

@@ -5,9 +5,11 @@ repository = "https://github.com/longbridge/gpui-component"
 rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "cff6377e30f0c857681662e7edc7286bf30f5606033390401b0706d7bd930833"
+removed_dirs = ["benches/", "tests/"]
 local_patch = "search_match and search_match_active editor colours paint search matches as outlines instead of selection-derived fills (NGG-3240, NGG-3299)"
 
 [crate.patched_files]
+"Cargo.toml" = "185320fbe4eeaf2a4deac6cbcd4c957ccac2b498019018a8799bf89821009ddc"
 "rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
 "src/input/base/element.rs" = "bf0c00a9f0b95ce93ed68bdf3ce8939bb7a75af00d2fa9d0141df71c3e264d77"
 "src/input/editor/highlighting.rs" = "f20e41738b704487de3f8e695bddf2e3a16bf17f262f35b86c7b90b3050a36c4"
@@ -20,6 +22,7 @@ repository = "https://github.com/longbridge/gpui-component"
 rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "45bbfdba0efa392190f2fd446ec311325302eb047d5ce45dc1bcf189cb18f5eb"
+removed_dirs = ["tests/"]
 local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin (NGG-3206); search_match and search_match_active theme colours (NGG-3240, NGG-3299); Input drops the focus_ring_style glow and keeps the 1px focused border (NGG-3757)"
 
 [crate.patched_files]
@@ -45,10 +48,12 @@ repository = "https://github.com/longbridge/gpui-component"
 rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "956a9864880e1f230e274a74cea8006e5018b8af383ad7bbd30b6b18254a97a9"
+removed_dirs = ["examples/", "tests/"]
 bundled_licence = "ISC"
 local_patch = "gitlab provider icon added for the settings accounts view (NGG-2744)"
 
 [crate.patched_files]
+"Cargo.toml" = "ad84a73880f7940a10e60916a17cba80ae37a7d6fba03a4d51dab79633a9cb9c"
 "assets/icons/gitlab.svg" = "f5a51356d9ed39ef164cf73fc10ee9a82a51e9861baf77adbe198fdc7bac4eec"
 
 [[crate]]
@@ -58,9 +63,11 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "9303c771abf2acff2a96d706f69d9a82088c4770173a07cce88f0002431d887d"
+removed_dirs = ["benches/", "docs/", "examples/", "tests/"]
 local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918)"
 
 [crate.patched_files]
+"Cargo.toml" = "300d810947f1766a63fccee38d07077ab9d9299e8f0bbb91a29bacbf1baad1b7"
 "rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
 "src/elements/anchored.rs" = "935675e037f89fbd6854eb02dec4cf010a711c2ed2abc515f0d8fbfd5f26bf1c"
 "src/platform.rs" = "ae651e54ee0ebe30c581c8e473fd79cde4f8b465de24929372b0e31c02a98b12"
@@ -137,6 +144,11 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "ee1c52959baa6834db3183e86affe70242ca90b4fc64ed2ae6dd689a799ce78e"
+removed_dirs = ["tests/"]
+local_patch = "[[bench]], [[test]] and [[example]] targets removed with their trimmed directories (NGG-2278)"
+
+[crate.patched_files]
+"Cargo.toml" = "e683e0291067cdd707ba903e2e968d9da8d82455ab824b99a6d9573e42035948"
 
 [[crate]]
 name = "gpui-pre-platform"
@@ -145,9 +157,11 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "175f55bd6a80ea3bb0cf44d9ba454a3312381d66e702b3b5e99f73a7ca1738ee"
+removed_dirs = ["benches/"]
 local_patch = "rustfmt.toml pins edition 2024 so workspace formatting leaves the vendored sources untouched (NGG-2274)"
 
 [crate.patched_files]
+"Cargo.toml" = "a3ce2bfb6f538980b7ff76b1c3c0d57a4a8cf33bed55ae5a38ab650289d02878"
 "rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
 
 [[crate]]
@@ -197,6 +211,7 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "211cf352de1a0b0c9bea3f105df5572ce1d2c899389b924a888e5af36b50f93d"
+removed_dirs = ["benches/"]
 local_patch = "read_texture_to_image shared readback and WgpuRenderer::render_to_image compiled outside test-support, image dependency no longer optional (NGG-3756)"
 
 [crate.patched_files]

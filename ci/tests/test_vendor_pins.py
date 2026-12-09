@@ -97,6 +97,19 @@ class VendorPinTests(unittest.TestCase):
                        f'"src/lib.rs" = "{pins.sha256(ARCHIVED["src/lib.rs"])}"\n')
         self.assertIn('equals the archive', '\n'.join(Fixture(declare=declaration).run()[2]))
 
+    def test_declared_removal_passes_and_must_be_absent_and_archived(self):
+        removed = {'tests/t.rs': b'fn t() {}\n'}
+        declare = 'removed_dirs = ["tests/"]\n'
+        fixture = Fixture()
+        archive = crate_archive(ARCHIVED | removed)
+        (fixture.archives / f'{CRATE}-{VERSION}.crate').write_bytes(archive)
+        fixture.write_pins(pins.sha256(archive), declare)
+        self.assertEqual(fixture.run()[2], [])
+        (fixture.vendor / CRATE / 'tests').mkdir()
+        (fixture.vendor / CRATE / 'tests/t.rs').write_bytes(removed['tests/t.rs'])
+        self.assertIn('declared removed but present', '\n'.join(fixture.run()[2]))
+        self.assertIn('not in the archive', '\n'.join(Fixture(declare=declare).run()[2]))
+
     def test_archive_hash_mismatch_fails(self):
         fixture = Fixture()
         fixture.write_pins('0' * 64, '')

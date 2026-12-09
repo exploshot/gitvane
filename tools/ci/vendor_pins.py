@@ -12,7 +12,7 @@ VENDOR_ROOT = ROOT / 'vendor'
 CRATES_DOWNLOAD_URL = 'https://static.crates.io/crates'
 DOWNLOAD_TIMEOUT_SECONDS = 120
 ARCHIVE_SUFFIX = '.crate'
-ARCHIVE_ONLY_FILES = frozenset({'Cargo.toml.orig'})
+ARCHIVE_ONLY_FILES = frozenset({'Cargo.toml.orig', 'Cargo.lock'})
 
 
 def sha256(data):
@@ -72,8 +72,16 @@ def drift(crate, archived, vendored):
     findings = []
     if bool(crate.get('local_patch')) != bool(patched):
         findings.append(f'{name}: local_patch and patched_files must be declared together')
+    removed = crate.get('removed_dirs', [])
+    for prefix in removed:
+        if not any(path.startswith(prefix) for path in archived):
+            findings.append(f'{name}: removed directory {prefix} is not in the archive')
+        findings.extend(f'{name}: {path} is declared removed but present'
+                        for path in sorted(vendored) if path.startswith(prefix))
     for path in sorted(archived.keys() | vendored.keys() | patched.keys()):
         actual = vendored.get(path)
+        if actual is None and path in archived and path.startswith(tuple(removed)):
+            continue
         if path in patched:
             if patched[path] == archived.get(path):
                 findings.append(f'{name}: {path} is declared patched but equals the archive')

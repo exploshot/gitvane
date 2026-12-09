@@ -204,6 +204,7 @@ fn pr_inbox_command_tree_and_existing_commands_parse() {
     let mut scoped = PrCommand::Inbox {
         command: InboxCommand::List {
             bucket: gitvane_cli::commands::pr::InboxBucketArg::Authored,
+            state: gitvane_cli::commands::pr::PrStateArg::Open,
             limit: 1,
             provider_account_id: None,
             include_drafts: false,

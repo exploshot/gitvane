@@ -127,7 +127,11 @@ fn a_cursor_is_bound_to_its_scope_and_bucket() {
             .verify(&other, PrInboxBucket::ReviewRequested, PrInboxStateScope::Open)
             .is_err_and(|e| is_validation(&e))
     );
-    assert!(cursor.verify(&owner, PrInboxBucket::Authored).is_err_and(|e| is_validation(&e)));
+    assert!(
+        cursor
+            .verify(&owner, PrInboxBucket::Authored, PrInboxStateScope::Open)
+            .is_err_and(|e| is_validation(&e))
+    );
 }
 
 #[test]

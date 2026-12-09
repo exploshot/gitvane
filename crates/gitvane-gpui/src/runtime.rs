@@ -3707,7 +3707,7 @@ async fn resolve_revision(
     revision: String,
 ) -> Result<String> {
     session
-        .load(path.to_path_buf(), ReadOperation::ResolveRevision { revision })
+        .read(path.to_path_buf(), ReadOperation::ResolveRevision { revision })
         .await?
         .into_resolve_revision()
 }
@@ -3731,7 +3731,7 @@ async fn history_range(
         oneline: false,
         cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
     };
-    let page = session.load(path, operation).await?.into_log_page()?;
+    let page = session.read(path, operation).await?.into_log_page()?;
     Ok(HistorySearchOutcome {
         examined: u32::try_from(page.nodes.len())
             .map_err(|error| Error::Validation { reason: error.to_string() })?,

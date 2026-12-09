@@ -183,23 +183,7 @@ impl RunServices {
                     None
                 } else if unavailable
                     && !(record.run.state == RunState::RecoveryBlocked
-                        && matches!(
-                            record.run.failure.as_ref(),
-                            Some(
-                                RunFailure::InboxDeliveryFailed
-                                    | RunFailure::InboxRelayUnavailable
-                                    | RunFailure::InboxRelayExited { .. }
-                                    | RunFailure::AgentCliExited { .. }
-                                    | RunFailure::RunnerLost
-                                    | RunFailure::RunnerStageFailed { .. }
-                                    | RunFailure::RunnerHostRejected { .. }
-                                    | RunFailure::RunnerExitCode { .. }
-                                    | RunFailure::RunnerFailed
-                                    | RunFailure::EgressSocketStalled
-                                    | RunFailure::OutputInvalid { .. }
-                                    | RunFailure::InboxProtocolRejected
-                            )
-                        ))
+                        && record.run.failure.as_ref().is_some_and(is_inbox_recoverable_failure))
                 {
                     match record.run.state {
                         RunState::RecoveryBlocked
@@ -243,20 +227,11 @@ impl RunServices {
                         {
                             Some(if record.run.state == RunState::Cancelling {
                                 RunTransition::confirmed_cancellation(&record.run)
-                            } else if let Some(
-                                failure @ (RunFailure::InboxDeliveryFailed
-                                | RunFailure::InboxRelayUnavailable
-                                | RunFailure::InboxRelayExited { .. }
-                                | RunFailure::AgentCliExited { .. }
-                                | RunFailure::RunnerLost
-                                | RunFailure::RunnerStageFailed { .. }
-                                | RunFailure::RunnerHostRejected { .. }
-                                | RunFailure::RunnerExitCode { .. }
-                                | RunFailure::RunnerFailed
-                                | RunFailure::EgressSocketStalled
-                                | RunFailure::OutputInvalid { .. }
-                                | RunFailure::InboxProtocolRejected),
-                            ) = record.run.failure.as_ref()
+                            } else if let Some(failure) = record
+                                .run
+                                .failure
+                                .as_ref()
+                                .filter(|failure| is_inbox_recoverable_failure(failure))
                             {
                                 RunTransition::Failed(failure.clone())
                             } else {
@@ -269,23 +244,11 @@ impl RunServices {
                             None
                         }
                         RunState::RecoveryBlocked
-                            if matches!(
-                                record.run.failure.as_ref(),
-                                Some(
-                                    RunFailure::InboxDeliveryFailed
-                                        | RunFailure::InboxRelayUnavailable
-                                        | RunFailure::InboxRelayExited { .. }
-                                        | RunFailure::AgentCliExited { .. }
-                                        | RunFailure::RunnerLost
-                                        | RunFailure::RunnerStageFailed { .. }
-                                        | RunFailure::RunnerHostRejected { .. }
-                                        | RunFailure::RunnerExitCode { .. }
-                                        | RunFailure::RunnerFailed
-                                        | RunFailure::EgressSocketStalled
-                                        | RunFailure::OutputInvalid { .. }
-                                        | RunFailure::InboxProtocolRejected
-                                )
-                            ) =>
+                            if record
+                                .run
+                                .failure
+                                .as_ref()
+                                .is_some_and(is_inbox_recoverable_failure) =>
                         {
                             None
                         }

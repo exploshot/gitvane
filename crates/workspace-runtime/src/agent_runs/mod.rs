@@ -908,6 +908,24 @@ fn launch_error_transition(error: &Error) -> RunTransition {
     }
 }
 
+fn is_inbox_recoverable_failure(failure: &RunFailure) -> bool {
+    matches!(
+        failure,
+        RunFailure::InboxDeliveryFailed
+            | RunFailure::InboxRelayUnavailable
+            | RunFailure::InboxRelayExited { .. }
+            | RunFailure::AgentCliExited { .. }
+            | RunFailure::RunnerLost
+            | RunFailure::RunnerStageFailed { .. }
+            | RunFailure::RunnerHostRejected { .. }
+            | RunFailure::RunnerExitCode { .. }
+            | RunFailure::RunnerFailed
+            | RunFailure::EgressSocketStalled
+            | RunFailure::OutputInvalid { .. }
+            | RunFailure::InboxProtocolRejected
+    )
+}
+
 fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
     match reason {
         AgentToolingRejection::Denied => RunFailure::ToolDenied,

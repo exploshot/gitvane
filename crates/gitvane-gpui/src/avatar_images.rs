@@ -26,6 +26,7 @@ const REPORTED_LIMIT: usize = 64;
 const MAX_ATTEMPTS: u32 = 3;
 const RETRY_BACKOFF: Duration = Duration::from_secs(2);
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
+const REFRESH_COALESCE: Duration = Duration::from_millis(50);
 
 struct Lru<V> {
     entries: HashMap<String, (u64, V)>,
@@ -107,6 +108,7 @@ struct AvatarImages {
     others: Lru<Settled>,
     pending: HashSet<String>,
     reported: Lru<()>,
+    refresh_queued: bool,
 }
 
 struct AvatarStore(Entity<AvatarImages>);
@@ -128,6 +130,7 @@ pub fn install(
         others: Lru::new(),
         pending: HashSet::new(),
         reported: Lru::new(),
+        refresh_queued: false,
     });
     cx.set_global(AvatarStore(images));
 }
@@ -287,7 +290,24 @@ impl AvatarImages {
         while let Some(evicted) = self.pop_over_budget() {
             cx.drop_image(evicted.image, None);
         }
-        cx.refresh_windows();
+        self.queue_refresh(cx);
+    }
+
+    fn queue_refresh(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.refresh_queued, true) {
+            return;
+        }
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(REFRESH_COALESCE).await;
+            let Some(images) = this.upgrade() else {
+                return;
+            };
+            images.update(cx, |images, cx| {
+                images.refresh_queued = false;
+                cx.refresh_windows();
+            });
+        })
+        .detach();
     }
 
     fn pop_over_budget(&mut self) -> Option<ReadyImage> {

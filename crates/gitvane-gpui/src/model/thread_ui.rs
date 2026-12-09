@@ -92,7 +92,11 @@ fn toggle<T: Ord>(set: &mut BTreeSet<T>, key: T) {
 }
 
 fn opens_by_default(thread: &ReviewThread) -> bool {
-    thread.state != ReviewThreadState::Resolved
+    match thread.state {
+        ReviewThreadState::Resolved => false,
+        ReviewThreadState::Conversation => !thread.started_by_bot(),
+        ReviewThreadState::Unresolved | ReviewThreadState::Outdated => true,
+    }
 }
 
 pub fn thread_slot(threads: &[Arc<ReviewThread>], index: usize) -> Option<usize> {

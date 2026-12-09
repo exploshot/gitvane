@@ -9,8 +9,8 @@ use gpui::{
 
 use crate::atoms::{
     BadgeTone, ButtonKind, CountStyle, IconName, SurfaceVariant, TooltipExt, action_click, badge,
-    button, callout, count_pill, icon_badge, meta_text, muted_text, order_circle, press, press_if,
-    pressable, section_title, side_card, surface, text_action, toned_bar, underline_tab,
+    button, callout, count_pill, icon, icon_badge, meta_text, muted_text, order_circle, press,
+    press_if, pressable, section_title, side_card, surface, text_action, toned_bar, underline_tab,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -161,9 +161,22 @@ fn thread_group_header(state: ReviewThreadState, count: usize) -> Div {
         .children((state == ReviewThreadState::Unresolved).then(step_hint).map(meta_text))
 }
 
-fn thread_location(index: usize, thread: &ReviewThread, on_action: &ReviewHandler) -> AnyElement {
+fn thread_location(
+    index: usize,
+    thread: &ReviewThread,
+    open: bool,
+    on_action: &ReviewHandler,
+) -> AnyElement {
+    let chevron = if open { IconName::ChevronDown } else { IconName::ChevronRight };
+    let preview = (!open).then(|| thread.last_preview()).flatten();
     pressable(
-        thread_header(thread),
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(icon(chevron, theme::palette().text_muted))
+            .child(thread_header(thread).flex_1().min_w_0())
+            .children(preview.map(|text| meta_text(text).min_w_0().truncate())),
         review_thread_id(index),
         press_if(thread.path.is_some(), action_click(on_action, ReviewAction::RevealThread(index))),
     )
@@ -192,7 +205,7 @@ fn thread_card(
         .gap_2()
         .p_2()
         .min_h(px(theme::REVIEW_THREAD_MIN_HEIGHT_PX))
-        .child(thread_location(index, thread, on_action))
+        .child(thread_location(index, thread, true, on_action))
         .children(face.comments())
 }
 
@@ -322,7 +335,7 @@ fn thread_list_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<An
                 if props.thread_ui.is_open(thread, index) {
                     thread_card(index, thread, props.thread_ui, on_action).into_any_element()
                 } else {
-                    thread_location(index, thread, on_action)
+                    thread_location(index, thread, false, on_action)
                 }
             });
             std::iter::once(header).chain(rows).collect::<Vec<_>>()

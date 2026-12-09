@@ -54,7 +54,6 @@ pub(crate) const GITLAB_QUERY_STATE_ALL: &str = "all";
 const GITLAB_QUERY_MERGE_STATUS_RECHECK_KEY: &str = "with_merge_status_recheck";
 const GITLAB_QUERY_MERGE_STATUS_RECHECK: &str = "true";
 const GITLAB_INCLUDE_RETRIED: &str = "true";
-const GITLAB_MAX_JOB_ATTEMPT_PAGES: usize = 5;
 const GITLAB_CAPPED_CHANGES_COUNT: &str = "1000+";
 const GITLAB_MERGE_WEB_ROOT: &str = "-";
 const GITLAB_MERGE_WEB_SEGMENT: &str = "merge_requests";
@@ -1099,23 +1098,7 @@ impl GitlabAdapter {
         expected_head: &str,
         cursor: PageCursor,
     ) -> Result<Page<CheckRun>> {
-        let mut page =
-            self.jobs_with_history(repository, pipeline, expected_head, cursor, true).await?;
-        let mut fetched = 1;
-        while let Some(next) = page.cursor() {
-            if fetched == GITLAB_MAX_JOB_ATTEMPT_PAGES {
-                return Err(wire::rejected("job attempt pages"));
-            }
-            let following =
-                self.jobs_with_history(repository, pipeline, expected_head, next, true).await?;
-            page.items.extend(following.items);
-            page.next = following.next;
-            page.rate_limit = following.rate_limit;
-            page.visited_pages = following.visited_pages;
-            fetched += 1;
-        }
-        number_job_attempts(&mut page.items)?;
-        Ok(page)
+        self.jobs_with_history(repository, pipeline, expected_head, cursor, true).await
     }
 
     async fn jobs_with_history(
@@ -1986,7 +1969,7 @@ pub fn parse_job(value: &Value, expected_head: &str) -> Result<CheckRun> {
     })
 }
 
-fn number_job_attempts(jobs: &mut [CheckRun]) -> Result<()> {
+pub fn number_job_attempts(jobs: &mut [CheckRun]) -> Result<()> {
     let ids = jobs
         .iter()
         .map(|job| job.id.parse::<u64>().map_err(|_| wire::rejected("job id")))

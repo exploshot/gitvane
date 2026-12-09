@@ -98,6 +98,8 @@ const FETCH_REMOTE_UNSUPPORTED: &str = "fetch without REMOTE requires a local gv
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
+const PATH_ARGUMENT_HOLDS_SEVERAL: &str =
+    "path argument contains whitespace and cannot be read; pass each path as its own argument";
 const PATH_CONTAINS_NUL: &str = "path must not contain NUL";
 const CURRENT_DIRECTORY_PATHSPEC: &str = ".";
 const CURRENT_DIRECTORY_PREFIX: &str = "./";
@@ -377,6 +379,9 @@ impl Target {
                     if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
                 {
                     Ok(false)
+                }
+                Err(_) if value.contains(char::is_whitespace) => {
+                    Err(Error::Validation { reason: PATH_ARGUMENT_HOLDS_SEVERAL.to_owned() }.into())
                 }
                 Err(error) => Err(Error::Repo {
                     operation: PATH_ARGUMENT_OPERATION,

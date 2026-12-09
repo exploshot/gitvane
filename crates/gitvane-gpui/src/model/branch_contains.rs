@@ -9,6 +9,7 @@ use super::repository::{
 };
 
 const CONTAINS_PREFIX: &str = "contains:";
+pub const BRANCH_CONTAINS_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
 
 pub fn contains_revision(filter: &str) -> Option<&str> {
     let revision = filter.trim().strip_prefix(CONTAINS_PREFIX)?.trim();

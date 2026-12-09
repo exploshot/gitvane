@@ -62,28 +62,28 @@ use crate::jobs::{
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette,
-    CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
-    CompareField, CompareFiles, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
-    ContainsFilter, ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyConfigDialog,
-    DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffMode,
-    DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey, FileLocation, FindState,
-    GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView,
-    GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind,
-    InsightsModel, IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
-    LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel,
-    ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction, OperationsModel,
-    OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest, PaletteStep, PurgeAction,
-    RangeSummary, RebaseDraft, RefRowView, RefSection, RefSectionKind, ReleaseModel,
-    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
-    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
-    RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT,
-    SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel,
-    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention, StackModel,
-    StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu, TaskBase,
-    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
+    BRANCH_CONTAINS_DEBOUNCE, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel,
+    CommandAction, CommandPalette, CommandsModel, CommitCard, CommitDrafts, CommitHeader,
+    CommitMoment, CommitSelection, CompareField, CompareFiles, CompareForm, ComposerField,
+    ComposerModel, ComposerRefusal, ContainsFilter, ContextAction, ContextIntent, ContextLoad,
+    ContextMenu, DependencyConfigDialog, DependencyInsightsModel, DetailEffect, DetailModel,
+    DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
+    DivergenceKey, FileLocation, FindState, GraphColumn, GraphColumns, GraphHover, GraphInsights,
+    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel,
+    HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill, IssuesModel, LineAnchor,
+    Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
+    ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
+    OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest,
+    PaletteStep, PurgeAction, RangeSummary, RebaseDraft, RefRowView, RefSection, RefSectionKind,
+    ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
+    SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention,
+    StackModel, StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu,
+    TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
     current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
     saved_view_id, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
     unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
@@ -2015,7 +2015,8 @@ impl RepositoryView {
         let Some(target) = self.compare_files.target().cloned() else {
             return;
         };
-        let loading = self.runtime.diff_stats(self.path.clone(), target, self.compare_files.limited_paths());
+        let loading =
+            self.runtime.diff_stats(self.path.clone(), target, self.compare_files.limited_paths());
         self.spawn_tracked(copy::JOB_LOADING_STATS, loading, cx, move |view, outcome, cx| {
             if let Some(Err(error)) = view.compare_files.apply_stats(generation, outcome) {
                 push_note(&view.messages, copy::DETAIL_STATS_FAILED, Some(error.to_string()), cx);
@@ -2519,7 +2520,8 @@ impl RepositoryView {
             WorkingTarget::Inspected => self.shown_path(),
         };
         let staged = self.runtime.diff_stats(path.clone(), DiffTarget::IndexToHead, Vec::new());
-        let unstaged = self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex, Vec::new());
+        let unstaged =
+            self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex, Vec::new());
         let loading = async move {
             match (staged.await, unstaged.await) {
                 (Err(error), Err(_)) => Err(error),
@@ -4143,11 +4145,9 @@ impl RepositoryView {
         };
         self.branch_contains_debounce =
             Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                cx.background_executor().timer(theme::BRANCH_CONTAINS_DEBOUNCE).await;
+                cx.background_executor().timer(BRANCH_CONTAINS_DEBOUNCE).await;
                 if let Some(view) = this.upgrade() {
-                    view.update(cx, |view, cx| {
-                        view.scan_branch_contains(generation, revision, cx)
-                    });
+                    view.update(cx, |view, cx| view.scan_branch_contains(generation, revision, cx));
                 }
             }));
     }

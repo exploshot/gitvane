@@ -167,7 +167,7 @@ pub use agent_task_draft::{
     TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
-pub use branch_contains::{ContainsFilter, contains_revision};
+pub use branch_contains::{BRANCH_CONTAINS_DEBOUNCE, ContainsFilter, contains_revision};
 pub use check_log::{CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step};
 pub use check_log_parse::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,

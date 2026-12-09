@@ -668,7 +668,6 @@ pub const JOB_HISTORY_LIMIT: usize = 5;
 pub const MESSAGE_INSIGHTS_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 pub const WATCH_REFRESH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(20);
 pub const WATCH_REFRESH_MAX_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
-pub const BRANCH_CONTAINS_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const MESSAGE_INSIGHTS_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const MESSAGE_INSIGHTS_MAX_RETRIES: u32 = 30;
 pub const READ_FAILURE_RETRIES: u32 = 1;

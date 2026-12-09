@@ -514,16 +514,6 @@ async fn read_listing<T: Send + 'static>(
     Listing::from_read(read_retried(session, path, operation, extract).await)
 }
 
-async fn resolve_head(session: &Arc<DashboardSession>, path: &Path) -> Result<String> {
-    session
-        .load(
-            path.to_path_buf(),
-            ReadOperation::ResolveRevision { revision: HEAD_REVISION.to_owned() },
-        )
-        .await?
-        .into_resolve_revision()
-}
-
 async fn read_worktree_listing(
     session: &Arc<DashboardSession>,
     path: &Path,
@@ -1807,7 +1797,9 @@ impl RepositoryRuntime {
 
     pub fn head_oid(&self, path: PathBuf) -> RuntimeFuture<String> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move { resolve_head(&session, &path).await })
+        run_on(&self.handle, async move {
+            resolve_revision(&session, &path, HEAD_REVISION.to_owned()).await
+        })
     }
 
     pub fn submodule_history(
@@ -2653,7 +2645,7 @@ impl RepositoryRuntime {
         revision: String,
     ) -> RuntimeFuture<Vec<BranchRef>> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             session
                 .load(path, ReadOperation::BranchesContaining { revision })
                 .await?
@@ -2669,11 +2661,9 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             if let Some((base, head)) = commit_range(&request.pattern) {
-                let base = resolve_revision(&session, &path, base.to_owned()).await;
-                let head = resolve_revision(&session, &path, head.to_owned()).await;
-                if let (Ok(base), Ok(head)) = (base, head) {
-                    return history_range(&session, path, base, head).await;
-                }
+                let base = resolve_revision(&session, &path, base.to_owned()).await?;
+                let head = resolve_revision(&session, &path, head.to_owned()).await?;
+                return history_range(&session, path, base, head).await;
             }
             session
                 .load(path, ReadOperation::HistorySearch { request })

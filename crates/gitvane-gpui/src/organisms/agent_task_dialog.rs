@@ -11,15 +11,17 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_TASK_BASE_CLEAR_ID, AGENT_TASK_BASE_ID, AGENT_TASK_BRANCH_ID, AGENT_TASK_CANCEL_ID,
-    AGENT_TASK_DIALOG_SELECTOR, AGENT_TASK_HEAD_ID, AGENT_TASK_INSTRUCTIONS_ID,
-    AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID, agent_task_kind_id,
+    AGENT_TASK_BASE_BRANCH_ID, AGENT_TASK_BASE_CLEAR_ID, AGENT_TASK_BASE_ID, AGENT_TASK_BRANCH_ID,
+    AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_SELECTOR, AGENT_TASK_HEAD_ID,
+    AGENT_TASK_INSTRUCTIONS_ID, AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID, agent_task_kind_id,
 };
 use crate::model::{
     AgentRunAction, AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, TASK_FIELD_COUNT,
     TASK_KINDS, TaskField, TaskKind, TaskKindOption,
 };
-use crate::molecules::{disabled_radio_row, inspector_field_row, labeled_input, radio_row};
+use crate::molecules::{
+    SelectState, disabled_radio_row, inspector_field_row, labeled_input, radio_row, select_row,
+};
 use crate::organisms::{FocusTrap, modal_frame_sized};
 use crate::theme;
 
@@ -103,6 +105,26 @@ fn review_target_picker(
         .children(fields.iter().map(|field| task_field(draft, *field, on_action)))
 }
 
+fn base_branch_select(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {
+    let value = match draft.base_branch() {
+        Some(branch) => branch,
+        None => copy::AGENT_TASK_BASE_BRANCH_DETACHED,
+    };
+    select_row(
+        AGENT_TASK_BASE_BRANCH_ID,
+        copy::AGENT_TASK_BASE_BRANCH_LABEL,
+        value.to_owned(),
+        SelectState { open: draft.branch_menu(), enabled: true },
+        AgentRunAction::SetTaskBranchMenu,
+        draft
+            .branches()
+            .iter()
+            .map(|branch| (branch.clone(), AgentRunAction::PickTaskBranch(branch.clone())))
+            .collect(),
+        on_action,
+    )
+}
+
 fn task_panel(
     draft: &AgentTaskDraft,
     repository: &Path,
@@ -128,6 +150,7 @@ fn task_panel(
                 )),
             )
         }))
+        .children((!draft.branches().is_empty()).then(|| base_branch_select(draft, on_action)))
         .children(TASK_KINDS.iter().map(|option| kind_row(option, draft, on_action)))
         .children(match draft.kind() {
             TaskKind::Reviewer(target) => Some(review_target_picker(draft, target, on_action)),

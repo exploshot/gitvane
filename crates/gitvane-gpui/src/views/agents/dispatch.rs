@@ -32,6 +32,23 @@ impl AgentsView {
         }
     }
 
+    pub(super) fn load_task_branches(&mut self, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository.as_ref() else {
+            return;
+        };
+        let path = match self.task.as_ref().and_then(AgentTaskDraft::base) {
+            Some(base) => base.path().to_path_buf(),
+            None => repository.clone(),
+        };
+        let work = self.runs_backend.branches(path);
+        self.runs_job(
+            RunsJob::load(Some(copy::JOB_LOADING_TASK_BRANCHES)),
+            work,
+            |view, branches, _| view.update_task(|draft| draft.set_branches(branches)),
+            cx,
+        );
+    }
+
     pub(super) fn release_task(&mut self) {
         self.update_task(|draft| draft.set_pending(false));
     }

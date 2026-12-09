@@ -434,6 +434,8 @@ pub enum AgentRunAction {
     SubmitTask,
     CloseTask,
     ClearTaskBase,
+    SetTaskBranchMenu(bool),
+    PickTaskBranch(String),
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {

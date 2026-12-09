@@ -112,7 +112,7 @@ mod terminal;
 
 pub use artifacts::*;
 pub use egress::*;
-pub use inbox::*;
+use inbox::*;
 pub use output::*;
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;

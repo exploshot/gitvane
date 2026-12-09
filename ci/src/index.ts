@@ -1470,7 +1470,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
     if (lane !== undefined) {
-      rust = rust.withExec([...LANE_TARGETS, lane.packageName, ...lane.testTargets])
+      await this.rustToolchainContainer(source, sizing.cargoJobs)
+        .withExec([...LANE_TARGETS, lane.packageName, ...lane.testTargets])
+        .sync()
     }
     rust = rust
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])

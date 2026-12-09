@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 import re
 import subprocess
 import sys
@@ -60,7 +61,10 @@ def declared_test_targets(package):
             for entry in manifest.get('test', [])}
 
 
-CONSOLIDATED_MODULE = re.compile(r'^mod (\w+);$', re.MULTILINE)
+CONSOLIDATED_MODULE = re.compile(r'^mod (\w+);$')
+PATH_ATTRIBUTE = re.compile(r'^#\[path = "([^"]+)"\]$')
+TEST_ATTRIBUTE = re.compile(r'#\[(?:\w+::)*test\b')
+CHILD_MODULE = re.compile(r'^\s*(?:pub )?mod \w+;', re.MULTILINE)
 
 
 def consolidated_source(package):
@@ -68,8 +72,33 @@ def consolidated_source(package):
     return Path(root) / 'tests' / directory / 'main.rs'
 
 
+def module_source(main, name, attributes):
+    for attribute in attributes:
+        declared = PATH_ATTRIBUTE.match(attribute)
+        if declared:
+            return Path(os.path.normpath(main.parent / declared.group(1)))
+    flat = main.parent / f'{name}.rs'
+    return flat if flat.exists() else main.parent / name / 'mod.rs'
+
+
+def declares_tests(source):
+    text = source.read_text()
+    return bool(TEST_ATTRIBUTE.search(text) or CHILD_MODULE.search(text))
+
+
 def consolidated_modules(package):
-    return CONSOLIDATED_MODULE.findall(consolidated_source(package).read_text())
+    main = consolidated_source(package)
+    modules = []
+    attributes = []
+    for line in main.read_text().splitlines():
+        if line.startswith('#['):
+            attributes.append(line)
+            continue
+        declared = CONSOLIDATED_MODULE.match(line)
+        if declared and declares_tests(module_source(main, declared.group(1), attributes)):
+            modules.append(declared.group(1))
+        attributes = []
+    return modules
 
 
 def module_exists(package, module):

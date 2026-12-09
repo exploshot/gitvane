@@ -28,7 +28,7 @@ query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String,
         mergeable
         statusCheckRollup { state contexts {
           checkRunCountsByState { state count } statusContextCountsByState { state count } } }
-        stackEntry { position stack { number } }
+        stackEntry { position stack { number size } }
         reviewDecision
         updatedAt
         createdAt

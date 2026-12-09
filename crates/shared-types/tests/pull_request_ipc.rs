@@ -223,6 +223,7 @@ fn provider_display_fields_and_unavailable_values_round_trip_through_ipc() {
         }]),
         description: Some("Review this change".to_owned()),
         stack_position: Some(2),
+        stack_size: Some(3),
         stack_name: None,
         created_at: Some(1_700_000_000),
         mergeability: Some(PullRequestMergeability::Conflicting),

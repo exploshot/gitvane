@@ -17,7 +17,7 @@ query PullRequestSyncProbe($owner: String!, $name: String!, $cursor: String,
         updatedAt
         statusCheckRollup { state contexts {
           checkRunCountsByState { state count } statusContextCountsByState { state count } } }
-        stackEntry { position stack { number } }
+        stackEntry { position stack { number size } }
       }
       pageInfo { hasNextPage endCursor }
     }

@@ -203,7 +203,7 @@ fn inbox_fields(node: InboxNode) -> Result<(PullRequestFields, InboxRepository)>
             .status_check_rollup
             .map(|rollup| inbox_scalars::rollup(rollup.state).map(Ci::state_only))
             .transpose()?,
-        stack: node.stack_entry.map(|_| Stack { position: None, number: None }),
+        stack: node.stack_entry.map(|_| Stack { position: None, number: None, size: None }),
         review_decision: node.review_decision.map(inbox_scalars::review_decision).transpose()?,
         updated_at: node.updated_at,
         created_at: None,

@@ -315,13 +315,15 @@ impl RowFacts {
             .collect();
         let reviewer_states: Vec<Option<PullRequestReviewerDisplayState>> =
             reviewers.iter().map(|reviewer| reviewer.state).collect();
-        let search_text = [pull_request.number.to_string(), pull_request.title.clone()]
-            .into_iter()
-            .chain(pull_request.author.clone())
-            .chain(display.labels.iter().flatten().map(|label| label.name.clone()))
-            .collect::<Vec<_>>()
-            .join(TEXT_SEPARATOR);
-        let search_text = fold_case(&search_text);
+        let mut search_text = String::new();
+        let texts = std::iter::once(pull_request.title.as_str())
+            .chain(pull_request.author.as_deref())
+            .chain(display.labels.iter().flatten().map(|label| label.name.as_str()));
+        search_text.push_str(&pull_request.number.to_string());
+        for text in texts {
+            search_text.push_str(TEXT_SEPARATOR);
+            search_text.extend(text.chars().flat_map(char::to_lowercase));
+        }
         Self {
             author: pull_request.author.as_deref().map(str::to_lowercase),
             base: display.base_branch.as_deref().map(str::to_lowercase),

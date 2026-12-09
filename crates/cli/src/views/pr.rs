@@ -374,6 +374,7 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
             gitvane_core::pull_requests::stack_designation(
                 display.stack_name.as_deref(),
                 display.stack_position,
+                display.stack_size,
             )
             .as_deref(),
         ),

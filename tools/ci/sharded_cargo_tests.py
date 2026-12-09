@@ -63,7 +63,7 @@ def declared_test_targets(packages):
     return {(package['name'], target['name'])
             for package in packages.values() if package['name'] != EXCLUDED_PACKAGE
             for target in package['targets']
-            if 'test' in target['kind'] and not target['required-features']}
+            if 'test' in target['kind'] and not target.get('required-features')}
 
 
 def test_names(executable, cwd):
@@ -280,7 +280,10 @@ def prepare(path, mode, root_tests=(), package=None, target=None):
     if not built:
         raise ValueError('Cargo compiled no test binaries')
     if mode == 'workspace':
-        lost = declared_test_targets(packages) - built_test_targets
+        declared = declared_test_targets(packages)
+        if not declared:
+            raise ValueError(f'{mode}: cargo metadata declared no integration test targets')
+        lost = declared - built_test_targets
         if lost:
             raise ValueError(f'{mode}: declared integration test targets not built: '
                              f'{sorted(lost)}')

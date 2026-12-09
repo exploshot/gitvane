@@ -808,7 +808,8 @@ fn relative_gitdir_of_vanished_agent_worktree_is_typed_registered() {
     let fixture = Fixture::new();
     let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
         .expect("worktree must be created");
-    std::fs::remove_dir_all(&identity.canonical_path).expect("checkout must vanish");
+    let run_directory = identity.canonical_path.parent().expect("run directory");
+    std::fs::remove_dir_all(run_directory).expect("run directory must vanish");
     let admin =
         std::fs::read_dir(fixture.repo_path.join(GIT_DIRECTORY).join(ADMIN_WORKTREES_DIRECTORY))
             .expect("admin directory must list")

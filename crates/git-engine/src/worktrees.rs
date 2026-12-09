@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 #[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};

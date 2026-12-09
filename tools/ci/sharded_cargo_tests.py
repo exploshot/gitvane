@@ -60,9 +60,10 @@ def package_metadata():
 
 
 def declared_test_targets(packages):
-    return sum('test' in target['kind']
-               for package in packages.values() if package['name'] != EXCLUDED_PACKAGE
-               for target in package['targets'])
+    return {(package['name'], target['name'])
+            for package in packages.values() if package['name'] != EXCLUDED_PACKAGE
+            for target in package['targets']
+            if 'test' in target['kind'] and not target['required-features']}
 
 
 def test_names(executable, cwd):
@@ -229,6 +230,7 @@ def prepare(path, mode, root_tests=(), package=None, target=None):
                '--no-run', '--message-format=json']
     process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
     built = {}
+    built_test_targets = set()
     runtime_executables = set()
     out_dirs = set()
     for line in process.stdout:
@@ -270,14 +272,18 @@ def prepare(path, mode, root_tests=(), package=None, target=None):
         if str(executable) in built:
             raise ValueError(f'duplicate test executable: {executable}')
         built[str(executable)] = binary
+        if 'test' in artifact['target']['kind']:
+            built_test_targets.add((binary['package'], binary['target']))
     status = process.wait()
     if status:
         raise ValueError(f'cargo test --no-run exited {status}')
     if not built:
         raise ValueError('Cargo compiled no test binaries')
-    if mode == 'workspace' and len(built) < declared_test_targets(packages):
-        raise ValueError(f'{mode}: built {len(built)} test binaries; '
-                         f'Cargo declares {declared_test_targets(packages)} test targets')
+    if mode == 'workspace':
+        lost = declared_test_targets(packages) - built_test_targets
+        if lost:
+            raise ValueError(f'{mode}: declared integration test targets not built: '
+                             f'{sorted(lost)}')
     binaries = []
     for binary in built.values():
         discovered = dict(binary)

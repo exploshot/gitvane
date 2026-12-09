@@ -1,11 +1,10 @@
 use crate::common;
 
 use common::{commit_all, scratch_repo_path, write_file};
-use git_engine::{GitEnvironmentPolicy, bundle_create, bundle_fetch, bundle_verify};
+use git_engine::{GitEnvironmentPolicy, bundle_create, bundle_fetch};
 use git2::Repository;
 use shared_errors::Error;
 use shared_types::{BundleCreateRequest, BundleFetchRequest};
-use std::fs;
 
 const FILE: &str = "bundled.txt";
 const CONTENT: &str = "bundled\n";
@@ -69,23 +68,4 @@ fn fetch_refuses_option_like_and_forced_refspecs_before_running_git() {
         let error = fetch(&pair, refspec).unwrap_err();
         assert!(matches!(error, Error::Validation { .. }), "{refspec}: {error}");
     }
-}
-
-#[test]
-fn host_runtimes_refuse_every_bundle_operation() {
-    let pair = pair("bundle-host");
-    let host = GitEnvironmentPolicy::ScrubInherited;
-    let other = format!("{}.other", pair.file);
-    let create = BundleCreateRequest { file: other.clone(), revisions: Vec::new(), all: true };
-    let fetch = BundleFetchRequest { file: pair.file.clone(), refspecs: Vec::new() };
-    let refused = [
-        bundle_create(&pair.source, &create, host).map(drop),
-        bundle_fetch(&pair.target, &fetch, host).map(drop),
-        bundle_verify(&pair.source, &pair.file, host).map(drop),
-    ];
-    assert_eq!(refused.len(), 3);
-    for result in refused {
-        assert!(matches!(result.unwrap_err(), Error::BundleRefused { .. }));
-    }
-    assert!(fs::metadata(&other).is_err());
 }

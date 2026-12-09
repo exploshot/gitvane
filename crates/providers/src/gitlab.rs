@@ -1750,20 +1750,19 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
         FileChangeKind::Added => None,
         _ => Some(wire::repository_relative_path_field(value, "old_path")?),
     };
-    let mode_change = match (
-        wire::optional_text(value, "a_mode")?,
-        wire::optional_text(value, "b_mode")?,
-    ) {
-        (Some(old), Some(new))
-            if old != new && !matches!(kind, FileChangeKind::Added | FileChangeKind::Removed) =>
-        {
-            Some(ProviderModeChange {
-                old: wire::file_mode(&old, "a_mode")?,
-                new: wire::file_mode(&new, "b_mode")?,
-            })
-        }
-        _ => None,
-    };
+    let mode_change =
+        match (wire::optional_text(value, "a_mode")?, wire::optional_text(value, "b_mode")?) {
+            (Some(old), Some(new))
+                if old != new
+                    && !matches!(kind, FileChangeKind::Added | FileChangeKind::Removed) =>
+            {
+                Some(ProviderModeChange {
+                    old: wire::file_mode(&old, "a_mode")?,
+                    new: wire::file_mode(&new, "b_mode")?,
+                })
+            }
+            _ => None,
+        };
     Ok(ChangedFile {
         path: wire::repository_relative_path_field(value, "new_path")?,
         previous_path,

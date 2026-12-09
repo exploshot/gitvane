@@ -85,7 +85,10 @@ pub fn bounded_text(raw: &str, field: &str) -> Result<String> {
 }
 
 pub fn file_mode(raw: &str, field: &str) -> Result<String> {
-    if raw.len() > MAX_FILE_MODE_DIGITS || !raw.bytes().all(|byte| (b'0'..=b'7').contains(&byte)) {
+    if raw.is_empty()
+        || raw.len() > MAX_FILE_MODE_DIGITS
+        || !raw.bytes().all(|byte| (b'0'..=b'7').contains(&byte))
+    {
         return Err(rejected(field));
     }
     Ok(raw.to_owned())

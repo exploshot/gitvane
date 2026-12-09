@@ -1549,8 +1549,10 @@ impl ProviderReviewModel {
         let metadata = metadata_change(file);
         match (file.patch.as_deref(), metadata) {
             (Some(patch), Some(change)) if patch.is_empty() => Some(change),
-            (None, Some(change)) => Some(change),
-            (None, None) => Some(SharedString::from(copy::REVIEW_PATCH_UNAVAILABLE)),
+            (None, Some(change)) if file.additions.zip(file.deletions) == Some((0, 0)) => {
+                Some(change)
+            }
+            (None, _) => Some(SharedString::from(copy::REVIEW_PATCH_UNAVAILABLE)),
             _ => None,
         }
     }
@@ -1984,11 +1986,10 @@ fn provider_file_of(file: LocalReviewFile) -> Result<ProviderChangedFile> {
 }
 
 fn metadata_change(file: &ProviderChangedFile) -> Option<SharedString> {
-    let renamed = file
-        .previous_path
-        .as_ref()
-        .filter(|previous| **previous != file.path)
-        .map(|previous| format!("{previous}{}{}", copy::REVIEW_PATH_CHANGE_SEPARATOR, file.path));
+    let renamed =
+        file.previous_path.as_ref().filter(|previous| **previous != file.path).map(|previous| {
+            format!("{previous}{}{}", copy::REVIEW_PATH_CHANGE_SEPARATOR, file.path)
+        });
     let mode = file.mode_change.as_ref().map(|change| {
         format!(
             "{}{}{}{}",

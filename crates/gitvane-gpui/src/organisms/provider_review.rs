@@ -769,11 +769,11 @@ fn centre(props: &ReviewWorkspace<'_>, diff: Div) -> Div {
             empty_state(copy::REVIEW_FILES_EMPTY, None, REVIEW_FILES_EMPTY_SELECTOR).p_3()
         }));
     }
-    match (props.selected, props.notice.clone()) {
+    match (props.selected, props.notice.as_ref()) {
         (None, _) => column
             .child(empty_state(copy::REVIEW_SELECT_FILE, None, REVIEW_SELECT_FILE_SELECTOR).p_3()),
         (Some(_), Some(line)) => {
-            column.child(empty_state(line, None, REVIEW_NOTICE_SELECTOR).p_3()).child(diff)
+            column.child(empty_state(line.clone(), None, REVIEW_NOTICE_SELECTOR).p_3()).child(diff)
         }
         (Some(_), None) => column.child(diff),
     }

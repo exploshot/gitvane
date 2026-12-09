@@ -594,6 +594,7 @@ define_error_codes! {
     Error::ReviewRepository { .. } => "review_repository", Refused,
     Error::LocalReviewRefused { .. } => "local_review_refused", Refused,
     Error::PullRequestStart { .. } => "pull_request_start", Refused,
+    Error::RepositoryProviderNotLinked => "repository_provider_not_linked", Refused,
     Error::ReviewOrderRules { .. } => "review_order_rules", Refused,
     Error::DependencyInsights { .. } => "dependency_insights", Refused,
     Error::Stack { .. } => "stack", Refused,

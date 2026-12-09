@@ -41,7 +41,7 @@ use crate::model::{
     OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel,
     PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
     ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
-    SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre,
+    SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre,
     failure_detail, is_browsable, node_file, ownership_window_start, patch_download_name,
     sync_outcome, thread_slot,
 };
@@ -125,7 +125,7 @@ pub struct ReviewView {
     drafts: ReviewDrafts,
     thread_compose: Option<ThreadCompose>,
     confirming_pending_delete: bool,
-    threads_writing: HashSet<Option<usize>>,
+    threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
     tree_scroll: ScrollHandle,
     side_scroll: ScrollHandle,
@@ -327,6 +327,7 @@ impl ReviewView {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let generation = self.model.begin();
+        self.threads_writing.clear();
         self.files_settled = false;
         self.load_drafts(cx);
         self.loading = true;
@@ -1161,14 +1162,14 @@ impl ReviewView {
         let saving = self.runtime.set_pull_request_issue(self.model.target().clone(), key, link);
         self.spawn_tracked(copy::JOB_SAVING_REVIEW_ISSUE, saving, cx, move |view, outcome, cx| {
             view.issue_writes_pending = view.issue_writes_pending.saturating_sub(1);
-            if !view.model.admits(generation) {
-                return;
-            }
-            if let Err(error) = outcome {
+            if let Err(error) = outcome
+                && view.model.admits(generation)
+            {
                 view.report(copy::REVIEW_ISSUE_SAVE_FAILED, &error, cx);
             }
             if view.issue_writes_pending == 0 {
-                view.load_stored_issues(generation, cx);
+                let current = view.model.generation();
+                view.load_stored_issues(current, cx);
             }
         });
     }
@@ -1915,24 +1916,32 @@ impl ReviewView {
 
     fn write_thread(&mut self, write: ThreadWrite, cx: &mut Context<Self>) {
         let owns_compose = write.is_compose();
-        let key = write.thread_key();
+        let key = match self.model.write_key(&write) {
+            Ok(key) => key,
+            Err(error) => {
+                self.finish_thread_write(None, owns_compose, false);
+                self.report(copy::THREAD_WRITE_FAILED, &error, cx);
+                return;
+            }
+        };
         let Some(repository) = self.repository(copy::THREAD_WRITE_FAILED, cx) else {
-            self.finish_thread_write(key, owns_compose, false);
+            self.finish_thread_write(None, owns_compose, false);
             return;
         };
-        if key.is_some() && self.threads_writing.contains(&key) {
+        if key != WriteKey::Other && self.threads_writing.contains(&key) {
+            self.finish_thread_write(None, owns_compose, false);
             return;
         }
         let request = match self.model.comment_write(&write, repository, self.current_head()) {
             Ok(request) => request,
             Err(error) => {
-                self.finish_thread_write(key, owns_compose, false);
+                self.finish_thread_write(Some(key.clone()), owns_compose, false);
                 self.report(copy::THREAD_WRITE_FAILED, &error, cx);
                 return;
             }
         };
         self.model.diff_mut().dismiss_prompt();
-        self.threads_writing.insert(key);
+        self.threads_writing.insert(key.clone());
         let writing = self.runtime.write_provider_review_comment(request);
         self.spawn_tracked(
             copy::JOB_WRITING_REVIEW_COMMENT,
@@ -1941,18 +1950,18 @@ impl ReviewView {
             move |view, outcome, cx| {
                 match outcome {
                     Ok(receipt) if receipt.confirmed => {
-                        view.finish_thread_write(key, owns_compose, true);
+                        view.finish_thread_write(Some(key.clone()), owns_compose, true);
                         let generation = view.model.generation();
                         view.load_comments(generation, cx);
                     }
                     Ok(_) => {
-                        view.finish_thread_write(key, owns_compose, false);
+                        view.finish_thread_write(Some(key.clone()), owns_compose, false);
                         let error =
                             Error::Validation { reason: copy::THREAD_WRITE_UNCONFIRMED.to_owned() };
                         view.report(copy::THREAD_WRITE_FAILED, &error, cx);
                     }
                     Err(error) => {
-                        view.finish_thread_write(key, owns_compose, false);
+                        view.finish_thread_write(Some(key.clone()), owns_compose, false);
                         view.report(copy::THREAD_WRITE_FAILED, &error, cx);
                     }
                 }
@@ -1967,8 +1976,10 @@ impl ReviewView {
         }
     }
 
-    fn finish_thread_write(&mut self, key: Option<usize>, owns_compose: bool, confirmed: bool) {
-        self.threads_writing.remove(&key);
+    fn finish_thread_write(&mut self, key: Option<WriteKey>, owns_compose: bool, confirmed: bool) {
+        if let Some(key) = key {
+            self.threads_writing.remove(&key);
+        }
         if !owns_compose {
             return;
         }
@@ -2689,13 +2700,13 @@ impl ReviewView {
                 self.open_thread_compose(target, cx)
             }
             ReviewAction::SubmitProviderPending(action) => {
-                if !self.threads_writing.contains(&None) {
+                if !self.threads_writing.contains(&WriteKey::Pending) {
                     self.write_thread(ThreadWrite::SubmitPending(action), cx)
                 }
             }
             ReviewAction::AskDeleteProviderPending => self.confirming_pending_delete = true,
             ReviewAction::ConfirmDeleteProviderPending => {
-                if !self.threads_writing.contains(&None) {
+                if !self.threads_writing.contains(&WriteKey::Pending) {
                     self.confirming_pending_delete = false;
                     self.write_thread(ThreadWrite::DeletePending, cx)
                 }
@@ -3188,7 +3199,7 @@ impl Render for ReviewView {
                     threads_status: self.model.threads_status(),
                     pending_review: self.model.pending_review(),
                     confirming_pending_delete: self.confirming_pending_delete,
-                    pending_busy: self.threads_writing.contains(&None),
+                    pending_busy: self.threads_writing.contains(&WriteKey::Pending),
                     checks: self.model.checks(),
                     check_runs: self.model.check_runs(),
                     now_seconds: chrono::Utc::now().timestamp(),

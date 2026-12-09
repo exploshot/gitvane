@@ -155,6 +155,13 @@ impl ThreadUi {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum WriteKey {
+    Thread(String),
+    Pending,
+    Other,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadWrite {
     Reply { thread_id: String, root_comment_id: String, body: String },
@@ -172,14 +179,6 @@ pub enum ThreadWrite {
 }
 
 impl ThreadWrite {
-    pub fn thread_key(&self) -> Option<usize> {
-        match self {
-            Self::Resolve { thread } => Some(*thread),
-            Self::Delete(at) | Self::React(at, _) | Self::Minimize(at, _) => Some(at.thread),
-            _ => None,
-        }
-    }
-
     pub fn is_compose(&self) -> bool {
         matches!(
             self,

@@ -72,7 +72,7 @@ use providers::git_config_credentials::GitConfigCredentials;
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
-use shared_errors::{Error, JobCancellationCause, PullRequestStartRejection, Result};
+use shared_errors::{Error, JobCancellationCause, Result};
 use shared_types::ContextTargetState;
 use shared_types::WorktreeStateRead;
 use shared_types::dependency_policy::{DependencyPolicyDraft, DependencyPolicyState, PolicyGroup};
@@ -1127,9 +1127,9 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let repository = resolve_linked_repository(&environment, path).await?.ok_or(
-                Error::PullRequestStart { reason: PullRequestStartRejection::RemoteNotLinked },
-            )?;
+            let repository = resolve_linked_repository(&environment, path)
+                .await?
+                .ok_or(Error::RepositoryProviderNotLinked)?;
             let provider = environment.provider();
             let lookup = get_provider_reference_impl(
                 provider.as_ref(),

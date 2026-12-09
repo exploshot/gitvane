@@ -1038,6 +1038,9 @@ pub enum Error {
     #[error("start pull request refused: {reason}")]
     PullRequestStart { reason: PullRequestStartRejection },
 
+    #[error("the repository has no linked provider remote")]
+    RepositoryProviderNotLinked,
+
     #[error("{table_source} rejected: {reason}")]
     ReviewOrderRules { table_source: ReviewOrderRuleSource, reason: ReviewOrderRulesRejection },
 

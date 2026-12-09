@@ -478,11 +478,12 @@ impl RepositoryScope {
 
     pub fn granted_common_for_path(&self, path: &Path) -> shared_errors::Result<Option<PathBuf>> {
         let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
-        Ok(entries
-            .entries
-            .values()
-            .find(|grant| grant.entry.canonical == path)
-            .and_then(|grant| grant.granted_common.clone()))
+        if let Some(grant) = entries.entries.values().find(|grant| grant.entry.canonical == path) {
+            return Ok(grant.granted_common.clone());
+        }
+        let identity =
+            RepositoryIdentity::from_directory(path).map_err(|_| refuse_repository(path))?;
+        Ok(entries.entries.get(&identity).and_then(|grant| grant.granted_common.clone()))
     }
 
     pub fn has_grant_for_common_directory(

@@ -2353,8 +2353,7 @@ impl Write for ResultBudget {
 }
 fn check_job_result(record: &Record, value: &impl Serialize, maximum: usize) -> Result<(), Error> {
     match record.result_bound.load(Ordering::Acquire) {
-        0 => check_result(value, maximum),
-        declared if declared <= maximum => Ok(()),
+        declared if declared != 0 && declared <= maximum => Ok(()),
         _ => check_result(value, maximum),
     }
 }

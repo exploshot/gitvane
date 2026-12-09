@@ -415,10 +415,11 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             )
         }
         MultiplanCommand::Read { multiplan_id, pr_key, revision, content_hash } => {
+            let pr_id = multiplan_questions::resolve_pr_key(&store, &multiplan_id, &pr_key)?;
             let analysis = multiplan_actions::mark_read_now(
                 &store,
                 &multiplan_id,
-                &pr_key,
+                &pr_id,
                 revision,
                 &content_hash,
             )

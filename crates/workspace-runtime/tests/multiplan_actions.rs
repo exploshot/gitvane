@@ -67,14 +67,14 @@ async fn read_marks_require_exact_revision_and_hash_and_survive_missing_reposito
     let id = &snapshot.multiplan.id;
     let hash = &snapshot.prs[0].content_hash;
     assert!(matches!(
-        mark_read(&store, id, "GV-1", 1, hash, 3).await,
+        mark_read(&store, id, "pr", 1, hash, 3).await,
         Err(Error::MultiplanRevisionStale { .. })
     ));
     assert!(matches!(
-        mark_read(&store, id, "GV-1", 2, "stale", 3).await,
+        mark_read(&store, id, "pr", 2, "stale", 3).await,
         Err(Error::MultiplanRevisionStale { .. })
     ));
-    let read = mark_read(&store, id, "GV-1", 2, hash, 3).await.expect("read missing repository");
+    let read = mark_read(&store, id, "pr", 2, hash, 3).await.expect("read missing repository");
     assert_eq!(read.snapshot.read_marks.len(), 1);
     assert_eq!(read.snapshot.read_marks[0].read_content_hash, *hash);
     assert_eq!(read.unavailable_repositories.len(), 1);

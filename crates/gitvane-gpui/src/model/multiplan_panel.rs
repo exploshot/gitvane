@@ -450,7 +450,7 @@ impl MultiplanTab {
         Ok((!self.busy && !is_read(snapshot, pr)).then(|| {
             (
                 snapshot.multiplan.id.clone(),
-                pr.key.clone(),
+                pr.id.clone(),
                 snapshot.multiplan.revision,
                 pr.content_hash.clone(),
             )

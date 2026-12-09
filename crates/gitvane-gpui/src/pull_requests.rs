@@ -290,13 +290,13 @@ impl PullRequestRuntime {
     pub fn mark_multiplan_read(
         &self,
         id: String,
-        pr_key: String,
+        pr_id: String,
         revision: i64,
         content_hash: String,
     ) -> RuntimeFuture<MultiplanAnalysis> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
-            mark_read_now(environment.store(), &id, &pr_key, revision, &content_hash).await
+            mark_read_now(environment.store(), &id, &pr_id, revision, &content_hash).await
         })
     }
 

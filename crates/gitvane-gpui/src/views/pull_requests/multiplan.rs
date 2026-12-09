@@ -341,19 +341,18 @@ impl PullRequestPanel {
     }
 
     fn mark_multiplan_read(&mut self, cx: &mut Context<Self>) {
-        match self.multiplan.read_request() {
-            Ok(Some(request)) => self.request_multiplan_action(
-                copy::JOB_MARKING_MULTIPLAN_READ,
-                copy::MULTIPLAN_READ_FAILED,
-                Ok(request),
-                |runtime, (id, pr_key, revision, content_hash)| {
-                    runtime.mark_multiplan_read(id, pr_key, revision, content_hash)
-                },
-                cx,
-            ),
-            Ok(None) => {}
-            Err(error) => self.report_error(copy::MULTIPLAN_READ_FAILED, &error, cx),
-        }
+        let Some(request) = self.multiplan.read_request().transpose() else {
+            return;
+        };
+        self.request_multiplan_action(
+            copy::JOB_MARKING_MULTIPLAN_READ,
+            copy::MULTIPLAN_READ_FAILED,
+            request,
+            |runtime, (id, pr_id, revision, content_hash)| {
+                runtime.mark_multiplan_read(id, pr_id, revision, content_hash)
+            },
+            cx,
+        );
     }
 
     pub(super) fn multiplan_graph_key(
@@ -598,12 +597,15 @@ impl PullRequestPanel {
                 panel.multiplan.set_busy(false)?;
                 panel.multiplan.set_analysis(&analysis)
             });
-            if let Err(error) = applied {
-                panel.report_error(failure, &error, cx);
-                if let Err(error) = panel.multiplan.set_busy(false) {
+            match applied {
+                Ok(()) => panel.mark_multiplan_read(cx),
+                Err(error) => {
                     panel.report_error(failure, &error, cx);
+                    if let Err(error) = panel.multiplan.set_busy(false) {
+                        panel.report_error(failure, &error, cx);
+                    }
+                    panel.refresh_multiplan(cx);
                 }
-                panel.refresh_multiplan(cx);
             }
         });
         cx.notify();

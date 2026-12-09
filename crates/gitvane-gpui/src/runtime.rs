@@ -40,8 +40,7 @@ use gitvane_core::provider_commands::{
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::pull_request_issue_links::{
-    connected_pull_request_scope, link_pull_request_issue_impl, list_pull_request_issues_impl,
-    unlink_pull_request_issue_impl,
+    connected_pull_request_scope, set_pull_request_issue,
 };
 use gitvane_core::pull_request_sync::SyncProgressSender;
 use gitvane_core::pull_request_teams::{ConnectionViewerTeams, load_stored_viewer_teams};
@@ -91,7 +90,6 @@ use shared_types::provider::{
     ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
-use shared_types::pull_request_issue_links::PullRequestIssueScope;
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
@@ -834,19 +832,6 @@ pub enum PolicyOutcome {
     Extended(i64),
 }
 
-async fn review_issue_scope(
-    environment: &ProviderEnvironment,
-    target: ReviewTarget,
-) -> Result<PullRequestIssueScope> {
-    connected_pull_request_scope(
-        environment.provider(),
-        &target.connection_id,
-        target.remote_id,
-        target.number,
-    )
-    .await
-}
-
 impl RepositoryRuntime {
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
         Self {
@@ -1347,8 +1332,14 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let scope = review_issue_scope(&environment, target).await?;
-            list_pull_request_issues_impl(environment.store(), scope).await
+            let scope = connected_pull_request_scope(
+                environment.provider(),
+                &target.connection_id,
+                target.remote_id,
+                target.number,
+            )
+            .await?;
+            environment.store().list_pull_request_issues(scope).await
         })
     }
 
@@ -1361,13 +1352,14 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let scope = review_issue_scope(&environment, target).await?;
-            let store = environment.store();
-            if linked {
-                link_pull_request_issue_impl(store, scope, &issue_key).await
-            } else {
-                unlink_pull_request_issue_impl(store, scope, &issue_key).await
-            }
+            let scope = connected_pull_request_scope(
+                environment.provider(),
+                &target.connection_id,
+                target.remote_id,
+                target.number,
+            )
+            .await?;
+            set_pull_request_issue(environment.store(), scope, &issue_key, linked).await
         })
     }
 

@@ -7,7 +7,7 @@ use gpui_base::v_flex;
 use super::{DropdownAlign, disabled_reason, dropdown_host, menu_highlight, menu_row};
 use crate::atoms::{
     ActionHandler, BadgeTone, HoverHandler, IconName, TooltipExt, action_click, badge,
-    control_button, control_button_bare,
+    control_button, control_button_bare, press,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -62,7 +62,7 @@ fn issue_menu(menu: &ReviewIssueMenu<'_>, on_issue: &ActionHandler<ReviewIssueEv
                 verdict_id(REVIEW_ISSUE_ROW_PREFIX, &entry.key),
                 entry.label.clone(),
                 false,
-                action_click(on_issue, event),
+                press(action_click(on_issue, event)),
             );
             menu_highlight(row, entry.linked).into_any_element()
         });
@@ -79,7 +79,7 @@ fn issue_menu(menu: &ReviewIssueMenu<'_>, on_issue: &ActionHandler<ReviewIssueEv
         IconName::Tag,
         None,
         copy::REVIEW_ISSUE_LINK.into(),
-        action_click(on_issue, ReviewIssueEvent::SetOpen(!menu.open)),
+        press(action_click(on_issue, ReviewIssueEvent::SetOpen(!menu.open))),
     )
     .h(px(theme::CONTROL_H_PX))
     .debug_selector(|| REVIEW_ISSUE_MENU_ID.to_owned());

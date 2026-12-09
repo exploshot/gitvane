@@ -18,14 +18,14 @@ fn scope(number: u64) -> PullRequestIssueScope {
 async fn link_is_idempotent_scoped_and_removed_by_unlink() {
     let directory = scratch();
     let links = open_store(directory.path());
-    links.link_pull_request_issue(scope(1), SECOND_KEY.to_owned()).await.expect("link second");
-    links.link_pull_request_issue(scope(1), FIRST_KEY.to_owned()).await.expect("link first");
+    links.set_pull_request_issue(scope(1), SECOND_KEY.to_owned(), true).await.expect("link second");
+    links.set_pull_request_issue(scope(1), FIRST_KEY.to_owned(), true).await.expect("link first");
     let repeated =
-        links.link_pull_request_issue(scope(1), FIRST_KEY.to_owned()).await.expect("relink");
+        links.set_pull_request_issue(scope(1), FIRST_KEY.to_owned(), true).await.expect("relink");
     assert_eq!(repeated, vec![FIRST_KEY.to_owned(), SECOND_KEY.to_owned()]);
     assert!(links.list_pull_request_issues(scope(2)).await.expect("other pull request").is_empty());
     let remaining =
-        links.unlink_pull_request_issue(scope(1), FIRST_KEY.to_owned()).await.expect("unlink");
+        links.set_pull_request_issue(scope(1), FIRST_KEY.to_owned(), false).await.expect("unlink");
     assert_eq!(remaining.len(), EXPECTED_AFTER_UNLINK);
     assert_eq!(remaining, vec![SECOND_KEY.to_owned()]);
 }

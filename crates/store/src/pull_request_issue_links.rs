@@ -21,36 +21,25 @@ fn linked(
 }
 
 impl SqlStore {
-    pub async fn link_pull_request_issue(
+    pub async fn set_pull_request_issue(
         &self,
         scope: PullRequestIssueScope,
         issue_key: String,
+        linked_wanted: bool,
     ) -> Result<Vec<String>> {
         self.durable().commit_optimistic(|snapshot| {
             let (version, mut keys) = linked(snapshot, &scope)?;
             let mut writes = WriteSet::new();
-            if !keys.contains(&issue_key) {
-                if keys.len() >= MAX_PULL_REQUEST_ISSUE_LINKS {
-                    return Err(Error::Validation { reason: LINK_LIMIT.to_owned() });
+            if keys.contains(&issue_key) != linked_wanted {
+                if linked_wanted {
+                    if keys.len() >= MAX_PULL_REQUEST_ISSUE_LINKS {
+                        return Err(Error::Validation { reason: LINK_LIMIT.to_owned() });
+                    }
+                    keys.push(issue_key.clone());
+                    keys.sort();
+                } else {
+                    keys.retain(|key| *key != issue_key);
                 }
-                keys.push(issue_key.clone());
-                keys.sort();
-                writes.put_if(&PULL_REQUEST_ISSUE_LINKS, &scope_key(&scope), version, &keys)?;
-            }
-            Ok((writes, keys))
-        })
-    }
-
-    pub async fn unlink_pull_request_issue(
-        &self,
-        scope: PullRequestIssueScope,
-        issue_key: String,
-    ) -> Result<Vec<String>> {
-        self.durable().commit_optimistic(|snapshot| {
-            let (version, mut keys) = linked(snapshot, &scope)?;
-            let mut writes = WriteSet::new();
-            if keys.contains(&issue_key) {
-                keys.retain(|key| *key != issue_key);
                 writes.put_if(&PULL_REQUEST_ISSUE_LINKS, &scope_key(&scope), version, &keys)?;
             }
             Ok((writes, keys))

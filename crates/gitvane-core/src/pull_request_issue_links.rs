@@ -55,27 +55,12 @@ pub async fn connected_pull_request_scope(
     Ok(pull_request_issue_scope(&provider_account_id, remote_id, number))
 }
 
-pub async fn link_pull_request_issue_impl(
+pub async fn set_pull_request_issue(
     store: &store::SqlStore,
     scope: PullRequestIssueScope,
     issue_key: &str,
+    linked: bool,
 ) -> Result<Vec<String>, Error> {
     validate_issue_id(issue_key)?;
-    store.link_pull_request_issue(scope, issue_key.to_owned()).await
-}
-
-pub async fn unlink_pull_request_issue_impl(
-    store: &store::SqlStore,
-    scope: PullRequestIssueScope,
-    issue_key: &str,
-) -> Result<Vec<String>, Error> {
-    validate_issue_id(issue_key)?;
-    store.unlink_pull_request_issue(scope, issue_key.to_owned()).await
-}
-
-pub async fn list_pull_request_issues_impl(
-    store: &store::SqlStore,
-    scope: PullRequestIssueScope,
-) -> Result<Vec<String>, Error> {
-    store.list_pull_request_issues(scope).await
+    store.set_pull_request_issue(scope, issue_key.to_owned(), linked).await
 }

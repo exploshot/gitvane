@@ -1,8 +1,5 @@
 use clap::Subcommand;
-use gitvane_core::pull_request_issue_links::{
-    link_pull_request_issue_impl, list_pull_request_issues_impl, local_pull_request_scope,
-    unlink_pull_request_issue_impl,
-};
+use gitvane_core::pull_request_issue_links::{local_pull_request_scope, set_pull_request_issue};
 
 use crate::reply::{Failure, Output};
 use crate::views;
@@ -42,15 +39,15 @@ pub async fn run(command: PrIssueCommand, sql: &store::SqlStore) -> Result<Outpu
     let (name, keys) = match command {
         PrIssueCommand::Link { id, issue_key } => {
             let scope = local_pull_request_scope(sql, &id).await?;
-            (LINK_COMMAND, link_pull_request_issue_impl(sql, scope, &issue_key).await?)
+            (LINK_COMMAND, set_pull_request_issue(sql, scope, &issue_key, true).await?)
         }
         PrIssueCommand::Unlink { id, issue_key } => {
             let scope = local_pull_request_scope(sql, &id).await?;
-            (UNLINK_COMMAND, unlink_pull_request_issue_impl(sql, scope, &issue_key).await?)
+            (UNLINK_COMMAND, set_pull_request_issue(sql, scope, &issue_key, false).await?)
         }
         PrIssueCommand::List { id } => {
             let scope = local_pull_request_scope(sql, &id).await?;
-            (LIST_COMMAND, list_pull_request_issues_impl(sql, scope).await?)
+            (LIST_COMMAND, sql.list_pull_request_issues(scope).await?)
         }
     };
     Output::new(name, &keys, keys_text(&keys))

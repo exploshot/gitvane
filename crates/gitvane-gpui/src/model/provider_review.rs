@@ -771,10 +771,6 @@ impl ProviderReviewModel {
         Ok(self.diff.thread_row(index))
     }
 
-    pub fn issue_keys(&self) -> &[SharedString] {
-        &self.issue_keys
-    }
-
     pub fn apply_stored_issues(&mut self, keys: Vec<String>) {
         self.stored_issue_keys = keys.into_iter().map(SharedString::from).collect();
     }

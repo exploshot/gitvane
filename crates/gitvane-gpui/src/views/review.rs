@@ -139,7 +139,8 @@ pub struct ReviewView {
     credential_pending: bool,
     overflow_open: bool,
     issue_menu_open: bool,
-    issue_write: u64,
+    issue_read: u64,
+    issue_writes_pending: usize,
     mode: ReviewMode,
     constellation: ConstellationSession,
     card_range: LineRange,
@@ -208,7 +209,8 @@ impl ReviewView {
             credential_pending: false,
             overflow_open: false,
             issue_menu_open: false,
-            issue_write: 0,
+            issue_read: 0,
+            issue_writes_pending: 0,
             mode: ReviewMode::Files,
             constellation: ConstellationSession::default(),
             card_range: LineRange::default(),
@@ -1081,6 +1083,8 @@ impl ReviewView {
     }
 
     fn load_stored_issues(&mut self, generation: u64, cx: &mut Context<Self>) {
+        self.issue_read += 1;
+        let read = self.issue_read;
         let loading = self.runtime.pull_request_issues(self.model.target().clone());
         self.spawn_tracked(
             copy::JOB_LOADING_REVIEW_ISSUES,
@@ -1091,7 +1095,11 @@ impl ReviewView {
                     return;
                 }
                 match outcome {
-                    Ok(keys) => view.model.apply_stored_issues(keys),
+                    Ok(keys) => {
+                        if view.issue_read == read && view.issue_writes_pending == 0 {
+                            view.model.apply_stored_issues(keys);
+                        }
+                    }
                     Err(error) => view.report(copy::REVIEW_ISSUES_LOAD_FAILED, &error, cx),
                 }
             },
@@ -1143,15 +1151,15 @@ impl ReviewView {
     fn toggle_issue(&mut self, key: String, link: bool, cx: &mut Context<Self>) {
         self.issue_menu_open = false;
         let generation = self.model.generation();
-        self.issue_write += 1;
-        let write = self.issue_write;
+        self.issue_writes_pending += 1;
         let saving = self.runtime.set_pull_request_issue(self.model.target().clone(), key, link);
         self.spawn_tracked(copy::JOB_SAVING_REVIEW_ISSUE, saving, cx, move |view, outcome, cx| {
+            view.issue_writes_pending = view.issue_writes_pending.saturating_sub(1);
+            if !view.model.admits(generation) {
+                return;
+            }
             match outcome {
-                Ok(keys) if view.issue_write == write && view.model.admits(generation) => {
-                    view.model.apply_stored_issues(keys)
-                }
-                Ok(_) => {}
+                Ok(_) => view.load_stored_issues(generation, cx),
                 Err(error) => view.report(copy::REVIEW_ISSUE_SAVE_FAILED, &error, cx),
             }
         });

@@ -33,10 +33,10 @@ use crate::model::{
     TooltipCard,
 };
 use crate::molecules::{
-    DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, clamped_content,
-    directory_row, dropdown_host, empty_state, file_stat_cells, icon_empty_state,
-    inspector_field_row, inspector_mono_field_row, keyed_hover, labelled_row, menu_row, mode_pill,
-    review_header_controls, section_caption, timeline_rows,
+    DropdownAlign, ReviewHeaderControls, ReviewIssueEvent, ReviewIssueMenu, ThreadIntent,
+    changed_file_row, clamped_content, directory_row, dropdown_host, empty_state, file_stat_cells,
+    icon_empty_state, inspector_field_row, inspector_mono_field_row, keyed_hover, labelled_row,
+    menu_row, mode_pill, review_header_controls, section_caption, timeline_rows,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::organisms::review_summary::{mergeability, review_summary};

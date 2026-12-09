@@ -517,6 +517,7 @@ pub struct CommandsModel {
     open: Option<CommandKind>,
     running: Option<CommandKind>,
     pull_job: Option<u64>,
+    pull_outcome: Vec<String>,
     push_no_verify: bool,
 }
 
@@ -547,6 +548,14 @@ impl CommandsModel {
 
     pub fn pull_job(&self) -> Option<u64> {
         self.pull_job
+    }
+
+    pub fn pull_outcome(&self) -> &[String] {
+        &self.pull_outcome
+    }
+
+    pub fn record_pull_outcome(&mut self, details: &[String]) {
+        self.pull_outcome = details.to_vec();
     }
 
     pub fn set_pull_job(&mut self, job: Option<u64>) {

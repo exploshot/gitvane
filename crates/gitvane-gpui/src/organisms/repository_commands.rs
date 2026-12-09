@@ -45,6 +45,7 @@ pub struct CommandPanelState<'a> {
     pub branch: Option<&'a str>,
     pub upstream: Option<&'a str>,
     pub no_verify: bool,
+    pub pull_outcome: &'a [String],
 }
 
 pub struct ToolbarState<'a> {
@@ -371,6 +372,12 @@ fn command_panel(
             CommandKind::Push => copy::PUSH_HINT,
         }))
         .children(detached_line(panel).map(meta_text))
+        .children(
+            (kind == CommandKind::Pull)
+                .then(|| panel.pull_outcome.iter().map(|line| meta_text(line.clone())))
+                .into_iter()
+                .flatten(),
+        )
         .children(groups)
         .child(
             div()

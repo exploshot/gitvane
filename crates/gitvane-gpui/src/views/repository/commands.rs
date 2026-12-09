@@ -293,6 +293,9 @@ impl RepositoryView {
         }
         match outcome.and_then(|result| plan.report(result)) {
             Ok(report) => {
+                if plan.kind == CommandKind::Pull {
+                    self.commands.record_pull_outcome(&report.details);
+                }
                 self.messages.update(cx, |messages, cx| {
                     messages.push_lines(report.tone, report.summary, &report.details, cx)
                 });

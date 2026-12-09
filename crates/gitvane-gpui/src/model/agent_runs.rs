@@ -1084,7 +1084,7 @@ impl AgentRunsModel {
         self.runs
             .iter()
             .filter(|run| RunGroup::of(run.state) != RunGroup::Finished)
-            .map(|run| run.id)
+            .map(|run| run.run_id)
             .collect()
     }
 

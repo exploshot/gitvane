@@ -116,6 +116,7 @@ pub const MULTIPLAN_APPROVAL_CONFIRM: &str =
 pub const MULTIPLAN_APPROVE_ACTION: &str = "Approve PR";
 pub const MULTIPLAN_START_ACTION: &str = "Start approved build";
 pub const MULTIPLAN_OPEN_PR_ACTION: &str = "Open pull request";
+pub const MULTIPLAN_OPEN_PR_CONFIRM_ACTION: &str = "Confirm: create pull request on the provider";
 pub const MULTIPLAN_RERUN_ACTION: &str = "Re-run";
 pub const MULTIPLAN_REFRESH_ACTION: &str = "Refresh queued builds";
 pub const MULTIPLAN_REVISION: &str = "Multiplan revision";

@@ -4,10 +4,13 @@ use providers::contract::auth::ApiToken;
 use shared_errors::Error;
 use shared_types::provider::ProviderProfile;
 use store::SqlStore;
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::multiplan_actions::open_pull_request_target;
 
 use crate::cli_provider::resolve_linked_account;
 use crate::guarded_pull_request::{PreparedPullRequest, PullRequestProposal, discover_remotes};
+
+const IDENTITY_OPERATION: &str = "multiplan_repository_identity";
 
 pub struct MultiplanPullRequestRequest {
     pub multiplan_id: String,
@@ -34,7 +37,10 @@ pub async fn prepare_multiplan_pull_request<Failure: From<Error>>(
     )
     .await?;
     let repository_path = PathBuf::from(&target.repository_path);
-    let canonical_git_dir = git_engine::repository_identity(&target.repository_path)?;
+    let identity_path = target.repository_path.clone();
+    let canonical_git_dir =
+        run_blocking(IDENTITY_OPERATION, move || git_engine::repository_identity(&identity_path))
+            .await?;
     let discovery = discover_remotes(&repository_path, &canonical_git_dir).await?;
     let linked = resolve_linked_account(sql, discovery.clone()).await?;
     let token = token(&linked.profile)?;

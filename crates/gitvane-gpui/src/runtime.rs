@@ -979,10 +979,10 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let store = session.store();
             let request = MultiplanPullRequestRequest {
-                multiplan_id,
-                pr_key,
+                multiplan_id: multiplan_id.clone(),
+                pr_key: pr_key.clone(),
                 revision,
-                content_hash,
+                content_hash: content_hash.clone(),
                 remote_name: None,
                 base_branch: None,
                 body: String::new(),
@@ -990,11 +990,23 @@ impl RepositoryRuntime {
             };
             let (path, prepared) =
                 prepare_multiplan_pull_request(&store, request, |_| Ok::<_, Error>(None)).await?;
-            prepared
+            let created = prepared
                 .create(&store, |operation| {
                     session.stack_mutation(path, MutationInterruption::Unsupported, operation)
                 })
-                .await
+                .await?;
+            if let (true, Some(number)) = (created.confirmed, created.number) {
+                workspace_runtime::multiplan_actions::link_created_pull_request(
+                    &store,
+                    &multiplan_id,
+                    &pr_key,
+                    revision,
+                    &content_hash,
+                    number,
+                )
+                .await?;
+            }
+            Ok(created)
         })
     }
 

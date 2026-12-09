@@ -292,7 +292,10 @@ fn state_body(
                 button(
                     ButtonKind::Ghost,
                     MULTIPLAN_OPEN_PR_ID,
-                    copy::MULTIPLAN_OPEN_PR_ACTION,
+                    match approval.open_pr_armed {
+                        true => copy::MULTIPLAN_OPEN_PR_CONFIRM_ACTION,
+                        false => copy::MULTIPLAN_OPEN_PR_ACTION,
+                    },
                     Some(on_open_pr),
                 )
             }))

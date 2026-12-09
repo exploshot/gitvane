@@ -490,6 +490,14 @@ impl PullRequestPanel {
         let Some(target) = self.multiplan.approval().and_then(|view| view.target.clone()) else {
             return;
         };
+        match self.multiplan.arm_open_pr() {
+            Ok(true) => {}
+            Ok(false) => {
+                cx.notify();
+                return;
+            }
+            Err(error) => return self.report_error(copy::MULTIPLAN_OPEN_PR_FAILED, &error, cx),
+        }
         let runtime = self.runtime.clone();
         self.run_multiplan_action(
             copy::JOB_OPENING_MULTIPLAN_PR,

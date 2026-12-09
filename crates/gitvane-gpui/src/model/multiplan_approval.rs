@@ -6,7 +6,7 @@ use shared_types::multiplan::{
     MultiplanQuestionState, MultiplanRepositoryState, MultiplanSnapshot,
 };
 use workspace_runtime::multiplan::approval_states;
-use workspace_runtime::multiplan_actions::stack_parent;
+use workspace_runtime::multiplan_actions::open_blocker;
 
 use super::{
     PillView, invalid,
@@ -53,6 +53,7 @@ pub struct MultiplanApprovalView {
     pub can_approve: bool,
     pub can_start: bool,
     pub can_open_pr: bool,
+    pub open_pr_armed: bool,
     pub can_refresh: bool,
 }
 
@@ -134,6 +135,7 @@ impl MultiplanApprovalView {
         snapshot: &MultiplanSnapshot,
         selected: Option<&str>,
         confirmed: bool,
+        open_pr_armed: bool,
         busy: bool,
     ) -> Result<Self> {
         let states = approval_states(snapshot)?;
@@ -176,11 +178,8 @@ impl MultiplanApprovalView {
                         )
                 }),
             can_open_pr: can_build
-                && selection.is_some_and(|(pr, _)| {
-                    pr.status != MultiplanPrStatus::Merged
-                        && stack_parent(snapshot, pr)
-                            .is_none_or(|parent| parent.status != MultiplanPrStatus::Merged)
-                }),
+                && selection.is_some_and(|(pr, _)| open_blocker(snapshot, pr).is_none()),
+            open_pr_armed,
             can_refresh: !busy,
             reason,
             target,

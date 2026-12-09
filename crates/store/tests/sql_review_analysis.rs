@@ -699,6 +699,73 @@ async fn staged_stack_publication_exposes_chunks_only_after_completion() {
 }
 
 #[tokio::test]
+async fn multi_page_stack_batches_refuse_duplicates_and_roll_back_whole() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    seed_chain(&store, &seeded_oid("b2")).await;
+    let (analysis, inventory) = large_analysis_and_inventory_for(6, 3);
+    let baseline = snapshot_review_publication(&store, &publication_selector())
+        .await
+        .expect("publication baseline");
+    let manifest = begin_review_analysis_publication(
+        &store,
+        &baseline,
+        &analysis,
+        &inventory,
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .await
+    .expect("begin publication");
+    let pages = analysis
+        .pages(&manifest.generation)
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .expect("validated pages");
+    assert_eq!(pages.len(), manifest.pending_stack_ids.len());
+    assert_eq!(manifest.pending_stack_ids.len(), 3);
+    let mut torn = pages[1].clone();
+    torn.files.pop();
+    store
+        .publish_review_analysis_stacks(scope(), vec![pages[0].clone(), torn])
+        .await
+        .expect_err("a torn page refuses the whole batch");
+    let both = store
+        .publish_review_analysis_stacks(scope(), vec![pages[0].clone(), pages[1].clone()])
+        .await
+        .expect("first two pages commit after the rolled back batch");
+    assert_eq!(both.pending_stack_ids, vec![pages[2].stack.id.clone()]);
+    store
+        .publish_review_analysis_stacks(scope(), vec![pages[0].clone()])
+        .await
+        .expect_err("a committed page is not accepted twice");
+    store
+        .publish_review_analysis_stacks(scope(), vec![pages[2].clone(), pages[2].clone()])
+        .await
+        .expect_err("a duplicate inside one batch refuses the whole batch");
+    let last = store
+        .publish_review_analysis_stacks(scope(), vec![pages[2].clone()])
+        .await
+        .expect("last page commits after the rolled back duplicate batch");
+    assert!(last.pending_stack_ids.is_empty());
+    complete_review_analysis_publication(
+        &store,
+        &scope(),
+        &manifest.generation,
+        &capture("main"),
+        None,
+    )
+    .await
+    .expect("complete publication");
+    for (ordinal, page) in pages.iter().enumerate() {
+        let ordinal = u32::try_from(ordinal).expect("ordinal fits");
+        assert_eq!(
+            get_review_analysis_page(&store, &scope(), ordinal).await.expect("page readable"),
+            Some(page.clone())
+        );
+    }
+}
+
+#[tokio::test]
 async fn completion_refuses_a_relinked_repository_after_staging() {
     let directory = scratch();
     let store = open_store(directory.path());

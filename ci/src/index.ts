@@ -234,6 +234,9 @@ const E2E_FIXTURE_PACKAGE = 'git-engine'
 const E2E_FIXTURE_BINARY = 'e2e_fixtures'
 const LANE_POPULATION = ['python3', '/src/tools/ci/lane_population.py']
 const LANE_TARGETS = ['python3', '/src/tools/ci/lane_targets.py']
+const VENDOR_PINS_SCRIPT = 'tools/ci/vendor_pins.py'
+const VENDOR_PINS_ARCHIVES = `${CARGO_REGISTRY_PATH}/vendor-pin-archives`
+const VENDOR_PINS_SOURCE = ['PINS.toml', 'gpui-*/**']
 const LANE_POPULATION_HEADERS = 'headers'
 const LANE_POPULATION_EXPECTED_TEST_COUNT = 'expected-test-count'
 const REVIEW_SCALE_TEST_COUNT = '1'
@@ -1604,6 +1607,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withFile('/src/Cargo.lock', source.file('Cargo.lock'))
       .withFile('/src/THIRD_PARTY_NOTICES.txt', source.file('THIRD_PARTY_NOTICES.txt'))
       .withFile('/src/tools/ci/license_inventory.py', source.file('tools/ci/license_inventory.py'))
+      .withFile(`/src/${VENDOR_PINS_SCRIPT}`, source.file(VENDOR_PINS_SCRIPT))
+      .withDirectory('/src/vendor', source.directory('vendor'), { include: VENDOR_PINS_SOURCE })
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withExec(['python3', VENDOR_PINS_SCRIPT, '--fetch', VENDOR_PINS_ARCHIVES])
       .withFile('/tmp/cargo-license-metadata.json', rust.file('/tmp/cargo-license-metadata.json'))
       .withExec(['python3', 'tools/ci/license_inventory.py', 'Cargo.lock', '/tmp/cargo-license-metadata.json', 'THIRD_PARTY_NOTICES.txt', ...inventoryFlags])
   }

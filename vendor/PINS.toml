@@ -7,6 +7,12 @@ licence = "Apache-2.0"
 registry_sha256 = "cff6377e30f0c857681662e7edc7286bf30f5606033390401b0706d7bd930833"
 local_patch = "search_match and search_match_active editor colours paint search matches as outlines instead of selection-derived fills (NGG-3240, NGG-3299)"
 
+[crate.patched_files]
+"rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
+"src/input/base/element.rs" = "bf0c00a9f0b95ce93ed68bdf3ce8939bb7a75af00d2fa9d0141df71c3e264d77"
+"src/input/editor/highlighting.rs" = "f20e41738b704487de3f8e695bddf2e3a16bf17f262f35b86c7b90b3050a36c4"
+"src/scroll_bounce.rs" = "93922b9253cd6a205c413eb9453d17ab6a7d730ee542ccf1577795ff094ed203"
+
 [[crate]]
 name = "gpui-component"
 version = "0.9.0"
@@ -15,6 +21,14 @@ rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "45bbfdba0efa392190f2fd446ec311325302eb047d5ce45dc1bcf189cb18f5eb"
 local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin (NGG-3206); search_match and search_match_active theme colours (NGG-3240, NGG-3299); Input drops the focus_ring_style glow and keeps the 1px focused border (NGG-3757)"
+
+[crate.patched_files]
+"Cargo.toml" = "0e7ecfeec142ad7aa75713244ba86266bcddf3d35692e5415d6d2d0c58066fc9"
+"rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
+"src/highlighter/highlighter.rs" = "9b3f02c6616910910f62c789ef6b41c0125a71da6df017913ee048a3c2b1aa81"
+"src/input/input.rs" = "28f138cca99274f6ea682260565ba30f85c11fd7657f6eb2407d7017df44874a"
+"src/scroll/scrollable.rs" = "17e777e083483e6e7030cd6c23a795eb1ea4335b71030a82a5f6772722d7d584"
+"src/theme/theme_color.rs" = "0a2363a6c8028f13b9d06c631d309bd5389909b75aaec5429867c001bfb0e33f"
 
 [[crate]]
 name = "gpui-component-macros"
@@ -32,6 +46,10 @@ rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "956a9864880e1f230e274a74cea8006e5018b8af383ad7bbd30b6b18254a97a9"
 bundled_licence = "ISC"
+local_patch = "gitlab provider icon added for the settings accounts view (NGG-2744)"
+
+[crate.patched_files]
+"assets/icons/gitlab.svg" = "f5a51356d9ed39ef164cf73fc10ee9a82a51e9861baf77adbe198fdc7bac4eec"
 
 [[crate]]
 name = "gpui-pre"
@@ -42,6 +60,12 @@ licence = "Apache-2.0"
 registry_sha256 = "9303c771abf2acff2a96d706f69d9a82088c4770173a07cce88f0002431d887d"
 local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918)"
 
+[crate.patched_files]
+"rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
+"src/elements/anchored.rs" = "935675e037f89fbd6854eb02dec4cf010a711c2ed2abc515f0d8fbfd5f26bf1c"
+"src/platform.rs" = "ae651e54ee0ebe30c581c8e473fd79cde4f8b465de24929372b0e31c02a98b12"
+"src/window.rs" = "3511780f5389acae62875fdf14c2f8a02329bc705739f25a4760e31553130f41"
+
 [[crate]]
 name = "gpui-pre-apple"
 version = "0.3.11"
@@ -50,6 +74,11 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "8c0bea8ffa563d3a1ada533e148bb55be7fb873c178979e889a3d1204f8e1b91"
 local_patch = "build script selects Apple targets from CARGO_CFG_TARGET_OS, not the host cfg, so Linux cross-builds stitch the Metal shaders (NGG-3206); render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918)"
+
+[crate.patched_files]
+"Cargo.toml" = "fbb18da78fd8ff392ed0ea78a39560027a6ce1857ac42981e6b91243a39000d8"
+"build.rs" = "64d0c6b582510fe75c4a4e5856f39e1615c7a3bdc809d280d41d7ac2384b2994"
+"src/metal_renderer.rs" = "49d4198418954944a4e75968a0c12370b61793f6bd6d1b3b26a4a978e818af91"
 
 [[crate]]
 name = "gpui-pre-collections"
@@ -84,6 +113,11 @@ licence = "Apache-2.0"
 registry_sha256 = "79cac5cbd3485c1e3db8eafd5dc69019188f5cb0a39846946af772efa386f624"
 local_patch = "X11 and Wayland windows implement supports_view_capture and render_to_image over WgpuRenderer, image dependency added (NGG-3756)"
 
+[crate.patched_files]
+"Cargo.toml" = "cc55907012ddcaf27254208ead242f8e70952025ddae148fdb9a496aa8130c5a"
+"src/linux/wayland/window.rs" = "f68dc3480a1b226dcd4e8fb5b6ea18f2033cefad6a366d92134230f359582629"
+"src/linux/x11/window.rs" = "d1de1bb3293de53fcd92c1db41ed5c7f332b81d68df98e97a241fc001cef7b32"
+
 [[crate]]
 name = "gpui-pre-macos"
 version = "0.3.11"
@@ -92,6 +126,9 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "d7410cfdaa1fa55a414346cc492d18ce340e3a8b6d0ac3213b984ed690c82b92"
 local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918)"
+
+[crate.patched_files]
+"src/window.rs" = "e8d55b4343c3ea070f72562a9a32743b387460f56ca543cebe9292ad46f1d315"
 
 [[crate]]
 name = "gpui-pre-macros"
@@ -108,6 +145,10 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "175f55bd6a80ea3bb0cf44d9ba454a3312381d66e702b3b5e99f73a7ca1738ee"
+local_patch = "rustfmt.toml pins edition 2024 so workspace formatting leaves the vendored sources untouched (NGG-2274)"
+
+[crate.patched_files]
+"rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
 
 [[crate]]
 name = "gpui-pre-refineable"
@@ -157,6 +198,10 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "211cf352de1a0b0c9bea3f105df5572ce1d2c899389b924a888e5af36b50f93d"
 local_patch = "read_texture_to_image shared readback and WgpuRenderer::render_to_image compiled outside test-support, image dependency no longer optional (NGG-3756)"
+
+[crate.patched_files]
+"Cargo.toml" = "03ac5880ed1925950b70a81c6215c9d3936d1d010f28aabd7810738a5ba0c2b5"
+"src/wgpu_renderer.rs" = "c43921628ca4599006948cd5878112d44ac9f3d797b072c8cd3da896497cc697"
 
 [[crate]]
 name = "gpui-pre-ztracing"

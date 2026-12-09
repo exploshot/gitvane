@@ -1,4 +1,4 @@
-{ pkgs, rustToolchain, runtimeLibraries, resources }:
+{ pkgs, rustToolchain, runtimeLibraries, resources, buildCommit }:
 
 let
   rustPlatform = pkgs.makeRustPlatform {
@@ -28,6 +28,7 @@ rustPlatform.buildRustPackage {
     CARGO_PROFILE_RELEASE_LTO = "thin";
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
     CARGO_PROFILE_RELEASE_DEBUG = "0";
+    GITVANE_BUILD_COMMIT = buildCommit;
   };
   nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper pkgs.patchelf pkgs.addDriverRunpath ];
   buildInputs = runtimeLibraries ++ [ pkgs.openssl pkgs.zlib ];

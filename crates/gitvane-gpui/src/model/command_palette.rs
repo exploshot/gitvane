@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use super::{PullRequestRowView, RefRowView, RepositorySurface, RowView};
+use super::{AgentsMode, PullRequestRowView, RefRowView, RepositorySurface, RowView};
 use crate::copy;
 use crate::shortcuts::ShortcutRegistry;
 
@@ -56,6 +56,7 @@ pub enum PaletteAction {
     Repository,
     BranchForm,
     LaunchWorker,
+    Agents(AgentsMode),
     Surface(RepositorySurface),
 }
 
@@ -212,6 +213,19 @@ pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<Palette
                 PaletteTarget::Action(spec.action),
             )
         });
+    let agent_actions = AgentsMode::EVERY
+        .into_iter()
+        .map(|mode| (mode, format!("{}{}", copy::PALETTE_ACTION_AGENTS_PREFIX, mode.label())))
+        .filter(|(_, label)| matches(&term, &[label]))
+        .map(|(mode, label)| {
+            entity(
+                &format!("action-agents-{}", mode.label()),
+                copy::PALETTE_SECTION_ACTIONS,
+                label,
+                None,
+                PaletteTarget::Action(PaletteAction::Agents(mode)),
+            )
+        });
     let entity_limit = if commands_only { 0 } else { PALETTE_RESULT_LIMIT };
     let repositories = sources
         .repositories
@@ -253,5 +267,11 @@ pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<Palette
                 PaletteTarget::PullRequest(Box::new(row.clone())),
             )
         });
-    commands.chain(actions).chain(repositories).chain(refs).chain(pull_requests).collect()
+    commands
+        .chain(actions)
+        .chain(agent_actions)
+        .chain(repositories)
+        .chain(refs)
+        .chain(pull_requests)
+        .collect()
 }

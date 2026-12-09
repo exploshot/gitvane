@@ -33,7 +33,11 @@ SOURCE_ROOT = Path('/src').resolve()
 COPY_CONFIG = Path(__file__).resolve().parents[2] / 'ci/src/sharded_cargo_paths.json'
 COPY_ROOT = Path(json.loads(COPY_CONFIG.read_text())['copyRoot']).resolve()
 MIN_SELECTED_TESTS = {'workspace': sum(count for _, count in lane_population.CONSOLIDATED_TESTS.values()), 'lease': 40}
-MIN_TEST_BINARIES = {'workspace': 147, 'lease': 1, 'package': 1}
+MIN_TEST_BINARIES = {
+    'workspace': len(lane_population.CONSOLIDATED_TESTS) + len(lane_population.ADDITIONAL_TESTS),
+    'lease': 1,
+    'package': 1,
+}
 OUTPUT_TAIL_LINES = 8
 RUNTIME_DIRECTORY_MODE = 0o700
 SERIAL_TEST_BINARIES = frozenset({('providers-remote', 'ssh_bootstrap')})

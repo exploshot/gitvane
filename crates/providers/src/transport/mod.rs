@@ -27,6 +27,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::pull_request_inbox::{ConditionalValidatorRecord, PrInboxBucket};
+use shared_types::text_safety::is_bidi_control;
 use tokio::sync::Semaphore;
 
 use crate::contract::{
@@ -746,8 +747,12 @@ impl GraphQlResponse {
     pub(crate) fn into_data<D: serde::de::DeserializeOwned>(self) -> Result<(D, RateLimit)> {
         let data = serde_json::from_value::<Response<D>>(self.value)
             .map_err(|error| {
-                let detail: String =
-                    error.to_string().chars().take(DECODE_ERROR_MAX_CHARS).collect();
+                let detail: String = error
+                    .to_string()
+                    .chars()
+                    .filter(|character| !character.is_control() && !is_bidi_control(*character))
+                    .take(DECODE_ERROR_MAX_CHARS)
+                    .collect();
                 invalid(&format!("{RESPONSE_NOT_DECODABLE}: {detail}"))
             })?
             .data

@@ -283,7 +283,7 @@ impl RepositoryView {
         if let Some(detail) = credential_warning {
             self.warn(copy::CREDENTIAL_WARNING, Some(detail), cx);
         }
-        if let Err(Error::JobCancelled { .. }) = &outcome {
+        if outcome.as_ref().err().is_some_and(Error::is_job_cancelled) {
             self.warn(copy::PULL_CANCELLED, None, cx);
             return false;
         }
@@ -366,8 +366,8 @@ fn job_outcome(outcome: &Result<TransportResult>) -> JobOutcome {
         Ok(TransportResult::Pull(pull)) if pull.status == PullStatus::Cancelled => {
             JobOutcome::Cancelled
         }
-        Err(Error::JobCancelled { .. }) => JobOutcome::Cancelled,
         Ok(_) => JobOutcome::Finished,
+        Err(error) if error.is_job_cancelled() => JobOutcome::Cancelled,
         Err(_) => JobOutcome::Failed,
     }
 }

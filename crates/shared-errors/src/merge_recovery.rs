@@ -6,6 +6,10 @@ pub enum MergeRecoveryRejection {
     Stale,
     #[error("the repository operation is incompatible with merge recovery")]
     UnsupportedState,
+    #[error(
+        "another repository operation is in progress ({operation}); finish or abort it before recovering the merge"
+    )]
+    IncompatibleOperation { operation: String },
     #[error("merge recovery metadata is invalid")]
     InvalidMetadata,
     #[error(

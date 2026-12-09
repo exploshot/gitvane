@@ -15,6 +15,12 @@ use crate::conflicts::{ConflictPathsError, conflicted_index_paths};
 use crate::repository::{git_err, open_repository};
 use crate::{GitEnvironmentPolicy, StructuralPolicy};
 
+const STATE_REVERT: &str = "revert";
+const STATE_CHERRY_PICK: &str = "cherry-pick";
+const STATE_BISECT: &str = "bisect";
+const STATE_REBASE: &str = "rebase";
+const STATE_APPLY_MAILBOX: &str = "apply mailbox";
+const STATE_OTHER: &str = "another operation";
 const OPERATION: &str = "merge_recovery";
 const HEAD: &str = "HEAD";
 const MERGE_HEAD: &str = "MERGE_HEAD";
@@ -134,15 +140,35 @@ fn require_session(repo_path: &str, expected: &MergeRecoveryToken) -> Result<Rep
     Ok(repo)
 }
 
+fn state_label(state: RepositoryState) -> &'static str {
+    match state {
+        RepositoryState::Revert | RepositoryState::RevertSequence => STATE_REVERT,
+        RepositoryState::CherryPick | RepositoryState::CherryPickSequence => STATE_CHERRY_PICK,
+        RepositoryState::Bisect => STATE_BISECT,
+        RepositoryState::Rebase
+        | RepositoryState::RebaseInteractive
+        | RepositoryState::RebaseMerge => STATE_REBASE,
+        RepositoryState::ApplyMailbox | RepositoryState::ApplyMailboxOrRebase => {
+            STATE_APPLY_MAILBOX
+        }
+        RepositoryState::Clean | RepositoryState::Merge => STATE_OTHER,
+    }
+}
+
 fn recovery_token(repo: &Repository) -> Result<MergeRecoveryToken, Error> {
-    if repo.state() != RepositoryState::Merge
-        || repo.index().map_err(git_error)?.path() != Some(repo.path().join(INDEX).as_path())
-    {
+    if repo.state() != RepositoryState::Merge {
+        return Err(refusal(MergeRecoveryRejection::IncompatibleOperation {
+            operation: state_label(repo.state()).to_owned(),
+        }));
+    }
+    if repo.index().map_err(git_error)?.path() != Some(repo.path().join(INDEX).as_path()) {
         return Err(refusal(MergeRecoveryRejection::UnsupportedState));
     }
     for marker in INCOMPATIBLE_MARKERS {
         if repo.path().join(marker).try_exists().map_err(io_error)? {
-            return Err(refusal(MergeRecoveryRejection::UnsupportedState));
+            return Err(refusal(MergeRecoveryRejection::IncompatibleOperation {
+                operation: (*marker).to_owned(),
+            }));
         }
     }
     let worktree_path = repo

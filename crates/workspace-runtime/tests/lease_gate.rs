@@ -913,7 +913,10 @@ async fn history_purge_refuses_when_repository_lease_is_held_elsewhere() {
         MutationOperation::PurgeHistory { request },
         None,
         gate,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::mutations::GuardedMutationSettings {
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
     )
     .await
     .unwrap_err();
@@ -1074,7 +1077,10 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
             },
             None,
             gate.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            workspace_runtime::mutations::GuardedMutationSettings {
+                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+            },
         )
         .await
         .unwrap_err();
@@ -1096,7 +1102,10 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
         },
         None,
         gate.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::mutations::GuardedMutationSettings {
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
     )
     .await
     .unwrap();
@@ -1219,7 +1228,10 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
         MutationOperation::StageFile { path: "missing.txt".into() },
         None,
         gate,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::mutations::GuardedMutationSettings {
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
     )
     .await;
     assert!(
@@ -1555,7 +1567,10 @@ async fn idle_runtime_admission_does_not_block_a_second_runtime_mutation() {
             MutationOperation::IgnoreFile { file: file.to_owned() },
             None,
             gate,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            workspace_runtime::mutations::GuardedMutationSettings {
+                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+            },
         )
         .await
         .unwrap();
@@ -1693,7 +1708,10 @@ async fn prune_from_a_linked_worktree_repairs_run_leases_with_a_stale_stored_dev
         MutationOperation::PruneWorktrees {},
         None,
         Arc::clone(&gate) as Arc<dyn MutationAdmission>,
-        git_engine::GitEnvironmentPolicy::HonourCaller,
+        workspace_runtime::mutations::GuardedMutationSettings {
+            environment: git_engine::GitEnvironmentPolicy::HonourCaller,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
     )
     .await
     .unwrap()

@@ -87,6 +87,7 @@ pub struct TransportRequest {
     pub operation: TransportOperation,
     pub job: Option<JobId>,
     pub environment: git_engine::GitEnvironmentPolicy,
+    pub data_dir: PathBuf,
 }
 
 pub async fn execute_guarded_transport(
@@ -96,11 +97,11 @@ pub async fn execute_guarded_transport(
     gate: Arc<dyn MutationAdmission>,
     request: TransportRequest,
 ) -> Result<TransportResult, Error> {
-    let TransportRequest { path, operation, job, environment } = request;
+    let TransportRequest { path, operation, job, environment, data_dir } = request;
     let admission =
         admit_and_validate_scheduled_repository(Arc::clone(&scope), scheduler, &path).await?;
     execute_admitted_guarded_transport(
-        TransportAuthority::new(scope, admission, credentials, crate::app_data::app_data_dir()?),
+        TransportAuthority::new(scope, admission, credentials, data_dir),
         scheduler,
         operation,
         job,

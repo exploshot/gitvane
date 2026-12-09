@@ -37,6 +37,7 @@ pub enum LocalMergeRefusal {
     Conflicts { paths: Vec<String>, truncated: bool },
     DirtyTargetWorktree { path: String },
     Busy,
+    ChangedDuringMerge,
     Corrupt { cause: LocalReviewUnreadableCause },
 }
 

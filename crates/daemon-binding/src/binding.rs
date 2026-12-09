@@ -757,12 +757,7 @@ impl RequestStop {
     }
 
     fn cancelled(&self) -> Error {
-        Error::JobCancelled {
-            query_key: self.job.query_key.clone(),
-            sequence: self.job.sequence,
-            reason: CANCELLED.to_owned(),
-            cause: shared_errors::JobCancellationCause::Other,
-        }
+        job_cancelled(&self.job)
     }
 }
 
@@ -3489,6 +3484,15 @@ impl ReadHandler for DaemonReadBinding {
     }
 }
 
+fn job_cancelled(job: &JobId) -> Error {
+    Error::JobCancelled {
+        query_key: job.query_key.clone(),
+        sequence: job.sequence,
+        reason: CANCELLED.to_owned(),
+        cause: shared_errors::JobCancellationCause::RequestedByUser,
+    }
+}
+
 fn job_id(session: &Session, key: &str) -> JobId {
     remote_job_id(&session.id, key)
 }
@@ -3521,7 +3525,7 @@ async fn cancellable<T>(
     future: impl Future<Output = Result<T>>,
 ) -> Result<T> {
     if cancellation.requested() {
-        return Err(refusal(CANCELLED));
+        return Err(job_cancelled(job));
     }
     tokio::pin!(future);
     tokio::select! {

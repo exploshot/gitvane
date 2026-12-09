@@ -33,13 +33,13 @@ pub struct RemoteConnectDiagnostics {
     pub budget: Option<std::time::Duration>,
 }
 
-pub const APPARMOR_REMEDY: &str = "install the GitVane package on the target host";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AppArmorCause {
-    #[error("the profile is not loaded")]
+    #[error(
+        "the profile is not loaded; load packaging/linux/apparmor/gitvane on the target host with apparmor_parser -r"
+    )]
     ProfileNotLoaded,
-    #[error("aa-exec is not installed")]
+    #[error("aa-exec is not installed; install the AppArmor utilities on the target host")]
     ExecMissing,
 }
 
@@ -51,7 +51,7 @@ pub enum RemoteConnectError {
     InputTooLarge,
     #[error("remote host capabilities are unsupported or invalid")]
     UnsupportedHost,
-    #[error("remote AppArmor profile {profile} is unavailable: {cause}; {}", APPARMOR_REMEDY)]
+    #[error("remote AppArmor profile {profile} is unavailable: {cause}")]
     AppArmorProfileUnavailable { profile: &'static str, cause: AppArmorCause },
     #[error("remote packaged resource {path} is missing or untrusted")]
     ResourceDirectoryUnavailable { path: &'static str },

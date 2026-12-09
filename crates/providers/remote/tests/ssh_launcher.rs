@@ -484,7 +484,7 @@ async fn missing_aa_exec_refuses_daemon_launch_with_its_own_cause() {
         &error,
         Error::AppArmorProfileUnavailable { profile: "gitvane", cause: AppArmorCause::ExecMissing }
     ));
-    assert!(error.to_string().contains(shared_errors::APPARMOR_REMEDY));
+    assert!(error.to_string().contains("install the AppArmor utilities"));
     assert!(!fixture.trusted_resources().join("daemon-started").exists());
 }
 

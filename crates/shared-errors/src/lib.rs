@@ -1205,8 +1205,7 @@ pub use daemon_bootstrap::{DAEMON_BOOTSTRAP_REFUSAL_MARKER, DaemonBootstrapError
 
 mod remote_connect;
 pub use remote_connect::{
-    APPARMOR_REMEDY, AppArmorCause, RemoteConnectDiagnostics, RemoteConnectError,
-    RemoteConnectPhase,
+    AppArmorCause, RemoteConnectDiagnostics, RemoteConnectError, RemoteConnectPhase,
 };
 
 mod ssh_config;

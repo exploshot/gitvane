@@ -102,6 +102,7 @@ pub struct RepositoryWatchEvent {
 }
 
 type EmitInvalidation = Arc<dyn Fn(RepositoryWatchEvent) -> Result<(), Error> + Send + Sync>;
+type ReportExit = Arc<dyn Fn(RepositoryWatchEvent) + Send + Sync>;
 type WatchWorker = JoinHandle<Result<(), Error>>;
 type RefChanges = Arc<Mutex<Option<BTreeSet<String>>>>;
 type NewDirectories = Arc<Mutex<Vec<PathBuf>>>;
@@ -208,6 +209,7 @@ struct WatchState {
 pub struct RepositoryWatchService {
     state: Arc<Mutex<WatchState>>,
     emit: EmitInvalidation,
+    report_exit: Option<ReportExit>,
     profile: WatchProfile,
 }
 
@@ -276,6 +278,7 @@ fn build_recovery_coverage(
 }
 
 pub const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
+const WORKER_ENDED_UNEXPECTEDLY: &str = "repository watcher worker ended unexpectedly";
 const EXCLUSIVE_WATCH_GENERATION: u32 = 0;
 
 impl RepositoryWatchService {
@@ -298,8 +301,17 @@ impl RepositoryWatchService {
                 closed: false,
             })),
             emit: Arc::new(emit),
+            report_exit: None,
             profile,
         }
+    }
+
+    pub fn with_exit_report(
+        mut self,
+        report: impl Fn(RepositoryWatchEvent) + Send + Sync + 'static,
+    ) -> Self {
+        self.report_exit = Some(Arc::new(report));
+        self
     }
 
     pub fn reset_owner(&self, window: &str, owner: &str) -> Result<(), Error> {
@@ -607,6 +619,7 @@ impl RepositoryWatchService {
         let worker_exited = Arc::clone(&exited);
         let state = Arc::downgrade(&self.state);
         let emit = Arc::clone(&self.emit);
+        let report_exit = self.report_exit.clone();
         let event_template = RepositoryWatchEvent {
             subscription,
             repo_path: repo_path.to_string(),
@@ -616,6 +629,7 @@ impl RepositoryWatchService {
             unavailable_reason: None,
             ref_changes: None,
         };
+        let exit_event = event_template.clone();
         let policy = self.profile.policy();
         let worker_context = RecoveryWorker {
             policy,
@@ -637,9 +651,13 @@ impl RepositoryWatchService {
                     event_template,
                     worker_context,
                 );
-                if let Err(error) = &result {
-                    eprintln!("repository watcher stopped with an error: {error}");
-                }
+                let exit_detail = match &result {
+                    Err(error) => Some(error.to_string()),
+                    Ok(()) if !worker_stop.load(Ordering::Acquire) => {
+                        Some(WORKER_ENDED_UNEXPECTEDLY.to_owned())
+                    }
+                    Ok(()) => None,
+                };
                 if let Some(state) = state.upgrade() {
                     match state.lock() {
                         Ok(mut state) => {
@@ -659,6 +677,9 @@ impl RepositoryWatchService {
                         }
                         Err(_) => eprintln!("repository watcher state lock poisoned"),
                     }
+                }
+                if let (Some(report), Some(detail)) = (report_exit, exit_detail) {
+                    report(RepositoryWatchEvent { error: Some(detail), ..exit_event });
                 }
                 result
             })

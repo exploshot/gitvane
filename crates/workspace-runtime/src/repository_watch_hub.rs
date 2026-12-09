@@ -38,6 +38,16 @@ impl Entry {
             let ended = fan.ended;
             fan.sinks.retain(|_, sink| sink.send(event.clone()).is_ok() && !ended);
             Ok(())
+        })
+        .with_exit_report({
+            let fanned = Arc::clone(&fan);
+            move |event| {
+                let mut fan = fanned.blocking_lock();
+                fan.ended = true;
+                for (_, sink) in fan.sinks.drain() {
+                    drop(sink.send(event.clone()));
+                }
+            }
         });
         Arc::new(Self { service, fan, holders: AtomicUsize::default(), started: Mutex::default() })
     }

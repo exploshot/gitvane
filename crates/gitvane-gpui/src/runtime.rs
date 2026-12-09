@@ -674,13 +674,12 @@ impl DashboardRuntime {
     pub fn from_session(handle: Handle, session: Arc<DashboardSession>) -> Self {
         let clones =
             LocalClones::new(LocalCloneRegistry::new(session.repository_scope()), session.store());
-        let hub = session.watch_hub(&handle);
         Self::new(
             handle,
             session.service().clone(),
             session.reopen(),
             Arc::new(SessionActions(Arc::clone(&session))),
-            hub,
+            session.watch_hub(),
         )
         .with_clones(clones)
     }
@@ -848,7 +847,7 @@ pub enum PolicyOutcome {
 impl RepositoryRuntime {
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
         Self {
-            watches: session.watch_hub(&handle),
+            watches: session.watch_hub(),
             handle,
             session,
             remote: None,

@@ -2588,7 +2588,6 @@ impl ReviewView {
         }
         match action {
             ReviewAction::Back => cx.emit(ReviewEvent::Closed),
-            ReviewAction::ToggleReviewed => self.toggle_reviewed(cx),
             ReviewAction::Refresh => {
                 self.refresh(cx);
             }

@@ -890,9 +890,9 @@ def write_terminal(terminal, chunk, deadline, received):
     flushed = False
     wakeup = SIGNAL_WAKEUP_FD.get()
     signals = [] if wakeup is None else [wakeup]
-    with alarm_blocked():
-        os.set_blocking(descriptor, False)
     try:
+        with alarm_blocked():
+            os.set_blocking(descriptor, False)
         while (pending or not flushed) and not received:
             remaining = deadline - time.monotonic()
             ready, writable, _ = select.select(signals, [descriptor], [],

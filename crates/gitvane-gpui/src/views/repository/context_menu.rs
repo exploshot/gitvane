@@ -257,22 +257,15 @@ impl RepositoryView {
 
     fn create_commit_patch(&mut self, sha: String, cx: &mut Context<Self>) {
         let creating = self.runtime.commit_patch(self.path.clone(), sha);
-        self.spawn_tracked(
-            copy::JOB_CREATING_PATCH,
-            creating,
-            cx,
-            |view, outcome, cx| match outcome {
-                Ok(patch) => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(patch));
-                    view.announce(copy::PATCH_COPIED, cx);
-                }
-                Err(error) => view.report_operation_error(copy::PATCH_CREATE_FAILED, &error, cx),
-            },
-        );
+        self.copy_patch_to_clipboard(creating, cx);
     }
 
     pub(super) fn copy_stash_patch(&mut self, stash: &StashEntry, cx: &mut Context<Self>) {
         let creating = self.runtime.stash_patch(self.path.clone(), stash);
+        self.copy_patch_to_clipboard(creating, cx);
+    }
+
+    fn copy_patch_to_clipboard(&mut self, creating: RuntimeFuture<String>, cx: &mut Context<Self>) {
         self.spawn_tracked(
             copy::JOB_CREATING_PATCH,
             creating,

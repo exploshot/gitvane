@@ -51,8 +51,8 @@ use crate::element_ids::{
     REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
     REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR,
     SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID,
-    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_revert_id,
-    hunk_stage_id, hunk_unstage_id, view_menu_item_id,
+    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
+    hunk_unstage_id, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -116,7 +116,8 @@ use crate::organisms::{
     WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
     commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
     modal_frame, repository_loading_body, repository_recovery, repository_sidebar,
-    repository_toolbar_actions, source_editor, stash_page, step_hunk, working_tree,
+    repository_toolbar_actions, revert_hunk_action, source_editor, stash_page, step_hunk,
+    working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{DeferredListings, RepositoryRuntime, RuntimeFuture};
@@ -3837,22 +3838,8 @@ impl RepositoryView {
 
     fn revert_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
         let entity = cx.entity();
-        (!self.comparing() && self.revision_target().is_some()).then(|| {
-            Rc::new(move |file: usize, hunk: usize, _chosen: usize| {
-                let entity = entity.clone();
-                Some(
-                    hunk_actions(
-                        hunk_revert_id(file, hunk),
-                        copy::HUNK_REVERT,
-                        move |_, _, cx| {
-                            entity.update(cx, |view, cx| view.revert_hunk(file, hunk, cx))
-                        },
-                        None,
-                    )
-                    .into_any_element(),
-                )
-            }) as HunkAction
-        })
+        (!self.comparing() && self.revision_target().is_some())
+            .then(|| revert_hunk_action(entity, Self::revert_hunk))
     }
 
     fn hunk_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {

@@ -7,7 +7,7 @@ use crate::atoms::AvatarSource;
 use crate::copy;
 use crate::element_ids::KEY_SPACE;
 use crate::model::GraphRefView;
-use crate::model::detail::initials;
+use crate::model::detail::{initials, trimmed_body};
 use crate::model::times::relative_long;
 use crate::theme;
 
@@ -112,12 +112,7 @@ impl CommitCardView {
         Self {
             sha: node.sha.clone(),
             summary: SharedString::from(node.summary.clone()),
-            body: node
-                .body
-                .as_deref()
-                .map(str::trim)
-                .filter(|body| !body.is_empty())
-                .map(|body| SharedString::from(body.to_owned())),
+            body: trimmed_body(node),
             author: SharedString::from(node.author.name.clone()),
             author_email: SharedString::from(node.author.email.clone()),
             initials: SharedString::from(initials(&node.author.name)),

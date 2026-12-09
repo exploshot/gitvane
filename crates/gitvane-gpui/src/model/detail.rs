@@ -31,6 +31,14 @@ pub struct CommitHeader {
     pub parents: Vec<String>,
 }
 
+pub fn trimmed_body(node: &CommitNode) -> Option<SharedString> {
+    node.body
+        .as_deref()
+        .map(str::trim)
+        .filter(|body| !body.is_empty())
+        .map(|body| SharedString::from(body.to_owned()))
+}
+
 pub fn initials(name: &str) -> String {
     let words: Vec<&str> = name.split_whitespace().collect();
     let letters: String = match words.as_slice() {
@@ -46,12 +54,7 @@ impl CommitHeader {
         Self {
             sha: node.sha.clone(),
             summary: SharedString::from(node.summary.clone()),
-            body: node
-                .body
-                .as_deref()
-                .map(str::trim)
-                .filter(|body| !body.is_empty())
-                .map(|body| SharedString::from(body.to_owned())),
+            body: trimmed_body(node),
             author: SharedString::from(node.author.name.clone()),
             initials: SharedString::from(initials(&node.author.name)),
             picture: None,

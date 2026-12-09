@@ -25,7 +25,6 @@ use crate::element_ids::{
     KEY_ESCAPE, REVIEW_COMPOSER_CANCEL_ID, REVIEW_COMPOSER_FIELD_ID, REVIEW_COMPOSER_NOW_ID,
     REVIEW_COMPOSER_SAVE_ID, REVIEW_COMPOSER_SUGGEST_ID, REVIEW_PREVIEW_CARD_KEY,
     REVIEW_PREVIEW_INSTALL_CONFIRMATION, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID,
-    hunk_revert_id,
 };
 use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
@@ -48,16 +47,15 @@ use crate::model::{
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
     CardReview, DraftEditor, DraftEditorExtra, GapAction, ThreadAction, ThreadIntent,
-    dependency_banner, draft_editor, hovercard_host, hunk_actions, keyed_hover,
-    preview_runtime_hovercard,
+    dependency_banner, draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
     DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction, LayoutAction, NodeCanvas,
     PendingEdit, RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl,
     ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
-    discard_confirmation, node_canvas, review_submit_dialog, review_workspace, scrim_modal,
-    stack_modal, step_hunk,
+    discard_confirmation, node_canvas, revert_hunk_action, review_submit_dialog, review_workspace,
+    scrim_modal, stack_modal, step_hunk,
 };
 use crate::picker::picked_save_path;
 use crate::pull_requests::ProviderRequestMode;
@@ -525,22 +523,8 @@ impl ReviewView {
 
     fn revert_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
         let entity = cx.entity();
-        (self.linked.is_some() && self.revert_target().is_some()).then(|| {
-            Rc::new(move |file: usize, hunk: usize, _chosen: usize| {
-                let entity = entity.clone();
-                Some(
-                    hunk_actions(
-                        hunk_revert_id(file, hunk),
-                        copy::HUNK_REVERT,
-                        move |_, _, cx| {
-                            entity.update(cx, |view, cx| view.revert_hunk(file, hunk, cx))
-                        },
-                        None,
-                    )
-                    .into_any_element(),
-                )
-            }) as HunkAction
-        })
+        (self.linked.is_some() && self.revert_target().is_some())
+            .then(|| revert_hunk_action(entity, Self::revert_hunk))
     }
 
     fn save_draft_comment(&mut self, cx: &mut Context<Self>) {

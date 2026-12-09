@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Stateful, Window,
-    div, px, rgb,
+    AnyElement, App, Context, Div, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString,
+    Stateful, Window, div, px, rgb,
 };
 use shared_types::{DiffLineOrigin, DiffSide};
 
@@ -21,7 +21,7 @@ use crate::element_ids::{
     DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID,
     DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID,
     DIFF_WRAP_ID, FILE_VIEW_ID, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, KEY_ESCAPE,
-    REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_line_id, diff_line_selector,
+    REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_line_id, diff_line_selector, hunk_revert_id,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, DependencyInsightsModel, DiffLayout, DiffLineView,
@@ -31,8 +31,8 @@ use crate::model::{
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, blame_cell,
-    context_gap, empty_state, file_stat_cells, hunk_header, hunk_stepper, image_compare,
-    inline_thread, inspection_row, review_mark_toggle, segmented_control,
+    context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header, hunk_stepper,
+    image_compare, inline_thread, inspection_row, review_mark_toggle, segmented_control,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
@@ -45,6 +45,24 @@ pub type ModeAction = ChoiceAction<DiffMode>;
 pub type FocusAction = Rc<dyn Fn(&mut App)>;
 pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
+
+pub fn revert_hunk_action<V: 'static>(
+    entity: Entity<V>,
+    revert: fn(&mut V, usize, usize, &mut Context<V>),
+) -> HunkAction {
+    Rc::new(move |file: usize, hunk: usize, _chosen: usize| {
+        let entity = entity.clone();
+        Some(
+            hunk_actions(
+                hunk_revert_id(file, hunk),
+                copy::HUNK_REVERT,
+                move |_, _, cx| entity.update(cx, |view, cx| revert(view, file, hunk, cx)),
+                None,
+            )
+            .into_any_element(),
+        )
+    })
+}
 pub type LineAction = Rc<dyn Fn(LineAnchor, &mut App)>;
 pub type ComposerBuilder = Rc<dyn Fn() -> AnyElement>;
 pub type HunkStepAction = Rc<dyn Fn(bool, &mut App)>;

@@ -9500,31 +9500,43 @@ fn scenario_with_parent_advanced_past_recorded_fork(name: &str) -> (Scenario, Oi
     (scenario, advanced_parent)
 }
 
+const ROOT_ADVANCE_CONTENT: &str = "trunk before root line\n";
+const ROOT_ADVANCE_MESSAGE: &str = "trunk before root line";
+
+fn scenario_with_root_line_forked_past_recorded_fork(name: &str) -> Scenario {
+    let mut scenario = scenario(name, &LINEAR_BRANCHES, |repo, base| {
+        let moved =
+            commit_file(repo, base, TRACKED_FILE, ROOT_ADVANCE_CONTENT, ROOT_ADVANCE_MESSAGE);
+        repo.reference(MAIN_REF, moved, true, REF_LOG).unwrap();
+        let a = branch_commit(repo, BRANCH_A, moved);
+        let b = branch_commit(repo, BRANCH_B, a);
+        branch_commit(repo, BRANCH_C, b);
+    });
+    let repo = scenario.repo();
+    let stale_fork = parent_of(repo, parent_of(repo, scenario.original(BRANCH_A)));
+    let mut stack = scenario.validated.stack().clone();
+    let stale_edges: Vec<_> =
+        stack.edges.iter_mut().filter(|edge| edge.child_branch == BRANCH_A).collect();
+    assert_eq!(stale_edges.len(), 1);
+    for edge in stale_edges {
+        edge.fork_oid = stale_fork.to_string();
+    }
+    let ancestry = StackRepository::open(scenario.repo_path(), STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    scenario.validated = validate_stack(&stack, &ancestry).unwrap();
+    scenario
+}
+
 #[test]
-fn restack_advances_a_stale_fork_to_the_merge_base_with_its_parent() {
-    let (scenario, advanced_parent) =
-        scenario_with_parent_advanced_past_recorded_fork("restack-stale-fork");
-    let recorded_fork = scenario
-        .validated
-        .stack()
-        .edges
-        .iter()
-        .find(|edge| edge.child_branch == BRANCH_B)
-        .unwrap()
-        .fork_oid
-        .clone();
-    assert_ne!(recorded_fork, advanced_parent.to_string());
+fn restack_advances_a_stale_root_fork_to_the_merge_base_with_trunk() {
+    let scenario = scenario_with_root_line_forked_past_recorded_fork("restack-stale-root-fork");
     let mut journal = RecordingJournal::default();
 
     let operation = apply_with(&scenario, &(), &mut journal).unwrap();
 
     assert_eq!(operation.state, StackOperationState::Completed);
     let restacked_a = tip(scenario.repo(), BRANCH_A);
+    assert_eq!(parent_of(scenario.repo(), restacked_a), scenario.trunk);
     assert_eq!(parent_of(scenario.repo(), tip(scenario.repo(), BRANCH_B)), restacked_a);
-    assert_eq!(
-        scenario.repo().merge_base(restacked_a, tip(scenario.repo(), BRANCH_B)).unwrap(),
-        restacked_a
-    );
 }
 
 #[test]

@@ -24,6 +24,11 @@ rustPlatform.buildRustPackage {
     pkgs.lib.concatMap (name: [ "--package" name ]) packages
     ++ pkgs.lib.concatMap (name: [ "--bin" name ]) binaries;
   doCheck = false;
+  env = {
+    CARGO_PROFILE_RELEASE_LTO = "thin";
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
+    CARGO_PROFILE_RELEASE_DEBUG = "0";
+  };
   nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper pkgs.patchelf pkgs.addDriverRunpath ];
   buildInputs = runtimeLibraries ++ [ pkgs.openssl pkgs.zlib ];
   postFixup = ''

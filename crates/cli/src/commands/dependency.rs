@@ -265,10 +265,7 @@ pub async fn run(
                 scope.ecosystems = vec![ecosystem.into()];
             }
             let generation = if outdated {
-                gitvane_core::dependency_local::require_online_with_host(
-                    &configured,
-                    host_network_allowed,
-                )?;
+                gitvane_core::dependency_local::require_online(&configured)?;
                 Some(gitvane_core::dependency_requests::begin_online_scan(&scope)?)
             } else {
                 None
@@ -298,7 +295,6 @@ pub async fn run(
                     &selectors,
                     &configured,
                     &state,
-                    host_network_allowed,
                 )
                 .await?;
                 gitvane_core::dependency_requests::requests().checkpoint(&generation)?;

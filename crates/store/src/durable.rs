@@ -61,7 +61,13 @@ pub fn put_scheduled_advisory_corpus_snapshot(
 }
 
 pub(crate) fn legacy_app_settings(store: &SqlStore) -> Result<Option<AppSettings>, Error> {
-    read_record(store, &APP_SETTINGS, APP_SETTINGS_CURRENT_KEY)
+    read_record::<serde_json::Value>(store, &APP_SETTINGS, APP_SETTINGS_CURRENT_KEY)?
+        .map(|record| {
+            let upgraded = settings_file::upgrade_legacy_record(record)?;
+            serde_json::from_value(upgraded)
+                .map_err(store_err(DECODE_OPERATION, APP_SETTINGS.name()))
+        })
+        .transpose()
 }
 
 pub fn get_app_settings(store: &SqlStore) -> Result<Option<AppSettings>, Error> {

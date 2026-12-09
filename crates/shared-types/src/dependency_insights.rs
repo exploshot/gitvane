@@ -2,8 +2,8 @@ use shared_errors::{DependencyInsightsRejection, Error, Result};
 
 use crate::WorkspaceReview;
 
-pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 3;
-pub const DEPENDENCY_RESOLVER_VERSION: u32 = 1;
+pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 4;
+pub const DEPENDENCY_RESOLVER_VERSION: u32 = 2;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
 pub const DEPENDENCY_INSIGHT_STATUS_COUNT: usize = 7;
 pub const PACKAGE_SOURCE_COUNT: usize = 5;

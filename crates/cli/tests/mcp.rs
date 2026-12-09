@@ -1866,6 +1866,7 @@ fn mcp_dependency_network_permission_is_host_owned() {
 
     let sql = store::open_peer_sql_store(&data).expect("dependency settings store");
     let mut settings = shared_types::AppSettings::default();
+    settings.dependency_insights.network_mode = shared_types::DependencyNetworkMode::Online;
     store::put_app_settings(&sql, &settings).expect("enable online scan feature");
     drop(sql);
 
@@ -1891,10 +1892,6 @@ fn mcp_dependency_network_permission_is_host_owned() {
     assert!(scan_content.get("message").is_none(), "{scan}");
     drop(allowed);
 
-    let sql = store::open_peer_sql_store(&data).expect("dependency settings store");
-    settings.dependency_insights.network_mode = shared_types::DependencyNetworkMode::Online;
-    store::put_app_settings(&sql, &settings).expect("persist network setting");
-    drop(sql);
     let mut configured = Server::start_with_data_dir(&fixture.path, &data);
     let from_settings = configured.send(&json!({
         "jsonrpc":"2.0", "id":6, "method":"tools/call",

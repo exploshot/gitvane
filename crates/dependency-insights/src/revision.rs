@@ -320,13 +320,15 @@ fn ancestors(path: &str) -> Vec<&str> {
 fn npm_configuration(documents: &BTreeMap<String, Vec<u8>>, path: &str) -> Result<NpmConfig> {
     let mut config = NpmConfig::default();
     for root in ancestors(path).into_iter().rev() {
+        let mut layer = NpmConfig::default();
         if let Some(bytes) = documents.get(&join(root, NPM_CONFIG)) {
-            config.merge(bytes)?;
+            layer.merge(bytes)?;
         }
         let yarn_path = join(root, YARN_CONFIG);
         if let Some(bytes) = documents.get(&yarn_path) {
-            config.merge_yarn(&yarn_path, bytes)?;
+            layer.merge_yarn(&yarn_path, bytes)?;
         }
+        config.overlay(layer);
     }
     Ok(config)
 }

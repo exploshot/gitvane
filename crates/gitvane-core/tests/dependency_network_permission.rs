@@ -1,5 +1,5 @@
 use gitvane_core::dependency_local::{
-    ScanRows, compare_pair, match_read_pair, require_online_with_host, scan_rows,
+    ScanRows, compare_pair, match_read_pair, require_online, scan_rows,
 };
 use providers::release::{ReleaseFuture, ReleaseRequest, ReleaseTransport};
 use shared_errors::Error;
@@ -60,13 +60,12 @@ fn scan_fixture()
 }
 
 #[test]
-fn online_scan_requires_a_host_grant_or_persisted_network_setting() {
+fn online_scan_requires_the_persisted_online_network_mode() {
     let mut settings = DependencyInsightSettings::default();
-    assert!(require_online_with_host(&settings, false).is_err());
-    assert!(require_online_with_host(&settings, true).is_ok());
+    assert!(require_online(&settings).is_err());
 
     settings.network_mode = shared_types::DependencyNetworkMode::Online;
-    assert!(require_online_with_host(&settings, false).is_ok());
+    assert!(require_online(&settings).is_ok());
 }
 
 #[test]
@@ -98,7 +97,6 @@ async fn shared_scan_updates_only_visible_rows_and_rejects_ambiguous_selection()
         ScanRows { scope: scope.clone(), head: rows.clone() },
         std::slice::from_ref(&selector),
         &settings,
-        false,
         &transport,
         || async { Ok::<_, Error>(settings.clone()) },
         || Ok::<(), Error>(()),
@@ -133,7 +131,6 @@ async fn shared_scan_updates_only_visible_rows_and_rejects_ambiguous_selection()
         ScanRows { scope, head: rows },
         &[selector.clone(), selector],
         &settings,
-        false,
         &transport,
         || async { Ok::<_, Error>(settings.clone()) },
         || Ok::<(), Error>(()),
@@ -160,7 +157,6 @@ async fn shared_scan_rechecks_network_permission_before_lookup() {
         ScanRows { scope, head: rows },
         &[selector],
         &settings,
-        false,
         &transport,
         || async { Ok::<_, Error>(revoked.clone()) },
         || Ok::<(), Error>(()),

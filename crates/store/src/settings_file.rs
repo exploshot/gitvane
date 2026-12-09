@@ -32,6 +32,7 @@ const LEGACY_ONLINE_SCAN: &str = "onlineScanEnabled";
 const NETWORK_MODE: &str = "networkMode";
 const NETWORK_MODE_ONLINE: &str = "online";
 const NETWORK_MODE_OFFLINE: &str = "offline";
+const LEGACY_RECORD_OPERATION: &str = "legacy_app_settings_upgrade";
 const LEGACY_FLAG_NOT_BOOLEAN: &str = "legacy dependency flag must be a boolean";
 const OLDEST_READABLE_VERSION: i64 = 1;
 const LOCK_OPERATION: &str = "settings_lock";
@@ -216,6 +217,50 @@ fn legacy_flag(
         .transpose()
 }
 
+fn legacy_network_mode(
+    offline_only: Option<bool>,
+    online_scan: Option<bool>,
+) -> Option<&'static str> {
+    if offline_only.is_none() && online_scan.is_none() {
+        return None;
+    }
+    let online = offline_only == Some(false) && online_scan == Some(true);
+    Some(if online { NETWORK_MODE_ONLINE } else { NETWORK_MODE_OFFLINE })
+}
+
+fn legacy_json_flag(
+    table: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<Option<bool>> {
+    table
+        .get(key)
+        .map(|value| {
+            value.as_bool().ok_or_else(|| {
+                store_failure(
+                    LEGACY_RECORD_OPERATION,
+                    APP_SETTINGS.name(),
+                    &format!("{key}: {LEGACY_FLAG_NOT_BOOLEAN}"),
+                )
+            })
+        })
+        .transpose()
+}
+
+pub(crate) fn upgrade_legacy_record(mut record: serde_json::Value) -> Result<serde_json::Value> {
+    let Some(table) = record.get_mut(DEPENDENCY_TABLE).and_then(serde_json::Value::as_object_mut)
+    else {
+        return Ok(record);
+    };
+    let offline_only = legacy_json_flag(table, LEGACY_OFFLINE_ONLY)?;
+    let online_scan = legacy_json_flag(table, LEGACY_ONLINE_SCAN)?;
+    if let Some(mode) = legacy_network_mode(offline_only, online_scan) {
+        table.remove(LEGACY_OFFLINE_ONLY);
+        table.remove(LEGACY_ONLINE_SCAN);
+        table.insert(NETWORK_MODE.to_owned(), serde_json::Value::from(mode));
+    }
+    Ok(record)
+}
+
 fn upgrade_network_mode(path: &Path, text: String) -> Result<String> {
     let mut document: DocumentMut = text.parse().map_err(|error: toml_edit::TomlError| {
         rejection(path, &text, error.span(), error.message().to_owned())
@@ -234,13 +279,11 @@ fn upgrade_network_mode(path: &Path, text: String) -> Result<String> {
     };
     let offline_only = legacy_flag(path, &text, table, LEGACY_OFFLINE_ONLY)?;
     let online_scan = legacy_flag(path, &text, table, LEGACY_ONLINE_SCAN)?;
-    if offline_only.is_none() && online_scan.is_none() {
+    let Some(mode) = legacy_network_mode(offline_only, online_scan) else {
         return Ok(text);
-    }
+    };
     table.remove(LEGACY_OFFLINE_ONLY);
     table.remove(LEGACY_ONLINE_SCAN);
-    let online = offline_only == Some(false) && online_scan == Some(true);
-    let mode = if online { NETWORK_MODE_ONLINE } else { NETWORK_MODE_OFFLINE };
     table.insert(NETWORK_MODE, Item::Value(Value::from(mode)));
     Ok(document.to_string())
 }

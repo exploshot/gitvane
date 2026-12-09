@@ -78,12 +78,13 @@ impl NpmConfig {
                 return Err(invalid(INVALID_CONFIG));
             }
             if key == NPM_REGISTRY {
-                self.default = Some(npm_public(value));
+                self.default = Some(narrowed(self.default, npm_public(value)));
             } else if let Some(scope) = key.strip_suffix(NPM_SCOPE_SUFFIX) {
                 if !valid_scope(scope) {
                     return Err(invalid(INVALID_CONFIG));
                 }
-                self.scopes.insert(scope.to_owned(), npm_public(value));
+                let public = narrowed(self.scopes.get(scope).copied(), npm_public(value));
+                self.scopes.insert(scope.to_owned(), public);
                 if self.scopes.len() > MAX_CONFIG_ENTRIES {
                     return Err(invalid(INVALID_CONFIG));
                 }
@@ -99,7 +100,7 @@ impl NpmConfig {
             return Err(invalid(INVALID_CONFIG));
         }
         if let Some(server) = root.get(YARN_REGISTRY) {
-            self.default = Some(npm_public(yarn_server(server)?));
+            self.default = Some(narrowed(self.default, npm_public(yarn_server(server)?)));
         }
         if let Some(scopes) = root.get(YARN_SCOPES) {
             let scopes = scopes.as_object().ok_or_else(|| invalid(INVALID_CONFIG))?;
@@ -110,7 +111,11 @@ impl NpmConfig {
                 }
                 let settings = settings.as_object().ok_or_else(|| invalid(INVALID_CONFIG))?;
                 if let Some(server) = settings.get(YARN_REGISTRY) {
-                    self.scopes.insert(scope, npm_public(yarn_server(server)?));
+                    let public = narrowed(
+                        self.scopes.get(&scope).copied(),
+                        npm_public(yarn_server(server)?),
+                    );
+                    self.scopes.insert(scope, public);
                 }
                 if self.scopes.len() > MAX_CONFIG_ENTRIES {
                     return Err(invalid(INVALID_CONFIG));
@@ -118,6 +123,13 @@ impl NpmConfig {
             }
         }
         Ok(())
+    }
+
+    pub fn overlay(&mut self, nearer: Self) {
+        if nearer.default.is_some() {
+            self.default = nearer.default;
+        }
+        self.scopes.extend(nearer.scopes);
     }
 
     pub fn context(&self) -> crate::npm::RegistryContext {
@@ -140,6 +152,10 @@ impl NpmConfig {
                 .collect(),
         }
     }
+}
+
+fn narrowed(existing: Option<bool>, public: bool) -> bool {
+    existing.is_none_or(|existing| existing && public)
 }
 
 fn yarn_server(value: &serde_json::Value) -> Result<&str> {

@@ -110,6 +110,7 @@ fn stage_rejects_path_outside_repository() {
 fn stage_hints_when_a_whitespace_joined_path_exceeds_the_file_name_limit() {
     let fixture = repository();
     let directory = "a".repeat(JOINED_SEGMENT_LENGTH);
+    fs::create_dir(fixture.path.join(&directory)).unwrap();
     let file = "f".repeat(JOINED_SEGMENT_LENGTH);
     let other_directory = "b".repeat(JOINED_SEGMENT_LENGTH);
     let joined = format!("{directory}/{file}.txt {other_directory}/g.txt");

@@ -954,12 +954,7 @@ fn restore_entry(
         .branches
         .iter()
         .map(|branch| {
-            format!(
-                "{}{}{}",
-                branch.branch_name,
-                copy::STACK_RESTORE_BRANCH_ARROW,
-                short_oid(&branch.target_oid)
-            )
+            format!("{}{}{}", branch.branch_name, copy::SPACED_ARROW, short_oid(&branch.target_oid))
         })
         .collect();
     StackRestoreRow {
@@ -3126,7 +3121,7 @@ impl StackModel {
     pub fn cancel_label(&self) -> &'static str {
         match self.pending {
             Some(Pending::RefreshCheckout(..)) => copy::STACK_CONFIRM_REFRESH_CANCEL,
-            _ => copy::ACTION_CANCEL,
+            _ => copy::CANCEL,
         }
     }
 

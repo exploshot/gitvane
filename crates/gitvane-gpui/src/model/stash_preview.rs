@@ -39,7 +39,7 @@ impl StashCommand {
             Self::CopyPatch => copy::STASH_COPY_PATCH,
             Self::AskDrop => copy::STASH_ASK_DROP,
             Self::ConfirmDrop => copy::STASH_CONFIRM_DROP,
-            Self::CancelDrop => copy::STASH_DROP_CONFIRM_CANCEL,
+            Self::CancelDrop => copy::CANCEL,
             Self::ShowBase => copy::STASH_SHOW_BASE,
         }
     }

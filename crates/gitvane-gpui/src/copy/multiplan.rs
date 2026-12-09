@@ -230,7 +230,6 @@ pub const MULTIPLAN_META_SEPARATOR: &str = " · ";
 pub const MULTIPLAN_SIZE_S: &str = "Size S";
 pub const MULTIPLAN_SIZE_M: &str = "Size M";
 pub const MULTIPLAN_SIZE_L: &str = "Size L";
-pub const MULTIPLAN_CANCEL: &str = "Cancel";
 pub const MULTIPLAN_STACK_NO_REPOSITORIES: &str = "No recent repositories";
 pub const MULTIPLAN_STACKS_UNAVAILABLE: &str = "Repository is unavailable";
 pub const MULTIPLAN_STACK_NO_STACKS: &str = "No stacks in this repository";
@@ -273,7 +272,6 @@ pub fn multiplan_window(start: &str, end: Option<&str>, days: &[i32], enabled: b
 pub const MULTIPLAN_SECTION_OVERVIEW: &str = "Overview";
 pub const MULTIPLAN_SECTION_DEPENDENCIES: &str = "Dependencies";
 pub const MULTIPLAN_GRAPH_EMPTY: &str = "No dependencies yet";
-pub const MULTIPLAN_GRAPH_ARROW: &str = " → ";
 pub const MULTIPLAN_LEGEND_MUST: &str = "Must merge first";
 pub const MULTIPLAN_LEGEND_RELATED: &str = "Related";
 

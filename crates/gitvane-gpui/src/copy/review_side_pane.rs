@@ -194,7 +194,6 @@ pub const THREAD_DELETE: &str = "Delete";
 pub const THREAD_MINIMIZE: &str = "Minimize";
 pub const THREAD_SHOW_COMMENT: &str = "Show";
 pub const THREAD_HIDE_COMMENT: &str = "Hide";
-pub const THREAD_CANCEL: &str = "Cancel";
 pub const THREAD_DELETE_ASK: &str = "Delete this comment?";
 pub const THREAD_MINIMIZE_ASK: &str = "Minimize as";
 pub const THREAD_MINIMIZED_PREFIX: &str = "Hidden";

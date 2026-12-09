@@ -45,7 +45,7 @@ pub fn review_submit_dialog(
                         } else {
                             dialog.confirm_label
                         },
-                        cancel_label: copy::REVIEW_SUBMIT_CANCEL,
+                        cancel_label: copy::CANCEL,
                         buffer: dialog.body,
                         height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
                         blocked: dialog.blocked,

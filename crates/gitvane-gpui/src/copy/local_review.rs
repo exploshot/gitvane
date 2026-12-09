@@ -102,7 +102,6 @@ pub const LOCAL_REVIEW_TAB_COMMENTS: &str = "Comments";
 pub const LOCAL_REVIEW_TAB_AGENT: &str = "Agent";
 pub const LOCAL_REVIEW_TAB_CHECKS: &str = "Checks";
 pub const LOCAL_REVIEW_STATE_CLOSED: &str = "Closed";
-pub const LOCAL_REVIEW_OID_ARROW: &str = " → ";
 pub const LOCAL_REVIEW_CHECK_PASSED: &str = "Passed";
 pub const LOCAL_REVIEW_CHECK_FAILED_EXIT_PREFIX: &str = "Failed, exit ";
 pub const LOCAL_REVIEW_CHECK_TEARDOWN_FAILED: &str = "Teardown failed";

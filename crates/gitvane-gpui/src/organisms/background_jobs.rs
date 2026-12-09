@@ -133,7 +133,7 @@ fn cancel_control(
     let handler = Rc::clone(on_cancel);
     let selector = job_cancel_selector(id);
     jobs.cancellable(id).then(|| {
-        text_action(job_cancel_id(id), copy::JOB_CANCEL, press(move |_, _, cx| handler(id, cx)))
+        text_action(job_cancel_id(id), copy::CANCEL, press(move |_, _, cx| handler(id, cx)))
             .debug_selector(move || selector)
     })
 }

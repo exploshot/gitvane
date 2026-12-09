@@ -35,6 +35,6 @@ pub fn name_prompt<A: Clone + 'static>(
         )
         .child(div().flex().gap_2().children([
             secondary_button(ids.submit, copy::SAVED_SAVE, action_click(handler, submit)),
-            secondary_button(ids.cancel, copy::SAVED_CANCEL, action_click(handler, cancel)),
+            secondary_button(ids.cancel, copy::CANCEL, action_click(handler, cancel)),
         ]))
 }

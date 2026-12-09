@@ -28,7 +28,6 @@ pub const COMPOSER_BUSY: &str = "Another change is still running";
 pub const COMPOSER_AMEND_HEAD_UNKNOWN: &str = "The commit to amend is unknown";
 pub const COMPOSER_AMEND_HEAD_CHANGED: &str =
     "HEAD moved since amend was enabled; toggle amend again to target the current commit";
-pub const ACTION_CANCEL: &str = "Cancel";
 pub const STATUS_CONFLICTED: &str = "Conflicted";
 pub const JOB_STAGING: &str = "Staging changes";
 pub const JOB_UNSTAGING: &str = "Unstaging changes";

@@ -145,7 +145,7 @@ fn prompt(field: AnyElement, on_action: &ContextHandler) -> Div {
                 ))
                 .child(text_action(
                     CONTEXT_PROMPT_CANCEL_ID,
-                    copy::PROMPT_CANCEL,
+                    copy::CANCEL,
                     press(action_click(on_action, ContextAction::Cancel)),
                 )),
         )

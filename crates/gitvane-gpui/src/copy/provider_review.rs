@@ -152,7 +152,6 @@ pub const REVIEW_VERDICT_NOT_OFFERED: &str =
     "The provider does not offer this review action for this pull request";
 pub const REVIEW_VERDICT_LOADING: &str = "Wait for the pull request to finish loading";
 pub const REVIEW_SUBMIT_CONFIRM: &str = "Submit";
-pub const REVIEW_SUBMIT_CANCEL: &str = "Cancel";
 pub const REVIEW_SUBMITTING: &str = "Submitting\u{2026}";
 pub const REVIEW_BODY_PLACEHOLDER: &str = "Write the review summary";
 pub const REVIEW_COMMENT_BODY_REQUIRED: &str = "Write a comment before submitting";

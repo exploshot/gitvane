@@ -143,6 +143,9 @@ pub const WINDOW_RESTORE: &str = "Restore window";
 pub const WINDOW_CLOSE: &str = "Close window";
 pub const SOURCE_OPEN: &str = "Open";
 pub const REFRESH: &str = "Refresh";
+pub const CANCEL: &str = "Cancel";
+pub const ARROW: &str = "→";
+pub const SPACED_ARROW: &str = " → ";
 
 fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })

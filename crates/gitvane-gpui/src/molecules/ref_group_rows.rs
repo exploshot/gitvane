@@ -211,5 +211,5 @@ pub fn stash_drop_confirm(
         .text_color(rgb(palette.text_muted))
         .child(div().flex_1().min_w_0().truncate().child(copy::DROP_STASH_TITLE))
         .child(decision(true, IconName::Check, copy::STASH_DROP_CONFIRM_YES))
-        .child(decision(false, IconName::X, copy::STASH_DROP_CONFIRM_CANCEL))
+        .child(decision(false, IconName::X, copy::CANCEL))
 }

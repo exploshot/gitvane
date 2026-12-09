@@ -22,7 +22,6 @@ pub const WORKTREES_CREATE_EXISTING_BRANCH: &str = "Existing branch";
 pub const WORKTREES_CREATE_BRANCH_PLACEHOLDER: &str = "Branch name";
 pub const WORKTREES_CREATE_FROM_PLACEHOLDER: &str = "From (default HEAD)";
 pub const WORKTREES_CREATE_SUBMIT: &str = "Create";
-pub const WORKTREES_CREATE_CANCEL: &str = "Cancel";
 pub const WORKTREES_CREATE_PATH_LABEL: &str = "Path";
 
 pub const WORKTREE_GROUP_CURRENT: &str = "Current";

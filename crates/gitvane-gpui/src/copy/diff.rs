@@ -59,7 +59,6 @@ pub const STATUS_LETTER_RENAMED: &str = "R";
 pub const STATUS_LETTER_COPIED: &str = "C";
 pub const STATUS_LETTER_UNTRACKED: &str = "U";
 pub const STATUS_LETTER_CONFLICTED: &str = "!";
-pub const RENAME_ARROW: &str = " → ";
 pub const DIFF_MARKER_ADDITION: &str = "+";
 pub const DIFF_MARKER_DELETION: &str = "−";
 pub const DIFF_MARKER_CONTEXT: &str = " ";

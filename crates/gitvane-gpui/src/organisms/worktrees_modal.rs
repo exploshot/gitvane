@@ -258,7 +258,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
         .child(button(
             ButtonKind::Ghost,
             WORKTREES_CREATE_CANCEL_ID,
-            copy::WORKTREES_CREATE_CANCEL,
+            copy::CANCEL,
             press(action_click(on_action, WorktreeModalAction::CloseCreate)),
         ))
 }

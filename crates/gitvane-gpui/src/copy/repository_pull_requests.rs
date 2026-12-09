@@ -120,7 +120,6 @@ pub const REPO_PR_VIEWER_UNAVAILABLE: &str =
     "Could not read provider accounts; review filters are unavailable";
 pub const REPO_PR_TEAMS_UNAVAILABLE: &str =
     "Could not read stored teams; team review requests are not counted";
-pub const REPO_PR_LOCAL_CANCEL: &str = "Cancel";
 pub const REPO_PR_NEVER_SYNCED: &str = "Not synced yet";
 pub const REPO_PR_OPEN_REVIEW: &str = "Open review";
 pub const REPO_PR_MERGEABLE: &str = "Mergeable";

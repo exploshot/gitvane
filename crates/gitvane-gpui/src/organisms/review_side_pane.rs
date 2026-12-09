@@ -256,7 +256,7 @@ fn provider_pending_card(
             .child(button(
                 ButtonKind::Secondary,
                 REVIEW_PROVIDER_PENDING_CANCEL_ID,
-                copy::THREAD_CANCEL,
+                copy::CANCEL,
                 press_if(!busy, action_click(on_action, ReviewAction::CancelDeleteProviderPending)),
             ))
     } else {
@@ -675,7 +675,7 @@ fn pending_editor(
             cancel_id: review_pending_cancel_id(index).into(),
             placeholder: copy::REVIEW_PENDING_EDIT_PLACEHOLDER,
             save_label: copy::REVIEW_PENDING_EDIT_SAVE,
-            cancel_label: copy::REVIEW_PENDING_EDIT_CANCEL,
+            cancel_label: copy::CANCEL,
             buffer: edit.buffer,
             height_px: theme::REVIEW_PENDING_EDIT_HEIGHT_PX,
             blocked: edit.blocked,

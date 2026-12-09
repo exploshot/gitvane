@@ -2911,7 +2911,7 @@ impl Render for ReviewView {
                             } else {
                                 copy::REVIEW_DRAFT_SAVE
                             },
-                            cancel_label: copy::REVIEW_DRAFT_CANCEL,
+                            cancel_label: copy::CANCEL,
                             buffer: &body,
                             height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
                             blocked,

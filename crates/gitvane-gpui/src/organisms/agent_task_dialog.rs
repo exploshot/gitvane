@@ -142,7 +142,7 @@ fn task_panel(
         .child(dialog_actions(
             secondary_button(
                 AGENT_TASK_CANCEL_ID,
-                copy::AGENT_TASK_CANCEL,
+                copy::CANCEL,
                 action_click(on_action, AgentRunAction::CloseTask),
             ),
             button(

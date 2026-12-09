@@ -380,7 +380,7 @@ fn command_panel(
                 .child(state.focusable(
                     secondary_button(
                         COMMAND_CANCEL_ID,
-                        copy::COMMAND_CANCEL,
+                        copy::CANCEL,
                         action_click(on_action, CommandAction::Close),
                     ),
                     COMMAND_CANCEL_ID,
@@ -422,7 +422,7 @@ fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
             .child(ref_chip(branch.to_owned(), RefTone::Head, RefRowKind::LocalBranch))
             .children(target.into_iter().flat_map(|target| {
                 [
-                    muted_text(copy::COMMAND_REF_ARROW).into_any_element(),
+                    muted_text(copy::ARROW).into_any_element(),
                     ref_chip(target, RefTone::Remote, RefRowKind::RemoteBranch).into_any_element(),
                 ]
             })),

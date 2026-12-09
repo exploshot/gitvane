@@ -113,7 +113,6 @@ pub const STACK_ACTION_RENAME: &str = "Rename stack";
 pub const STACK_ACTION_CREATE: &str = "Create stack";
 pub const STACK_ACTION_PLAN: &str = "Plan a PR stack";
 pub const STACK_FORM_SAVE_NAME: &str = "Save name";
-pub const STACK_FORM_CANCEL: &str = "Cancel";
 pub const STACK_ACTION_HISTORY: &str = "Show in graph";
 pub const STACK_ACTION_SHOW_COMMITS: &str = "Commits";
 pub const STACK_ACTION_HIDE_COMMITS: &str = "Hide commits";
@@ -196,7 +195,6 @@ pub fn stack_checkouts_refreshed(count: usize) -> String {
         _ => format!("{count} worktrees put back on their branches."),
     }
 }
-pub const STACK_RESTORE_BRANCH_ARROW: &str = " → ";
 pub const STACK_RESTORE_REMOVED_STACK: &str = "a stack that no longer exists";
 pub const STACK_REFUSED_INVALID_REF: &str =
     "A saved restore ref has an invalid name and cannot be used.";

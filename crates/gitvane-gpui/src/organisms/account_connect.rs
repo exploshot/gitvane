@@ -232,6 +232,7 @@ fn connection_form(
         )
     });
     let submit_label = match (editing, tracker) {
+        (true, _) if form.text(AccountField::Token).trim().is_empty() => copy::ACCOUNT_SAVE_EDIT,
         (true, _) => copy::ACCOUNT_REPLACE_TOKEN,
         (false, true) => copy::ACCOUNT_CONNECT_TRACKER_SUBMIT,
         (false, false) => copy::ACCOUNT_CONNECT,

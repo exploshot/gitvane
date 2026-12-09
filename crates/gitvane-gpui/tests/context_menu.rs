@@ -121,6 +121,7 @@ fn tipped_context() -> BranchContext {
             title: "Feature".to_owned(),
             state: None,
             summary: None,
+            stack_designation: None,
         })),
         ..context
     }

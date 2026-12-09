@@ -2,12 +2,15 @@ use gpui::prelude::*;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Div, ElementId, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{
+    AnyElement, Div, ElementId, FontWeight, ScrollHandle, SharedString, Stateful, deferred, div,
+    px, rgb,
+};
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, CountStyle, IconName, TooltipExt, action_click, badge, button, callout,
-    count_pill, icon_badge, meta_text, muted_text, order_circle, press, press_if, pressable,
-    section_title, side_card, text_action, toned_bar, underline_tab,
+    BadgeTone, ButtonKind, CountStyle, IconName, SurfaceVariant, TooltipExt, action_click, badge,
+    button, callout, count_pill, icon_badge, meta_text, muted_text, order_circle, press, press_if,
+    pressable, section_title, side_card, surface, text_action, toned_bar, underline_tab,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -20,7 +23,7 @@ use crate::element_ids::{
     REVIEW_PROVIDER_PENDING_REQUEST_CHANGES_ID, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
-    REVIEW_STACK_EMPTY_SELECTOR, REVIEW_THREADS_EMPTY_SELECTOR, review_check_bar_id,
+    REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_EMPTY_SELECTOR, review_check_bar_id,
     review_check_browser_id, review_check_id, review_group_file_id, review_group_id,
     review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
     review_pending_edit_id, review_pending_field_id, review_pending_recovery_id,
@@ -29,9 +32,8 @@ use crate::element_ids::{
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, ComparisonView, DraftPhase, DraftRecovery,
     DraftRecoveryAction, GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck,
-    ReviewCheckState, ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer,
-    ReviewStackNav, ReviewThread, ReviewThreadState, ReviewThreadsStatus, ThreadUi,
-    grouped_threads, updated_ago,
+    ReviewCheckState, ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewThread,
+    ReviewThreadState, ReviewThreadsStatus, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
     CentreTabView, DraftEditor, ThreadAction, ThreadFace, changed_file_row, draft_editor,
@@ -40,7 +42,8 @@ use crate::molecules::{
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::{
-    RepositoryPullRequestsHandler, ci_insights_content, danger_tint_panel, preview_comparison_panel,
+    RepositoryPullRequestsHandler, ci_insights_content, danger_tint_panel, dismissable_overlay,
+    preview_comparison_panel,
 };
 use crate::shortcuts::{REVIEW_NEXT_THREAD_KEY, REVIEW_PREVIOUS_THREAD_KEY};
 use crate::theme::{self, ThemeStyle};
@@ -80,7 +83,6 @@ pub struct ReviewSide<'a> {
     pub group_files: &'a [GroupFile<'a>],
     pub selected_file: Option<usize>,
     pub analysis_state: &'a AnalysisState,
-    pub stack: &'a ReviewStackNav,
     pub ownership: &'a OwnershipRows,
     pub comparison: Option<(&'a ComparisonView, &'a RepositoryPullRequestsHandler)>,
 }
@@ -591,18 +593,20 @@ fn stack_layer_row(
     layer: &ReviewStackLayer,
     on_action: &ReviewHandler,
 ) -> AnyElement {
-    let marker = match (layer.current, layer.number) {
-        (true, _) => badge(copy::REVIEW_STACK_CURRENT, BadgeTone::Info),
-        (false, Some(number)) => badge(copy::pr_number(number), BadgeTone::Neutral),
-        (false, None) => meta_text(copy::REVIEW_STACK_UNBOUND),
-    };
+    let title = div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .when(layer.current, |title| title.font_weight(FontWeight::SEMIBOLD))
+        .child(layer.branch.clone());
     let row = div()
         .flex()
         .items_center()
         .gap_2()
-        .child(icon_badge(IconName::GitBranch, layer.branch.clone(), BadgeTone::Neutral))
-        .child(div().flex_1())
-        .child(marker);
+        .child(title)
+        .children(layer.number.map(|number| meta_text(copy::pr_number(number))))
+        .children(layer.number.is_none().then(|| meta_text(copy::REVIEW_STACK_UNBOUND)))
+        .children(layer.current.then(|| meta_text(copy::REVIEW_STACK_CURRENT)));
     pressable(
         row,
         review_stack_layer_id(index),
@@ -614,26 +618,29 @@ fn stack_layer_row(
     .into_any_element()
 }
 
-fn stack_section(stack: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Div> {
-    let line = match stack {
-        ReviewStackNav::Pending | ReviewStackNav::Failed => return None,
-        ReviewStackNav::Unlinked => copy::REVIEW_LINK_REQUIRED,
-        ReviewStackNav::Absent => copy::REVIEW_STACK_ABSENT,
-        ReviewStackNav::Layers(layers) => {
-            return Some(
-                v_flex()
-                    .gap_1()
-                    .child(section_caption(copy::REVIEW_STACK_TITLE, Some(layers.len())))
-                    .children(
-                        layers
-                            .iter()
-                            .enumerate()
-                            .map(|(index, layer)| stack_layer_row(index, layer, on_action)),
-                    ),
-            );
-        }
-    };
-    Some(icon_empty_state(IconName::GitBranch, line, REVIEW_STACK_EMPTY_SELECTOR))
+pub fn stack_modal(layers: &[ReviewStackLayer], on_action: &ReviewHandler) -> AnyElement {
+    let dismiss = Rc::clone(on_action);
+    deferred(dismissable_overlay(
+        surface(SurfaceVariant::Menu)
+            .w(px(theme::CONFIRM_MODAL_WIDTH_PX))
+            .gap_2()
+            .p_3()
+            .child(section_title(copy::REVIEW_STACK_TITLE))
+            .children(
+                layers
+                    .iter()
+                    .enumerate()
+                    .map(|(index, layer)| stack_layer_row(index, layer, on_action)),
+            )
+            .child(text_action(
+                REVIEW_STACK_CLOSE_ID,
+                copy::REVIEW_STACK_CLOSE,
+                press(action_click(on_action, ReviewAction::SetStackModal(false))),
+            )),
+        move |_, _, cx| dismiss(ReviewAction::SetStackModal(false), cx),
+    ))
+    .with_priority(1)
+    .into_any_element()
 }
 
 fn analysis_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
@@ -652,8 +659,7 @@ fn analysis_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
         )),
         (None, AnalysisState::Failed | AnalysisState::Unlinked) => body,
     };
-    body.children(stack_section(props.stack, on_action))
-        .children(ownership_section(props.ownership))
+    body.children(ownership_section(props.ownership))
 }
 
 fn pending_editor(

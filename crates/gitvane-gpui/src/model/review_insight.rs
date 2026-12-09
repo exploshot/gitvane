@@ -158,6 +158,7 @@ impl ReviewStackNav {
             title: layer.branch.clone(),
             state: None,
             summary: None,
+            stack_designation: None,
             ..target.clone()
         })
     }

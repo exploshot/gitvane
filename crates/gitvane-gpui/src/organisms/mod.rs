@@ -221,7 +221,7 @@ pub use repository_sidebar::{
     SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
-pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide};
+pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, stack_modal};
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog};
 pub use review_summary::review_summary;
 pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};

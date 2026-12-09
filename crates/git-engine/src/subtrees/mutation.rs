@@ -37,7 +37,7 @@ const SUBTREE_FETCH_REF_PREFIX: &str = "refs/gitvane/subtree-fetch/";
 static SUBTREE_FETCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const CHILD_GLOB_SUFFIX: &str = "/**";
 const FETCH_TIME_BUDGET: Duration = Duration::from_secs(60);
-const PUSH_TIMED_OUT_REASON: &str = "subtree push exceeded its time budget";
+const PUSH_DEADLINE_OPERATION: &str = "subtree push";
 const FETCH_TIMED_OUT_REASON: &str = "subtree fetch exceeded its time budget";
 const NO_ANONYMOUS_CREDENTIALS_REASON: &str =
     "anonymous subtree fetch does not support credentials";
@@ -273,7 +273,7 @@ pub fn push_subtree_with_remote(
     configured_remote: Option<&ConfiguredSubtreeRemote>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<SubtreePushOutcome, Error> {
-    let bounded = with_deadline(checkpoint, SCAN_TIME_BUDGET, PUSH_TIMED_OUT_REASON);
+    let bounded = with_deadline(checkpoint, SCAN_TIME_BUDGET, PUSH_DEADLINE_OPERATION);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
     let repo = open_repository(repo_path)?;

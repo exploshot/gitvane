@@ -19,14 +19,14 @@ use crate::subtrees::trailers::parse_subtree_trailers;
 const SUBTREE_DISCOVERY_OPERATION: &str = "list_subtrees";
 // see NGG-193: bounds history walk cost on large repositories.
 const MAX_SUBTREE_WALK_COMMITS: usize = 5_000;
-const SCAN_TIMEOUT_REASON: &str = "subtree scan exceeded its time budget";
+const SCAN_OPERATION: &str = "subtree scan";
 
 pub fn list_subtrees<F>(repo_path: &str, checkpoint: F) -> Result<SubtreeListing, Error>
 where
     F: Fn() -> Result<(), Error>,
 {
     match scan_subtrees(repo_path, &checkpoint) {
-        Err(error) if is_budget_exhausted(&error, SCAN_TIMEOUT_REASON) => {
+        Err(error) if is_budget_exhausted(&error, SCAN_OPERATION) => {
             Ok(SubtreeListing { entries: Vec::new(), complete: false, malformed_count: 0 })
         }
         outcome => outcome,
@@ -37,7 +37,7 @@ fn scan_subtrees(
     repo_path: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<SubtreeListing, Error> {
-    let bounded = with_deadline(checkpoint, SCAN_TIME_BUDGET, SCAN_TIMEOUT_REASON);
+    let bounded = with_deadline(checkpoint, SCAN_TIME_BUDGET, SCAN_OPERATION);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
 

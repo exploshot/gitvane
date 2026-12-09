@@ -2,6 +2,7 @@
   description = "NGG dev shell: Rust, node/pnpm, GPUI deps, Dagger, watchexec";
 
   inputs = {
+    self.submodules = true;
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
     rust-overlay.url = "github:oxalica/rust-overlay";

@@ -3269,6 +3269,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "review.provider.delete",
         "review.provider.react",
         "review.provider.minimize",
+        "review.provider.thread",
+        "review.provider.conversation",
         "review.analysis.start",
         "preview.compare",
         "preview.config.approve",

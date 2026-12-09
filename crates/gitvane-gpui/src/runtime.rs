@@ -2571,6 +2571,20 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn with_repository_lease<T, Work, Pending>(
+        &self,
+        path: PathBuf,
+        work: Work,
+    ) -> impl Future<Output = Result<T>> + Send + 'static
+    where
+        T: Send + 'static,
+        Work: FnOnce() -> Pending + Send + 'static,
+        Pending: Future<Output = Result<T>> + Send + 'static,
+    {
+        let session = Arc::clone(&self.session);
+        async move { session.with_repository_lease(path, work).await }
+    }
+
     pub fn unreachable_commits(
         &self,
         path: PathBuf,

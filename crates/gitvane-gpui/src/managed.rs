@@ -441,26 +441,41 @@ impl ManagedBackend {
 
     pub fn bind_tracker(&self, binding: RepositoryTrackerBinding) -> RuntimeFuture<()> {
         let service = Arc::clone(&self.trackers);
+        let engine = self.engine.clone();
         run_on(&self.handle, async move {
-            put_binding_admitted(&service, binding, |store, binding| async move {
-                blocking(move || put_binding_impl(&store, &binding)).await
-            })
-            .await
+            let runtime = engine_runtime(engine)?;
+            let path = PathBuf::from(&binding.repository_path);
+            runtime
+                .with_repository_lease(path, move || {
+                    put_binding_admitted(&service, binding, |store, binding| async move {
+                        blocking(move || put_binding_impl(&store, &binding)).await
+                    })
+                })
+                .await
         })
     }
 
     pub fn unbind_tracker(&self, repository: String, connection_id: String) -> RuntimeFuture<()> {
         let service = Arc::clone(&self.trackers);
+        let engine = self.engine.clone();
         run_on(&self.handle, async move {
-            remove_binding_admitted(
-                &service,
-                repository,
-                connection_id,
-                |store, repository, connection_id| async move {
-                    blocking(move || remove_binding_impl(&store, &repository, &connection_id)).await
-                },
-            )
-            .await
+            let runtime = engine_runtime(engine)?;
+            let path = PathBuf::from(&repository);
+            runtime
+                .with_repository_lease(path, move || {
+                    remove_binding_admitted(
+                        &service,
+                        repository,
+                        connection_id,
+                        |store, repository, connection_id| async move {
+                            blocking(move || {
+                                remove_binding_impl(&store, &repository, &connection_id)
+                            })
+                            .await
+                        },
+                    )
+                })
+                .await
         })
     }
 

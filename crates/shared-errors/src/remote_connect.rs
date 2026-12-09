@@ -36,7 +36,7 @@ pub struct RemoteConnectDiagnostics {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AppArmorCause {
     #[error(
-        "the profile is not loaded; load packaging/linux/apparmor/gitvane on the target host with apparmor_parser -r"
+        "the profile is not loaded; install the GitVane profile as /etc/apparmor.d/gitvane on the target host and load it with apparmor_parser -r"
     )]
     ProfileNotLoaded,
     #[error("aa-exec is not installed; install the AppArmor utilities on the target host")]

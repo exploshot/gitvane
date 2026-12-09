@@ -1,3 +1,5 @@
+use super::SPACED_ARROW;
+
 pub const FLOWS_RAIL_TITLE: &str = "Flows";
 pub const FLOWS_RAIL_RUNS_TITLE: &str = "Runs";
 pub const FLOWS_SELECT_PROMPT: &str = "Select a flow to see its steps and runs.";
@@ -18,7 +20,6 @@ pub const FLOWS_IMPORT_TEXT_PLACEHOLDER: &str = "Paste flow YAML";
 pub const FLOWS_IMPORT_FILE: &str = "Choose file";
 pub const FLOW_CREATE: &str = "Create";
 pub const FLOWS_IMPORT_PROMPT: &str = "Import flow";
-pub const FLOW_DIALOG_CANCEL: &str = "Cancel";
 pub const FLOW_DUPLICATE: &str = "Duplicate";
 pub const FLOW_ARCHIVE: &str = "Archive";
 pub const FLOW_RESTORE: &str = "Restore";
@@ -60,7 +61,6 @@ pub const FLOW_COLUMN_STARTED: &str = "Started";
 pub const FLOW_COLUMN_DURATION: &str = "Duration";
 pub const FLOW_COLUMN_STEP: &str = "Current step";
 pub const FLOW_COLUMN_PACKAGE: &str = "Package";
-pub const FLOW_EDGE_ARROW: &str = " → ";
 pub const FLOW_KIND_PACKAGE_RECEIVED: &str = "Package";
 pub const FLOW_KIND_PLAN: &str = "Plan";
 pub const FLOW_KIND_RUN: &str = "Agents";
@@ -178,7 +178,7 @@ pub fn flow_unsaved_blocks(name: &str) -> String {
 }
 
 pub fn flow_edge(outcome: &str, target: &str) -> String {
-    format!("{}{FLOW_EDGE_ARROW}{target}", flow_outcome_label(outcome))
+    format!("{}{SPACED_ARROW}{target}", flow_outcome_label(outcome))
 }
 pub const FLOW_PALETTE_TITLE: &str = "Add step";
 pub const FLOW_SAVE_DRAFT: &str = "Save draft";

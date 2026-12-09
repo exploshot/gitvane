@@ -283,9 +283,9 @@ const LIGHT: Palette = Palette {
     ref_pink_edge: tint(0xc13e83, 30),
     ref_accent: tint(LIGHT_VIOLET.color, REF_ACCENT_PERCENT),
     ref_accent_edge: tint(LIGHT_VIOLET.color, REF_ACCENT_EDGE_PERCENT),
-    passed_bg: tint(LIGHT_SUCCESS_TEXT, PILL_TINT_PERCENT),
+    passed_bg: tint(LIGHT_GREEN, PILL_TINT_PERCENT),
     running_bg: tint(LIGHT_WARNING_TEXT, PILL_TINT_PERCENT),
-    failed_bg: tint(LIGHT_DANGER_TEXT, LIGHT_FAILED_TINT_PERCENT),
+    failed_bg: tint(LIGHT_RED, LIGHT_FAILED_TINT_PERCENT),
     accent: LIGHT_VIOLET.color,
     accent_bg: LIGHT_VIOLET.background,
     found_bg: tint(LIGHT_WARNING_TEXT, FOUND_ROW_TINT_PERCENT),
@@ -927,7 +927,7 @@ pub const INSIGHTS_HEAT_ROW_PX: f32 = 14.0;
 pub const INSIGHTS_BAR_INSET_PX: f32 = 0.5;
 pub const INSIGHTS_BAR_MAX_WIDTH_PX: f32 = 32.0;
 pub const INSIGHTS_HEAT_OPACITY: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
-pub const INSIGHTS_FIELD_WIDTH_PX: f32 = 180.0;
+pub const INSIGHTS_FIELD_WIDTH_PX: f32 = 240.0;
 pub const INSIGHTS_BAR_HEIGHT_PX: f32 = 200.0;
 pub const INSIGHTS_AXIS_LABEL_HALF_PX: f32 = 7.0;
 pub const INSIGHTS_AXIS_CHAR_PX: f32 = 7.0;

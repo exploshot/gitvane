@@ -123,7 +123,7 @@ fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
                 .gap_3()
                 .child(secondary_button(
                     FLOW_RUN_CANCEL_ID,
-                    copy::FLOW_DIALOG_CANCEL,
+                    copy::CANCEL,
                     action_click(on_action, FlowAction::CloseRun),
                 ))
                 .child(button(

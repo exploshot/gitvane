@@ -24,8 +24,8 @@ use crate::messages::MessageSeverity;
 use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
     Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, ReviewTarget,
-    TipCommit, apply_patch_plan, is_browsable, items as context_items, names_folder, names_remote,
-    push_warning_lines, saved_view_id, short_oid,
+    TipCommit, apply_patch_plan, is_browsable, items as context_items, mutation_unavailable_reason,
+    names_folder, names_remote, push_warning_lines, saved_view_id, short_oid,
 };
 use crate::organisms::{
     ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -424,16 +424,23 @@ impl RepositoryView {
                 view.update(cx, |view, cx| {
                     match settled {
                         Ok(settled) => {
+                            let mut errors = Vec::new();
                             for (name, outcome) in names.iter().zip(settled) {
                                 match outcome {
                                     Ok(outcome) => report(view, outcome, cx),
-                                    Err(error) => view.report_operation_error(
-                                        copy::batch_item_failed(failure, name),
-                                        &error,
-                                        cx,
-                                    ),
+                                    Err(error) => errors.push((name.as_str(), error)),
                                 }
                             }
+                            for (_, error) in &errors {
+                                if let Some(reason) = mutation_unavailable_reason(error) {
+                                    view.mark_unavailable(reason, cx);
+                                }
+                            }
+                            let failures: Vec<_> =
+                                errors.iter().map(|(name, error)| (*name, error)).collect();
+                            view.messages.update(cx, |messages, cx| {
+                                messages.push_batch_errors(failure, &failures, cx)
+                            });
                         }
                         Err(error) => view.report_operation_error(failure, &error, cx),
                     }

@@ -203,7 +203,7 @@ pub async fn launch_session_worker(
     .map_err(RemoteWorkerFailure::into_error)
 }
 
-fn require_staged_resources(status: ResourceBundleStatus) -> Result<()> {
+pub(crate) fn require_staged_resources(status: ResourceBundleStatus) -> Result<()> {
     let refusal = match status {
         ResourceBundleStatus::Available => return Ok(()),
         ResourceBundleStatus::FailedVerification => {

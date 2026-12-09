@@ -854,9 +854,9 @@ impl RepositoryView {
                 work,
                 self.jobs.clone(),
                 self.messages.clone(),
-                |view: &mut Self, succeeded, cx| {
+                |view: &mut Self, delivered, cx| {
                     view.repository_pull_requests.bar_mut().finish();
-                    if succeeded {
+                    if delivered {
                         view.load_repository_pull_requests(true, cx);
                     }
                 },

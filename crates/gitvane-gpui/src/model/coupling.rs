@@ -11,8 +11,8 @@ pub struct Notice {
 }
 
 impl Notice {
-    pub fn line(severity: MessageSeverity, summary: &str) -> Self {
-        Self { severity, summary: summary.to_owned(), detail: Vec::new() }
+    pub fn line(severity: MessageSeverity, summary: impl Into<String>) -> Self {
+        Self { severity, summary: summary.into(), detail: Vec::new() }
     }
 }
 
@@ -21,18 +21,18 @@ fn warning(summary: String, detail: Vec<String>) -> Notice {
 }
 
 fn unavailable() -> Vec<Notice> {
-    vec![warning(copy::COUPLING_UNAVAILABLE.to_owned(), Vec::new())]
+    vec![Notice::line(MessageSeverity::Warning, copy::COUPLING_UNAVAILABLE)]
 }
 
 fn selection_limit(selected: usize, limit: usize) -> Vec<Notice> {
-    vec![warning(
+    vec![Notice::line(
+        MessageSeverity::Warning,
         format!(
             "{}{selected}{}{limit}{}",
             copy::COUPLING_SELECTION_LEAD,
             copy::COUPLING_SELECTION_MID,
             copy::COUPLING_SELECTION_TAIL
         ),
-        Vec::new(),
     )]
 }
 
@@ -57,7 +57,8 @@ pub fn coupling_notices(paths: &[String], report: &CouplingReport) -> Vec<Notice
             missing
                 .iter()
                 .map(|relation| {
-                    warning(
+                    Notice::line(
+                        MessageSeverity::Warning,
                         format!(
                             "{}{}{}{}",
                             relation.path,
@@ -65,7 +66,6 @@ pub fn coupling_notices(paths: &[String], report: &CouplingReport) -> Vec<Notice
                             relation.companion,
                             copy::COUPLING_COMMIT_TAIL
                         ),
-                        Vec::new(),
                     )
                 })
                 .chain((!unobserved_paths.is_empty()).then(|| unobserved(unobserved_paths)))

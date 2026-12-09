@@ -51,7 +51,7 @@ pub struct PrFactRefreshEvent {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PrFactRefreshOutcome {
-    Succeeded { skipped: usize },
+    Succeeded { skipped: usize, repository: Option<String> },
     SyncFailed { error_code: Option<String>, reason: Option<String>, repository: Option<String> },
     TargetListingFailed,
 }
@@ -60,7 +60,7 @@ impl PrFactRefreshOutcome {
     pub fn from_sync_summary(summary: &PrSyncSummary) -> Self {
         match summary {
             PrSyncSummary::Synced { status: PrSyncStatus::Complete, skipped, .. } => {
-                Self::Succeeded { skipped: *skipped }
+                Self::Succeeded { skipped: *skipped, repository: None }
             }
             PrSyncSummary::Synced { .. } | PrSyncSummary::Unsupported => {
                 Self::SyncFailed { error_code: None, reason: None, repository: None }
@@ -73,7 +73,10 @@ impl PrFactRefreshOutcome {
             Self::SyncFailed { error_code, reason, .. } => {
                 Self::SyncFailed { error_code, reason, repository: Some(repository) }
             }
-            Self::Succeeded { .. } | Self::TargetListingFailed => self,
+            Self::Succeeded { skipped, .. } => {
+                Self::Succeeded { skipped, repository: Some(repository) }
+            }
+            Self::TargetListingFailed => self,
         }
     }
 }
@@ -400,11 +403,16 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                     continue;
                 }
                 should_backoff = true;
+                let web_url = format!(
+                    "{}/{}",
+                    connection.account().web_origin.trim_end_matches('/'),
+                    target.full_path
+                );
                 let repository = ProviderRepository {
                     connection_id: connection.account().connection_id.clone(),
                     remote_id: target.remote_repository_id,
                     full_path: target.full_path,
-                    web_url: connection.account().web_origin.clone(),
+                    web_url,
                     can_write: false,
                 };
                 let sync = sync_pull_requests_for_adapter_with_progress(

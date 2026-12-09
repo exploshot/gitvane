@@ -674,6 +674,8 @@ pub(super) async fn validate_runner_output_until_stop(
     let mut cli_records = CliRecordBuffer::new();
     let mut invalid: Option<AgentRunOutputInvalidCause> = None;
     let mut diagnostic_lines = Vec::new();
+    #[cfg(feature = "test-support")]
+    let mut diagnostic_gate_pending = capture.diagnostic_gate;
     let mut interrupted = false;
     let terminal = loop {
         let next = if let Some((stop_flag, stop_notify)) = stop_output {
@@ -757,7 +759,7 @@ pub(super) async fn validate_runner_output_until_stop(
                             *signal.diagnostic.lock().await = Some(diagnostic);
                             signal.diagnostic_notify.notify_waiters();
                             #[cfg(feature = "test-support")]
-                            if let Some(gate) = capture.diagnostic_gate {
+                            if let Some(gate) = diagnostic_gate_pending.take() {
                                 gate.reached.notify_one();
                                 gate.release.notified().await;
                             }

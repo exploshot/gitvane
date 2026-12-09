@@ -106,9 +106,9 @@ pub struct PrInboxAccountStatus {
 pub struct PrInboxPage {
     pub bucket: PrInboxBucket,
     pub items: Vec<PrInboxRow>,
-    pub authored_count: u32,
-    pub review_requested_count: u32,
-    pub all_count: u32,
+    pub authored_count: usize,
+    pub review_requested_count: usize,
+    pub all_count: usize,
     pub truncated: bool,
     pub accounts: Vec<PrInboxAccountStatus>,
 }

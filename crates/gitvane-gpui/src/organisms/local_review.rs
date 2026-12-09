@@ -441,7 +441,7 @@ fn header(view: Option<&LocalReviewView<'_>>, on_action: &LocalReviewHandler) ->
             muted_text(SharedString::from(format!(
                 "{}{}{}",
                 view.meta.base,
-                copy::LOCAL_REVIEW_OID_ARROW,
+                copy::SPACED_ARROW,
                 view.meta.head
             )))
         }));

@@ -2,7 +2,6 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 use shared_errors::{Error, Result};
-use shared_types::provider::ProviderKind;
 
 use crate::contract::{
     dto::{ReviewComment, ReviewSummary, ReviewVerdict},
@@ -31,11 +30,8 @@ const CONVERSATION_PAGES_SUBJECT: &str = "conversation pages";
 const THREAD_NODE_FIELD: &str = "thread";
 const PENDING_REVIEW_FIELD: &str = "pending review";
 
-fn truncated(subject: &str, retrieved: usize) -> Error {
-    Error::Provider {
-        provider: ProviderKind::GitHub.label().to_string(),
-        detail: format!("conversation truncated: {subject} stopped after {retrieved} items"),
-    }
+fn truncated(subject: &'static str, retrieved: usize) -> Error {
+    Error::ProviderConversationTruncated { subject, retrieved }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

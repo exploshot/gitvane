@@ -224,7 +224,7 @@ pub fn dependency_policy_form(
                 button(
                     ButtonKind::Ghost,
                     DEPENDENCY_POLICY_CANCEL_ID,
-                    copy::DEPENDENCY_POLICY_CANCEL,
+                    copy::CANCEL,
                     press(action_click(on_action, DependencyAction::CancelPolicyForm)),
                 ),
                 DEPENDENCY_POLICY_CANCEL_ID,

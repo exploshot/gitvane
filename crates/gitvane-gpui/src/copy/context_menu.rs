@@ -12,6 +12,10 @@ pub fn batch_item_failed(failure: &str, name: &str) -> String {
     format!("{failure}: {name}")
 }
 
+pub fn batch_failed(failure: &str, count: usize) -> String {
+    format!("{failure} ({count})")
+}
+
 pub fn remote_branch_deleted(remote: &str, branch: &str) -> String {
     format!("Deleted {branch} on {remote}")
 }
@@ -117,7 +121,6 @@ pub const PROMPT_WORKTREE_PATH: &str = "Worktree path";
 pub const PROMPT_COMPARE_TARGET: &str = "Target branch, tag, or SHA";
 pub const PROMPT_EDIT_MESSAGE: &str = "Commit message";
 pub const PROMPT_SUBMIT: &str = "Apply";
-pub const PROMPT_CANCEL: &str = "Cancel";
 
 pub const JOB_CONTEXT_CHECKOUT: &str = "Checking out";
 pub const JOB_CONTEXT_RENAME: &str = "Renaming branch";

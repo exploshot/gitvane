@@ -118,7 +118,7 @@ pub fn integration_dialog(
                 ))
                 .child(text_action(
                     INTEGRATION_CANCEL_ID,
-                    copy::OPS_CANCEL,
+                    copy::CANCEL,
                     press(action_click(on_action, OperationAction::CloseIntegration)),
                 )),
         )
@@ -672,7 +672,7 @@ pub fn rebase_panel(
                 .child(
                     secondary_button(
                         REBASE_CANCEL_ID,
-                        copy::OPS_CANCEL,
+                        copy::CANCEL,
                         action_click(on_action, OperationAction::CancelRebase),
                     )
                     .debug_selector(|| REBASE_CANCEL_ID.to_owned()),

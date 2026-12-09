@@ -13,7 +13,6 @@ pub const JOBS_RECENT: &str = "Recent";
 pub const JOB_FINISHED: &str = "Finished";
 pub const JOB_FAILED: &str = "Failed";
 pub const JOB_CANCELLED: &str = "Cancelled";
-pub const JOB_CANCEL: &str = "Cancel";
 pub const JOB_OPEN: &str = "Open";
 
 pub fn more_jobs(others: usize) -> String {

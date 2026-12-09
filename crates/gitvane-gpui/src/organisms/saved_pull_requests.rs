@@ -310,7 +310,7 @@ fn view_editor(editor: &ViewEditor, on_action: &SavedHandler) -> Div {
             ),
             secondary_button(
                 SAVED_EDITOR_CANCEL_ID,
-                copy::SAVED_CANCEL,
+                copy::CANCEL,
                 action_click(on_action, SavedAction::CancelEditor),
             ),
         ]))

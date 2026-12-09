@@ -41,7 +41,6 @@ impl ConsentDialog {
     ) -> Self {
         let failure_messages = messages.clone();
         let releasing = Arc::clone(&remote);
-        let released_path = path.clone();
         let preparation = remote.prepare(path.clone());
         let (ticket, preparing) = match preparation {
             Ok(prepared) => prepared,
@@ -72,9 +71,7 @@ impl ConsentDialog {
                     cx.notify();
                 }),
                 None => {
-                    if let Err(error) =
-                        releasing.release_abandoned(&released_path, ticket, request).await
-                    {
+                    if let Err(error) = releasing.release_abandoned(ticket, request).await {
                         deliver_from_task(
                             &failure_messages,
                             copy::CONSENT_DECLINE_FAILED,

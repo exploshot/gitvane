@@ -60,7 +60,6 @@ pub const STASH_APPLY: &str = "Apply";
 pub const STASH_POP: &str = "Pop";
 pub const STASH_DROP: &str = "Drop";
 pub const STASH_DROP_CONFIRM_YES: &str = "Yes, drop it";
-pub const STASH_DROP_CONFIRM_CANCEL: &str = "Cancel";
 pub const STASH_NO_MESSAGE: &str = "(no message)";
 pub const STASH_NO_BRANCH: &str = "detached";
 pub fn stash_tooltip(message: &str, branch: &str) -> String {

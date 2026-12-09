@@ -198,8 +198,9 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 6] = [
     "repo.settings.show",
     "repo.settings.set",
 ];
-const EXCLUDED_OPERATOR_TOOLS: [&str; 6] = [
+const EXCLUDED_OPERATOR_TOOLS: [&str; 7] = [
     "remote-host.connect",
+    "remote-host.reopen",
     "remote.worker.launch",
     "remote.worker.logs",
     "remote-host.consent.grant",

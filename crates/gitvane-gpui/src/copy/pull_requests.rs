@@ -79,7 +79,6 @@ pub const SAVED_APPLY: &str = "Apply";
 pub const SAVED_EDIT: &str = "Edit";
 pub const SAVED_DELETE: &str = "Delete";
 pub const SAVED_SAVE: &str = "Save";
-pub const SAVED_CANCEL: &str = "Cancel";
 pub const SAVED_PREVIEW: &str = "Preview matches";
 pub const SAVED_NAME_LABEL: &str = "Name";
 pub const SAVED_NAME_PLACEHOLDER: &str = "Name this entry";
@@ -206,7 +205,7 @@ pub fn saved_filter_rejected(name: &str) -> String {
 pub fn saved_view_rejected(name: &str) -> String {
     format!("Saved view \"{name}\" is not supported")
 }
-pub fn pr_hidden_by_filter(count: u32) -> String {
+pub fn pr_hidden_by_filter(count: usize) -> String {
     format!("{count} hidden by filter")
 }
 

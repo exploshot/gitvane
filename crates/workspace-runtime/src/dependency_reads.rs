@@ -164,7 +164,7 @@ fn read_documents(
     Ok((documents, truncated))
 }
 
-fn origin_documents(manifest: &str) -> Vec<String> {
+pub fn origin_documents(manifest: &str) -> Vec<String> {
     let mut directories = vec![String::new()];
     if let Some((directory, _)) = manifest.rsplit_once('/') {
         let mut prefix = String::new();

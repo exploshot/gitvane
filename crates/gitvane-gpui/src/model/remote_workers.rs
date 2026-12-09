@@ -237,11 +237,7 @@ impl RemoteWorkersModel {
         profile_id: Option<&str>,
         input: &str,
     ) -> bool {
-        let bundle_checked = !matches!(
-            status,
-            ResourceBundleStatus::Unknown | ResourceBundleStatus::FailedVerification
-        );
-        bundle_checked
+        status == ResourceBundleStatus::Available
             && !blocked
             && self.ready
             && !self.pending(endpoint)

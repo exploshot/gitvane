@@ -106,7 +106,7 @@ pub struct ConsentedTransport {
     pub config: RemoteTransportConfig,
 }
 
-const SSH_DIRECTORY_CODE: &str = "ssh_directory";
+pub const SSH_DIRECTORY_CODE: &str = "ssh_directory";
 const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
 
 pub fn packaged_daemon_artifact_base(resource_dir: &Path) -> PathBuf {
@@ -411,6 +411,8 @@ impl HeadlessRemoteConnection {
         input: String,
     ) -> Result<RemoteWorkerLaunch, RemoteWorkerFailure> {
         let origin = self.worker_origin(endpoint).map_err(RemoteWorkerFailure::Operation)?;
+        crate::remote_reopen::require_staged_resources(self.resource_bundle_status())
+            .map_err(RemoteWorkerFailure::Operation)?;
         launch_worker_impl(profile_id, task_id, input, |operation| async move {
             Ok((self.request_repository(endpoint, operation).await?, origin))
         })

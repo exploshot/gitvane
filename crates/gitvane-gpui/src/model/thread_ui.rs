@@ -159,7 +159,6 @@ impl ThreadUi {
 pub enum WriteKey {
     Thread(String),
     Pending,
-    Other,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

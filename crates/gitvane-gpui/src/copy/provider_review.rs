@@ -102,10 +102,6 @@ pub fn review_footer_label(full_path: &str, number: u64) -> String {
     format!("{full_path} \u{b7} #{number}")
 }
 
-pub fn review_kind_unknown(kind: &str) -> String {
-    format!("The provider reported an unknown change kind: {kind}")
-}
-
 pub fn review_base_commit(short: &str) -> String {
     format!("@ {short}")
 }
@@ -156,7 +152,6 @@ pub const REVIEW_VERDICT_NOT_OFFERED: &str =
     "The provider does not offer this review action for this pull request";
 pub const REVIEW_VERDICT_LOADING: &str = "Wait for the pull request to finish loading";
 pub const REVIEW_SUBMIT_CONFIRM: &str = "Submit";
-pub const REVIEW_SUBMIT_CANCEL: &str = "Cancel";
 pub const REVIEW_SUBMITTING: &str = "Submitting\u{2026}";
 pub const REVIEW_BODY_PLACEHOLDER: &str = "Write the review summary";
 pub const REVIEW_COMMENT_BODY_REQUIRED: &str = "Write a comment before submitting";
@@ -201,6 +196,7 @@ pub const REVIEW_PATCH_EXPORT_FAILED: &str = "Could not save the patch";
 pub const REVIEW_CREDENTIAL_PENDING: &str = "Waiting for keychain";
 pub const REVIEW_REFERENCED_ISSUE: &str = "Referenced by this pull request";
 pub const REVIEW_ISSUES_LOAD_FAILED: &str = "Could not load linked issues";
+pub const REVIEW_ISSUES_NOT_LINKED: &str = "Link a local repository to list its issues";
 pub const REVIEW_ISSUE_OPTIONS_LOAD_FAILED: &str = "Could not load issues to link";
 pub const REVIEW_ISSUE_SAVE_FAILED: &str = "Could not save the issue link";
 pub const JOB_LOADING_REVIEW_ISSUES: &str = "Loading linked issues";

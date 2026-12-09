@@ -494,6 +494,37 @@ impl MessageCentre {
         }
     }
 
+    pub fn push_batch_errors(
+        &mut self,
+        summary: &str,
+        failures: &[(&str, &Error)],
+        cx: &mut Context<Self>,
+    ) {
+        let reported: Vec<_> = failures.iter().filter(|(_, error)| !is_superseded(error)).collect();
+        match reported.as_slice() {
+            [] => {}
+            [(name, error)] => self.push_severity(
+                MessageSeverity::Error,
+                copy::batch_item_failed(summary, name),
+                Some(failure_detail(error)),
+                None,
+                cx,
+            ),
+            _ => {
+                let lines: Vec<String> = reported
+                    .iter()
+                    .map(|(name, error)| format!("{name}: {}", failure_detail(error)))
+                    .collect();
+                self.push_lines(
+                    MessageSeverity::Error,
+                    copy::batch_failed(summary, reported.len()),
+                    &lines,
+                    cx,
+                );
+            }
+        }
+    }
+
     pub fn push_skipped_pull_requests(&mut self, skipped: usize, cx: &mut Context<Self>) {
         if skipped > 0 {
             self.push_severity(

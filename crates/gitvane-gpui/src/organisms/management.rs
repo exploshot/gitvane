@@ -103,7 +103,7 @@ fn section_action(
         )),
         ManagementTab::Subtrees => Some(text_action(
             MANAGEMENT_SUBTREE_FORM_ID,
-            if form_open { copy::ACTION_CANCEL } else { copy::ACTION_ADD_SUBTREE },
+            if form_open { copy::CANCEL } else { copy::ACTION_ADD_SUBTREE },
             press(action_click(on_action, ManagementAction::ToggleSubtreeForm)),
         )),
         _ => None,

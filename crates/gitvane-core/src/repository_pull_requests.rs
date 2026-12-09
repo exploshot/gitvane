@@ -139,10 +139,8 @@ fn local_list_refusal_reason(refusal: &git_engine::LocalPullRequestReadRefusal) 
 }
 
 async fn list_local(path: PathBuf) -> Result<git_engine::ListLocalPullRequestsOutcome> {
-    run_blocking(LOCAL_LIST_OPERATION, move || {
-        git_engine::list_local_pull_requests(utf8(&path)?).map_err(Error::from)
-    })
-    .await
+    run_blocking(LOCAL_LIST_OPERATION, move || git_engine::list_local_pull_requests(utf8(&path)?))
+        .await
 }
 
 async fn list_local_records(path: PathBuf) -> Result<Vec<git_engine::LocalPullRequest>> {

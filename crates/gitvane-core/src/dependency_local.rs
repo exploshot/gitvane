@@ -10,6 +10,7 @@ use dependency_insights::policy::{
     update_kind,
 };
 use dependency_insights::revision;
+use git_engine::{RevisionBlobSource, RevisionTreeListingTruncation};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
     AdvisoryFreshness, AdvisoryProvenance, ConstraintKind, DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
@@ -22,7 +23,7 @@ use shared_types::{
     ResolutionState, ResolvedVersion, WorkingFileRead, WorkingFileUnavailable,
 };
 use workspace_runtime::blocking::run_blocking;
-use workspace_runtime::dependency_reads::fetch_dependency_inventory;
+use workspace_runtime::dependency_reads::{fetch_dependency_inventory, origin_documents};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use crate::dependency_policy::MILLIS_PER_DAY;
@@ -56,6 +57,7 @@ const STATUS_PRIORITY: [DependencyInsightStatus; 7] = [
 const DIFF_SELECTION_ID: &str = "gitvane-diff";
 const DIFF_GENERATION: u32 = 1;
 const INVENTORY_OPERATION: &str = "dependency_inventory";
+const WORKING_BASE_REVISION: &str = "HEAD";
 const WORKING_OPERATION: &str = "dependency_working_tree";
 const TRANSITIVE_LOCKFILE_MISSING: &str = "transitive dependency has no lockfile path";
 const TRANSITIVE_VERSION_UNSUPPORTED: &str = "locked version is not valid semver";
@@ -296,15 +298,21 @@ fn working_documents(worktree: &Path, paths: &[String]) -> Result<BTreeMap<Strin
     let root = worktree
         .to_str()
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: worktree.to_path_buf() })?;
-    let mut wanted = BTreeSet::new();
-    for path in paths {
-        let directory = path.rsplit_once('/').map_or("", |(directory, _)| directory);
-        for name in revision::MANIFEST_NAMES.iter().chain(revision::RELATED_NAMES.iter()) {
-            wanted.insert(match directory {
-                "" => (*name).to_owned(),
-                directory => format!("{directory}/{name}"),
-            });
+    let mut wanted: BTreeSet<String> =
+        paths.iter().flat_map(|path| origin_documents(path)).collect();
+    match git_engine::resolve_revision(root, WORKING_BASE_REVISION) {
+        Ok(oid) => {
+            let names = revision::MANIFEST_NAMES.iter().chain(revision::RELATED_NAMES.iter());
+            let listing = RevisionBlobSource::open(root)?
+                .revision(&oid)?
+                .list_blob_paths_by_name(&names.map(|name| (*name).to_owned()).collect())?;
+            if listing.truncation != RevisionTreeListingTruncation::Complete {
+                return Err(revision::invalid(INCOMPLETE_TREE));
+            }
+            wanted.extend(listing.paths);
         }
+        Err(Error::RevisionNotFound { .. }) => {}
+        Err(error) => return Err(error),
     }
     let mut documents = BTreeMap::new();
     for path in wanted {
@@ -312,7 +320,13 @@ fn working_documents(worktree: &Path, paths: &[String]) -> Result<BTreeMap<Strin
             WorkingFileRead::Editable { content, .. } => {
                 documents.insert(path, content.into_bytes());
             }
-            WorkingFileRead::Unavailable { reason: WorkingFileUnavailable::Missing, .. } => {}
+            WorkingFileRead::Unavailable {
+                reason: WorkingFileUnavailable::Missing | WorkingFileUnavailable::NotRegularFile,
+                ..
+            } => {}
+            WorkingFileRead::Unavailable { reason: WorkingFileUnavailable::TooLarge, .. } => {
+                return Err(revision::invalid(DOCUMENT_LIMIT));
+            }
             WorkingFileRead::Unavailable { path, reason } => {
                 return Err(Error::WorkingFile {
                     operation: WORKING_OPERATION,

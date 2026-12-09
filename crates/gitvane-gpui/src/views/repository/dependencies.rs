@@ -218,17 +218,20 @@ impl RepositoryView {
         let card = self.dependencies_in(self.shown_slot()).token_card(&key)?;
         let opener = cx.entity();
         let name = card.row.name.clone();
-        let on_details: DetailsAction =
-            Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                opener.update(cx, |this, cx| this.open_dependency_detail(&name, cx))
-            });
+        let on_details = (!self.dependencies_in(self.shown_slot()).working()).then(|| {
+            let action: DetailsAction =
+                Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    opener.update(cx, |this, cx| this.open_dependency_detail(&name, cx))
+                });
+            action
+        });
         Some(dependency_card_host(
             &self.dependency_card,
             key,
             card,
             |view: &mut Self| &mut view.dependency_card,
             Self::dismiss_dependency_card,
-            Some(on_details),
+            on_details,
             cx,
         ))
     }

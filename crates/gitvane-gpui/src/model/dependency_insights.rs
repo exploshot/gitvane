@@ -96,7 +96,7 @@ impl BannerSurface {
     }
 
     pub fn scannable(self) -> bool {
-        self != Self::PullRequest
+        matches!(self, Self::History | Self::LocalReview)
     }
 }
 
@@ -637,6 +637,10 @@ impl DependencyInsightsModel {
 
     pub fn clear(&mut self) {
         self.reset(None);
+    }
+
+    pub fn working(&self) -> bool {
+        self.working
     }
 
     pub fn set_working(&mut self) {

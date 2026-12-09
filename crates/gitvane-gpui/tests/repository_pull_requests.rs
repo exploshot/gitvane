@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use gitvane_core::repository_pull_requests::{
-    LinkedPullRequests, NotLinkedReason, RepositoryPullRequests,
+    LinkedPullRequests, LocalListing, NotLinkedReason, RepositoryPullRequests,
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
@@ -135,6 +135,7 @@ fn linked(truncated: bool, stale: bool) -> RepositoryPullRequests {
             provider_account_id: "account".to_owned(),
             needs_fact_refresh: false,
         },
+        local: LocalListing::Listed(Vec::new()),
     }))
 }
 

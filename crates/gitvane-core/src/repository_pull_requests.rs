@@ -47,6 +47,14 @@ pub struct LinkedPullRequests {
     pub repository: ProviderRepository,
     pub stale_remote_url: Option<StaleRemoteUrl>,
     pub page: PrPageResponse,
+    pub local: LocalListing,
+}
+
+#[derive(Debug, Clone)]
+pub enum LocalListing {
+    Listed(Vec<git_engine::LocalPullRequest>),
+    Unavailable(NotLinkedReason),
+    Refused(String),
 }
 
 #[derive(Debug, Clone)]
@@ -55,6 +63,18 @@ pub enum RepositoryPullRequests {
     Ambiguous(Vec<String>),
     Local(Vec<git_engine::LocalPullRequest>),
     Linked(Box<LinkedPullRequests>),
+}
+
+impl RepositoryPullRequests {
+    pub fn local_listing_problem(&self) -> Option<&LocalListing> {
+        match self {
+            Self::Linked(linked) => match &linked.local {
+                LocalListing::Listed(_) => None,
+                problem => Some(problem),
+            },
+            _ => None,
+        }
+    }
 }
 
 fn utf8(path: &Path) -> Result<&str> {
@@ -118,16 +138,33 @@ fn local_list_refusal_reason(refusal: &git_engine::LocalPullRequestReadRefusal) 
     }
 }
 
-async fn list_local(path: PathBuf) -> Result<Vec<git_engine::LocalPullRequest>> {
-    run_blocking(LOCAL_LIST_OPERATION, move || {
-        match git_engine::list_local_pull_requests(utf8(&path)?)? {
-            git_engine::ListLocalPullRequestsOutcome::Listed(records) => Ok(records),
-            git_engine::ListLocalPullRequestsOutcome::Refused(refusal) => {
-                Err(Error::Validation { reason: local_list_refusal_reason(&refusal).to_owned() })
-            }
+async fn list_local(path: PathBuf) -> Result<git_engine::ListLocalPullRequestsOutcome> {
+    run_blocking(LOCAL_LIST_OPERATION, move || git_engine::list_local_pull_requests(utf8(&path)?))
+        .await
+}
+
+async fn list_local_records(path: PathBuf) -> Result<Vec<git_engine::LocalPullRequest>> {
+    match list_local(path).await? {
+        git_engine::ListLocalPullRequestsOutcome::Listed(records) => Ok(records),
+        git_engine::ListLocalPullRequestsOutcome::Refused(refusal) => {
+            Err(Error::Validation { reason: local_list_refusal_reason(&refusal).to_owned() })
         }
-    })
-    .await
+    }
+}
+
+async fn list_local_beside_linked(path: PathBuf) -> Result<LocalListing> {
+    match list_local(path).await {
+        Ok(git_engine::ListLocalPullRequestsOutcome::Listed(records)) => {
+            Ok(LocalListing::Listed(records))
+        }
+        Ok(git_engine::ListLocalPullRequestsOutcome::Refused(refusal)) => {
+            Ok(LocalListing::Refused(local_list_refusal_reason(&refusal).to_owned()))
+        }
+        Err(error) => match unavailable_reason(&error) {
+            Some(reason) => Ok(LocalListing::Unavailable(reason)),
+            None => Err(error),
+        },
+    }
 }
 
 async fn list_linked(
@@ -159,13 +196,14 @@ async fn list_linked(
 enum Resolved {
     Settled(RepositoryPullRequests),
     Local(PathBuf),
-    Connected(MappedProviderRepository),
+    Connected(MappedProviderRepository, PathBuf),
 }
 
 async fn map_connected(
     environment: &ProviderEnvironment,
     linked: LinkedProviderRepository,
     linked_remote_id: Option<String>,
+    path: PathBuf,
 ) -> Result<Resolved> {
     let listing = environment.provider().accounts().await?;
     let Some(account) =
@@ -186,7 +224,7 @@ async fn map_connected(
         },
     )
     .await?;
-    Ok(Resolved::Connected(mapped))
+    Ok(Resolved::Connected(mapped, path))
 }
 
 pub fn candidate_not_visible(error: &Error) -> bool {
@@ -310,7 +348,7 @@ async fn resolve(environment: &ProviderEnvironment, path: PathBuf) -> Result<Res
             Ok(Resolved::Settled(RepositoryPullRequests::Ambiguous(candidates)))
         }
         LinkPlan::Connect { repository, linked_remote_id } => {
-            map_connected(environment, repository, linked_remote_id).await
+            map_connected(environment, repository, linked_remote_id, path).await
         }
     }
 }
@@ -333,7 +371,7 @@ pub async fn resolve_linked_repository(
     path: PathBuf,
 ) -> Result<Option<ProviderRepository>> {
     match resolve_or_unavailable(environment, path).await? {
-        Resolved::Connected(mapped) => Ok(Some(mapped.repository)),
+        Resolved::Connected(mapped, _) => Ok(Some(mapped.repository)),
         Resolved::Settled(_) | Resolved::Local(_) => Ok(None),
     }
 }
@@ -345,13 +383,15 @@ pub async fn load_repository_pull_requests(
 ) -> Result<RepositoryPullRequests> {
     match resolve_or_unavailable(environment, path).await? {
         Resolved::Settled(settled) => Ok(settled),
-        Resolved::Local(path) => Ok(RepositoryPullRequests::Local(list_local(path).await?)),
-        Resolved::Connected(mapped) => {
+        Resolved::Local(path) => Ok(RepositoryPullRequests::Local(list_local_records(path).await?)),
+        Resolved::Connected(mapped, path) => {
             let page = list_linked(environment, &mapped.repository, state, FIRST_PAGE).await?;
+            let local = list_local_beside_linked(path).await?;
             Ok(RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
                 repository: mapped.repository,
                 stale_remote_url: mapped.stale_remote_url,
                 page,
+                local,
             })))
         }
     }

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use gitvane_core::repository_pull_requests::RepositoryPullRequests;
+use gitvane_core::repository_pull_requests::{LocalListing, RepositoryPullRequests};
 
 use super::repository_pull_requests::{LocalRowView, local_row};
 
@@ -17,6 +17,12 @@ impl LocalPullRequestGroup {
             RepositoryPullRequests::Local(records) => {
                 Some(Self { path, label, rows: records.iter().map(local_row).collect() })
             }
+            RepositoryPullRequests::Linked(linked) => match &linked.local {
+                LocalListing::Listed(records) if !records.is_empty() => {
+                    Some(Self { path, label, rows: records.iter().map(local_row).collect() })
+                }
+                _ => None,
+            },
             _ => None,
         }
     }

@@ -17,7 +17,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     AccountAction, AccountField, AccountForm, AccountMenu, DEPLOYMENTS, IntegrationKind,
-    SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, deployment_text, sign_in_descriptor, sign_in_line, token_kind_text,
+    SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, deployment_text, sign_in_descriptor,
+    sign_in_line, token_kind_text,
 };
 use crate::molecules::{
     SelectState, cycle_row, empty_state, labeled_input, select_row, settings_group,

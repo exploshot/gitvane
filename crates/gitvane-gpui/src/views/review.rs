@@ -1547,11 +1547,8 @@ impl ReviewView {
             match outcome {
                 Ok(summary) => {
                     let outcome = sync_outcome(&summary);
-                    if let Some(line) = outcome.notice {
-                        view.messages.update(cx, |messages, cx| messages.push_warning(line, cx));
-                    }
                     view.messages.update(cx, |messages, cx| {
-                        messages.push_skipped_pull_requests(outcome.skipped, cx)
+                        messages.push_sync_outcome(outcome.notice, outcome.skipped, cx)
                     });
                     if outcome.reload {
                         cx.emit(ReviewEvent::PullRequestsResynced(repository));
@@ -2661,7 +2658,6 @@ impl ReviewView {
                     self.load_ci(cx);
                 }
             }
-            ReviewAction::RevealThread(index) => self.reveal_thread(index, cx),
             ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, CheckJump::AtTop, cx),
             ReviewAction::JumpToCheckError(job_id) => {
                 self.open_check(&job_id, CheckJump::FirstError, cx)

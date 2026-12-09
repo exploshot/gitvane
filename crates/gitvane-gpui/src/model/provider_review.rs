@@ -206,8 +206,19 @@ impl ReviewThread {
     }
 
     pub fn last_preview(&self) -> Option<String> {
-        let body = self.comments.last()?.body.split_whitespace().collect::<Vec<_>>().join(" ");
-        let mut graphemes = body.graphemes(true);
+        let comment = self.comments.iter().rev().find(|comment| !comment.is_minimized())?;
+        let mut text = String::new();
+        for word in comment.body.split_whitespace() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(word);
+            if text.graphemes(true).nth(theme::REVIEW_THREAD_PREVIEW_GRAPHEMES).is_some() {
+                break;
+            }
+        }
+        let text = escape_control(&text);
+        let mut graphemes = text.graphemes(true);
         let head: String =
             graphemes.by_ref().take(theme::REVIEW_THREAD_PREVIEW_GRAPHEMES).collect();
         Some(match graphemes.next() {

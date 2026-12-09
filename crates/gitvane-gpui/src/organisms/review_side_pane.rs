@@ -36,9 +36,9 @@ use crate::model::{
     ReviewThreadState, ReviewThreadsStatus, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
-    CentreTabView, DraftEditor, ThreadAction, ThreadFace, changed_file_row, draft_editor,
-    empty_state, icon_empty_state, ownership_section, plain_comment_body, section_caption,
-    thread_header,
+    CentreTabView, DraftEditor, ThreadAction, ThreadFace, ThreadIntent, changed_file_row,
+    draft_editor, empty_state, icon_empty_state, ownership_section, plain_comment_body,
+    section_caption, thread_header,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::{
@@ -178,7 +178,7 @@ fn thread_location(
             .child(thread_header(thread).flex_1().min_w_0())
             .children(preview.map(|text| meta_text(text).min_w_0().truncate())),
         review_thread_id(index),
-        press_if(thread.path.is_some(), action_click(on_action, ReviewAction::RevealThread(index))),
+        press(action_click(on_action, ReviewAction::Thread(ThreadIntent::Toggle(index)))),
     )
     .into_any_element()
 }

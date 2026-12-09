@@ -545,11 +545,8 @@ impl RepositoryView {
                 Ok(summary) => {
                     let outcome = sync_outcome(&summary);
                     view.repository_pull_requests.record_sync(outcome.failed);
-                    if let Some(line) = outcome.notice {
-                        view.messages.update(cx, |messages, cx| messages.push_warning(line, cx));
-                    }
                     view.messages.update(cx, |messages, cx| {
-                        messages.push_skipped_pull_requests(outcome.skipped, cx)
+                        messages.push_sync_outcome(outcome.notice, outcome.skipped, cx)
                     });
                     if outcome.reload && view.subview == RepositorySubview::PullRequests {
                         view.load_repository_pull_requests(false, cx);

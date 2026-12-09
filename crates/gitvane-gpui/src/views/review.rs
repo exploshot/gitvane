@@ -1420,10 +1420,7 @@ impl ReviewView {
             None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
         };
         let rerun_dismissal = matches!(action, ReviewAction::CancelRerunCheckJob);
-        let dismiss_blocked =
-            rerun_dismissal && (self.model.rerun_confirming().is_none() || self.install_confirm);
         self.thread_compose.is_none()
-            && !dismiss_blocked
             && (!self.drafts.editing() || (rerun_dismissal && self.drafts.composer().is_none()))
             && self.model.form().verdict().is_none()
             && permitted
@@ -2077,6 +2074,15 @@ impl ReviewView {
             move |view: &mut Self, delivered, cx| {
                 view.model.end_rerun(&settled_job, delivered);
                 if delivered {
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push_severity(
+                            MessageSeverity::Info,
+                            copy::REVIEW_CHECK_RERUN_QUEUED,
+                            None,
+                            None,
+                            cx,
+                        )
+                    });
                     view.ci = None;
                     view.load_ci(cx);
                     view.reload_checks(cx);
@@ -2084,15 +2090,6 @@ impl ReviewView {
             },
             cx,
         );
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(
-                MessageSeverity::Info,
-                copy::REVIEW_CHECK_RERUN_QUEUED,
-                None,
-                None,
-                cx,
-            )
-        });
     }
 
     fn reload_checks(&mut self, cx: &mut Context<Self>) {

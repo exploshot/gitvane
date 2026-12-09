@@ -77,7 +77,6 @@ pub const SHORTCUT_REVIEW_PREVIOUS_CHECK_ERROR_LABEL: &str = "Go to the previous
 pub const SHORTCUT_REVIEW_TOGGLE_CHECK_WRAP_LABEL: &str = "Toggle check log line wrap";
 pub const SHORTCUT_REVIEW_NEXT_THREAD_LABEL: &str = "Go to the next unresolved thread";
 pub const SHORTCUT_REVIEW_PREVIOUS_THREAD_LABEL: &str = "Go to the previous unresolved thread";
-pub const SHORTCUT_REVIEW_DISMISS_RERUN_LABEL: &str = "Dismiss the job re-run confirmation";
 pub const SHORTCUT_REVIEW_MARK_READ_LABEL: &str = "Toggle reviewed";
 pub const SHORTCUT_REVIEW_HELP_LABEL: &str = "Show every review shortcut";
 pub const SHORTCUT_DIFF_PREVIOUS_HUNK_LABEL: &str = "Go to the previous hunk";

@@ -47,6 +47,7 @@ pub struct CheckLogModal<'a> {
 pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> AnyElement {
     let close = Rc::clone(on_action);
     let query_empty = props.log.find().query().is_empty();
+    let confirming = props.rerun.confirming == Some(props.log.job_id());
     modal_shell(
         &ModalShell {
             selector: REVIEW_CHECK_LOG_MODAL_SELECTOR,
@@ -62,7 +63,9 @@ pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> 
         },
         move |_: &KeyDownEvent, _, cx| {
             close(
-                if query_empty {
+                if confirming {
+                    ReviewAction::CancelRerunCheckJob
+                } else if query_empty {
                     ReviewAction::CloseCheckLog
                 } else {
                     ReviewAction::CloseCheckLogFind

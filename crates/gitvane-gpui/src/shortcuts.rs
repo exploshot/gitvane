@@ -42,7 +42,6 @@ actions!(
         ReviewToggleCheckWrap,
         ReviewNextThread,
         ReviewPreviousThread,
-        ReviewDismissRerun,
         ReviewPreviousFile,
         ReviewShowFiles,
         ReviewShowConstellation,
@@ -371,7 +370,7 @@ pub const REVIEW_PREVIOUS_THREAD_KEY: ReviewFixedKey = fixed_key::<ReviewPreviou
     copy::SHORTCUT_REVIEW_PREVIOUS_THREAD_LABEL,
 );
 
-static REVIEW_FIXED_KEYS: [ReviewFixedKey; 11] = [
+static REVIEW_FIXED_KEYS: [ReviewFixedKey; 10] = [
     fixed_key::<ReviewNextStack>("next-stack", &["}"], copy::SHORTCUT_REVIEW_NEXT_STACK_LABEL),
     fixed_key::<ReviewPreviousStack>(
         "previous-stack",
@@ -398,11 +397,6 @@ static REVIEW_FIXED_KEYS: [ReviewFixedKey; 11] = [
     ),
     REVIEW_NEXT_THREAD_KEY,
     REVIEW_PREVIOUS_THREAD_KEY,
-    fixed_key::<ReviewDismissRerun>(
-        "dismiss-rerun",
-        &["escape"],
-        copy::SHORTCUT_REVIEW_DISMISS_RERUN_LABEL,
-    ),
 ];
 
 static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {

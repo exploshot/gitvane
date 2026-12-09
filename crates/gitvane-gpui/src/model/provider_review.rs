@@ -1394,7 +1394,13 @@ impl ProviderReviewModel {
         self.set_ci_finished(detail);
         self.checks = rows;
         self.check_runs = runs;
-        self.confirming_rerun = None;
+        let surviving = self
+            .confirming_rerun
+            .as_deref()
+            .is_some_and(|job_id| self.check_by_job(job_id).is_some());
+        if !surviving {
+            self.confirming_rerun = None;
+        }
     }
 
     pub fn apply(&mut self, generation: u64, detail: ProviderReviewDetail) -> Result<bool> {

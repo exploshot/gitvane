@@ -1864,7 +1864,7 @@ impl Remote {
     }
 
     async fn open(runtime: &Path, label: &str) -> Result<Self, Failure> {
-        let client = open_host_client(runtime).await?;
+        let client = open_host_client(runtime, true).await?;
         let mut matches = client
             .repository_grants()
             .repositories
@@ -1990,7 +1990,11 @@ fn private_runtime_directory(path: &Path) -> Result<bool, Failure> {
     Ok(daemon_runtime::private_runtime_directory(path).map_err(RuntimeFault::into_error)?)
 }
 
-pub(crate) async fn open_host_client(runtime: &Path) -> Result<Client, Failure> {
+// see NGG-2188
+const HOST_CONNECT_ATTEMPTS: u32 = 4;
+const HOST_CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
+
+pub(crate) async fn open_host_client(runtime: &Path, forwarded: bool) -> Result<Client, Failure> {
     match std::fs::symlink_metadata(runtime) {
         Ok(_) => {}
         Err(error) if error.kind() == ErrorKind::NotFound => return Err(daemon_error()),
@@ -1998,13 +2002,23 @@ pub(crate) async fn open_host_client(runtime: &Path) -> Result<Client, Failure> 
     }
     let secret = AuthSecret::from_bytes(read_token(&runtime.join(TOKEN_NAME))?);
     let socket = runtime.join(SOCKET_NAME);
-    let stream = match UnixStream::connect(&socket).await {
-        Ok(stream) => stream,
-        Err(error) => {
-            if daemon_socket_absent(&socket, &error)? {
-                return Err(daemon_error());
+    let mut attempt = 1;
+    let stream = loop {
+        match UnixStream::connect(&socket).await {
+            Ok(stream) => break stream,
+            Err(error) => {
+                if !daemon_socket_absent(&socket, &error)? {
+                    return Err(daemon_io(SOCKET_CONNECT_OPERATION, &socket, error));
+                }
+                if !forwarded
+                    || error.kind() != ErrorKind::NotFound
+                    || attempt >= HOST_CONNECT_ATTEMPTS
+                {
+                    return Err(daemon_error());
+                }
+                attempt += 1;
+                tokio::time::sleep(HOST_CONNECT_RETRY_DELAY).await;
             }
-            return Err(daemon_io(SOCKET_CONNECT_OPERATION, &socket, error));
         }
     };
     Ok(Client::connect_private_stream(stream, &secret, hello()?, TransportLimits::default())

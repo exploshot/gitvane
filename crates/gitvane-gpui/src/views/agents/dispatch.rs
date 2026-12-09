@@ -4,12 +4,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::Context;
 
+use super::super::settings::report_to;
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::copy;
 use crate::jobs::{JobCanceller, JobOutcome};
+use crate::messages::{MessageKind, failure_detail};
 use crate::model::AgentTaskDraft;
 use crate::runtime::RuntimeFuture;
+use shared_errors::Error;
 use shared_types::{AgentRun, AgentRunId};
 
 impl AgentsView {
@@ -73,11 +76,16 @@ impl AgentsView {
         let work: RuntimeFuture<StartedRun> = Box::pin(async move {
             let run = work.await?;
             if !cancel_requested.load(Ordering::SeqCst) {
-                return Ok(StartedRun { run, cancelled: false });
+                return Ok(StartedRun { run, cancelled: false, cancel_error: None });
             }
-            let current = backend.detail(run.run_id).await?;
-            let run = backend.cancel(run.run_id, current.run.revision).await?;
-            Ok(StartedRun { run, cancelled: true })
+            let cancelled = match backend.detail(run.run_id).await {
+                Ok(current) => backend.cancel(run.run_id, current.run.revision).await,
+                Err(error) => Err(error),
+            };
+            Ok(match cancelled {
+                Ok(run) => StartedRun { run, cancelled: true, cancel_error: None },
+                Err(error) => StartedRun { run, cancelled: false, cancel_error: Some(error) },
+            })
         });
         self.runs_job_cancellable(
             RunsJob::new(
@@ -91,6 +99,17 @@ impl AgentsView {
             work,
             move |view, started, cx| {
                 on_started(view);
+                if let Some(error) = &started.cancel_error {
+                    report_to(
+                        &view.messages,
+                        copy::AGENT_RUNS_CANCEL_AFTER_START_GROUP,
+                        MessageKind::AgentRunFailed,
+                        None,
+                        copy::AGENT_RUNS_CANCEL_AFTER_START_FAILED,
+                        failure_detail(error),
+                        cx,
+                    );
+                }
                 let run_id = started.run.run_id;
                 view.runs.apply_run(started.run);
                 view.runs.select(run_id);
@@ -105,6 +124,7 @@ impl AgentsView {
 struct StartedRun {
     run: AgentRun,
     cancelled: bool,
+    cancel_error: Option<Error>,
 }
 
 impl StartedRun {

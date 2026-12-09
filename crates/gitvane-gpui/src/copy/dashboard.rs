@@ -12,7 +12,6 @@ pub const QUEUE_LABEL_CONFLICTS: &str = "Merge conflicts";
 pub const QUEUE_LABEL_AGENT: &str = "Agent finished";
 pub const QUEUE_LABEL_BEHIND: &str = "Behind remote";
 pub const QUEUE_LABEL_MISSING: &str = "Repository missing";
-pub const QUEUE_ACTION_RELOCATE: &str = "Locate";
 pub const RELOCATE_REPOSITORY: &str = "Locate";
 pub const QUEUE_EMPTY: &str = "Nothing needs you right now.";
 pub const QUEUE_EMPTY_GROUP: &str = "Nothing in this group.";

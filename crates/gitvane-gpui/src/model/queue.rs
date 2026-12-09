@@ -175,7 +175,7 @@ fn row_items(row: &RowView) -> Vec<QueueItem> {
                 QueueKind::PathMissing,
                 (*message).to_owned(),
                 None,
-                copy::QUEUE_ACTION_RELOCATE.to_owned(),
+                copy::RELOCATE_REPOSITORY.to_owned(),
                 QueueTarget::Relocate(row.path.clone()),
             )]
         }

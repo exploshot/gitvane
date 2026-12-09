@@ -164,7 +164,7 @@ impl PullRequestPanel {
         cx.notify();
     }
 
-    fn refresh_multiplan(&mut self, cx: &mut Context<Self>) {
+    fn refresh_multiplan(&mut self, mark_read: bool, cx: &mut Context<Self>) {
         let Some(id) = self.multiplan.current().map(str::to_owned) else {
             return;
         };
@@ -176,10 +176,10 @@ impl PullRequestPanel {
             generation,
             loading,
             cx,
-            |panel, analysis, cx| {
-                if let Err(error) = panel.multiplan.set_analysis(&analysis) {
-                    panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
-                }
+            |panel, analysis, cx| match panel.multiplan.set_analysis(&analysis) {
+                Ok(()) if mark_read => panel.mark_multiplan_read(cx),
+                Ok(()) => {}
+                Err(error) => panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx),
             },
         );
     }
@@ -604,7 +604,7 @@ impl PullRequestPanel {
                     if let Err(error) = panel.multiplan.set_busy(false) {
                         panel.report_error(failure, &error, cx);
                     }
-                    panel.refresh_multiplan(cx);
+                    panel.refresh_multiplan(failure != copy::MULTIPLAN_READ_FAILED, cx);
                 }
             }
         });

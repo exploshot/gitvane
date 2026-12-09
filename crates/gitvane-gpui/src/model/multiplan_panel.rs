@@ -446,7 +446,10 @@ impl MultiplanTab {
 
     pub fn read_request(&self) -> Result<Option<(String, String, i64, String)>> {
         let snapshot = self.loaded_snapshot()?;
-        let pr = self.selected_pr(snapshot)?;
+        let Some(id) = self.approval_pr.as_deref() else {
+            return Ok(None);
+        };
+        let pr = find_pr(snapshot, id)?;
         Ok((!self.busy && !is_read(snapshot, pr)).then(|| {
             (
                 snapshot.multiplan.id.clone(),

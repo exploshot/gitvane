@@ -527,7 +527,7 @@ async fn read_worktree_listing(
     let read =
         read_retried(session, path, ReadOperation::Worktrees {}, ReadResult::into_list_worktrees)
             .await;
-    Listing::from_read(remote_worktree_listing(session, path, read).await)
+    Listing::from_read(remote_worktree_listing(path, read))
 }
 
 async fn discover_lease_host() -> Result<Option<HostClient>> {

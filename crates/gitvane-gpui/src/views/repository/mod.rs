@@ -3375,6 +3375,9 @@ impl RepositoryView {
     }
 
     fn switcher_enter(&mut self, menu: SwitcherMenu, cx: &mut Context<Self>) {
+        if menu == SwitcherMenu::Branch && self.ref_actions_pending() {
+            return;
+        }
         let entries = self.switcher_entries(menu);
         let Some(entry) = self
             .switcher_search

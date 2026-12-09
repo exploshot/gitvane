@@ -109,7 +109,6 @@ const SEQUENCER_RANDOM_BYTES: usize = 16;
 #[cfg(unix)]
 const SEQUENCER_TOKEN_FILE: &str = ".ngg-creation-token";
 #[cfg(unix)]
-#[cfg(unix)]
 const SEQUENCER_TOKEN_BYTES: usize = SEQUENCER_RANDOM_BYTES * 2;
 #[cfg(unix)]
 const SEQUENCER_STAGING_PREFIX: &str = ".pending-";

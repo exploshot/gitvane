@@ -14,9 +14,9 @@ use super::{
 };
 #[cfg(unix)]
 use super::{
-    SEQUENCER_TOKEN_DIRECTORY, SEQUENCER_TOKEN_FILE, publish_sequencer_directory,
+    SEQUENCER_GIT_DIRECTORY, SEQUENCER_TOKEN_FILE, publish_sequencer_directory,
     register_sequencer_identity, sequencer_identities, unregister_sequencer_identity,
-    verify_retained_rebase_sequencer_identity, write_sequencer_token,
+    verify_retained_rebase_sequencer_identity, write_initial_sequencer_file,
 };
 use shared_types::{RebaseExecution, RebasePause};
 
@@ -58,8 +58,8 @@ fn created_sequencer_descriptor_remains_bound_after_path_replacement() {
     let created = descriptor.metadata().unwrap();
     let opened = std::fs::metadata(&path).unwrap();
     assert_eq!((created.dev(), created.ino()), (opened.dev(), opened.ino()));
-    std::fs::create_dir(path.join(SEQUENCER_TOKEN_DIRECTORY)).unwrap();
-    write_sequencer_token(&descriptor, &token).unwrap();
+    std::fs::create_dir(path.join(SEQUENCER_GIT_DIRECTORY)).unwrap();
+    write_initial_sequencer_file(&descriptor, SEQUENCER_TOKEN_FILE, token.as_bytes()).unwrap();
     register_sequencer_identity(&path, descriptor, token).unwrap();
     register_recovery(&repository, &path).unwrap();
 
@@ -122,12 +122,12 @@ fn changed_creation_token_returns_typed_invalid_registration() {
     std::fs::create_dir(&root).unwrap();
     let (path, descriptor, token) = create_test_sequencer_directory(&root);
     assert_ne!(token, TEST_SEQUENCER_TOKEN);
-    std::fs::create_dir(path.join(SEQUENCER_TOKEN_DIRECTORY)).unwrap();
-    write_sequencer_token(&descriptor, &token).unwrap();
+    std::fs::create_dir(path.join(SEQUENCER_GIT_DIRECTORY)).unwrap();
+    write_initial_sequencer_file(&descriptor, SEQUENCER_TOKEN_FILE, token.as_bytes()).unwrap();
     register_sequencer_identity(&path, descriptor, token).unwrap();
     register_recovery(&repository, &path).unwrap();
     std::fs::write(
-        path.join(SEQUENCER_TOKEN_DIRECTORY).join(SEQUENCER_TOKEN_FILE),
+        path.join(SEQUENCER_GIT_DIRECTORY).join(SEQUENCER_TOKEN_FILE),
         TEST_SEQUENCER_TOKEN,
     )
     .unwrap();
@@ -226,10 +226,10 @@ fn blocked_completion(repository: &Repository, name: &str) -> PathBuf {
     std::fs::create_dir(&path).unwrap();
     #[cfg(unix)]
     {
-        std::fs::create_dir(path.join(SEQUENCER_TOKEN_DIRECTORY)).unwrap();
+        std::fs::create_dir(path.join(SEQUENCER_GIT_DIRECTORY)).unwrap();
         let descriptor = File::open(&path).unwrap();
         let token = TEST_SEQUENCER_TOKEN.to_owned();
-        write_sequencer_token(&descriptor, &token).unwrap();
+        write_initial_sequencer_file(&descriptor, SEQUENCER_TOKEN_FILE, token.as_bytes()).unwrap();
         register_sequencer_identity(&path, descriptor, token).unwrap();
     }
     register_recovery(repository, &path).unwrap();

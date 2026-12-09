@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use git2::Reference;
+use git2::{Reference, Repository};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
     StackOperation, StackOperationId, StackRestorePointBranch, StackRestorePointRefusal,

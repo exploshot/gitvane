@@ -9,7 +9,7 @@ pub struct GraphHover {
     target: usize,
     lineage: Rc<HashSet<usize>>,
     exempt: Option<usize>,
-    exempt_worktree: Option<usize>,
+    exempt_worktree: bool,
     mode: GraphHoverLineage,
 }
 
@@ -20,15 +20,15 @@ impl GraphHover {
         lineage: HashSet<usize>,
         mode: GraphHoverLineage,
     ) -> Self {
-        Self { sha, target, lineage: Rc::new(lineage), exempt: None, exempt_worktree: None, mode }
+        Self { sha, target, lineage: Rc::new(lineage), exempt: None, exempt_worktree: false, mode }
     }
 
     pub fn exempting(&self, row: usize) -> Self {
         Self { exempt: Some(row), ..self.clone() }
     }
 
-    pub fn exempting_worktree(&self, head: usize) -> Self {
-        Self { exempt_worktree: Some(head), ..self.clone() }
+    pub fn exempting_worktree(&self) -> Self {
+        Self { exempt_worktree: true, ..self.clone() }
     }
 
     pub fn dims(&self, row: usize) -> bool {
@@ -44,6 +44,6 @@ impl GraphHover {
             GraphHoverLineage::Ancestors => self.target != head,
             GraphHoverLineage::Descendants | GraphHoverLineage::Both => self.target < head,
         };
-        self.exempt_worktree != Some(head) && (self.dims(head) || unrelated)
+        !self.exempt_worktree && (self.dims(head) || unrelated)
     }
 }

@@ -267,25 +267,18 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
     let total = props.model.display_len();
     let window = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
     let graph_rows = props.model.rows(window.clone());
-    let selected_head = graph_rows.iter().find_map(|row| match row {
-        GraphRow::Wip { worktree, anchor, .. }
-            if props.uncommitted_selected == Some(worktree.path.as_str()) =>
-        {
-            *anchor
-        }
-        _ => None,
-    });
-    let hover = props.hover.map(|hover| match selected_head {
-        Some(head) => hover.exempting_worktree(head),
-        None => hover.clone(),
-    });
     let rows = graph_rows
         .into_iter()
         .map(|row| match row {
-            GraphRow::Commit(view, rail) => {
-                commit_item(props, handlers, view, rail, hover.as_ref())
-            }
+            GraphRow::Commit(view, rail) => commit_item(props, handlers, view, rail, props.hover),
             GraphRow::Wip { worktree, rail, anchor } => {
+                let hover = props.hover.map(|hover| {
+                    if props.uncommitted_selected == Some(worktree.path.as_str()) {
+                        hover.exempting_worktree()
+                    } else {
+                        hover.clone()
+                    }
+                });
                 wip_item(props, handlers, &worktree, rail, anchor, hover.as_ref())
             }
         })

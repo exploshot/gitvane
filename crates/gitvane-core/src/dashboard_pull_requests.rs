@@ -134,19 +134,19 @@ pub struct DashboardAccountIdentity {
 #[derive(Debug, Clone)]
 pub enum HiddenByFilter {
     NotFiltered,
-    Count(u32),
+    Count(usize),
     Unavailable(Error),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DashboardPullRequestCounts {
-    pub all: u32,
-    pub review_requested: u32,
-    pub authored: u32,
+    pub all: usize,
+    pub review_requested: usize,
+    pub authored: usize,
 }
 
 impl DashboardPullRequestCounts {
-    pub fn of(self, filter: DashboardPullRequestFilter) -> u32 {
+    pub fn of(self, filter: DashboardPullRequestFilter) -> usize {
         match filter {
             DashboardPullRequestFilter::All => self.all,
             DashboardPullRequestFilter::ReviewRequested => self.review_requested,

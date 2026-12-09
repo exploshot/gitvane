@@ -91,7 +91,10 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         log.duration().map(|duration| &**duration),
         log.runner().map(|runner| &**runner),
     );
-    let rerunnable = props.state == Some(ReviewCheckState::Failed) && !props.outdated;
+    let rerunnable =
+        matches!(props.state, Some(ReviewCheckState::Failed | ReviewCheckState::Running))
+            && !props.outdated;
+    let rerun_ready = props.state == Some(ReviewCheckState::Failed) && !props.rerun.in_flight;
     let confirming = props.rerun.confirming == Some(log.job_id());
     let bar = modal_bar()
         .child(div().flex_none().child(status_dot(state_color(props.state))))
@@ -104,7 +107,7 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
                 REVIEW_CHECK_LOG_RERUN_ID,
                 copy::REVIEW_CHECK_RERUN,
                 press_if(
-                    !props.rerun.in_flight,
+                    rerun_ready,
                     action_click(on_action, ReviewAction::RerunCheckJob(log.job_id().to_owned())),
                 ),
             ))

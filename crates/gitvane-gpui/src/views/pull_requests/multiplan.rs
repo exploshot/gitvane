@@ -176,7 +176,7 @@ impl PullRequestPanel {
             generation,
             loading,
             cx,
-            |panel, analysis, cx| match panel.multiplan.set_analysis(&analysis) {
+            move |panel, analysis, cx| match panel.multiplan.set_analysis(&analysis) {
                 Ok(()) if mark_read => panel.mark_multiplan_read(cx),
                 Ok(()) => {}
                 Err(error) => panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx),

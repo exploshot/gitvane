@@ -96,7 +96,6 @@ impl ReviewIntent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewStackLayer {
     pub branch: String,
-    pub title: String,
     pub number: Option<u64>,
     pub current: bool,
 }
@@ -124,7 +123,6 @@ impl ReviewStackNav {
                 .iter()
                 .map(|node| ReviewStackLayer {
                     branch: node.branch_name.clone(),
-                    title: node.branch_name.clone(),
                     number: node
                         .provider_binding
                         .as_ref()

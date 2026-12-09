@@ -598,7 +598,7 @@ fn stack_layer_row(
         .min_w_0()
         .truncate()
         .when(layer.current, |title| title.font_weight(FontWeight::SEMIBOLD))
-        .child(layer.title.clone());
+        .child(layer.branch.clone());
     let row = div()
         .flex()
         .items_center()

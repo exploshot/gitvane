@@ -177,18 +177,11 @@ fn ready(props: &ReviewWorkspace<'_>) -> bool {
     props.availability == ReviewAvailability::Ready
 }
 
-fn gated_tooltip(
+fn block_reason(
     props: &ReviewWorkspace<'_>,
-    label: &'static str,
     blocked: Option<&'static str>,
-) -> (bool, &'static str) {
-    if !ready(props) {
-        return (false, copy::REVIEW_LOADING);
-    }
-    match blocked {
-        Some(reason) => (false, reason),
-        None => (true, label),
-    }
+) -> Option<&'static str> {
+    if ready(props) { blocked } else { Some(copy::REVIEW_LOADING) }
 }
 
 pub(super) fn action_button(
@@ -229,8 +222,8 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
     let has_link = props.header.is_some_and(|header| !header.web_url.is_empty());
     let (at_start, at_end) = step_bounds(props);
     let (previous_label, next_label) = step_labels(props.mode);
-    let (preview_enabled, _) = gated_tooltip(props, copy::REVIEW_PREVIEW, props.preview_block);
-    let (patch_enabled, _) = gated_tooltip(props, copy::REVIEW_PATCH_DOWNLOAD, props.patch_block);
+    let preview_reason = block_reason(props, props.preview_block);
+    let patch_reason = block_reason(props, props.patch_block);
     let items = [
         (
             REVIEW_PREVIOUS_FILE_ID,
@@ -248,7 +241,12 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
         (REVIEW_COPY_OID_MENU_ID, copy::REVIEW_COPY_OID, ready(props), ReviewAction::CopyOid),
         (REVIEW_COPY_LINK_ID, copy::REVIEW_COPY_LINK, has_link, ReviewAction::CopyLink),
         (REVIEW_OPEN_PROVIDER_ID, copy::REPO_PR_OPEN_BROWSER, has_link, ReviewAction::OpenProvider),
-        (REVIEW_PATCH_ID, copy::REVIEW_PATCH_DOWNLOAD, patch_enabled, ReviewAction::DownloadPatch),
+        (
+            REVIEW_PATCH_ID,
+            copy::REVIEW_PATCH_DOWNLOAD,
+            patch_reason.is_none(),
+            ReviewAction::DownloadPatch,
+        ),
         (REVIEW_REFRESH_ID, copy::REVIEW_REFRESH, !props.loading, ReviewAction::Refresh),
         (
             REVIEW_REANALYZE_ID,
@@ -262,7 +260,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
             REVIEW_PREVIEW_ID,
             copy::REVIEW_PREVIEW,
             false,
-            press_if(preview_enabled, action_click(on_action, ReviewAction::Preview)),
+            press_if(preview_reason.is_none(), action_click(on_action, ReviewAction::Preview)),
         );
         let preview = match props.preview_hover {
             Some(hover) => preview.on_hover(keyed_hover(hover, REVIEW_PREVIEW_CARD_KEY)),
@@ -281,8 +279,12 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
         });
         v_flex()
             .child(preview)
+            .children(preview_reason.map(disabled_reason))
             .children(items.into_iter().map(|(id, label, enabled, action)| {
-                menu_row(id, label, false, press_if(enabled, action_click(on_action, action)))
+                let row =
+                    menu_row(id, label, false, press_if(enabled, action_click(on_action, action)));
+                let reason = (id == REVIEW_PATCH_ID).then_some(patch_reason).flatten();
+                v_flex().child(row).children(reason.map(disabled_reason)).into_any_element()
             }))
             .children(issues)
             .into_any_element()
@@ -374,15 +376,9 @@ fn step_labels(mode: ReviewMode) -> (&'static str, &'static str) {
 }
 
 fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
-    grouped_actions([
-        review_header_controls(&ReviewHeaderControls {
-            credential_pending: props.credential_pending,
-            issues: props.issues,
-        }),
-        action_group([
-            verdict_menu(props, on_action).into_any_element(),
-            overflow_menu(props, on_action).into_any_element(),
-        ]),
+    action_group([
+        verdict_menu(props, on_action).into_any_element(),
+        overflow_menu(props, on_action).into_any_element(),
     ])
 }
 
@@ -474,6 +470,10 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
                 .debug_selector(|| REVIEW_LINK_REPOSITORY_ID.to_owned())
             }))
             .child(stack_strip(props, on_action))
+            .child(review_header_controls(&ReviewHeaderControls {
+                credential_pending: props.credential_pending,
+                issues: props.issues,
+            }))
             .children(
                 (props.side.pending_phase == DraftPhase::Ready && !props.side.pending.is_empty())
                     .then(|| {

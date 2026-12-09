@@ -64,7 +64,7 @@ pub fn delete_ref(repo_path: &str, request: &RefDeleteRequest) -> Result<RefWrit
     })
 }
 
-fn validated_ref_name(ref_name: &str, allow_protected: bool) -> Result<(), Error> {
+pub(crate) fn validated_ref_name(ref_name: &str, allow_protected: bool) -> Result<(), Error> {
     let is_head = ref_name == HEAD_REF;
     if !is_head && !(ref_name.starts_with(REF_PREFIX) && Reference::is_valid_name(ref_name)) {
         return Err(Error::Validation { reason: INVALID_REF_NAME.to_owned() });

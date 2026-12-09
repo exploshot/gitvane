@@ -20,6 +20,7 @@ const REVISIONS_HELP: &str = "Revision ranges to include, such as main or base..
 const ALL_HELP: &str = "Include every reference";
 const REFSPECS_HELP: &str = "Refspecs to fetch; defaults to +refs/heads/*:refs/remotes/bundle/*";
 const NO_PARENT: &str = "bundle path has no file name";
+const NOT_UTF8: &str = "bundle path is not valid UTF-8";
 const HEAD_SEPARATOR: char = '\t';
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -48,6 +49,7 @@ pub enum BundleCommand {
 }
 
 pub async fn run(command: BundleCommand, target: &Target) -> Result<Output, Failure> {
+    target.local()?;
     match command {
         BundleCommand::Create { file, revisions, all } => {
             let file = new_file_path(&file)?;
@@ -108,5 +110,5 @@ fn new_file_path(file: &Path) -> Result<String, Error> {
 }
 
 fn path_text(original: &Path, resolved: PathBuf) -> Result<String, Error> {
-    resolved.into_os_string().into_string().map_err(|_| path_error(original, NO_PARENT.to_owned()))
+    resolved.into_os_string().into_string().map_err(|_| path_error(original, NOT_UTF8.to_owned()))
 }

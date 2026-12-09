@@ -9,12 +9,14 @@ use shared_types::{BundleCreateRequest, BundleFetchRequest, BundleHead, BundleRe
 use crate::git_environment::{
     GitEnvironmentPolicy, capture_capped_output, select_repository_location_with_optional_worktree,
 };
+use crate::ref_write::validated_ref_name;
 use crate::repository::open_repository;
 use crate::validation::validated_oid;
 
 const BUNDLE_CREATE: &str = "bundle_create";
 const BUNDLE_VERIFY: &str = "bundle_verify";
 const BUNDLE_FETCH: &str = "bundle_fetch";
+const BUNDLE_LIST_HEADS: &str = "bundle_list_heads";
 const GIT_PROGRAM: &str = "git";
 const GIT_BUNDLE: &str = "bundle";
 const GIT_CREATE: &str = "create";
@@ -25,6 +27,13 @@ const GIT_ALL: &str = "--all";
 const GIT_QUIET: &str = "--quiet";
 const GIT_NO_RECURSE_SUBMODULES: &str = "--no-recurse-submodules";
 const GIT_NO_WRITE_FETCH_HEAD: &str = "--no-write-fetch-head";
+const GIT_NO_TAGS: &str = "--no-tags";
+const GIT_CONFIG_FLAG: &str = "-c";
+const GIT_NO_AUTO_MAINTENANCE: &str = "maintenance.auto=false";
+const FORCE_PREFIX: char = '+';
+const REFSPEC_SEPARATOR: char = ':';
+const REFSPEC_WILDCARD: char = '*';
+const WILDCARD_PLACEHOLDER: &str = "x";
 const END_OF_OPTIONS: &str = "--";
 const DEFAULT_REFSPEC: &str = "+refs/heads/*:refs/remotes/bundle/*";
 const HEAD_FIELD_SEPARATOR: char = ' ';
@@ -38,6 +47,8 @@ const PATH_TRAVERSAL: &str = "bundle path must not contain parent components";
 const PATH_INVALID: &str = "bundle path contains a NUL byte";
 const ARGUMENT_INVALID: &str =
     "revision or refspec must be non-empty, free of control characters and must not start with '-'";
+const FORCE_REFSPEC: &str = "refspecs must not force-update; drop the leading '+'";
+const EMPTY_SOURCE: &str = "refspec source must not be empty";
 const ARGUMENT_COUNT: &str = "too many revisions or refspecs";
 const NO_REVISIONS: &str = "pass at least one revision range or all";
 const ALREADY_EXISTS: &str = "bundle file already exists";
@@ -49,6 +60,7 @@ const MALFORMED_HEAD: &str = "bundle lists a malformed head";
 pub fn bundle_create(
     repo_path: &str,
     request: &BundleCreateRequest,
+    environment: GitEnvironmentPolicy,
 ) -> Result<BundleReport, Error> {
     let file = absolute_path(&request.file)?;
     if request.revisions.is_empty() && !request.all {
@@ -57,24 +69,24 @@ pub fn bundle_create(
     require_arguments(&request.revisions)?;
     require_absent_file(&file, &request.file)?;
     let repository = open_repository(repo_path)?;
-    let mut command = git_command(&repository)?;
+    let mut command = git_command(&repository, environment)?;
     command.arg(GIT_BUNDLE).arg(GIT_CREATE).arg(GIT_QUIET).arg(&file);
     if request.all {
         command.arg(GIT_ALL);
     }
     command.args(&request.revisions);
     run(&mut command, BUNDLE_CREATE, &request.file)?;
-    list_heads(&repository, &file, &request.file)
+    list_heads(&repository, &file, &request.file, environment)
 }
 
 pub fn bundle_verify(repo_path: &str, file: &str) -> Result<BundleReport, Error> {
     let path = absolute_path(file)?;
     require_regular_file(&path, file)?;
     let repository = open_repository(repo_path)?;
-    let mut command = git_command(&repository)?;
+    let mut command = git_command(&repository, GitEnvironmentPolicy::ScrubInherited)?;
     command.arg(GIT_BUNDLE).arg(GIT_VERIFY).arg(GIT_QUIET).arg(&path);
     run(&mut command, BUNDLE_VERIFY, file)?;
-    list_heads(&repository, &path, file)
+    list_heads(&repository, &path, file, GitEnvironmentPolicy::ScrubInherited)
 }
 
 pub fn bundle_fetch(
@@ -85,14 +97,15 @@ pub fn bundle_fetch(
     let path = absolute_path(&request.file)?;
     require_regular_file(&path, &request.file)?;
     require_arguments(&request.refspecs)?;
+    request.refspecs.iter().try_for_each(|refspec| require_unprotected_refspec(refspec))?;
     let repository = open_repository(repo_path)?;
-    let mut verify = git_command(&repository)?;
+    let mut verify = git_command(&repository, environment)?;
     verify.arg(GIT_BUNDLE).arg(GIT_VERIFY).arg(GIT_QUIET).arg(&path);
     run(&mut verify, BUNDLE_VERIFY, &request.file)?;
-    let mut command = Command::new(GIT_PROGRAM);
-    select_repository_location_with_optional_worktree(&mut command, &repository, environment)?;
+    let mut command = git_command(&repository, environment)?;
     command
         .arg(GIT_FETCH)
+        .arg(GIT_NO_TAGS)
         .arg(GIT_QUIET)
         .arg(GIT_NO_RECURSE_SUBMODULES)
         .arg(GIT_NO_WRITE_FETCH_HEAD)
@@ -103,16 +116,16 @@ pub fn bundle_fetch(
     }
     command.args(&request.refspecs);
     run(&mut command, BUNDLE_FETCH, &request.file)?;
-    list_heads(&repository, &path, &request.file)
+    list_heads(&repository, &path, &request.file, environment)
 }
 
-fn git_command(repository: &git2::Repository) -> Result<Command, Error> {
+fn git_command(
+    repository: &git2::Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<Command, Error> {
     let mut command = Command::new(GIT_PROGRAM);
-    select_repository_location_with_optional_worktree(
-        &mut command,
-        repository,
-        GitEnvironmentPolicy::ScrubInherited,
-    )?;
+    select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
+    command.arg(GIT_CONFIG_FLAG).arg(GIT_NO_AUTO_MAINTENANCE);
     Ok(command)
 }
 
@@ -133,25 +146,23 @@ fn list_heads(
     repository: &git2::Repository,
     path: &Path,
     file: &str,
+    environment: GitEnvironmentPolicy,
 ) -> Result<BundleReport, Error> {
-    let mut command = git_command(repository)?;
+    let mut command = git_command(repository, environment)?;
     command.arg(GIT_BUNDLE).arg(GIT_LIST_HEADS).arg(path);
-    let stdout = run(&mut command, BUNDLE_VERIFY, file)?;
-    let text = String::from_utf8(stdout).map_err(|_| malformed(file))?;
+    let stdout = run(&mut command, BUNDLE_LIST_HEADS, file)?;
+    let text = String::from_utf8(stdout).map_err(|_| refused(file, MALFORMED_HEAD))?;
     let heads = text
         .lines()
         .map(|line| {
-            let (oid, ref_name) =
-                line.split_once(HEAD_FIELD_SEPARATOR).ok_or_else(|| malformed(file))?;
-            let oid = validated_oid(oid).map_err(|_| malformed(file))?;
+            let (oid, ref_name) = line
+                .split_once(HEAD_FIELD_SEPARATOR)
+                .ok_or_else(|| refused(file, MALFORMED_HEAD))?;
+            let oid = validated_oid(oid).map_err(|_| refused(file, MALFORMED_HEAD))?;
             Ok(BundleHead { ref_name: ref_name.to_owned(), oid: oid.to_string() })
         })
         .collect::<Result<Vec<_>, Error>>()?;
     Ok(BundleReport { file: file.to_owned(), heads })
-}
-
-fn malformed(file: &str) -> Error {
-    Error::BundleRefused { file: file.to_owned(), detail: MALFORMED_HEAD.to_owned() }
 }
 
 fn absolute_path(file: &str) -> Result<PathBuf, Error> {
@@ -182,6 +193,20 @@ fn require_arguments(arguments: &[String]) -> Result<(), Error> {
     if valid { Ok(()) } else { Err(Error::Validation { reason: ARGUMENT_INVALID.to_owned() }) }
 }
 
+fn require_unprotected_refspec(refspec: &str) -> Result<(), Error> {
+    if refspec.starts_with(FORCE_PREFIX) {
+        return Err(Error::Validation { reason: FORCE_REFSPEC.to_owned() });
+    }
+    let Some((source, destination)) = refspec.split_once(REFSPEC_SEPARATOR) else {
+        return Ok(());
+    };
+    if source.is_empty() {
+        return Err(Error::Validation { reason: EMPTY_SOURCE.to_owned() });
+    }
+    let concrete = destination.replace(REFSPEC_WILDCARD, WILDCARD_PLACEHOLDER);
+    validated_ref_name(&concrete, false)
+}
+
 fn refused(file: &str, detail: &str) -> Error {
     Error::BundleRefused { file: file.to_owned(), detail: detail.to_owned() }
 }
@@ -192,11 +217,13 @@ fn require_absent_file(path: &Path, file: &str) -> Result<(), Error> {
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(refused(file, &error.to_string())),
     }
-    let parent_is_directory = path
-        .parent()
-        .map(fs::metadata)
-        .is_some_and(|metadata| metadata.is_ok_and(|metadata| metadata.is_dir()));
-    if parent_is_directory { Ok(()) } else { Err(refused(file, PARENT_MISSING)) }
+    match path.parent().map(fs::metadata) {
+        Some(Ok(metadata)) if metadata.is_dir() => Ok(()),
+        Some(Err(error)) if error.kind() != ErrorKind::NotFound => {
+            Err(refused(file, &error.to_string()))
+        }
+        _ => Err(refused(file, PARENT_MISSING)),
+    }
 }
 
 fn require_regular_file(path: &Path, file: &str) -> Result<(), Error> {

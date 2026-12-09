@@ -1,6 +1,7 @@
+use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::{ClipboardItem, Context, Div};
+use gpui::{App, ClipboardItem, Context, Div, KeyDownEvent};
 
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
@@ -9,13 +10,14 @@ use super::{LoadKind, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
 use crate::jobs::{JobAction, JobOutcome};
-use crate::model::is_browsable;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ConflictScope, SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal, import_issues,
-    submission_notice,
+    ConflictScope, SidebarKey, SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal,
+    import_issues, is_browsable, submission_notice,
 };
-use crate::organisms::{IntentAction, StackFormView, StackHandler, StackSide, stack_panel};
+use crate::organisms::{
+    IntentAction, StackFormView, StackHandler, StackSide, StackTree, stack_panel,
+};
 use crate::runtime::{credential_warning_sink, drain_warnings};
 
 impl RepositoryView {
@@ -566,6 +568,13 @@ impl RepositoryView {
         }
     }
 
+    fn stack_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let action = SidebarKey::of(&event.keystroke).and_then(|key| self.stack.key_action(key));
+        if let Some(action) = action {
+            self.stack_action(action, cx);
+        }
+    }
+
     pub(super) fn stack_panel(&self, cx: &mut Context<Self>) -> Div {
         let form = self.stack.renaming().then(|| StackFormView {
             subject: self.stack.form_subject(),
@@ -586,7 +595,16 @@ impl RepositoryView {
         let on_intent: IntentAction = Self::bind(&cx.entity(), Self::detail_intent);
         let handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
-        StackSide { layout: &self.inspector, on_intent, handle }
+        let entity = cx.entity();
+        let on_key = Rc::new(move |event: &KeyDownEvent, cx: &mut App| {
+            entity.update(cx, |view, cx| view.stack_key(event, cx))
+        });
+        StackSide {
+            tree: StackTree { handle: self.stack_focus_handle.clone(), on_key },
+            layout: &self.inspector,
+            on_intent,
+            handle,
+        }
     }
 
     fn stack_handler(&self, cx: &mut Context<Self>) -> StackHandler {

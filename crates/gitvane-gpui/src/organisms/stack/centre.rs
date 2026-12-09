@@ -1,12 +1,12 @@
 use gpui::prelude::*;
 use gpui::{Div, Stateful, div, px};
 
-use super::StackHandler;
 use super::common::{entry_section, kind_button, pill, scroll_column, stack_button};
 use super::sections::{
     branch_section, candidate_section, lines_block, overview_section, preview_section, titled,
 };
 use super::table::branch_table;
+use super::{StackHandler, StackTree};
 use crate::atoms::{
     ButtonKind, IconName, action_click, compact_tab, meta_text, muted_text, press, pressable,
     secondary_button, text_action,
@@ -173,7 +173,11 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
         }))
 }
 
-pub fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stateful<Div> {
+pub fn centre_column(
+    sections: &StackSections,
+    tree: &StackTree,
+    on_action: &StackHandler,
+) -> Stateful<Div> {
     let table = matches!(sections.mode, StackMode::Native);
     let lanes = matches!(sections.mode, StackMode::Tree);
     let overview = matches!(sections.mode, StackMode::Overview);
@@ -193,7 +197,7 @@ pub fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stat
         .children(sections.title.as_ref().map(|title| toolbar(title, sections, on_action)))
         .children(
             table
-                .then(|| branch_table(&sections.table, sections.trunk.as_ref(), on_action))
+                .then(|| branch_table(&sections.table, sections.trunk.as_ref(), tree, on_action))
                 .flatten(),
         )
         .children(lanes.then(|| branch_section(&sections.branches, on_action)).flatten())

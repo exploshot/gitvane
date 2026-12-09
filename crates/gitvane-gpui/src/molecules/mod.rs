@@ -34,6 +34,7 @@ mod directory_row;
 mod draft_editor;
 mod ecosystem_editor;
 mod empty_state;
+mod engine_metrics_badge;
 mod facet_dropdown;
 mod file_selector;
 mod filter_chip;
@@ -75,7 +76,6 @@ mod panel_header;
 mod popover;
 mod pr_query_box;
 mod preview_runtime_hovercard;
-mod engine_metrics_badge;
 mod profile_writer_badge;
 mod pull_request_action_bar;
 mod pull_request_people;
@@ -164,6 +164,7 @@ pub use empty_state::{
     agent_no_repository, centred_empty_state, centred_notice_state, empty_state, icon_empty_state,
     searched_empty_state,
 };
+pub use engine_metrics_badge::engine_metrics_badge;
 pub use facet_dropdown::{FacetOptionItem, facet_option_row};
 pub use file_selector::{RowContext, file_selector};
 pub use filter_chip::filter_chip;
@@ -218,7 +219,6 @@ pub use popover::{
 };
 pub use pr_query_box::{QueryBoxActions, adornment_element, pr_query_box};
 pub use preview_runtime_hovercard::preview_runtime_hovercard;
-pub use engine_metrics_badge::engine_metrics_badge;
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{control_button, pull_request_action_bar};
 pub use pull_request_people::{assignee_stack, label_badges, reviewer_stack};

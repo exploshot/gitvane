@@ -446,10 +446,11 @@ impl ManagedBackend {
             let runtime = engine_runtime(engine)?;
             let path = PathBuf::from(&binding.repository_path);
             runtime
-                .with_repository_lease(path, move || {
+                .with_repository_lease(path, move || async move {
                     put_binding_admitted(&service, binding, |store, binding| async move {
                         blocking(move || put_binding_impl(&store, &binding)).await
                     })
+                    .await
                 })
                 .await
         })
@@ -462,7 +463,7 @@ impl ManagedBackend {
             let runtime = engine_runtime(engine)?;
             let path = PathBuf::from(&repository);
             runtime
-                .with_repository_lease(path, move || {
+                .with_repository_lease(path, move || async move {
                     remove_binding_admitted(
                         &service,
                         repository,
@@ -474,6 +475,7 @@ impl ManagedBackend {
                             .await
                         },
                     )
+                    .await
                 })
                 .await
         })

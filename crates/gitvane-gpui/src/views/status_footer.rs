@@ -7,7 +7,7 @@ use gpui::{
     MouseDownEvent, Pixels, Render, SharedString, Task, WeakEntity, Window,
 };
 use gpui_component::input::InputState;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::profile_writer::ProfileWriterState;
 use store::engine::MetricsSnapshot;
 use workspace_runtime::profile_writer::derive_profile_writer_state;
@@ -382,7 +382,13 @@ impl StatusFooter {
                 };
                 footer.update(cx, |footer, cx| footer.apply_profile_writer(refreshed, cx));
                 let metrics = run_on(&handle, async {
-                    store::cache_engine_metrics(&workspace_runtime::app_data::app_data_dir()?)
+                    tokio::task::spawn_blocking(|| {
+                        store::cache_engine_metrics(&workspace_runtime::app_data::app_data_dir()?)
+                    })
+                    .await
+                    .map_err(|error| Error::Ipc {
+                        detail: format!("{}: {error}", copy::MANAGED_TASK_FAILED),
+                    })?
                 })
                 .await;
                 footer.update(cx, |footer, cx| footer.apply_engine_metrics(metrics, cx));

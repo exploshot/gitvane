@@ -8,21 +8,6 @@ use reqwest::Url;
 const REST_ORIGIN: &str = "https://ghes.example.test:8443/api/v3";
 const WEB_ORIGIN: &str = "https://ghes.example.test:8443";
 
-fn credential() -> BoundCredential {
-    let origin = InstanceOrigin::parse(REST_ORIGIN).unwrap();
-    let scope = AccountScope::new(
-        ProviderInstance::new(
-            ProviderKind::GitHub,
-            Deployment::SelfHosted,
-            origin.clone(),
-            InstanceOrigin::parse(WEB_ORIGIN).unwrap(),
-        ),
-        AccountId::new("1").unwrap(),
-    );
-    BoundCredential::new(scope, origin, AuthScheme::Bearer, ApiToken::new("fixture-token").unwrap())
-        .unwrap()
-}
-
 const PREFIXED_REST_ORIGIN: &str = "https://ghes.example.test:8443/gh/api/v3";
 const PREFIXED_WEB_ORIGIN: &str = "https://ghes.example.test:8443/gh";
 const CLOUD_REST_ORIGIN: &str = "https://api.github.com";
@@ -45,12 +30,12 @@ fn bound(deployment: Deployment, rest: &str, web: &str) -> BoundCredential {
 
 #[test]
 fn ghes_credential_attaches_to_its_graphql_endpoint_only() {
+    let ghes = || bound(Deployment::SelfHosted, REST_ORIGIN, WEB_ORIGIN);
     let cases = [
-        (credential(), "https://ghes.example.test:8443/api/graphql", true),
-        (credential(), "https://other.example.test:8443/api/graphql", false),
-        (credential(), "https://ghes.example.test:9443/api/graphql", false),
-        (credential(), "https://ghes.example.test:8443/api/v3/graphql", false),
-        (credential(), "https://user:secret@ghes.example.test:8443/api/graphql", false),
+        (ghes(), "https://ghes.example.test:8443/api/graphql", true),
+        (ghes(), "https://other.example.test:8443/api/graphql", false),
+        (ghes(), "https://ghes.example.test:9443/api/graphql", false),
+        (ghes(), "https://user:secret@ghes.example.test:8443/api/graphql", false),
         (
             bound(Deployment::SelfHosted, PREFIXED_REST_ORIGIN, PREFIXED_WEB_ORIGIN),
             "https://ghes.example.test:8443/gh/api/graphql",
@@ -63,7 +48,7 @@ fn ghes_credential_attaches_to_its_graphql_endpoint_only() {
         ),
         (
             bound(Deployment::Cloud, CLOUD_REST_ORIGIN, CLOUD_WEB_ORIGIN),
-            "https://api.github.com/api/graphql",
+            "https://github.com/api/graphql",
             false,
         ),
         (

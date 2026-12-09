@@ -33,7 +33,7 @@ use crate::contract::{
     auth::BoundCredential,
     capability::{Capability, CapabilityOutcome},
     dto::{UNCERTAIN_WRITE, WriteOutcome},
-    identity::{AccountScope, Deployment, ProviderKind, RemoteRepositoryId},
+    identity::{AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId},
     inbox::checked_inbox_cursor,
     sync::{PullRequestSyncPass, SYNC_PAGE_SIZE_DIVISOR, SYNC_PAGE_SIZE_FLOOR, SyncPageBudget},
     time::{Clock, Sleeper, SystemClock, Timestamp, TokioSleeper},
@@ -124,12 +124,17 @@ struct ApiRoute<'a> {
 }
 
 impl<'a> ApiRoute<'a> {
-    fn parse(origin: &origin::InstanceOrigin, kind: ProviderKind, url: &'a Url) -> Result<Self> {
+    fn parse(instance: &ProviderInstance, url: &'a Url) -> Result<Self> {
+        let origin = instance.origin();
+        let kind = instance.kind();
         let base_path = if origin.contains(url) {
             origin.base_path()
         } else if kind == ProviderKind::GitLab && origin.gitlab_graphql_url()? == *url {
             origin.gitlab_rest_prefix()?
-        } else if kind == ProviderKind::GitHub && origin.ghes_graphql_url()? == *url {
+        } else if kind == ProviderKind::GitHub
+            && instance.deployment() == Deployment::SelfHosted
+            && origin.ghes_graphql_url()? == *url
+        {
             origin.ghes_rest_prefix()?
         } else {
             return Err(invalid(INVALID_API_ROUTE));
@@ -1138,7 +1143,7 @@ impl ApiClient {
 
     fn decode_context(&self, url: &Url, operation: &str) -> Result<String> {
         let provider = self.scope().instance().kind();
-        let route = ApiRoute::parse(self.credential.origin(), provider, url)?;
+        let route = ApiRoute::parse(self.scope().instance(), url)?;
         Ok(format!("{} {operation} {}", provider.label(), route.endpoint_template()))
     }
 
@@ -1165,8 +1170,7 @@ impl ApiClient {
 
     pub(crate) async fn get_once(&self, segments: &[&str]) -> Result<Value> {
         let url = self.credential.origin().resolve(segments, &[])?;
-        let route =
-            ApiRoute::parse(self.credential.origin(), self.scope().instance().kind(), &url)?;
+        let route = ApiRoute::parse(self.scope().instance(), &url)?;
         let call = self.call(None);
         self.check_rate_limit(&route, call, &self.clock.now()?)?;
         let request = self.signed_request(&Method::GET, &url, None, &HeaderMap::new()).await?;
@@ -1779,7 +1783,7 @@ impl ApiClient {
             RetrySchedule::new(plan.policy, self.sleeper.clone(), self.jitter.clone());
         let provider = self.scope().instance().kind().label().to_string();
         let mut delivery = WriteDelivery::NeverSent;
-        let route = ApiRoute::parse(self.credential.origin(), self.scope().instance().kind(), &url)
+        let route = ApiRoute::parse(self.scope().instance(), &url)
             .map_err(|error| refused(error, delivery))?;
         let call_started = self.clock.now().map_err(|error| refused(error, delivery))?;
         let mut elapsed_watermark: u64 = 0;
@@ -2100,7 +2104,7 @@ impl ApiClient {
                 detail: failure.detail_for(call.source, resource),
             };
         }
-        let operation = match ApiRoute::parse(self.credential.origin(), provider, url) {
+        let operation = match ApiRoute::parse(self.scope().instance(), url) {
             Ok(route) => route.endpoint_template(),
             Err(error) => return error,
         };

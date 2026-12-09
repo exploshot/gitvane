@@ -754,9 +754,7 @@ impl ReviewAggregate {
 
     fn analysis_mut(&mut self, analysis_id: &str) -> Result<&mut StoredReviewAnalysis> {
         self.dirty.insert(analysis_id.to_owned());
-        self.analyses
-            .get_mut(analysis_id)
-            .ok_or_else(|| invalid("review analysis publication manifest is missing"))
+        self.analyses.get_mut(analysis_id).ok_or_else(|| invalid(PUBLICATION_MANIFEST_MISSING))
     }
 
     fn insert_analysis(&mut self, analysis: StoredReviewAnalysis) {
@@ -776,7 +774,7 @@ impl ReviewAggregate {
                     && row.generation == generation
             })
             .cloned()
-            .ok_or_else(|| invalid("review analysis publication manifest is missing"))
+            .ok_or_else(|| invalid(PUBLICATION_MANIFEST_MISSING))
     }
 
     fn finish(mut self, writes: &mut WriteSet) -> Result<()> {
@@ -784,7 +782,7 @@ impl ReviewAggregate {
             let analysis = self
                 .analyses
                 .get(analysis_id)
-                .ok_or_else(|| invalid("review analysis publication manifest is missing"))?;
+                .ok_or_else(|| invalid(PUBLICATION_MANIFEST_MISSING))?;
             writes.put(
                 &REVIEW_ANALYSES,
                 &analysis_key(&self.pull_request_id, analysis_id),

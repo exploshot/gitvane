@@ -1627,7 +1627,7 @@ fn fact_refresh_success_dismisses_the_accounts_earlier_failures() {
         summaries.iter().any(|summary| summary == copy::PR_SYNC_FAILED)
     });
     assert!(failed.contains(&copy::PR_SYNC_FAILED.to_owned()), "{failed:?}");
-    emit_refresh(&harness, PrFactRefreshOutcome::Succeeded { skipped: 0 });
+    emit_refresh(&harness, PrFactRefreshOutcome::Succeeded { skipped: 0, repository: None });
     let cleared = wait_for_summaries(&mut cx, &harness, |summaries| {
         !summaries.iter().any(|summary| summary == copy::PR_SYNC_FAILED)
     });

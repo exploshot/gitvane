@@ -240,12 +240,6 @@ impl CheckLog {
         }
     }
 
-    pub fn select_group(&mut self, group: usize) {
-        if let Some(header) = self.parsed.groups().get(group).map(|entry| entry.header) {
-            self.show_row(header);
-        }
-    }
-
     pub fn set_all_collapsed(&mut self, collapsed: bool) {
         self.collapsed.iter_mut().for_each(|state| *state = collapsed);
         self.rebuild_visible();

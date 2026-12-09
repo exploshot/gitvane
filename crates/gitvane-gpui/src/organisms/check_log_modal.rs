@@ -19,9 +19,8 @@ use crate::element_ids::{
     REVIEW_CHECK_LOG_BROWSER_ID, REVIEW_CHECK_LOG_CLOSE_ID, REVIEW_CHECK_LOG_COPY_ID,
     REVIEW_CHECK_LOG_EMPTY_SELECTOR, REVIEW_CHECK_LOG_FOLD_ID, REVIEW_CHECK_LOG_LIST_ID,
     REVIEW_CHECK_LOG_MODAL_SELECTOR, REVIEW_CHECK_LOG_NEXT_ERROR_ID,
-    REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID, REVIEW_CHECK_LOG_RERUN_ID, REVIEW_CHECK_LOG_STEPS_ID,
-    REVIEW_CHECK_LOG_TIMESTAMPS_ID, REVIEW_CHECK_LOG_WRAP_ID, REVIEW_CHECK_RERUN_CONFIRMATION,
-    review_check_log_group_id, review_check_log_step_id,
+    REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID, REVIEW_CHECK_LOG_RERUN_ID, REVIEW_CHECK_LOG_TIMESTAMPS_ID,
+    REVIEW_CHECK_LOG_WRAP_ID, REVIEW_CHECK_RERUN_CONFIRMATION, review_check_log_group_id,
 };
 use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
@@ -235,34 +234,12 @@ fn body(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         CheckLogPhase::Failed => v_flex().flex_1().min_h_0(),
         CheckLogPhase::Pending => notice(copy::REVIEW_CHECK_LOG_PENDING),
         CheckLogPhase::Ready if log.line_count() == 0 => notice(copy::REVIEW_CHECK_LOG_EMPTY),
-        CheckLogPhase::Ready => v_flex()
-            .flex_1()
-            .min_h_0()
-            .children((!log.groups().is_empty()).then(|| step_chips(log, on_action)))
-            .child(log_view(props, on_action)),
+        CheckLogPhase::Ready => v_flex().flex_1().min_h_0().child(log_view(props, on_action)),
     }
 }
 
 fn notice(line: &'static str) -> Div {
     modal_empty(line, REVIEW_CHECK_LOG_EMPTY_SELECTOR)
-}
-
-fn step_chips(log: &CheckLog, on_action: &ReviewHandler) -> Stateful<Div> {
-    let chips = log.groups().iter().enumerate().map(|(index, group)| {
-        let failing = group.errors > 0;
-        button(
-            if failing { ButtonKind::Danger } else { ButtonKind::Secondary },
-            review_check_log_step_id(index),
-            copy::review_check_log_step(!failing, &group.name),
-            press(action_click(on_action, ReviewAction::SelectCheckLogGroup(index))),
-        )
-    });
-    modal_bar()
-        .id(REVIEW_CHECK_LOG_STEPS_ID)
-        .flex_wrap()
-        .max_h(px(theme::CHECK_LOG_STEPS_MAX_HEIGHT_PX))
-        .overflow_y_scroll()
-        .children(chips)
 }
 
 fn tone_color(tone: CheckLogTone) -> u32 {

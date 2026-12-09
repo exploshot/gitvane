@@ -1,0 +1,92 @@
+use shared_errors::Result;
+use shared_types::{DiffFileStats, DiffFileSummary, DiffTarget};
+
+use super::detail::{FileEntry, FileStats, StatsTruncation, changed_paths, entry, merge_stats};
+use super::repository::LoadGate;
+use crate::copy;
+
+#[derive(Debug)]
+pub struct RangeSummary {
+    pub target: DiffTarget,
+    pub files: Vec<DiffFileSummary>,
+}
+
+#[derive(Debug, Default)]
+pub struct CompareFiles {
+    gate: LoadGate,
+    subject: String,
+    target: Option<DiffTarget>,
+    entries: Vec<FileEntry>,
+}
+
+impl CompareFiles {
+    pub fn begin(&mut self, subject: &str) -> u64 {
+        self.cancel();
+        self.subject = subject.to_owned();
+        self.gate.begin()
+    }
+
+    pub fn cancel(&mut self) {
+        self.target = None;
+        self.entries.clear();
+        self.gate.begin();
+    }
+
+    pub fn apply(&mut self, generation: u64, outcome: Result<RangeSummary>) -> Option<Result<()>> {
+        if !self.gate.admits(generation) {
+            return None;
+        }
+        Some(outcome.map(|range| {
+            self.entries = range.files.iter().map(entry).collect();
+            self.target = Some(range.target);
+        }))
+    }
+
+    pub fn apply_stats(
+        &mut self,
+        generation: u64,
+        outcome: Result<Vec<DiffFileStats>>,
+    ) -> Option<Result<()>> {
+        if !self.gate.admits(generation) || self.target.is_none() {
+            return None;
+        }
+        Some(outcome.map(|stats| {
+            if let Some(StatsTruncation { shown, total }) = merge_stats(&mut self.entries, &stats) {
+                let reason = copy::stats_truncated(shown, total);
+                for file in self.entries.iter_mut().filter(|file| file.stats == FileStats::Pending)
+                {
+                    file.stats = FileStats::Unavailable;
+                    file.stats_reason = Some(reason.clone().into());
+                }
+            }
+        }))
+    }
+
+    pub fn subject(&self) -> &str {
+        &self.subject
+    }
+
+    pub fn target(&self) -> Option<&DiffTarget> {
+        self.target.as_ref()
+    }
+
+    pub fn entries(&self) -> &[FileEntry] {
+        &self.entries
+    }
+
+    pub fn position(&self, title: &str) -> Option<usize> {
+        self.entries.iter().position(|entry| entry.title.as_ref() == title)
+    }
+
+    pub fn path(&self, index: usize) -> Option<&str> {
+        self.entries.get(index).map(|entry| entry.path.as_ref())
+    }
+
+    pub fn changed_paths(&self) -> Vec<String> {
+        changed_paths(&self.entries)
+    }
+
+    pub fn request(&self, index: usize) -> Option<(DiffTarget, String)> {
+        Some((self.target.clone()?, self.path(index)?.to_owned()))
+    }
+}

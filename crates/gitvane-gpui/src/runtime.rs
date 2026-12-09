@@ -163,7 +163,7 @@ use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     AccountViews, FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange,
     PageRequest, PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget,
-    RepositoryData, ReviewMarksSnapshot, ReviewTarget, StackOutcome, StackPlan,
+    RangeSummary, RepositoryData, ReviewMarksSnapshot, ReviewTarget, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::ProviderRequestMode;
@@ -2571,17 +2571,15 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn commit_file_diff(
+    pub fn file_diff(
         &self,
         path: PathBuf,
-        sha: String,
-        parents: Vec<String>,
+        target: DiffTarget,
         file: String,
         ignore_whitespace: bool,
     ) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {
-            let target = commit_diff_target(&sha, &parents);
             let read = ReadOperation::DiffPath { target, path: file.clone(), ignore_whitespace };
             let files = session.load(path, read).await?.into_diff_path()?;
             files
@@ -2612,12 +2610,12 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn compare_diff(
+    pub fn compare_files(
         &self,
         path: PathBuf,
         old_sha: String,
         new_sha: String,
-    ) -> RuntimeFuture<Vec<DiffFile>> {
+    ) -> RuntimeFuture<RangeSummary> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let resolve = |revision: String| {
@@ -2626,7 +2624,9 @@ impl RepositoryRuntime {
             let old_sha = resolve(old_sha).await?.into_resolve_revision()?;
             let new_sha = resolve(new_sha).await?.into_resolve_revision()?;
             let target = DiffTarget::TreeToTree { old_sha, new_sha };
-            session.load(path, ReadOperation::Diff { target }).await?.into_diff()
+            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
+            let files = session.load(path, read).await?.into_diff_files()?;
+            Ok(RangeSummary { target, files })
         })
     }
 

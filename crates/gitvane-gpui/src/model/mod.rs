@@ -14,6 +14,7 @@ mod command_palette;
 mod comment_body;
 mod commit_card;
 mod commit_selection;
+mod compare_files;
 mod compare_form;
 mod composer;
 mod conflicts;
@@ -184,6 +185,7 @@ pub use commit_card::{
     scroll_into_view,
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
+pub use compare_files::{CompareFiles, RangeSummary};
 pub use compare_form::{CompareField, CompareForm};
 pub use composer::{
     AmendState, CommitDrafts, CommitMoment, ComposerAction, ComposerField, ComposerModel,

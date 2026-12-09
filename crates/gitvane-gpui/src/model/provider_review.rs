@@ -332,6 +332,7 @@ pub struct ReviewTarget {
     pub title: String,
     pub state: Option<PillView>,
     pub summary: Option<Arc<ReviewSummary>>,
+    pub stack_designation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -369,6 +370,7 @@ impl ReviewTarget {
             title: row.title.clone(),
             state: row.detail.state.as_ref().map(state_pill),
             summary: row.detail.summary.clone(),
+            stack_designation: row.detail.stack_designation.clone(),
         }
     }
 
@@ -1534,7 +1536,6 @@ impl ProviderReviewModel {
             head_oid: request.head_oid.clone(),
             head_short: short_oid(&request.head_oid),
             state: state_label(request.state),
-            state_tone: state_tone(request.state),
             draft: request.draft,
             from_fork: request.from_fork,
             description: (!request.body.trim().is_empty()).then(|| request.body.clone()),
@@ -1566,7 +1567,6 @@ pub struct ReviewHeader {
     pub head_oid: String,
     pub head_short: String,
     pub state: &'static str,
-    pub state_tone: BadgeTone,
     pub draft: bool,
     pub from_fork: bool,
     pub description: Option<String>,

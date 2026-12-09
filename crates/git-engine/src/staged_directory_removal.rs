@@ -1813,15 +1813,7 @@ fn remove_staged_directory_without_checkout_bound_with(
                     &quarantine_path,
                 )?;
             }
-            let restored = restore_staged_directory(
-                &parent,
-                staged_name,
-                &quarantine_directory,
-                quarantine_name,
-                &quarantine_path,
-                &identity,
-                &mut record_quarantine,
-            );
+            let restored = restore_staged_quarantine!();
             if matches!(
                 error.kind(),
                 io::ErrorKind::DirectoryNotEmpty

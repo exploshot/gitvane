@@ -3,9 +3,10 @@ use std::path::Path;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     ContextCommand, HealthTableRow, HistoryPurgeModel, Listing, ManagementAction, ManagementBody,
-    ManagementModel, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep,
-    PurgeTarget, SizeAudit, SubtreeMode, items, mutation_unavailable_reason, purge_job_id,
-    remove_worktree_plan, repository_name, worktree_entries,
+    ManagementModel, ManagementPlan, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal,
+    PurgeStep, PurgeTarget, SizeAudit, SubtreeMode, SubtreeSubmission, items,
+    mutation_unavailable_reason, purge_job_id, remove_worktree_plan, repository_name,
+    worktree_entries,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_purge::{
@@ -583,8 +584,11 @@ fn subtree_draft_follows_its_prefix_across_a_reload() {
     assert!(matches!(model.draft_subtree(SubtreeMode::Pull, 0), Ok(true)));
     model.set_subtrees(listing(&["vendor/other", SUBTREE_PREFIX]));
     assert!(matches!(
-        model.submit_subtree().map(|plan| plan.operation),
-        Ok(MutationOperation::PullSubtree { request }) if request.prefix == SUBTREE_PREFIX
+        model.submit_subtree(),
+        Ok(SubtreeSubmission::Mutate(ManagementPlan {
+            operation: MutationOperation::PullSubtree { request },
+            ..
+        })) if request.prefix == SUBTREE_PREFIX
     ));
     model.set_subtrees(listing(&["vendor/other"]));
     assert!(matches!(model.submit_subtree(), Err(ManagementRefusal::SubtreeIndex)));

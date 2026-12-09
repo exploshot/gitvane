@@ -274,9 +274,10 @@ pub fn push_subtree_with_remote(
     configured_remote: Option<&ConfiguredSubtreeRemote>,
     credentials: &dyn CredentialSource,
     environment: crate::GitEnvironmentPolicy,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
+    transport_checkpoint: &dyn Fn(crate::TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<SubtreePushOutcome, Error> {
-    let bounded = with_deadline(checkpoint, SCAN_TIME_BUDGET, PUSH_TIMED_OUT_REASON);
+    let phase_checkpoint = || transport_checkpoint(crate::TransportCheckpointPhase::BeforeDispatch);
+    let bounded = with_deadline(&phase_checkpoint, SCAN_TIME_BUDGET, PUSH_TIMED_OUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
     let repo = open_repository(repo_path)?;
@@ -315,7 +316,10 @@ pub fn push_subtree_with_remote(
                 environment,
             },
             credentials,
-            &|_| checkpoint(),
+            &|phase| {
+                checkpoint()?;
+                transport_checkpoint(phase)
+            },
         )?;
     } else {
         push_split_ref(PUSH_OPERATION, &repo, &url.fetch_url, &format!("{split}:{destination}"))?;

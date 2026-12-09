@@ -1680,7 +1680,7 @@ impl DaemonReadBinding {
                     &mut request.configured_remote,
                 )?)
             }
-            RepositoryOperation::Mutation(MutationOperation::PushSubtree { request }) => {
+            RepositoryOperation::Transport(TransportOperation::PushSubtree { request }) => {
                 Some(subtree_source_url(
                     destination,
                     &mut request.remote_url,
@@ -3173,7 +3173,7 @@ impl ReadHandler for DaemonReadBinding {
                         &mut request.configured_remote,
                     )
                 }
-                RepositoryOperation::Mutation(MutationOperation::PushSubtree { request }) => {
+                RepositoryOperation::Transport(TransportOperation::PushSubtree { request }) => {
                     pin_subtree_source(
                         canonical,
                         &mut request.remote_url,

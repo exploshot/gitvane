@@ -349,7 +349,8 @@ pub use management::{
     InspectorField, ManagementAction, ManagementBatch, ManagementBody, ManagementConfirmation,
     ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow,
     ManagementTab, PRIMARY_FIELD, SubmoduleInspectorView, SubtreeDraft, SubtreeMode,
-    branch_busy_blocker, remove_worktree_plan, stash_label, worktree_unavailable_line,
+    SubtreePushPlan, SubtreeSubmission, branch_busy_blocker, remove_worktree_plan, stash_label,
+    worktree_unavailable_line,
 };
 pub use menu_highlight::{HighlightStep, MenuHighlight};
 pub use message_rows::{MessageRow, group_messages, unread_rows};

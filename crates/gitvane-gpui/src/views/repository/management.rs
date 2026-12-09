@@ -3,9 +3,10 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, ClipboardItem, Context, Div, div};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::{LEASES_MESSAGE_GROUP, LoadKind, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::ActionHandler;
@@ -14,8 +15,8 @@ use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
     ManagementBatch, ManagementConfirmation, ManagementInput, ManagementModel, ManagementPlan,
-    ManagementRefusal, ManagementTab, MenuAction, RepositorySubview, SubtreeMode,
-    branch_busy_blocker,
+    ManagementRefusal, ManagementTab, MenuAction, RepositorySubview, SubtreeMode, SubtreePushPlan,
+    SubtreeSubmission, branch_busy_blocker,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -139,7 +140,7 @@ impl RepositoryView {
                 self.act_on_subtree(SubtreeMode::Push, index, cx)
             }
             ManagementAction::SubmitSubtree => {
-                self.spawn_or_refuse(self.management.submit_subtree(), cx)
+                self.spawn_subtree_or_refuse(self.management.submit_subtree(), cx)
             }
             ManagementAction::RefreshSubmodules => self.reload(cx),
             ManagementAction::AddSubtree => self.spawn_or_refuse(self.management.add_subtree(), cx),
@@ -194,7 +195,7 @@ impl RepositoryView {
     fn act_on_subtree(&mut self, mode: SubtreeMode, index: usize, cx: &mut Context<Self>) {
         match self.management.draft_subtree(mode, index) {
             Ok(true) => cx.notify(),
-            Ok(false) => self.spawn_or_refuse(self.management.submit_subtree(), cx),
+            Ok(false) => self.spawn_subtree_or_refuse(self.management.submit_subtree(), cx),
             Err(refusal) => self.refuse_management(refusal.line(), cx),
         }
     }
@@ -394,6 +395,67 @@ impl RepositoryView {
         }
     }
 
+    fn spawn_subtree_or_refuse(
+        &mut self,
+        planned: core::result::Result<SubtreeSubmission, ManagementRefusal>,
+        cx: &mut Context<Self>,
+    ) {
+        match planned {
+            Ok(SubtreeSubmission::Mutate(plan)) => self.spawn_management_plan(plan, cx),
+            Ok(SubtreeSubmission::Push(plan)) => self.spawn_subtree_push(plan, cx),
+            Err(refusal) => self.refuse_management(refusal.line(), cx),
+        }
+    }
+
+    fn spawn_subtree_push(&mut self, plan: SubtreePushPlan, cx: &mut Context<Self>) {
+        let SubtreePushPlan { request, job, failure } = plan;
+        let pushing = self.runtime.transport(
+            self.path.clone(),
+            TransportOperation::PushSubtree { request },
+            None,
+        );
+        let working = async move {
+            let settlement = pushing.await?;
+            let warning = settlement.warning;
+            match settlement.result? {
+                TransportResult::PushSubtree(outcome) => Ok((outcome, warning)),
+                _ => Err(Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() }),
+            }
+        };
+        self.ref_mutations += 1;
+        self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
+            view.ref_mutations = view.ref_mutations.saturating_sub(1);
+            match outcome {
+                Ok((outcome, warning)) => {
+                    view.announce(copy::MANAGEMENT_DONE, cx);
+                    let skipped = outcome.skipped.lines();
+                    if !skipped.is_empty() {
+                        view.push_management_lines(
+                            MessageSeverity::Warning,
+                            copy::SUBTREE_PUSH_SKIPPED,
+                            &skipped,
+                            cx,
+                        );
+                    }
+                    if let Some(warning) = warning {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_severity(
+                                MessageSeverity::Warning,
+                                warning,
+                                None,
+                                None,
+                                cx,
+                            )
+                        });
+                    }
+                    view.management.clear_drafts();
+                }
+                Err(error) => view.report_operation_error(failure, &error, cx),
+            }
+            view.reload(cx);
+        });
+    }
+
     fn spawn_management_plan(&mut self, plan: ManagementPlan, cx: &mut Context<Self>) {
         self.spawn_management_batch(plan.into(), cx);
     }
@@ -452,15 +514,6 @@ impl RepositoryView {
                         MessageSeverity::Error,
                         copy::MANAGEMENT_NEEDS_ATTENTION,
                         &attention,
-                        cx,
-                    );
-                }
-                let skipped = results.iter().flatten().flat_map(subtree_skips).collect::<Vec<_>>();
-                if !skipped.is_empty() {
-                    view.push_management_lines(
-                        MessageSeverity::Warning,
-                        copy::SUBTREE_PUSH_SKIPPED,
-                        &skipped,
                         cx,
                     );
                 }
@@ -579,13 +632,6 @@ fn result_attention(result: &MutationResult) -> Vec<String> {
         .filter(|outcome| outcome.status == StagedPathStatus::RequiresAttention)
         .map(cleanup_line);
     staged.chain(cleanup).collect()
-}
-
-fn subtree_skips(result: &MutationResult) -> Vec<String> {
-    match result {
-        MutationResult::PushSubtree(outcome) => outcome.skipped.lines(),
-        _ => Vec::new(),
-    }
 }
 
 fn cleanup_line(outcome: &MergeCleanupRecoveryOutcome) -> String {

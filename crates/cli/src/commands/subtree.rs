@@ -1,4 +1,4 @@
-use crate::reply::{Failure, Output, expect_mutation, expect_read};
+use crate::reply::{Failure, Output, expect_mutation, expect_read, expect_variant};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -6,6 +6,7 @@ use shared_errors::{Error, SubtreeMutationRefusal};
 use shared_types::{SubtreeAddRequest, SubtreePullRequest, SubtreePushRequest};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 const LIST_COMMAND: &str = "subtree.list";
 const ADD_COMMAND: &str = "subtree.add";
@@ -94,13 +95,20 @@ pub async fn run(command: SubtreeCommand, target: &Target, mcp: bool) -> Result<
             let view_remote = remote_url.clone();
             let request =
                 SubtreePushRequest { prefix, remote_url, git_ref, configured_remote: None };
-            let result = target.mutate(MutationOperation::PushSubtree { request }).await?;
-            expect_mutation!(&result, PushSubtree(outcome), PUSH_COMMAND);
-            Output::new(
+            let response = target
+                .transport(
+                    TransportOperation::PushSubtree { request },
+                    &crate::commands::transport::TokenArgs::default(),
+                )
+                .await?;
+            let result = &response.result;
+            expect_variant!(result, TransportResult::PushSubtree(outcome), PUSH_COMMAND);
+            Ok(Output::new(
                 PUSH_COMMAND,
-                &result,
+                result,
                 views::subtree_pushed(PUSH_COMPLETE, &view_prefix, &view_remote, outcome),
-            )
+            )?
+            .with_warning(response.warning))
         }
     }
 }

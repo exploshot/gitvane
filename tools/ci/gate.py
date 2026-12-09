@@ -1216,16 +1216,32 @@ def exchange_paths(source, target):
         raise OSError(code, os.strerror(code), os.fspath(target))
 
 
+def explain_engine_cache(raw):
+    try:
+        message = probe_command([sys.executable, str(GATE_SUMMARY), 'engine-cache', str(raw)],
+                                check=True).stdout
+    except (OSError, ValueError, subprocess.SubprocessError, GateSilenceTimeout) as error:
+        message = f'Cannot classify lane failure ({error})\n'.encode()
+    sys.stderr.buffer.write(message)
+
+
+def lane_run(args):
+    status = run(args)
+    if status and not args.timed_out:
+        explain_engine_cache(args.raw)
+    return status
+
+
 def lane(args):
     with tempfile.TemporaryDirectory(prefix='gitvane-lane-') as temporary:
         args.raw = Path(temporary) / 'raw.log'
         args.log = Path(temporary) / 'verdict.log'
         args.stream = True
         if len(args.command) < 2 or args.command[-2] != 'export':
-            return run(args)
+            return lane_run(args)
         option = args.command[-1]
         if not option.startswith('--path='):
-            return run(args)
+            return lane_run(args)
         destination = Path(os.path.abspath(option.partition('=')[2]))
         dist_path = Path.cwd() / 'dist'
         dist_root = dist_path.resolve()
@@ -1233,7 +1249,7 @@ def lane(args):
         destination_parent = destination.parent.resolve()
         destination = destination_parent / destination.name
         if destination != dist_destination and not destination_parent.is_relative_to(dist_root):
-            return run(args)
+            return lane_run(args)
         staging = None
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -1241,7 +1257,7 @@ def lane(args):
             artifact = staging / 'artifact'
             args.command = [*args.command[:-1], f'--path={artifact}']
             args.activity_path = artifact
-            result = run(args)
+            result = lane_run(args)
             if result:
                 return result
             if not artifact.exists() and not artifact.is_symlink():

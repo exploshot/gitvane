@@ -1149,9 +1149,6 @@ impl InventoryData {
             ReleaseFetch::Fetched(fetched) => {
                 self.releases_checked_millis = Some(fetched.fetched_at_millis);
                 for (node, facts) in self.nodes.iter().zip(&mut self.facts) {
-                    if !matches!(node.relation, DependencyRelation::Direct) {
-                        continue;
-                    }
                     let Some(row) = fetched.rows.iter().find(|row| {
                         row.identity == node.identity
                             && row.resolved_version == node.resolved_version
@@ -1937,7 +1934,10 @@ impl DependencyInsightsModel {
                     advisories_offline,
                     releases_checked_millis: None,
                 };
-                (InventoryLoad::Ready(data), Some(read.direct))
+                (
+                    InventoryLoad::Ready(data),
+                    Some(read.direct.into_iter().chain(transitive).collect()),
+                )
             }
             DependencyInventoryOutcome::Unavailable { reason } => {
                 (InventoryLoad::Unavailable(reason), None)

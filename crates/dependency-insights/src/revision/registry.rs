@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::{
     DependencyInsight, DependencyInsightStatus, DependencyUnsupportedReason, PackageSource,
     ReleaseState, ResolutionState,
@@ -35,14 +35,14 @@ const _: () = assert!(MAX_CONFIG_ENTRIES <= crate::npm::MAX_NPM_REGISTRY_SCOPES)
 
 pub enum Configuration<T> {
     Parsed(T),
-    Invalid(Error),
+    Invalid,
 }
 
 impl<T> Configuration<T> {
     pub fn from_result(result: Result<T>) -> Self {
         match result {
             Ok(value) => Self::Parsed(value),
-            Err(error) => Self::Invalid(error),
+            Err(_) => Self::Invalid,
         }
     }
 }
@@ -331,7 +331,7 @@ pub fn refuse_redirected<T: Redirects>(
     workspace: &Configuration<T>,
 ) {
     let reason = match (configured, workspace) {
-        (Configuration::Invalid(_), _) | (_, Configuration::Invalid(_)) => {
+        (Configuration::Invalid, _) | (_, Configuration::Invalid) => {
             DependencyUnsupportedReason::RegistryConfigurationInvalid
         }
         _ => DependencyUnsupportedReason::RegistryRedirected,

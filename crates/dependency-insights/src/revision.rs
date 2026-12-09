@@ -349,6 +349,6 @@ fn cargo_configuration(documents: &BTreeMap<String, Vec<u8>>, path: &str) -> Res
 fn registry_context(configured: &Configuration<NpmConfig>) -> npm::RegistryContext {
     match configured {
         Configuration::Parsed(config) => config.context(),
-        Configuration::Invalid(_) => npm::RegistryContext::default(),
+        Configuration::Invalid => npm::RegistryContext::default(),
     }
 }

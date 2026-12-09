@@ -738,7 +738,6 @@ where
         git_engine::WorktreePlacement::UserChosenPath,
         None,
         false,
-        false,
         close,
     ))
 }

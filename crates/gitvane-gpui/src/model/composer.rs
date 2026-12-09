@@ -321,7 +321,7 @@ pub fn message_notices(insights: &MessageInsights) -> Vec<Notice> {
     insights
         .warnings
         .iter()
-        .map(|warning| Notice::line(MessageSeverity::Warning, &warning_line(insights, warning)))
+        .map(|warning| Notice::line(MessageSeverity::Warning, warning_line(insights, warning)))
         .collect()
 }
 

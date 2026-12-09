@@ -469,7 +469,7 @@ pub struct ProviderReviewModel {
     timeline_commit_count: Option<u32>,
     checks: Vec<ReviewCheck>,
     check_runs: Vec<CheckRun>,
-    rerunning_job: Option<String>,
+    rerunning_jobs: HashSet<String>,
     confirming_rerun: Option<String>,
     copied_branch: Option<CopiedBranch>,
     branch_copies: u64,
@@ -529,7 +529,7 @@ impl ProviderReviewModel {
             timeline_commit_count: None,
             checks: Vec::new(),
             check_runs: Vec::new(),
-            rerunning_job: None,
+            rerunning_jobs: HashSet::new(),
             confirming_rerun: None,
             copied_branch: None,
             branch_copies: 0,
@@ -847,8 +847,8 @@ impl ProviderReviewModel {
         &self.check_runs
     }
 
-    pub fn rerun_in_flight(&self) -> bool {
-        self.rerunning_job.is_some()
+    pub fn rerun_in_flight(&self, job_id: &str) -> bool {
+        self.rerunning_jobs.contains(job_id)
     }
 
     pub fn rerun_confirming(&self) -> Option<&str> {
@@ -856,7 +856,7 @@ impl ProviderReviewModel {
     }
 
     pub fn ask_rerun(&mut self, job_id: String) {
-        if self.rerunning_job.is_none() {
+        if !self.rerunning_jobs.contains(&job_id) {
             self.confirming_rerun = Some(job_id);
         }
     }
@@ -867,21 +867,21 @@ impl ProviderReviewModel {
 
     pub fn start_rerun(&mut self, job_id: &str) {
         self.confirming_rerun = None;
-        self.rerunning_job = Some(job_id.to_owned());
+        self.rerunning_jobs.insert(job_id.to_owned());
         self.checks
             .iter_mut()
             .filter(|check| check.job_id.as_deref() == Some(job_id))
             .for_each(|check| check.state = ReviewCheckState::Running);
     }
 
-    pub fn end_rerun(&mut self, delivered: bool) {
-        let Some(job_id) = self.rerunning_job.take() else {
+    pub fn end_rerun(&mut self, job_id: &str, delivered: bool) {
+        if !self.rerunning_jobs.remove(job_id) {
             return;
-        };
+        }
         if !delivered {
             self.checks
                 .iter_mut()
-                .filter(|check| check.job_id.as_deref() == Some(job_id.as_str()))
+                .filter(|check| check.job_id.as_deref() == Some(job_id))
                 .filter(|check| check.state == ReviewCheckState::Running)
                 .for_each(|check| check.state = ReviewCheckState::Failed);
         }

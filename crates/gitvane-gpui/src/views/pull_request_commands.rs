@@ -9,8 +9,6 @@ use crate::messages::{MessageCentre, MessageSeverity};
 use crate::model::{PullRequestCommand, PullRequestCommandOutcome};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 
-pub type PullRequestCommandSettled<V> = fn(&mut V, bool, &mut Context<V>);
-
 pub fn pull_request_command_work(
     runtime: &RepositoryRuntime,
     path: Option<&Path>,
@@ -36,7 +34,7 @@ pub fn spawn_pull_request_command<V: 'static>(
     work: RuntimeFuture<PullRequestCommandOutcome>,
     jobs: Entity<BackgroundJobs>,
     messages: Entity<MessageCentre>,
-    settled: PullRequestCommandSettled<V>,
+    settled: impl FnOnce(&mut V, bool, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) {
     let job_label = command.job_label();

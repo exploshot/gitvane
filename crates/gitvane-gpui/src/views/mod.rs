@@ -20,9 +20,7 @@ pub use feedback::FeedbackView;
 pub(crate) use hover_card::{
     CardOpened, dependency_card_host, dependency_token_hover, drive_hover_card,
 };
-pub use pull_request_commands::{
-    PullRequestCommandSettled, pull_request_command_work, spawn_pull_request_command,
-};
+pub use pull_request_commands::{pull_request_command_work, spawn_pull_request_command};
 pub use pull_requests::{
     AccountsRestored, AccountsSettingsRequested, LocalPullRequestRequested, PlanStackRequested,
     PullRequestPanel, RepositoryActionRequested, ReviewRequested,

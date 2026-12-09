@@ -318,6 +318,28 @@ impl DashboardSession {
         .await
     }
 
+    pub async fn with_repository_lease<T, Work, Pending>(
+        &self,
+        path: PathBuf,
+        work: Work,
+    ) -> Result<T>
+    where
+        Work: FnOnce() -> Pending,
+        Pending: std::future::Future<Output = Result<T>>,
+    {
+        let scope = Arc::clone(&self.scope);
+        let gate = Arc::clone(&self.gate);
+        let guard =
+            run_blocking(SESSION_OPERATION, move || gate.acquire(Arc::new(scope.admit(&path)?)))
+                .await?;
+        let outcome = work().await;
+        match (outcome, guard.release()) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Ok(_), Err(cleanup)) => Err(cleanup),
+            (Err(primary), cleanup) => Err(crate::lease_gate::settlement(primary, cleanup)),
+        }
+    }
+
     pub fn store(&self) -> Arc<store::SqlStore> {
         Arc::clone(&self.store)
     }

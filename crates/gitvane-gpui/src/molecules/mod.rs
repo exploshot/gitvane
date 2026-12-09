@@ -34,6 +34,7 @@ mod directory_row;
 mod draft_editor;
 mod ecosystem_editor;
 mod empty_state;
+mod engine_metrics_badge;
 mod facet_dropdown;
 mod file_selector;
 mod filter_chip;
@@ -163,6 +164,7 @@ pub use empty_state::{
     agent_no_repository, centred_empty_state, centred_notice_state, empty_state, icon_empty_state,
     searched_empty_state,
 };
+pub use engine_metrics_badge::engine_metrics_badge;
 pub use facet_dropdown::{FacetOptionItem, facet_option_row};
 pub use file_selector::{RowContext, file_selector};
 pub use filter_chip::filter_chip;

@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use shared_errors::{Error, Result};
 
 use crate::engine::{
-    DEFAULT_COMMIT_LIMITS, Engine, EngineCompaction, EngineInspection, PeerDirectory, PeerMetrics,
-    VerifyFinding, compact_exclusive,
+    DEFAULT_COMMIT_LIMITS, Engine, EngineCompaction, EngineInspection, MetricsSnapshot,
+    PeerDirectory, PeerMetrics, VerifyFinding, compact_exclusive,
 };
 use crate::error::{store_err, store_failure};
 use crate::secure_fs::open_private_directory;
@@ -49,6 +49,18 @@ pub fn verify_cache_engine(app_data_dir: &Path) -> Result<Vec<VerifyFinding>> {
 
 pub fn cache_engine_peer_metrics(app_data_dir: &Path) -> Result<Vec<PeerMetrics>> {
     existing_engine_path(app_data_dir).and_then(|path| PeerDirectory::beside(&path).read())
+}
+
+pub fn cache_engine_metrics(app_data_dir: &Path) -> Result<Option<MetricsSnapshot>> {
+    if !cache_engine_path(app_data_dir).is_file() {
+        return Ok(None);
+    }
+    Ok(MetricsSnapshot::aggregate(
+        &cache_engine_peer_metrics(app_data_dir)?
+            .iter()
+            .map(|peer| peer.metrics)
+            .collect::<Vec<_>>(),
+    ))
 }
 
 pub fn compact_cache_engine(app_data_dir: &Path) -> Result<EngineCompaction> {

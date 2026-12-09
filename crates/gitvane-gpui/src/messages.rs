@@ -63,6 +63,7 @@ pub enum MessageKind {
     TargetListingFailed,
     ProfileWriterRefreshFailed,
     ProfileWriterTransition,
+    EngineMetricsRefreshFailed,
     CopyUnavailable,
     ToastUnavailable,
     WindowBoundsSaveFailed,
@@ -106,6 +107,7 @@ impl MessageKind {
             self,
             Self::ProfileWriterRefreshFailed
                 | Self::ProfileWriterTransition
+                | Self::EngineMetricsRefreshFailed
                 | Self::CopyUnavailable
                 | Self::ToastUnavailable
                 | Self::WindowBoundsSaveFailed

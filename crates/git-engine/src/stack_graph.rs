@@ -58,6 +58,11 @@ impl ValidatedStack {
         &self.ordered_nodes
     }
 
+    pub(crate) fn with_edges(mut self, edges: Vec<StackEdge>) -> Self {
+        self.stack.edges = edges;
+        self
+    }
+
     pub(crate) fn with_ordered_nodes(mut self) -> Self {
         self.stack.nodes = self.ordered_nodes.clone();
         self

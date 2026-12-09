@@ -38,6 +38,7 @@ use refs::{
     stale_checkouts, tip_mismatch, write_backups, write_cancelled_pause, write_restore_point,
 };
 pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
+pub(crate) use replay::advanced_fork;
 use replay::{
     Carry, DriveOptions, Driven, Halt, HaltCause, LineOutcome, Outcome, RestackLine,
     SecondaryParent, Seed, Stop, adopted_commits, drive, drive_seeded, restack_lines,

@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use git2::{Commit, Index, IndexConflict, IndexEntry, Oid, Repository, Sort};
+use git2::{Commit, ErrorCode, Index, IndexConflict, IndexEntry, Oid, Repository, Sort};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackEdge, StackPauseReason, StackResolutionTier};
 
 use super::StackRestackCancellation;
+use super::refs::branch_tip;
 use super::synthetic_anchor::{Anchors, Transport};
 use crate::repository::git_err;
 use crate::stack_graph::{ValidatedStack, rejected};
@@ -241,9 +242,15 @@ pub(super) fn restack_lines(
             }));
         }
         let parent_branch = primary.parent_branch.clone();
-        let fork = Oid::from_str(&primary.fork_oid).map_err(|err| git_err(OPERATION, err))?;
         let original_tip =
             original_tips.get(&node.branch_name).copied().ok_or_else(missing_line)?;
+        let recorded_fork =
+            Oid::from_str(&primary.fork_oid).map_err(|err| git_err(OPERATION, err))?;
+        let parent_tip = match original_tips.get(&parent_branch) {
+            Some(tip) => *tip,
+            None => branch_tip(repository, &parent_branch)?,
+        };
+        let fork = advanced_fork(repository, parent_tip, recorded_fork, original_tip)?;
         let secondary_parent = match secondary_edges.first() {
             Some(edge) => Some(SecondaryParent::StackNode {
                 parent_branch: edge.parent_branch.clone(),
@@ -268,6 +275,23 @@ pub(super) fn restack_lines(
         });
     }
     Ok(lines)
+}
+
+pub(crate) fn advanced_fork(
+    repository: &Repository,
+    parent_tip: Oid,
+    recorded_fork: Oid,
+    original_tip: Oid,
+) -> Result<Oid, Error> {
+    let base = match repository.merge_base(parent_tip, original_tip) {
+        Ok(base) => base,
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(recorded_fork),
+        Err(err) => return Err(git_err(OPERATION, err)),
+    };
+    let advanced = repository
+        .graph_descendant_of(base, recorded_fork)
+        .map_err(|err| git_err(OPERATION, err))?;
+    Ok(if advanced { base } else { recorded_fork })
 }
 
 fn detect_external_secondary(

@@ -9468,3 +9468,85 @@ fn subtree_conflict_continue_and_skip_preserve_parent_and_sibling_refs() {
     }
     assert_eq!(completed_paths, vec![false, true]);
 }
+
+const ADVANCED_PARENT_FILE: &str = "advanced-parent.txt";
+const ADVANCED_PARENT_CONTENT: &str = "advanced parent\n";
+
+fn scenario_with_parent_advanced_past_recorded_fork(name: &str) -> (Scenario, Oid) {
+    let mut scenario = linear_scenario(name);
+    let repo = scenario.repo();
+    let recorded_fork = scenario.original(BRANCH_A);
+    let advanced_parent = branch_file_commit(
+        repo,
+        BRANCH_A,
+        recorded_fork,
+        ADVANCED_PARENT_FILE,
+        ADVANCED_PARENT_CONTENT,
+    );
+    let rebased_b = branch_commit(repo, BRANCH_B, advanced_parent);
+    let mut stack = scenario.validated.stack().clone();
+    for node in stack.nodes.iter_mut() {
+        node.tip_oid = tip(repo, &node.branch_name).to_string();
+    }
+    let ancestry = StackRepository::open(scenario.repo_path(), STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    let validated = validate_stack(&stack, &ancestry).unwrap();
+    let originals = vec![
+        (BRANCH_A.to_string(), advanced_parent),
+        (BRANCH_B.to_string(), rebased_b),
+        (BRANCH_C.to_string(), scenario.original(BRANCH_C)),
+    ];
+    scenario.validated = validated;
+    scenario.originals = originals;
+    (scenario, advanced_parent)
+}
+
+const ROOT_ADVANCE_CONTENT: &str = "trunk before root line\n";
+const ROOT_ADVANCE_MESSAGE: &str = "trunk before root line";
+
+fn scenario_with_root_line_forked_past_recorded_fork(name: &str) -> Scenario {
+    let mut scenario = scenario(name, &LINEAR_BRANCHES, |repo, base| {
+        let moved =
+            commit_file(repo, base, TRACKED_FILE, ROOT_ADVANCE_CONTENT, ROOT_ADVANCE_MESSAGE);
+        repo.reference(MAIN_REF, moved, true, REF_LOG).unwrap();
+        let a = branch_commit(repo, BRANCH_A, moved);
+        let b = branch_commit(repo, BRANCH_B, a);
+        branch_commit(repo, BRANCH_C, b);
+    });
+    let repo = scenario.repo();
+    let stale_fork = parent_of(repo, parent_of(repo, scenario.original(BRANCH_A)));
+    let mut stack = scenario.validated.stack().clone();
+    let stale_edges: Vec<_> =
+        stack.edges.iter_mut().filter(|edge| edge.child_branch == BRANCH_A).collect();
+    assert_eq!(stale_edges.len(), 1);
+    for edge in stale_edges {
+        edge.fork_oid = stale_fork.to_string();
+    }
+    let ancestry = StackRepository::open(scenario.repo_path(), STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    scenario.validated = validate_stack(&stack, &ancestry).unwrap();
+    scenario
+}
+
+#[test]
+fn restack_advances_a_stale_root_fork_to_the_merge_base_with_trunk() {
+    let scenario = scenario_with_root_line_forked_past_recorded_fork("restack-stale-root-fork");
+    let mut journal = RecordingJournal::default();
+
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+
+    assert_eq!(operation.state, StackOperationState::Completed);
+    let restacked_a = tip(scenario.repo(), BRANCH_A);
+    assert_eq!(parent_of(scenario.repo(), restacked_a), scenario.trunk);
+    assert_eq!(parent_of(scenario.repo(), tip(scenario.repo(), BRANCH_B)), restacked_a);
+}
+
+#[test]
+fn reconcile_recomputes_a_stale_fork_through_the_restack_rule() {
+    let (scenario, _) = scenario_with_parent_advanced_past_recorded_fork("reconcile-stale-fork");
+    let stacks = StackRepository::open(scenario.repo_path(), STACK_ANCESTRY_MAX_COMMITS).unwrap();
+
+    let outcomes = stacks.reconcile(&scenario.validated).unwrap();
+
+    let b_outcome = outcomes.iter().find(|entry| entry.branch_name == BRANCH_B).unwrap();
+    assert_eq!(b_outcome.outcome, shared_types::StackNodeOutcome::InSync);
+    assert_eq!(outcomes.len(), scenario.validated.ordered_nodes().len());
+}

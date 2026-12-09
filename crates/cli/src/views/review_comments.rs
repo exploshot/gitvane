@@ -1,8 +1,9 @@
-use clap::ValueEnum;
 use shared_errors::Error;
-use shared_types::provider::{ProviderMinimizedReason, ProviderReviewComment};
+use shared_types::provider::{
+    ProviderMinimizedReason, ProviderReviewComment, ProviderReviewThread,
+};
 
-use crate::commands::review_provider_comment::{ClassifierArg, ReactionArg};
+use crate::commands::review_provider_comment::{ClassifierArg, ReactionArg, value_name};
 use crate::views::sanitize;
 
 const FIELD_SEPARATOR: &str = "\t";
@@ -16,22 +17,21 @@ const MINIMIZED_UNSPECIFIED_LABEL: &str = "unspecified";
 const REACTION_COUNT_SEPARATOR: &str = "x";
 const REACTION_LIST_SEPARATOR: &str = ", ";
 const KEBAB_SEPARATOR: char = '-';
-const UNNAMED_VALUE: &str = "review comment value has no command line name";
 const BODY_INDENT: &str = "    ";
 const COMMENT_INDENT: &str = "  ";
 
 pub fn lines(comments: &[ProviderReviewComment]) -> Result<Vec<String>, Error> {
     let mut out = Vec::new();
-    for thread in comments.chunk_by(|a, b| a.thread_id.is_some() && a.thread_id == b.thread_id) {
-        out.push(thread_header(&thread[0]));
-        for comment in thread {
+    for thread in ProviderReviewThread::group(comments) {
+        out.push(thread_header(&thread));
+        for comment in &thread.comments {
             comment_lines(comment, &mut out)?;
         }
     }
     Ok(out)
 }
 
-fn thread_header(first: &ProviderReviewComment) -> String {
+fn thread_header(first: &ProviderReviewThread) -> String {
     let mut fields = vec![match (&first.path, first.line) {
         (Some(path), Some(line)) => format!("{}{PATH_LINE_SEPARATOR}{line}", sanitize(path)),
         (Some(path), None) => sanitize(path),
@@ -85,19 +85,6 @@ fn comment_lines(comment: &ProviderReviewComment, out: &mut Vec<String>) -> Resu
         out.push(format!("{BODY_INDENT}{}", safe.join(FIELD_SEPARATOR)));
     }
     Ok(())
-}
-
-fn value_name<A, P>(value: P) -> Result<String, Error>
-where
-    A: ValueEnum + Into<P>,
-    P: Copy + PartialEq,
-{
-    A::value_variants()
-        .iter()
-        .find(|candidate| (*candidate).clone().into() == value)
-        .and_then(ValueEnum::to_possible_value)
-        .map(|possible| possible.get_name().to_owned())
-        .ok_or_else(|| Error::Validation { reason: UNNAMED_VALUE.to_owned() })
 }
 
 fn kebab_case(variant: impl std::fmt::Debug) -> String {

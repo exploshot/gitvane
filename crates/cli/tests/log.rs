@@ -36,6 +36,8 @@ use workspace_runtime::repository_scope::{
 };
 
 const MERGED_HISTORY_COMMITS: usize = 4;
+const RANGE_BASE_BRANCH: &str = "range-base";
+const RANGE_COMMITS: usize = 2;
 const CONFIGURED_ABBREV: i32 = 12;
 const AMBIGUOUS_ABBREV: i32 = 4;
 const SIDE_DATE: &str = "1704067200 +0000";
@@ -2717,4 +2719,26 @@ fn stock_log_text(directory: &Path, args: &[&str]) -> String {
         .unwrap();
     assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
     String::from_utf8(stock.stdout).unwrap()
+}
+
+#[test]
+fn log_range_lists_only_commits_reachable_from_the_tip_and_not_the_base() {
+    let fixture = common::repository();
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch(RANGE_BASE_BRANCH, &base, false).unwrap();
+    common::commit_file(&fixture, TRACKED, "two\n");
+    common::commit_file(&fixture, TRACKED, "three\n");
+    let mut walk = fixture.repo.revwalk().unwrap();
+    walk.push_head().unwrap();
+    walk.hide_ref(&format!("refs/heads/{RANGE_BASE_BRANCH}")).unwrap();
+    let expected: BTreeSet<String> = walk.map(|oid| oid.unwrap().to_string()).collect();
+    assert_eq!(expected.len(), RANGE_COMMITS);
+    let range = format!("{RANGE_BASE_BRANCH}..HEAD");
+    let (exit, reply) = json_in(&fixture.path, ["log", &range]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "log", "graphPage");
+    let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+    let actual: BTreeSet<String> =
+        nodes.iter().map(|node| node["sha"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(actual, expected);
 }

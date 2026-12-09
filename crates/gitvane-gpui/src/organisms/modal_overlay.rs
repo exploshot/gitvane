@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Div, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, SharedString, Stateful, Window, deferred, div, px, rgb,
+    MouseDownEvent, SharedString, Window, deferred, div, px, rgb,
 };
 use gpui_base::v_flex;
 
@@ -171,21 +171,6 @@ pub fn modal_confirmation(
 
 pub fn modal_empty(line: impl Into<SharedString>, selector: &'static str) -> Div {
     v_flex().flex_1().min_h_0().p_3().child(empty_state(line, None, selector))
-}
-
-pub fn modal_outline(id: &'static str) -> Stateful<Div> {
-    let palette = theme::palette();
-    div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .flex_none()
-        .w(px(theme::CHECK_LOG_OUTLINE_WIDTH_PX))
-        .py_2()
-        .overflow_y_scroll()
-        .border_r_1()
-        .border_color(rgb(palette.border))
-        .bg(rgb(palette.surface))
 }
 
 pub fn modal_footer() -> Div {

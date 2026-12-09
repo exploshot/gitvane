@@ -94,8 +94,8 @@ enum ReviewNotice {
 
 #[derive(PartialEq)]
 enum CheckJump {
-    Idle,
-    Pending,
+    AtTop,
+    FirstError,
 }
 
 pub enum ReviewEvent {
@@ -219,7 +219,7 @@ impl ReviewView {
             ownership: OwnershipGapsModel::default(),
             saving_marks: false,
             check_log: None,
-            check_jump: CheckJump::Idle,
+            check_jump: CheckJump::AtTop,
             check_log_scroll: ScrollHandle::new(),
             check_log_generation: 0,
             check_log_find: None,
@@ -946,6 +946,15 @@ impl ReviewView {
         });
     }
 
+    fn copy_check_log(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = self.check_log.as_ref().map(CheckLog::plain_text) else {
+            let error = Error::Validation { reason: copy::REVIEW_CHECK_INVALID.to_owned() };
+            self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx);
+            return;
+        };
+        self.copy_to_clipboard(text, copy::REVIEW_CHECK_LOG_COPIED.to_owned(), cx);
+    }
+
     fn copy_branch(&mut self, side: BranchSide, cx: &mut Context<Self>) {
         let name = match self.model.branch_name(side) {
             Ok(name) => name.to_owned(),
@@ -1310,6 +1319,7 @@ impl ReviewView {
         let log_only = matches!(
             action,
             ReviewAction::NextCheckLogError
+                | ReviewAction::CopyCheckLog
                 | ReviewAction::PreviousCheckLogError
                 | ReviewAction::ToggleCheckLogWrap
                 | ReviewAction::OpenCheckLogFind
@@ -1820,7 +1830,7 @@ impl ReviewView {
 
     fn open_check(&mut self, job_id: &str, jump: CheckJump, cx: &mut Context<Self>) {
         let Some(check) = self.model.check_by_job(job_id) else {
-            self.check_jump = CheckJump::Idle;
+            self.check_jump = CheckJump::AtTop;
             let error = Error::Validation { reason: copy::REVIEW_CHECK_INVALID.to_owned() };
             self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
             return;
@@ -1924,7 +1934,7 @@ impl ReviewView {
         self.check_log_generation += 1;
         let generation = self.check_log_generation;
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
-            self.check_jump = CheckJump::Idle;
+            self.check_jump = CheckJump::AtTop;
             self.with_check_log(CheckLog::fail);
             return;
         };
@@ -1948,14 +1958,14 @@ impl ReviewView {
             match (view.check_log.as_mut(), outcome) {
                 (Some(log), Ok(Some(job_log))) => {
                     log.apply(searched, job_log);
-                    if view.check_jump == CheckJump::Pending {
-                        log.reveal_current_error();
-                        view.check_jump = CheckJump::Idle;
+                    if view.check_jump == CheckJump::FirstError {
+                        log.jump_to_first_error();
+                        view.check_jump = CheckJump::AtTop;
                     }
                 }
                 (Some(log), Ok(None)) => log.pend(),
                 (Some(log), Err(error)) => {
-                    view.check_jump = CheckJump::Idle;
+                    view.check_jump = CheckJump::AtTop;
                     log.fail();
                     view.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
                 }
@@ -2449,15 +2459,16 @@ impl ReviewView {
                 }
             }
             ReviewAction::RevealThread(index) => self.reveal_thread(index, cx),
-            ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, CheckJump::Idle, cx),
+            ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, CheckJump::AtTop, cx),
             ReviewAction::JumpToCheckError(job_id) => {
-                self.open_check(&job_id, CheckJump::Pending, cx)
+                self.open_check(&job_id, CheckJump::FirstError, cx)
             }
             ReviewAction::CloseCheckLog => {
                 self.model.cancel_rerun_confirm();
                 self.check_log = None;
-                self.check_jump = CheckJump::Idle;
+                self.check_jump = CheckJump::AtTop;
             }
+            ReviewAction::CopyCheckLog => self.copy_check_log(cx),
             ReviewAction::OpenCheckUrl(url) => self.open_check_url(&url, cx),
             ReviewAction::RerunCheckJob(job_id) => self.model.ask_rerun(job_id),
             ReviewAction::ConfirmRerunCheckJob => self.rerun_check_job(cx),

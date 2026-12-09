@@ -16,22 +16,22 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_CHECK_LOG_BROWSER_ID, REVIEW_CHECK_LOG_CLOSE_ID, REVIEW_CHECK_LOG_EMPTY_SELECTOR,
-    REVIEW_CHECK_LOG_FOLD_ID, REVIEW_CHECK_LOG_LIST_ID, REVIEW_CHECK_LOG_MODAL_SELECTOR,
-    REVIEW_CHECK_LOG_NEXT_ERROR_ID, REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID, REVIEW_CHECK_LOG_RERUN_ID,
-    REVIEW_CHECK_LOG_STEPS_ID, REVIEW_CHECK_LOG_TIMESTAMPS_ID, REVIEW_CHECK_LOG_WRAP_ID,
-    REVIEW_CHECK_RERUN_CONFIRMATION, review_check_log_group_id, review_check_log_step_id,
+    REVIEW_CHECK_LOG_BROWSER_ID, REVIEW_CHECK_LOG_CLOSE_ID, REVIEW_CHECK_LOG_COPY_ID,
+    REVIEW_CHECK_LOG_EMPTY_SELECTOR, REVIEW_CHECK_LOG_FOLD_ID, REVIEW_CHECK_LOG_LIST_ID,
+    REVIEW_CHECK_LOG_MODAL_SELECTOR, REVIEW_CHECK_LOG_NEXT_ERROR_ID,
+    REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID, REVIEW_CHECK_LOG_RERUN_ID, REVIEW_CHECK_LOG_STEPS_ID,
+    REVIEW_CHECK_LOG_TIMESTAMPS_ID, REVIEW_CHECK_LOG_WRAP_ID, REVIEW_CHECK_RERUN_CONFIRMATION,
+    review_check_log_group_id, review_check_log_step_id,
 };
 use crate::model::{
     CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
     GROUP_SUFFIX_SEPARATOR, GroupHeader, ReviewCheckState, group_thousands,
 };
-use crate::molecules::{OutlineRow, outline_row};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::review_side_pane::{RerunUi, check_badge};
 use crate::organisms::{
     ModalSections, ModalShell, discard_confirmation, modal_bar, modal_empty, modal_footer,
-    modal_outline, modal_shell,
+    modal_shell,
 };
 use crate::theme;
 
@@ -110,6 +110,12 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
                 ),
             ))
         }))
+        .child(div().flex_none().child(button(
+            ButtonKind::Secondary,
+            REVIEW_CHECK_LOG_COPY_ID,
+            copy::REVIEW_CHECK_LOG_COPY,
+            press(action_click(on_action, ReviewAction::CopyCheckLog)),
+        )))
         .child(div().flex_none().child(button(
             ButtonKind::Secondary,
             REVIEW_CHECK_LOG_BROWSER_ID,
@@ -229,11 +235,10 @@ fn body(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         CheckLogPhase::Failed => v_flex().flex_1().min_h_0(),
         CheckLogPhase::Pending => notice(copy::REVIEW_CHECK_LOG_PENDING),
         CheckLogPhase::Ready if log.line_count() == 0 => notice(copy::REVIEW_CHECK_LOG_EMPTY),
-        CheckLogPhase::Ready => div()
-            .flex()
+        CheckLogPhase::Ready => v_flex()
             .flex_1()
             .min_h_0()
-            .children((!log.groups().is_empty()).then(|| outline(log, on_action)))
+            .children((!log.groups().is_empty()).then(|| step_chips(log, on_action)))
             .child(log_view(props, on_action)),
     }
 }
@@ -242,28 +247,17 @@ fn notice(line: &'static str) -> Div {
     modal_empty(line, REVIEW_CHECK_LOG_EMPTY_SELECTOR)
 }
 
-fn outline(log: &CheckLog, on_action: &ReviewHandler) -> Stateful<Div> {
-    let palette = theme::palette();
-    let rows = log.groups().iter().enumerate().map(|(index, group)| {
+fn step_chips(log: &CheckLog, on_action: &ReviewHandler) -> Stateful<Div> {
+    let chips = log.groups().iter().enumerate().map(|(index, group)| {
         let failing = group.errors > 0;
-        let (dot, count, count_color) = if failing {
-            (palette.danger, copy::review_check_log_step_errors(group.errors), palette.danger)
-        } else {
-            (palette.success, group.lines.to_string(), palette.text_faint)
-        };
-        outline_row(
-            OutlineRow {
-                dot,
-                label: group.name.clone(),
-                label_color: if failing { palette.danger } else { palette.text_muted },
-                count,
-                count_color,
-            },
+        button(
+            if failing { ButtonKind::Danger } else { ButtonKind::Secondary },
             review_check_log_step_id(index),
+            copy::review_check_log_step(!failing, &group.name),
             press(action_click(on_action, ReviewAction::SelectCheckLogGroup(index))),
         )
     });
-    modal_outline(REVIEW_CHECK_LOG_STEPS_ID).children(rows)
+    modal_bar().id(REVIEW_CHECK_LOG_STEPS_ID).flex_wrap().children(chips)
 }
 
 fn tone_color(tone: CheckLogTone) -> u32 {
@@ -444,4 +438,6 @@ fn footer(log: &CheckLog) -> Div {
         })
         .children(log.fetched_label().map(|label| copy::review_check_log_fetched(&label)))
         .children(log.truncated().then_some(copy::REVIEW_CHECK_LOG_TRUNCATED))
+        .child(div().flex_1())
+        .child(copy::REVIEW_CHECK_LOG_HINTS)
 }

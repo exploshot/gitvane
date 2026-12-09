@@ -2147,6 +2147,7 @@ pub const REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID: &str = "review-check-log-previous-
 pub const REVIEW_CHECK_LOG_NEXT_ERROR_ID: &str = "review-check-log-next-error";
 pub const REVIEW_CHECK_LOG_TIMESTAMPS_ID: &str = "review-check-log-timestamps";
 pub const REVIEW_CHECK_LOG_WRAP_ID: &str = "review-check-log-wrap";
+pub const REVIEW_CHECK_LOG_COPY_ID: &str = "review-check-log-copy";
 pub const REVIEW_CHECK_LOG_FOLD_ID: &str = "review-check-log-fold";
 pub const REVIEW_CHECK_LOG_MODAL_SELECTOR: &str = "review-check-log-modal";
 const REVIEW_CHECK_LOG_GROUP_PREFIX: &str = "review-check-log-group-";

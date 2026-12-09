@@ -259,10 +259,23 @@ impl CheckLog {
         }
     }
 
-    pub fn reveal_current_error(&mut self) {
+    pub fn jump_to_first_error(&mut self) {
+        if !self.parsed.errors().is_empty() {
+            self.current_error = Some(0);
+        }
         if let Some(row) = self.current_error_row() {
             self.show_row(row);
         }
+    }
+
+    pub fn plain_text(&self) -> String {
+        let lines: Vec<String> = self
+            .parsed
+            .lines()
+            .iter()
+            .map(|line| line.spans.iter().map(|span| &*span.text).collect())
+            .collect();
+        lines.join("\n")
     }
 
     fn show_row(&mut self, row: usize) {
@@ -393,9 +406,6 @@ impl CheckLog {
             self.flow.reset_scroll();
         }
         self.current_error = self.current_error.filter(|rank| *rank < self.parsed.errors().len());
-        if self.current_error.is_none() && !self.parsed.errors().is_empty() {
-            self.current_error = Some(0);
-        }
         if self.searched != searched {
             self.position = None;
         }

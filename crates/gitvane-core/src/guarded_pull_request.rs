@@ -242,7 +242,11 @@ impl PreparedPullRequest {
                             repository_remote_id: linked_repository.remote_repository_id,
                             remote_pull_request_id: remote_id,
                         },
-                    )?;
+                    )
+                    .map_err(|source| Error::PullRequestCreatedLinkFailed {
+                        created: created_description(&created),
+                        source: Box::new(source),
+                    })?;
                 }
                 Ok(created)
             },
@@ -250,4 +254,12 @@ impl PreparedPullRequest {
         )
         .await
     }
+}
+
+fn created_description(created: &CreatedPullRequest) -> String {
+    [created.number.map(|number| format!("#{number}")), created.web_url.clone()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
 }

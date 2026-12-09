@@ -368,6 +368,12 @@ pub enum Error {
         #[source]
         source: Box<Error>,
     },
+    #[error("pull request was created ({created}) but linking it to the plan failed: {source}")]
+    PullRequestCreatedLinkFailed {
+        created: String,
+        #[source]
+        source: Box<Error>,
+    },
     #[error("review draft cleanup incomplete: {detail}: {source}")]
     ReviewDraftCleanupIncomplete {
         #[source]
@@ -1254,8 +1260,8 @@ pub use user_message::MessageAudience;
 
 mod code;
 pub use code::{
-    BACKGROUND_RESERVE_CODE, ERROR_CODES, ErrorClass, JOB_CANCELLED_CODE, PEER_DATABASE_NEWER_CODE, PROVIDER_FAILURE_CODE,
-    PROVIDER_NOT_FOUND_CODE, PROVIDER_NOT_FOUND_STATUS, PROVIDER_RESPONSE_FAILURE_CODE,
-    RATE_LIMITED_CODE, SECONDARY_RATE_LIMITED_CODE,
+    BACKGROUND_RESERVE_CODE, ERROR_CODES, ErrorClass, JOB_CANCELLED_CODE, PEER_DATABASE_NEWER_CODE,
+    PROVIDER_FAILURE_CODE, PROVIDER_NOT_FOUND_CODE, PROVIDER_NOT_FOUND_STATUS,
+    PROVIDER_RESPONSE_FAILURE_CODE, RATE_LIMITED_CODE, SECONDARY_RATE_LIMITED_CODE,
     canonical_error_code, error_class_for_code, is_repository_unavailable_code,
 };

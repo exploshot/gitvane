@@ -300,13 +300,13 @@ pub async fn open_pull_request_target(
     if let Some(reason) = open_blocker(&snapshot, pr) {
         return Err(refused(reason));
     }
-    let stack_parent_branch = match stack_parent(&snapshot, pr).map(|parent| &parent.source) {
-        Some(MultiplanPrSource::Provider { identity }) => {
-            Some(provider_head_branch(store, identity).await?)
-        }
-        Some(MultiplanPrSource::Local { .. }) => {
-            stack_parent(&snapshot, pr).map(local_branch).transpose()?.map(|(_, name)| name.to_owned())
-        }
+    let stack_parent_branch = match stack_parent(&snapshot, pr) {
+        Some(parent) => match &parent.source {
+            MultiplanPrSource::Provider { identity } => {
+                Some(provider_head_branch(store, identity).await?)
+            }
+            MultiplanPrSource::Local { .. } => Some(local_branch(parent)?.1.to_owned()),
+        },
         None => None,
     };
     let (branch_ref, head_branch) = local_branch(pr)?;
@@ -357,15 +357,14 @@ pub fn link_pull_request(
     pr_key: &str,
     identity: ProviderPrIdentity,
 ) -> Result<MultiplanAnalysis> {
-    let pr_id = resolve_pr_key(store, multiplan_id, pr_key)?;
     let mut snapshot = store::load_multiplan(store, multiplan_id)?
         .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
     let revision = snapshot.multiplan.revision;
-    let pr = snapshot
-        .prs
-        .iter_mut()
-        .find(|pr| pr.id == pr_id)
-        .ok_or_else(|| refused(MultiplanRejection::PullRequestNotFound))?;
+    let mut matches = snapshot.prs.iter_mut().filter(|pr| pr.key == pr_key);
+    let pr = matches.next().ok_or_else(|| refused(MultiplanRejection::PullRequestNotFound))?;
+    if matches.next().is_some() {
+        return Err(refused(MultiplanRejection::AmbiguousPullRequestKey));
+    }
     pr.source = MultiplanPrSource::Provider { identity };
     commit(store, snapshot, revision, now_ms()?)
 }
@@ -390,10 +389,7 @@ async fn provider_head_branch(store: &SqlStore, identity: &ProviderPrIdentity) -
     record.facts.head_ref_name.ok_or_else(unavailable)
 }
 
-fn stack_parent<'a>(
-    snapshot: &'a MultiplanSnapshot,
-    pr: &MultiplanPr,
-) -> Option<&'a MultiplanPr> {
+fn stack_parent<'a>(snapshot: &'a MultiplanSnapshot, pr: &MultiplanPr) -> Option<&'a MultiplanPr> {
     let edge = snapshot
         .dependencies
         .iter()

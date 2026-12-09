@@ -255,7 +255,7 @@ pub struct DetailModel {
     rows: Vec<DetailRow>,
 }
 
-fn entry(file: &DiffFileSummary) -> FileEntry {
+pub(super) fn entry(file: &DiffFileSummary) -> FileEntry {
     FileEntry {
         title: SharedString::from(path_title(&file.old_path, &file.new_path)),
         path: SharedString::from(current_path(&file.old_path, &file.new_path)),

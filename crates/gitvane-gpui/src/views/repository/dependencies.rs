@@ -48,7 +48,10 @@ impl RepositoryView {
     fn dependency_path_in(&self, slot: DiffSlot) -> Option<&str> {
         match slot {
             DiffSlot::Review => self.review_diff.new_path(self.local_review.selected_file()?),
-            DiffSlot::History if self.comparing() => self.diff.new_path(self.compare_file?),
+            DiffSlot::History if self.comparing() => match self.range_files() {
+                Some(range) => range.new_path(self.compare_file?),
+                None => self.diff.new_path(self.compare_file?),
+            },
             DiffSlot::History => self.detail.selected_path(),
         }
     }
@@ -66,11 +69,15 @@ impl RepositoryView {
     }
 
     pub(super) fn detail_sources_dependencies(&self, slot: DiffSlot) -> bool {
-        slot == DiffSlot::History && !self.comparing() && !self.detail.is_empty()
+        slot == DiffSlot::History
+            && (self.range_files().is_some() || !self.comparing() && !self.detail.is_empty())
     }
 
     pub(super) fn load_dependencies(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
-        let changed = if self.detail_sources_dependencies(slot) {
+        let changed = if let Some(range) = self.range_files().filter(|_| slot == DiffSlot::History)
+        {
+            range.changed_paths()
+        } else if self.detail_sources_dependencies(slot) {
             self.detail.changed_paths()
         } else {
             self.slot_diff(slot).new_paths()

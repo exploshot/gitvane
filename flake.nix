@@ -113,6 +113,7 @@
               inherit pkgs rustToolchain;
               resources = self.packages.${system}.gitvane-resources;
               runtimeLibraries = linuxGpuiDeps;
+              buildCommit = self.shortRev or (pkgs.lib.removeSuffix "-dirty" (self.dirtyShortRev or ""));
             };
             agent-guest-image = import ./nix/agent-guest-image.nix {
               inherit pkgs pkgsUnstable rustToolchain system;

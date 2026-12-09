@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 #[cfg(unix)]
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -5148,22 +5147,11 @@ fn reject_registered_agent_target(repo: &Repository, target: &Path) -> Result<()
 }
 
 fn registered_gitlink(admin: &Path) -> Result<Option<PathBuf>, Error> {
-    let opened = match std::fs::File::open(admin.join(GITDIR_FILE)) {
-        Ok(file) => file,
-        Err(err) if is_absent(&err) => return Ok(None),
-        Err(err) => return Err(worktree_err(ADD_OPERATION, &err.to_string())),
-    };
-    let mut bytes = Vec::new();
-    opened
-        .take((MAX_WORKTREE_LINK_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
-    if bytes.len() > MAX_WORKTREE_LINK_BYTES {
+    let Some(link) = read_worktree_link(&admin.join(GITDIR_FILE))? else {
         return Ok(None);
-    }
-    let link = Path::new(std::ffi::OsStr::from_bytes(bytes.strip_suffix(b"\n").unwrap_or(&bytes)));
+    };
     let mut resolved = PathBuf::new();
-    for component in canonicalize_path(admin, ADD_OPERATION)?.join(link).components() {
+    for component in canonicalize_path(admin, ADD_OPERATION)?.join(&link).components() {
         match component {
             Component::ParentDir => {
                 resolved.pop();

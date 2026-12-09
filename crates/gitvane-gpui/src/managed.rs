@@ -5,6 +5,7 @@ use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, connect_impl, connect_jira_impl, disconnect_impl,
     get_bindings_impl, list_connections_impl, put_binding_admitted, put_binding_impl,
     remove_binding_admitted, remove_binding_impl, remove_leftover_credentials_impl,
+    update_connection_impl,
 };
 use gitvane_core::model_providers::{self, ModelProviderLoginPhase, ModelProviderLoginStatus};
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
@@ -379,18 +380,30 @@ impl ManagedBackend {
             if let Some(label) = label {
                 connection.label = label;
             }
+            let editing = connection_id.is_some();
             if let Some(connection_id) = connection_id {
                 connection.connection_id = connection_id;
             }
-            let persistence = match (source, email) {
-                (TrackerSource::YouTrack, _) => connect_impl(&service, connection, token).await?,
-                (TrackerSource::Jira, Some(email)) => {
-                    connect_jira_impl(&service, connection, email, token).await?
-                }
-                (TrackerSource::Jira, None) => {
-                    return Err(Error::Validation {
-                        reason: copy::TRACKER_EMAIL_REQUIRED.to_owned(),
-                    });
+            let persistence = if editing {
+                update_connection_impl(&service, connection, email, token).await?
+            } else {
+                match (source, email, token) {
+                    (TrackerSource::YouTrack, _, Some(token)) => {
+                        connect_impl(&service, connection, token).await?
+                    }
+                    (TrackerSource::Jira, Some(email), Some(token)) => {
+                        connect_jira_impl(&service, connection, email, token).await?
+                    }
+                    (TrackerSource::Jira, None, _) => {
+                        return Err(Error::Validation {
+                            reason: copy::TRACKER_EMAIL_REQUIRED.to_owned(),
+                        });
+                    }
+                    (_, _, None) => {
+                        return Err(Error::Validation {
+                            reason: copy::TRACKER_TOKEN_REQUIRED.to_owned(),
+                        });
+                    }
                 }
             };
             Ok(settled(persistence))

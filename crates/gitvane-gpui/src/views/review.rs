@@ -327,7 +327,6 @@ impl ReviewView {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let generation = self.model.begin();
-        self.threads_writing.clear();
         self.files_settled = false;
         self.load_drafts(cx);
         self.loading = true;

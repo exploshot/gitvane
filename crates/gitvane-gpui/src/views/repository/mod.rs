@@ -1795,22 +1795,18 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn current_worktree_readout<'a>(
-        &self,
-        data: &'a RepositoryData,
-    ) -> Option<(&'a str, WorktreeReadout)> {
-        let tree =
-            data.worktrees.listed().and_then(|listing| current_worktree(&self.path, listing))?;
-        let counts = self.working.change_counts()?;
-        Some((tree.path.as_str(), WorktreeReadout::Counts(counts)))
-    }
-
     pub(super) fn sidebar_sections(&self, data: &RepositoryData) -> Vec<RefSection> {
+        let current = data
+            .worktrees
+            .listed()
+            .and_then(|listing| current_worktree(&self.path, listing))
+            .zip(self.working.change_counts())
+            .map(|(tree, counts)| (tree.path.as_str(), WorktreeReadout::Counts(counts)));
         self.sidebar_layout.arrange(with_saved_views(
             with_worktree_readouts(
                 sidebar_sections(data, &self.filter),
                 &self.worktree_counts,
-                self.current_worktree_readout(data),
+                current,
             ),
             &self.saved_views,
             &self.repository_pull_requests.view_chips(),

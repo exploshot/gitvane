@@ -661,15 +661,8 @@ impl ReviewView {
             .is_some_and(|composer| !composer.saving() && !composer.body().trim().is_empty());
         self.cancel_draft_composer();
         if unsaved {
-            self.messages.update(cx, |messages, cx| {
-                messages.push_severity(
-                    MessageSeverity::Warning,
-                    copy::REVIEW_DRAFT_DISCARDED,
-                    None,
-                    None,
-                    cx,
-                )
-            });
+            self.messages
+                .update(cx, |messages, cx| messages.push_warning(copy::REVIEW_DRAFT_DISCARDED, cx));
         }
     }
 
@@ -1555,9 +1548,7 @@ impl ReviewView {
                 Ok(summary) => {
                     let outcome = sync_outcome(&summary);
                     if let Some(line) = outcome.notice {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
-                        });
+                        view.messages.update(cx, |messages, cx| messages.push_warning(line, cx));
                     }
                     view.messages.update(cx, |messages, cx| {
                         messages.push_skipped_pull_requests(outcome.skipped, cx)

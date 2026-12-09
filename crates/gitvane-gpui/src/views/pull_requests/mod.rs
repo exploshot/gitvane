@@ -134,6 +134,7 @@ pub struct PullRequestPanel {
     filter: DashboardPullRequestFilter,
     state: PullRequestCardState,
     syncing: bool,
+    sweep_queued: bool,
     generation: u64,
     sweep_pending: bool,
     announced_notices: Vec<MessageKey>,
@@ -174,6 +175,7 @@ impl PullRequestPanel {
             filter: DashboardPullRequestFilter::default(),
             state: PullRequestCardState::Loading,
             syncing: false,
+            sweep_queued: false,
             generation: 0,
             sweep_pending: false,
             announced_notices: Vec::new(),
@@ -445,6 +447,7 @@ impl PullRequestPanel {
 
     pub fn sweep(&mut self, cx: &mut Context<Self>) {
         if self.syncing {
+            self.sweep_queued = true;
             return;
         }
         self.syncing = true;
@@ -460,6 +463,9 @@ impl PullRequestPanel {
             });
             panel.syncing = false;
             panel.reload(false, cx);
+            if std::mem::take(&mut panel.sweep_queued) {
+                panel.sweep(cx);
+            }
         });
     }
 
@@ -582,9 +588,9 @@ impl PullRequestPanel {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }
             PullRequestBarEffect::Run(command) => self.run_command(command, cx),
-            PullRequestBarEffect::Refused(reason) => self.messages.update(cx, |messages, cx| {
-                messages.push_severity(MessageSeverity::Warning, reason, None, None, cx)
-            }),
+            PullRequestBarEffect::Refused(reason) => {
+                self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
+            }
             PullRequestBarEffect::Failed(error) => self.messages.update(cx, |messages, cx| {
                 messages.push_error(copy::PR_ACTION_FAILED_TO_START, &error, cx)
             }),
@@ -624,15 +630,9 @@ impl PullRequestPanel {
         let url = self.selected_row().and_then(|row| row.web_url).filter(|url| is_browsable(url));
         match url {
             Some(url) => cx.open_url(&url),
-            None => self.messages.update(cx, |messages, cx| {
-                messages.push_severity(
-                    MessageSeverity::Warning,
-                    copy::REVIEW_OPEN_FAILED,
-                    None,
-                    None,
-                    cx,
-                )
-            }),
+            None => self
+                .messages
+                .update(cx, |messages, cx| messages.push_warning(copy::REVIEW_OPEN_FAILED, cx)),
         }
     }
 

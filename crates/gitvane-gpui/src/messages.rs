@@ -537,6 +537,10 @@ impl MessageCentre {
         }
     }
 
+    pub fn push_warning(&mut self, summary: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.push_severity(MessageSeverity::Warning, summary, None, None, cx);
+    }
+
     pub fn push_severity(
         &mut self,
         severity: MessageSeverity,

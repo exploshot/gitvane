@@ -754,6 +754,9 @@ impl IssuesModel {
         }
         self.provider_paging.busy = false;
         self.provider_failure_reported = false;
+        if !appended {
+            self.provider_detail_loads.begin();
+        }
         let Some((repository, page)) = outcome else {
             self.provider = ProviderListing::Unlinked;
             return false;

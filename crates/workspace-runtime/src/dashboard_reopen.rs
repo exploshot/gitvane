@@ -44,6 +44,9 @@ pub trait RemoteReopener: Send + Sync + 'static {
     ) -> DashboardFuture<'_, TransportResult> {
         Box::pin(async { Err(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }) })
     }
+    fn cancel_transport(&self, _job: &JobId) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +167,10 @@ impl RemoteReopen {
         job: Option<JobId>,
     ) -> DashboardFuture<'_, TransportResult> {
         self.reopener.transport(endpoint, operation, job)
+    }
+
+    pub fn cancel_transport(&self, job: &JobId) -> Result<bool> {
+        self.reopener.cancel_transport(job)
     }
 
     pub fn new(reopener: Arc<dyn RemoteReopener>, policy: RetryPolicy) -> Self {

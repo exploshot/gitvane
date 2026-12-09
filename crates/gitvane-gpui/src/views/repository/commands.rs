@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::{Error, Result};
 use shared_types::{JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
@@ -285,6 +286,10 @@ impl RepositoryView {
         if let Err(Error::JobCancelled { .. }) = &outcome {
             self.warn(copy::PULL_CANCELLED, None, cx);
             return false;
+        }
+        if outcome.as_ref().err().is_some_and(is_outcome_unknown) {
+            self.warn(copy::TRANSPORT_OUTCOME_UNKNOWN, None, cx);
+            return true;
         }
         match outcome.and_then(|result| plan.report(result)) {
             Ok(report) => {

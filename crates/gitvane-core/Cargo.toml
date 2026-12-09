@@ -25,7 +25,7 @@ shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["sync", "time", "net", "io-util", "process", "rt"] }
+tokio = { workspace = true, features = ["sync", "time", "net", "io-util", "process", "rt", "macros"] }
 url = { workspace = true }
 workspace-runtime = { workspace = true }
 

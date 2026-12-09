@@ -3,7 +3,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
-use providers_remote::{ClientCloneProgress, ClientInvalidations, DaemonDeploymentConsent};
+use providers_remote::{
+    Cancellation, ClientCloneProgress, ClientInvalidations, DaemonDeploymentConsent,
+};
 use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::JobId;
 use shared_types::remote_clone::{
@@ -19,6 +21,7 @@ use shared_types::remote_consent::{
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcResponse};
+use shared_types::{PullOutcome, PullStatus};
 use tokio::sync::mpsc;
 use workspace_runtime::dashboard::DashboardFuture;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopener};
@@ -58,6 +61,7 @@ const DAEMON_DIAGNOSIS_HINT: &str =
     "check the daemon on the host for AppArmor or seccomp denials and the open-file limit";
 const LOCATION_SEPARATOR: char = ':';
 const SESSION_STATE: &str = "remote reopen sessions";
+const TRANSPORT_JOBS_STATE: &str = "remote transport jobs";
 const SESSION_OWNER: &str = "gitvane_core::remote_reopen";
 const LEASE_RESULT_MISMATCH: &str = "remote lease result mismatch";
 const WATCH_RESULT_MISMATCH: &str = "remote watch restart result mismatch";
@@ -190,6 +194,20 @@ pub async fn launch_session_worker(
     })
     .await
     .map_err(RemoteWorkerFailure::into_error)
+}
+
+fn cancelled_pull() -> PullOutcome {
+    PullOutcome {
+        branch_name: None,
+        remote_name: None,
+        upstream_ref: None,
+        previous_oid: None,
+        target_oid: None,
+        head_oid: None,
+        status: PullStatus::Cancelled,
+        refusal_reason: None,
+        rebase: None,
+    }
 }
 
 fn require_staged_resources(status: ResourceBundleStatus) -> Result<()> {
@@ -738,6 +756,7 @@ pub struct SessionRemoteReopener {
     connector: Arc<dyn RemoteSessionConnector>,
     state: Mutex<ReopenState>,
     host_locks: Mutex<HashMap<HostKey, Arc<tokio::sync::Mutex<()>>>>,
+    transport_jobs: Mutex<HashMap<JobId, Cancellation>>,
     events: RepositoryEventHub,
     intents: Intents,
 }
@@ -807,8 +826,41 @@ impl SessionRemoteReopener {
             connector,
             state: Mutex::new(ReopenState::default()),
             host_locks: Mutex::new(HashMap::new()),
+            transport_jobs: Mutex::new(HashMap::new()),
             events,
             intents: Intents::default(),
+        }
+    }
+
+    fn transport_jobs(&self) -> Result<MutexGuard<'_, HashMap<JobId, Cancellation>>> {
+        self.transport_jobs.lock().map_err(|_| Error::ProcessStateUnavailable {
+            state: TRANSPORT_JOBS_STATE,
+            owner: SESSION_OWNER,
+        })
+    }
+
+    async fn request_transport(
+        &self,
+        session: Arc<dyn RemoteSession>,
+        endpoint: String,
+        request: RepositoryOperation,
+        operation: &TransportOperation,
+        job: Option<JobId>,
+    ) -> Result<TransportResult> {
+        let response = session.request(endpoint, request);
+        let Some(job) = job else {
+            return settle_transport(response.await.and_then(settle_response)?, operation);
+        };
+        let cancellation = Cancellation::default();
+        self.transport_jobs()?.insert(job.clone(), cancellation.clone());
+        let settled = tokio::select! {
+            response = response => Some(response),
+            () = cancellation.cancelled() => None,
+        };
+        self.transport_jobs()?.remove(&job);
+        match settled {
+            Some(response) => settle_transport(response.and_then(settle_response)?, operation),
+            None => Ok(TransportResult::Pull(cancelled_pull())),
         }
     }
 
@@ -1334,8 +1386,17 @@ impl RemoteReopener for SessionRemoteReopener {
         Box::pin(async move {
             let request = transport_request(&operation, job.as_ref())?;
             let session = self.session(&endpoint)?.ok_or(Error::RemoteSessionUnavailable)?;
-            let result = session.request(endpoint, request).await.and_then(settle_response)?;
-            settle_transport(result, &operation)
+            self.request_transport(session, endpoint, request, &operation, job).await
         })
+    }
+
+    fn cancel_transport(&self, job: &JobId) -> Result<bool> {
+        match self.transport_jobs()?.get(job) {
+            Some(cancellation) => {
+                cancellation.request();
+                Ok(true)
+            }
+            None => Ok(false),
+        }
     }
 }

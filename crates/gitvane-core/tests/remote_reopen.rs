@@ -40,7 +40,7 @@ use workspace_runtime::recent_repositories::{
     RemoteRecentLocation, RemoteRecentTarget, remote_recent_target,
 };
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
-use workspace_runtime::transport::TransportOperation;
+use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 const HOST: &str = "consent.example.test";
 const USER: &str = "operator";
@@ -66,6 +66,8 @@ enum Probe {
     Refused,
     PeerClosed,
     OutcomeUnknownOnTransport,
+    TransportSucceeds,
+    TransportPending,
 }
 
 type Gate = Box<dyn Fn(usize) -> Result<(), RemoteConnectError> + Send + Sync>;
@@ -153,6 +155,13 @@ impl RemoteSession for FakeSession {
                 Probe::OutcomeUnknownOnTransport => Ok(success(RepositoryResult::Read(
                     ReadResult::ChangeToken(CHANGE_TOKEN.to_owned()),
                 ))),
+                Probe::TransportSucceeds => Ok(success(RepositoryResult::Transport(
+                    TransportResult::Fetch(shared_types::FetchOutcome {
+                        remote_name: "origin".to_owned(),
+                        updates: Vec::new(),
+                    }),
+                ))),
+                Probe::TransportPending => std::future::pending().await,
                 Probe::ChangeToken => Ok(success(RepositoryResult::Read(ReadResult::ChangeToken(
                     CHANGE_TOKEN.to_owned(),
                 )))),
@@ -823,26 +832,72 @@ async fn location_reports_the_live_session_location_and_misses_typed() {
     ));
 }
 
+fn wire_valid_fetch() -> TransportOperation {
+    TransportOperation::Fetch {
+        request: shared_types::FetchRequest {
+            remote_name: "origin".to_owned(),
+            refspecs: vec!["+refs/heads/*:refs/remotes/origin/*".to_owned()],
+            prune: false,
+            download_tags: false,
+        },
+    }
+}
+
+fn pull_job() -> shared_types::JobId {
+    shared_types::JobId { query_key: "pull".to_owned(), sequence: 1 }
+}
+
+fn pull_operation() -> TransportOperation {
+    TransportOperation::Pull {
+        request: shared_types::PullRequest { policy: shared_types::PullPolicy::FastForwardOnly },
+    }
+}
+
 #[tokio::test]
-async fn remote_transport_surfaces_an_unknown_outcome_and_refuses_a_misjobbed_pull() {
+async fn remote_fetch_with_refspecs_settles_ok() {
+    let connector = FakeConnector::open(Probe::TransportSucceeds);
+    let (_reopener, reopen) = reopen_over(&connector);
+    let endpoint = session_endpoint(0);
+    assert_eq!(reopen.reopen(RECENT).await, ReopenOutcome::Reopened { endpoint: endpoint.clone() });
+    let result = reopen.transport(endpoint, wire_valid_fetch(), None).await.unwrap();
+    assert!(matches!(result, TransportResult::Fetch(_)));
+}
+
+#[tokio::test]
+async fn remote_transport_surfaces_an_unknown_outcome() {
     let connector = FakeConnector::open(Probe::OutcomeUnknownOnTransport);
     let (_reopener, reopen) = reopen_over(&connector);
     let endpoint = session_endpoint(0);
     assert_eq!(reopen.reopen(RECENT).await, ReopenOutcome::Reopened { endpoint: endpoint.clone() });
-    let fetch = TransportOperation::Fetch {
-        request: shared_types::FetchRequest {
-            remote_name: "origin".to_owned(),
-            refspecs: Vec::new(),
-            prune: false,
-            download_tags: false,
-        },
-    };
-    let unknown = reopen.transport(endpoint.clone(), fetch.clone(), None).await.unwrap_err();
+    let unknown = reopen.transport(endpoint, wire_valid_fetch(), None).await.unwrap_err();
     assert!(is_outcome_unknown(&unknown));
-    let misjobbed = reopen.transport(
-        endpoint,
-        fetch,
-        Some(shared_types::JobId { query_key: "pull".to_owned(), sequence: 1 }),
-    );
-    assert!(matches!(misjobbed.await, Err(Error::Validation { .. })));
+}
+
+#[tokio::test]
+async fn remote_fetch_with_a_job_is_refused() {
+    let connector = FakeConnector::open(Probe::TransportSucceeds);
+    let (_reopener, reopen) = reopen_over(&connector);
+    let endpoint = session_endpoint(0);
+    assert_eq!(reopen.reopen(RECENT).await, ReopenOutcome::Reopened { endpoint: endpoint.clone() });
+    let refused = reopen.transport(endpoint, wire_valid_fetch(), Some(pull_job())).await;
+    assert!(matches!(refused, Err(Error::Validation { .. })));
+}
+
+#[tokio::test]
+async fn cancelling_a_remote_pull_ends_as_a_cancelled_outcome() {
+    let connector = FakeConnector::open(Probe::TransportPending);
+    let (_reopener, reopen) = reopen_over(&connector);
+    let endpoint = session_endpoint(0);
+    assert_eq!(reopen.reopen(RECENT).await, ReopenOutcome::Reopened { endpoint: endpoint.clone() });
+    let pull = reopen.transport(endpoint, pull_operation(), Some(pull_job()));
+    let cancel = async {
+        while !reopen.cancel_transport(&pull_job()).unwrap() {
+            tokio::task::yield_now().await;
+        }
+    };
+    let (result, ()) = tokio::join!(pull, cancel);
+    assert!(matches!(
+        result.unwrap(),
+        TransportResult::Pull(outcome) if outcome.status == shared_types::PullStatus::Cancelled
+    ));
 }

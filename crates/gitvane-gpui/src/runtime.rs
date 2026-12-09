@@ -40,7 +40,8 @@ use gitvane_core::provider_commands::{
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::pull_request_issue_links::{
-    link_pull_request_issue_impl, list_pull_request_issues_impl, unlink_pull_request_issue_impl,
+    connected_pull_request_scope, link_pull_request_issue_impl, list_pull_request_issues_impl,
+    unlink_pull_request_issue_impl,
 };
 use gitvane_core::pull_request_sync::SyncProgressSender;
 use gitvane_core::pull_request_teams::{ConnectionViewerTeams, load_stored_viewer_teams};
@@ -163,7 +164,7 @@ use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     AccountViews, FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange,
     PageRequest, PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget,
-    RepositoryData, ReviewMarksSnapshot, StackOutcome, StackPlan,
+    RepositoryData, ReviewMarksSnapshot, ReviewTarget, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::ProviderRequestMode;
@@ -833,6 +834,19 @@ pub enum PolicyOutcome {
     Extended(i64),
 }
 
+async fn review_issue_scope(
+    environment: &ProviderEnvironment,
+    target: ReviewTarget,
+) -> Result<PullRequestIssueScope> {
+    connected_pull_request_scope(
+        environment.provider(),
+        &target.connection_id,
+        target.remote_id,
+        target.number,
+    )
+    .await
+}
+
 impl RepositoryRuntime {
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
         Self {
@@ -1329,23 +1343,25 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn pull_request_issues(&self, scope: PullRequestIssueScope) -> RuntimeFuture<Vec<String>> {
+    pub fn pull_request_issues(&self, target: ReviewTarget) -> RuntimeFuture<Vec<String>> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
+            let scope = review_issue_scope(&environment, target).await?;
             list_pull_request_issues_impl(environment.store(), scope).await
         })
     }
 
     pub fn set_pull_request_issue(
         &self,
-        scope: PullRequestIssueScope,
+        target: ReviewTarget,
         issue_key: String,
         linked: bool,
     ) -> RuntimeFuture<Vec<String>> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
+            let scope = review_issue_scope(&environment, target).await?;
             let store = environment.store();
             if linked {
                 link_pull_request_issue_impl(store, scope, &issue_key).await

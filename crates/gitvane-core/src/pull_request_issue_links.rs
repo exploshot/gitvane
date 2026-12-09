@@ -1,3 +1,4 @@
+use crate::provider_service::ProviderService;
 use providers::issue_tracker::validate_issue_id;
 use shared_errors::Error;
 use shared_types::pull_request_issue_links::PullRequestIssueScope;
@@ -24,11 +25,34 @@ pub async fn local_pull_request_scope(
         })?;
     let number = u64::try_from(record.number)
         .map_err(|_| Error::Validation { reason: PULL_REQUEST_NUMBER_INVALID.to_owned() })?;
-    Ok(PullRequestIssueScope {
-        connection_id: repository.provider_account_id.as_str().to_owned(),
-        remote_id: repository.remote_repository_id,
+    Ok(pull_request_issue_scope(
+        &repository.provider_account_id,
+        repository.remote_repository_id,
         number,
-    })
+    ))
+}
+
+pub fn pull_request_issue_scope(
+    provider_account_id: &store::RecordId,
+    remote_id: String,
+    number: u64,
+) -> PullRequestIssueScope {
+    PullRequestIssueScope {
+        provider_account_id: provider_account_id.as_str().to_owned(),
+        remote_id,
+        number,
+    }
+}
+
+pub async fn connected_pull_request_scope(
+    provider: &ProviderService,
+    connection_id: &str,
+    remote_id: String,
+    number: u64,
+) -> Result<PullRequestIssueScope, Error> {
+    let (_, provider_account_id) =
+        provider.registered_connected_account_identity(connection_id).await?;
+    Ok(pull_request_issue_scope(&provider_account_id, remote_id, number))
 }
 
 pub async fn link_pull_request_issue_impl(

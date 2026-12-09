@@ -40,8 +40,8 @@ use crate::model::{
     OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestCommand, RangeGesture,
     RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab,
     ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute,
-    ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre, is_browsable, node_file,
-    ownership_window_start, patch_download_name, sync_outcome, thread_slot,
+    ThreadCompose, ThreadComposeKind, ThreadWrite, canvas_centre, failure_detail, is_browsable,
+    node_file, ownership_window_start, patch_download_name, sync_outcome, thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -139,6 +139,7 @@ pub struct ReviewView {
     credential_pending: bool,
     overflow_open: bool,
     issue_menu_open: bool,
+    issue_write: u64,
     mode: ReviewMode,
     constellation: ConstellationSession,
     card_range: LineRange,
@@ -207,6 +208,7 @@ impl ReviewView {
             credential_pending: false,
             overflow_open: false,
             issue_menu_open: false,
+            issue_write: 0,
             mode: ReviewMode::Files,
             constellation: ConstellationSession::default(),
             card_range: LineRange::default(),
@@ -1079,7 +1081,7 @@ impl ReviewView {
     }
 
     fn load_stored_issues(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let loading = self.runtime.pull_request_issues(self.model.issue_scope());
+        let loading = self.runtime.pull_request_issues(self.model.target().clone());
         self.spawn_tracked(
             copy::JOB_LOADING_REVIEW_ISSUES,
             loading,
@@ -1111,7 +1113,20 @@ impl ReviewView {
                     return;
                 }
                 match outcome {
-                    Ok(listing) => view.model.apply_issue_options(listing.issues),
+                    Ok(listing) => {
+                        if let Some(detail) =
+                            failure_detail(&listing.failures, &listing.connections)
+                        {
+                            view.messages.update(cx, |messages, cx| {
+                                messages.push(
+                                    copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED,
+                                    Some(detail),
+                                    cx,
+                                )
+                            });
+                        }
+                        view.model.apply_issue_options(listing.issues);
+                    }
                     Err(error) => view.report(copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED, &error, cx),
                 }
             },
@@ -1128,10 +1143,14 @@ impl ReviewView {
     fn toggle_issue(&mut self, key: String, link: bool, cx: &mut Context<Self>) {
         self.issue_menu_open = false;
         let generation = self.model.generation();
-        let saving = self.runtime.set_pull_request_issue(self.model.issue_scope(), key, link);
+        self.issue_write += 1;
+        let write = self.issue_write;
+        let saving = self.runtime.set_pull_request_issue(self.model.target().clone(), key, link);
         self.spawn_tracked(copy::JOB_SAVING_REVIEW_ISSUE, saving, cx, move |view, outcome, cx| {
             match outcome {
-                Ok(keys) if view.model.admits(generation) => view.model.apply_stored_issues(keys),
+                Ok(keys) if view.issue_write == write && view.model.admits(generation) => {
+                    view.model.apply_stored_issues(keys)
+                }
                 Ok(_) => {}
                 Err(error) => view.report(copy::REVIEW_ISSUE_SAVE_FAILED, &error, cx),
             }
@@ -2971,6 +2990,7 @@ impl Render for ReviewView {
             )
         });
         let issue_entries = self.model.issue_menu_entries();
+        let issue_keys = self.model.issue_keys();
         let (step_selected, step_count) = self.constellation.step_position();
         let dragging = self.drag.is_some();
         let tree_handle = split_pane_handle(
@@ -3034,7 +3054,7 @@ impl Render for ReviewView {
                     .then_some(copy::REVIEW_PATCH_UNLINKED)
                     .or(self.model.patch_block()),
                 credential_pending: self.credential_pending,
-                issues: self.model.issue_keys(),
+                issues: &issue_keys,
                 link_available: self.repository_unlinked(),
                 analysis_busy: self.constellation.loading(),
                 verdicts: &verdicts,

@@ -110,7 +110,7 @@ pub const REVIEW_MARK_HEADS: Keyspace<StoredReviewMarkHead> =
 pub const REVIEW_MARKS: Keyspace<StoredReviewMark> =
     Keyspace::new("durable.review_marks", &[0x33, 0x02], 1, DurabilityClass::Synced);
 
-pub const PULL_REQUEST_ISSUE_LINKS: Keyspace<String> =
+pub const PULL_REQUEST_ISSUE_LINKS: Keyspace<Vec<String>> =
     Keyspace::new("durable.pull_request_issue_links", &[0x34, 0x01], 1, DurabilityClass::Synced);
 
 pub const STACK_RECORDED_RESOLUTIONS: Keyspace<String> =

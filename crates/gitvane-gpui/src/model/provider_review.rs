@@ -23,7 +23,6 @@ use shared_types::provider::{
     ProviderReviewComment, ProviderReviewDetail, ProviderReviewDiagnosticKind,
     ProviderReviewSubmit,
 };
-use shared_types::pull_request_issue_links::PullRequestIssueScope;
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{
     DiffFile, DiffFileStatus, DiffLine, ReviewAnalysisScope, TrackerIssuePreview, WorkspaceReview,
@@ -398,8 +397,8 @@ pub struct ProviderReviewModel {
     request: Option<ProviderChangeRequest>,
     parsed_issue_keys: Vec<SharedString>,
     stored_issue_keys: Vec<SharedString>,
-    issue_keys: Vec<SharedString>,
     issue_options: Vec<IssueOption>,
+    issue_options_loaded: bool,
     offered: Vec<ProviderReviewAction>,
     form: ReviewForm,
     files: Vec<ProviderChangedFile>,
@@ -457,8 +456,8 @@ impl ProviderReviewModel {
             request: None,
             parsed_issue_keys: Vec::new(),
             stored_issue_keys: Vec::new(),
-            issue_keys: Vec::new(),
             issue_options: Vec::new(),
+            issue_options_loaded: false,
             offered: Vec::new(),
             form: ReviewForm::default(),
             files: Vec::new(),
@@ -776,17 +775,8 @@ impl ProviderReviewModel {
         &self.issue_keys
     }
 
-    pub fn issue_scope(&self) -> PullRequestIssueScope {
-        PullRequestIssueScope {
-            connection_id: self.target.connection_id.clone(),
-            remote_id: self.target.remote_id.clone(),
-            number: self.target.number,
-        }
-    }
-
     pub fn apply_stored_issues(&mut self, keys: Vec<String>) {
         self.stored_issue_keys = keys.into_iter().map(SharedString::from).collect();
-        self.merge_issue_keys();
     }
 
     pub fn apply_issue_options(&mut self, issues: Vec<TrackerIssuePreview>) {
@@ -797,41 +787,50 @@ impl ProviderReviewModel {
                 summary: SharedString::from(escape_control(&issue.summary)),
             })
             .collect();
+        self.issue_options_loaded = true;
     }
 
     pub fn issue_options_loaded(&self) -> bool {
-        !self.issue_options.is_empty()
+        self.issue_options_loaded
     }
 
-    pub fn issue_is_linked(&self, key: &str) -> bool {
-        self.stored_issue_keys.iter().any(|stored| stored.as_str() == key)
-    }
-
-    pub fn issue_menu_entries(&self) -> Vec<IssueMenuEntry> {
-        let mut entries: Vec<IssueMenuEntry> = Vec::new();
-        let options = self.issue_options.iter().map(|option| (&option.key, &option.summary));
-        let known = self.issue_keys.iter().map(|key| (key, key));
-        for (key, summary) in known.chain(options) {
-            if !entries.iter().any(|entry| entry.key == *key) {
-                entries.push(IssueMenuEntry {
-                    key: key.clone(),
-                    label: SharedString::from(format!("{key} {summary}")),
-                    linked: self.issue_is_linked(key),
-                });
-            }
-        }
-        entries.truncate(REVIEW_ISSUE_MENU_LIMIT);
-        entries
-    }
-
-    fn merge_issue_keys(&mut self) {
+    pub fn issue_keys(&self) -> Vec<SharedString> {
         let mut keys = self.stored_issue_keys.clone();
         for key in &self.parsed_issue_keys {
             if !keys.contains(key) {
                 keys.push(key.clone());
             }
         }
-        self.issue_keys = keys;
+        keys.truncate(REVIEW_ISSUE_KEY_LIMIT);
+        keys
+    }
+
+    pub fn issue_menu_entries(&self) -> Vec<IssueMenuEntry> {
+        let summary_of = |key: &SharedString| {
+            self.issue_options
+                .iter()
+                .find(|option| option.key == *key)
+                .map(|option| &option.summary)
+        };
+        let label = |key: &SharedString| match summary_of(key) {
+            Some(summary) => SharedString::from(format!("{key} {summary}")),
+            None => key.clone(),
+        };
+        let linked = self.stored_issue_keys.iter().map(|key| IssueMenuEntry {
+            key: key.clone(),
+            label: label(key),
+            linked: true,
+        });
+        let offered = self
+            .issue_options
+            .iter()
+            .filter(|option| !self.stored_issue_keys.contains(&option.key))
+            .map(|option| IssueMenuEntry {
+                key: option.key.clone(),
+                label: label(&option.key),
+                linked: false,
+            });
+        linked.chain(offered).take(REVIEW_ISSUE_MENU_LIMIT).collect()
     }
 
     fn collect_issue_keys(&self, body: &str) -> Vec<SharedString> {
@@ -845,7 +844,6 @@ impl ProviderReviewModel {
                 }
             }
         }
-        keys.truncate(REVIEW_ISSUE_KEY_LIMIT);
         keys
     }
 
@@ -1228,7 +1226,6 @@ impl ProviderReviewModel {
         self.files = detail.files.items;
         self.offered = detail.actions;
         self.parsed_issue_keys = self.collect_issue_keys(&detail.request.body);
-        self.merge_issue_keys();
         self.request = Some(detail.request);
         self.timeline.clear();
         self.timeline_commit_count = None;

@@ -149,6 +149,9 @@ const REMOTE_PR_HIDDEN_TOOLS: &[&str] = &[
     "pr.link.branch",
     "pr.link.bind",
     "pr.link.review-tab",
+    "pr.issue.link",
+    "pr.issue.unlink",
+    "pr.issue.list",
     "pr.start-check",
 ];
 const LOCAL_TRACKER_TOOLS: &[&str] = &[

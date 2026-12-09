@@ -8,7 +8,7 @@ const EXPECTED_AFTER_UNLINK: usize = 1;
 
 fn scope(number: u64) -> PullRequestIssueScope {
     PullRequestIssueScope {
-        connection_id: "account".to_owned(),
+        provider_account_id: "account".to_owned(),
         remote_id: "repository".to_owned(),
         number,
     }

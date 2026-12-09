@@ -231,12 +231,14 @@ pub async fn preview_restack(
 ) -> Result<StackPreview> {
     let identity = session.stack_identity(&path)?;
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    let data_dir = workspace_runtime::app_data::app_data_dir()?;
     run_blocking(STACK_PANEL_READ, move || {
         stack_commands::preview_stack_subtree_restack_impl(
             &STACK_SERVICES,
             repo_path,
             stack,
             identity,
+            &data_dir,
             root_branch,
         )
     })

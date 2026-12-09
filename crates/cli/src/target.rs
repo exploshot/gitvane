@@ -1454,7 +1454,10 @@ impl Local {
             operation,
             None,
             Arc::clone(&self.gate),
-            git_engine::GitEnvironmentPolicy::HonourCaller,
+            workspace_runtime::mutations::GuardedMutationSettings {
+                environment: git_engine::GitEnvironmentPolicy::HonourCaller,
+                data_dir: workspace_runtime::app_data::app_data_dir()?,
+            },
         )
         .await?)
     }
@@ -1548,6 +1551,7 @@ impl Local {
                 operation,
                 job: None,
                 environment: git_engine::GitEnvironmentPolicy::HonourCaller,
+                data_dir: workspace_runtime::app_data::app_data_dir()?,
             },
         )
         .await

@@ -676,8 +676,9 @@ pub fn preview_stack_restack_impl(
     repo_path: String,
     stack: Stack,
     identity_path: PathBuf,
+    data_dir: &Path,
 ) -> shared_errors::Result<StackPreview> {
-    preview_stack_subtree_restack_impl(services, repo_path, stack, identity_path, None)
+    preview_stack_subtree_restack_impl(services, repo_path, stack, identity_path, data_dir, None)
 }
 
 pub fn preview_stack_subtree_restack_impl(
@@ -685,6 +686,7 @@ pub fn preview_stack_subtree_restack_impl(
     repo_path: String,
     stack: Stack,
     identity_path: PathBuf,
+    data_dir: &Path,
     root_branch: Option<String>,
 ) -> shared_errors::Result<StackPreview> {
     let target = repo_path.clone();
@@ -696,10 +698,7 @@ pub fn preview_stack_subtree_restack_impl(
         &validated,
         git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
         root_branch.as_deref(),
-        workspace_runtime::repository_settings::policy_at(
-            &workspace_runtime::app_data::app_data_dir()?,
-            &target,
-        )?,
+        workspace_runtime::repository_settings::policy_at(data_dir, &target)?,
     )
 }
 

@@ -889,6 +889,11 @@ pub fn guarded_mutation_path(
     }
 }
 
+pub struct GuardedMutationSettings {
+    pub environment: GitEnvironmentPolicy,
+    pub data_dir: PathBuf,
+}
+
 pub async fn execute_guarded_mutation(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,
@@ -896,8 +901,9 @@ pub async fn execute_guarded_mutation(
     operation: MutationOperation,
     job: Option<JobId>,
     gate: Arc<dyn MutationAdmission>,
-    environment: GitEnvironmentPolicy,
+    settings: GuardedMutationSettings,
 ) -> Result<MutationResult, Error> {
+    let GuardedMutationSettings { environment, data_dir } = settings;
     let admission =
         admit_and_validate_scheduled_repository(Arc::clone(&scope), scheduler, &path).await?;
     execute_admitted_guarded_mutation(
@@ -905,13 +911,7 @@ pub async fn execute_guarded_mutation(
         scheduler,
         admission,
         gate,
-        AdmittedMutationRequest {
-            operation,
-            job,
-            environment,
-            submodule_source: None,
-            data_dir: crate::app_data::app_data_dir()?,
-        },
+        AdmittedMutationRequest { operation, job, environment, submodule_source: None, data_dir },
         || Ok(()),
     )
     .await
@@ -1743,8 +1743,8 @@ fn merge_refusal(value: git_engine::LocalMergeRefusal) -> LocalMergeRefusal {
         git_engine::LocalMergeRefusal::Corrupt { cause } => {
             LocalMergeRefusal::Corrupt { cause: corruption_cause(cause) }
         }
-        git_engine::LocalMergeRefusal::ChangedDuringMerge
-        | git_engine::LocalMergeRefusal::RevisionExhausted => {
+        git_engine::LocalMergeRefusal::ChangedDuringMerge => LocalMergeRefusal::ChangedDuringMerge,
+        git_engine::LocalMergeRefusal::RevisionExhausted => {
             LocalMergeRefusal::Corrupt { cause: LocalReviewUnreadableCause::Revision }
         }
     }

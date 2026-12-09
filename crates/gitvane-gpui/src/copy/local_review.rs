@@ -58,6 +58,8 @@ pub const JOB_MERGING_LOCAL_REVIEW: &str = "Merging local pull request";
 pub const JOB_REPLYING_LOCAL_REVIEW: &str = "Sending review reply";
 pub const JOB_RESOLVING_LOCAL_REVIEW: &str = "Updating review thread";
 pub const LOCAL_REVIEW_CHANGED: &str = "The pull request changed. Reload it and try again.";
+pub const LOCAL_REVIEW_CHANGED_DURING_MERGE: &str =
+    "The pull request changed while it was being merged. Try the merge again.";
 pub const LOCAL_REVIEW_BUSY: &str = "The repository is busy. Try again shortly.";
 pub const LOCAL_REVIEW_CORRUPT: &str = "The local pull request data is corrupt.";
 pub const LOCAL_REVIEW_NOT_OPEN: &str = "The local pull request is not open.";

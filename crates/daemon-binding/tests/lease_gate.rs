@@ -64,7 +64,10 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
             },
             None,
             gate.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            workspace_runtime::mutations::GuardedMutationSettings {
+                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+            },
         )
         .await
         .unwrap_err();
@@ -86,7 +89,10 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
         },
         None,
         gate.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::mutations::GuardedMutationSettings {
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
     )
     .await
     .unwrap();

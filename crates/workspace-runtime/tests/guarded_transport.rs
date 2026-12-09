@@ -151,6 +151,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
                     operation,
                     job: None,
                     environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
                 },
             )
             .await
@@ -172,6 +173,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
                     operation,
                     job: None,
                     environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
                 },
             )
             .await
@@ -196,6 +198,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
             operation: Fixture::fetch(),
             job: None,
             environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },
     )
     .await
@@ -214,6 +217,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
             operation: Fixture::pull(),
             job: None,
             environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },
     )
     .await
@@ -234,6 +238,7 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
             operation: Fixture::push(),
             job: None,
             environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
         },
     )
     .await
@@ -274,6 +279,7 @@ async fn worker_held_and_broken_lease_refuse_a_fast_forwardable_push_at_pre_uplo
                     operation: Fixture::push(),
                     job: None,
                     environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
                 },
             )
             .await
@@ -431,6 +437,7 @@ fn start_held(fixture: &Fixture, action: Action) -> HeldPull {
                 operation: Fixture::pull(),
                 job: Some(requested_job),
                 environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
             },
         )
         .await
@@ -836,7 +843,10 @@ async fn blocked_credential_phase_does_not_hold_the_lease_against_an_independent
         MutationOperation::IgnoreFile { file: IGNORED_WHILE_BLOCKED.to_owned() },
         None,
         independent_gate,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::mutations::GuardedMutationSettings {
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
     )
     .await
     .unwrap();

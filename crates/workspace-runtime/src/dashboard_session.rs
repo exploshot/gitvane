@@ -28,7 +28,8 @@ use crate::history_index::HistoryIndexService;
 use crate::jobs::{GitScheduler, JobContext, JobLane, MutationInterruption, cancelled_progress_at};
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::mutations::{
-    MutationAdmission, MutationOperation, MutationResult, execute_guarded_mutation,
+    GuardedMutationSettings, MutationAdmission, MutationOperation, MutationResult,
+    execute_guarded_mutation,
 };
 use crate::operational_repository::{
     GrantRollback, GrantRollbackOutcome, RepositoryGrantList, list_repository_grants,
@@ -313,7 +314,10 @@ impl DashboardSession {
             operation,
             job,
             Arc::clone(&self.gate),
-            GitEnvironmentPolicy::ScrubInherited,
+            GuardedMutationSettings {
+                environment: GitEnvironmentPolicy::ScrubInherited,
+                data_dir: data_dir::app_data_dir()?,
+            },
         )
         .await
     }
@@ -389,6 +393,10 @@ impl DashboardSession {
                 };
             return CredentialSettlement { result, warning: None };
         }
+        let data_dir = match data_dir::app_data_dir() {
+            Ok(data_dir) => data_dir,
+            Err(error) => return CredentialSettlement { result: Err(error), warning: None },
+        };
         let source = credentials.for_repository(&path);
         let result = execute_guarded_transport(
             Arc::clone(&self.scope),
@@ -400,6 +408,7 @@ impl DashboardSession {
                 operation,
                 job,
                 environment: GitEnvironmentPolicy::HonourCaller,
+                data_dir,
             },
         )
         .await;

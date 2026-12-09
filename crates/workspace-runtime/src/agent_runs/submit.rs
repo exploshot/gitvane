@@ -136,15 +136,7 @@ impl RunServices {
         };
         if failed.state == RunState::Failed {
             self.store.release_agent_run_pending_output(run_id).await?;
-            if failed.worktree_id.is_some() && failed.disposition == WorktreeDisposition::Active {
-                let current = self.store.get_agent_run(run_id).await?;
-                transition_record_async(
-                    self.store.as_ref(),
-                    &current,
-                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-                )
-                .await?;
-            }
+            self.retain_active_worktree(failed).await?;
         }
         #[cfg(feature = "test-support")]
         self.state_notify.notify_waiters();
@@ -490,24 +482,11 @@ impl RunServices {
             })?;
             match validate_guest_run_input(input) {
                 Ok(()) => {}
-                Err(
-                    error @ Error::MicroVmRefused {
-                        reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
-                        ..
-                    },
-                ) => {
-                    self.fail_queued(
-                        run.run_id,
-                        RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge),
-                    )
-                    .await?;
-                    return Err(error);
-                }
                 Err(error @ Error::AgentTooling { reason }) => {
                     self.fail_queued(run.run_id, tooling_run_failure(reason)).await?;
                     return Err(error);
                 }
-                Err(error) => return Err(error),
+                Err(error) => return Err(self.settle_guest_input_error(run.run_id, error).await?),
             }
         }
         let run = record.run.clone();
@@ -530,37 +509,7 @@ impl RunServices {
         }
         let capacity = match self.dispatch_capacity(&record) {
             Ok(capacity) => capacity,
-            Err(error @ Error::AgentRun { reason: AgentRunError::ModelRequired }) => {
-                self.fail_queued(run.run_id, RunFailure::ModelRequired).await?;
-                return Err(error);
-            }
-            Err(error @ Error::AgentRun { reason: AgentRunError::InvalidRequest { site } }) => {
-                self.fail_queued(run.run_id, RunFailure::InvalidRequestAt(site)).await?;
-                return Err(error);
-            }
-            Err(
-                error @ Error::AgentRun {
-                    reason:
-                        AgentRunError::PoolNoAccounts | AgentRunError::PoolBindingCapExceeded { .. },
-                },
-            ) => {
-                self.fail_queued(run.run_id, RunFailure::Admission).await?;
-                return Err(error);
-            }
-            Err(
-                error @ Error::MicroVmRefused {
-                    reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
-                    ..
-                },
-            ) => {
-                self.fail_queued(
-                    run.run_id,
-                    RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge),
-                )
-                .await?;
-                return Err(error);
-            }
-            Err(error) => return Err(error),
+            Err(error) => return Err(self.settle_admission_error(run.run_id, error).await?),
         };
         let (occupied, repository_conflict) =
             active_run_counts(self.store.as_ref(), &run, in_flight_admissions).await?;
@@ -599,37 +548,7 @@ impl RunServices {
                 self.fail_queued(run.run_id, tooling_run_failure(reason)).await?;
                 return Err(error);
             }
-            Err(error @ Error::AgentRun { reason: AgentRunError::InvalidRequest { site } }) => {
-                self.fail_queued(run.run_id, RunFailure::InvalidRequestAt(site)).await?;
-                return Err(error);
-            }
-            Err(error @ Error::AgentRun { reason: AgentRunError::ModelRequired }) => {
-                self.fail_queued(run.run_id, RunFailure::ModelRequired).await?;
-                return Err(error);
-            }
-            Err(
-                error @ Error::AgentRun {
-                    reason:
-                        AgentRunError::PoolNoAccounts | AgentRunError::PoolBindingCapExceeded { .. },
-                },
-            ) => {
-                self.fail_queued(run.run_id, RunFailure::Admission).await?;
-                return Err(error);
-            }
-            Err(
-                error @ Error::MicroVmRefused {
-                    reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
-                    ..
-                },
-            ) => {
-                self.fail_queued(
-                    run.run_id,
-                    RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge),
-                )
-                .await?;
-                return Err(error);
-            }
-            Err(error) => return Err(error),
+            Err(error) => return Err(self.settle_admission_error(run.run_id, error).await?),
         };
         let Some((account_lease, mut lane_launch)) = account else {
             return Ok(run);
@@ -683,20 +602,7 @@ impl RunServices {
                     self.fail_queued(run.run_id, RunFailure::SessionUnavailable).await?;
                     return Ok(self.store.get_agent_run(run.run_id).await?.run);
                 }
-                Err(
-                    error @ Error::MicroVmRefused {
-                        reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
-                        ..
-                    },
-                ) => {
-                    self.fail_queued(
-                        run.run_id,
-                        RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge),
-                    )
-                    .await?;
-                    return Err(error);
-                }
-                Err(error) => return Err(error),
+                Err(error) => return Err(self.settle_guest_input_error(run.run_id, error).await?),
             }
         }
         match Box::pin(self.dispatch(run.clone(), launch, grant, account_lease, lane_launch)).await
@@ -712,6 +618,35 @@ impl RunServices {
             }
             other => other,
         }
+    }
+
+    async fn settle_guest_input_error(&self, run_id: AgentRunId, error: Error) -> Result<Error> {
+        if matches!(
+            &error,
+            Error::MicroVmRefused { reason: MicroVmRefusal::GuestTaskInputTooLarge { .. }, .. }
+        ) {
+            self.fail_queued(
+                run_id,
+                RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge),
+            )
+            .await?;
+        }
+        Ok(error)
+    }
+
+    async fn settle_admission_error(&self, run_id: AgentRunId, error: Error) -> Result<Error> {
+        let failure = match &error {
+            Error::AgentRun { reason: AgentRunError::ModelRequired } => RunFailure::ModelRequired,
+            Error::AgentRun { reason: AgentRunError::InvalidRequest { site } } => {
+                RunFailure::InvalidRequestAt(*site)
+            }
+            Error::AgentRun {
+                reason: AgentRunError::PoolNoAccounts | AgentRunError::PoolBindingCapExceeded { .. },
+            } => RunFailure::Admission,
+            _ => return self.settle_guest_input_error(run_id, error).await,
+        };
+        self.fail_queued(run_id, failure).await?;
+        Ok(error)
     }
 
     pub(super) async fn awaiting_tool_approval(&self, run: &AgentRun) -> Result<bool> {

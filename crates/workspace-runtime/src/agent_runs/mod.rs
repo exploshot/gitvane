@@ -908,6 +908,33 @@ fn launch_error_transition(error: &Error) -> RunTransition {
     }
 }
 
+fn recorded_worktree_identity(record: &AgentRunRecord) -> Result<AgentWorktreeIdentity> {
+    Ok(AgentWorktreeIdentity {
+        repository_id: record.run.repository_id.clone(),
+        worktree_id: record.run.worktree_id.ok_or_else(persistence)?,
+        canonical_path: PathBuf::from(record.run.worktree_path.as_deref().ok_or_else(persistence)?),
+        admin_identity: record.worktree_admin_identity.clone().ok_or_else(persistence)?,
+    })
+}
+
+fn is_inbox_recoverable_failure(failure: &RunFailure) -> bool {
+    matches!(
+        failure,
+        RunFailure::InboxDeliveryFailed
+            | RunFailure::InboxRelayUnavailable
+            | RunFailure::InboxRelayExited { .. }
+            | RunFailure::AgentCliExited { .. }
+            | RunFailure::RunnerLost
+            | RunFailure::RunnerStageFailed { .. }
+            | RunFailure::RunnerHostRejected { .. }
+            | RunFailure::RunnerExitCode { .. }
+            | RunFailure::RunnerFailed
+            | RunFailure::EgressSocketStalled
+            | RunFailure::OutputInvalid { .. }
+            | RunFailure::InboxProtocolRejected
+    )
+}
+
 fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
     match reason {
         AgentToolingRejection::Denied => RunFailure::ToolDenied,

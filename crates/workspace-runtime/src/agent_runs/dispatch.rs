@@ -1362,14 +1362,7 @@ impl RunServices {
             .ok_or(Error::RepositoryLeaseStateUnavailable)?
             .release_checkout_coordination()
             .map_err(|error| map_lease_error(&admission, error))?;
-        let identity = AgentWorktreeIdentity {
-            repository_id: prepared.run.repository_id.clone(),
-            worktree_id: prepared.run.worktree_id.ok_or_else(persistence)?,
-            canonical_path: PathBuf::from(
-                prepared.run.worktree_path.as_deref().ok_or_else(persistence)?,
-            ),
-            admin_identity: prepared.worktree_admin_identity.clone().ok_or_else(persistence)?,
-        };
+        let identity = recorded_worktree_identity(&prepared)?;
         if needs_position && prepared.run.kind == RunKind::Author {
             prepare_author_worktree(&repository_path, &identity, &prepared.task_ref, &GitAuthor)?;
         }

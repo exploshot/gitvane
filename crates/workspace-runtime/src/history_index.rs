@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{
-    Arc, Condvar, Mutex, TryLockError, Weak,
+    Arc, Condvar, Mutex, MutexGuard, TryLockError, Weak,
     atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 use std::thread::JoinHandle;
@@ -553,6 +553,34 @@ struct PinLayoutJob {
     maintenance_only: bool,
 }
 
+fn activity_commit(node: &CommitNode, additions: u64, deletions: u64) -> ActivityCommit {
+    ActivityCommit {
+        sha: node.sha.clone(),
+        summary: node.summary.clone(),
+        author: node.author.name.clone(),
+        timestamp: node.committer.timestamp,
+        additions,
+        deletions,
+    }
+}
+
+fn lock_until_free<'a, T>(
+    mutex: &'a Mutex<T>,
+    poisoned: &'static str,
+    mut checkpoint: impl FnMut() -> Result<()>,
+) -> Result<MutexGuard<'a, T>> {
+    loop {
+        match mutex.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::WouldBlock) => {
+                checkpoint()?;
+                std::thread::sleep(PIN_COVERAGE_POLL);
+            }
+            Err(TryLockError::Poisoned(_)) => return Err(invalid(poisoned)),
+        }
+    }
+}
+
 fn pin_checkpoint(job: &PinLayoutJob, admission: &HistoryAdmission) -> Result<()> {
     admission.checkpoint()?;
     if job.cancel.load(Ordering::Acquire) || job.pin_cancel.load(Ordering::Acquire) {
@@ -634,18 +662,9 @@ fn reindex_pin(job: &PinLayoutJob, admission: &HistoryAdmission) -> Result<()> {
                 .into_iter()
                 .filter(|(_, edge)| edge.parent_row as u64 >= resumed)
                 .collect::<Vec<_>>();
-            let _guard = loop {
-                match job.guard.try_lock() {
-                    Ok(guard) => break guard,
-                    Err(TryLockError::WouldBlock) => {
-                        pin_checkpoint(job, admission)?;
-                        std::thread::sleep(PIN_COVERAGE_POLL);
-                    }
-                    Err(TryLockError::Poisoned(_)) => {
-                        return Err(invalid("pin eviction lock poisoned"));
-                    }
-                }
-            };
+            let _guard = lock_until_free(&*job.guard, "pin eviction lock poisoned", || {
+                pin_checkpoint(job, admission)
+            })?;
             pin_checkpoint(job, admission)?;
             store::append_pinned_layout(
                 &job.db,
@@ -699,32 +718,14 @@ fn finish_pin_job(job: &PinLayoutJob, admission: &HistoryAdmission) -> Result<()
 
 fn evict_unrequested_pins(job: &PinLayoutJob, admission: &HistoryAdmission) -> Result<()> {
     pin_checkpoint(job, admission)?;
-    let _guard = loop {
-        match job.guard.try_lock() {
-            Ok(guard) => break guard,
-            Err(TryLockError::WouldBlock) => {
-                pin_checkpoint(job, admission)?;
-                std::thread::sleep(PIN_COVERAGE_POLL);
-            }
-            Err(TryLockError::Poisoned(_)) => {
-                return Err(invalid("pin eviction lock poisoned"));
-            }
-        }
-    };
+    let _guard = lock_until_free(&*job.guard, "pin eviction lock poisoned", || {
+        pin_checkpoint(job, admission)
+    })?;
     pin_checkpoint(job, admission)?;
     let protected = {
-        let entries = loop {
-            match job.entries.try_lock() {
-                Ok(entries) => break entries,
-                Err(TryLockError::WouldBlock) => {
-                    pin_checkpoint(job, admission)?;
-                    std::thread::sleep(PIN_COVERAGE_POLL);
-                }
-                Err(TryLockError::Poisoned(_)) => {
-                    return Err(invalid("history index lock poisoned"));
-                }
-            }
-        };
+        let entries = lock_until_free(&*job.entries, "history index lock poisoned", || {
+            pin_checkpoint(job, admission)
+        })?;
         entries
             .values()
             .filter(|entry| entry.store_key == job.key)
@@ -964,14 +965,7 @@ fn index_snapshot(
         let activity = fresh
             .iter()
             .zip(churn)
-            .map(|(node, (additions, deletions))| ActivityCommit {
-                sha: node.sha.clone(),
-                summary: node.summary.clone(),
-                author: node.author.name.clone(),
-                timestamp: node.committer.timestamp,
-                additions,
-                deletions,
-            })
+            .map(|(node, (additions, deletions))| activity_commit(node, additions, deletions))
             .collect::<Vec<_>>();
         context.checkpoint()?;
         admission.checkpoint()?;
@@ -1176,17 +1170,8 @@ fn index_snapshot(
                     .filter(|(_, missing)| *missing)
                     .map(|(node, _)| node.clone())
                     .collect::<Vec<_>>();
-                let activity = unseen
-                    .iter()
-                    .map(|node| ActivityCommit {
-                        sha: node.sha.clone(),
-                        summary: node.summary.clone(),
-                        author: node.author.name.clone(),
-                        timestamp: node.committer.timestamp,
-                        additions: 0,
-                        deletions: 0,
-                    })
-                    .collect::<Vec<_>>();
+                let activity =
+                    unseen.iter().map(|node| activity_commit(node, 0, 0)).collect::<Vec<_>>();
                 activity_coverage = store::append_repository_activity(
                     &db,
                     &worker_key,
@@ -1209,20 +1194,11 @@ fn index_snapshot(
                     .into_iter()
                     .filter(|(_, edge)| edge.parent_row as u64 >= preferred_coverage)
                     .collect::<Vec<_>>();
-                let _guard = loop {
-                    match worker_guard.try_lock() {
-                        Ok(guard) => break guard,
-                        Err(TryLockError::WouldBlock) => {
-                            context.checkpoint()?;
-                            admission.checkpoint()?;
-                            ensure_live(&cancel)?;
-                            std::thread::sleep(PIN_COVERAGE_POLL);
-                        }
-                        Err(TryLockError::Poisoned(_)) => {
-                            return Err(invalid("pin eviction lock poisoned"));
-                        }
-                    }
-                };
+                let _guard = lock_until_free(&*worker_guard, "pin eviction lock poisoned", || {
+                    context.checkpoint()?;
+                    admission.checkpoint()?;
+                    ensure_live(&cancel)
+                })?;
                 ensure_live(&cancel)?;
                 admission.checkpoint()?;
                 store::append_pinned_layout(
@@ -1313,14 +1289,7 @@ fn index_snapshot(
                 .nodes
                 .iter()
                 .zip(churn)
-                .map(|(node, (additions, deletions))| ActivityCommit {
-                    sha: node.sha.clone(),
-                    summary: node.summary.clone(),
-                    author: node.author.name.clone(),
-                    timestamp: node.committer.timestamp,
-                    additions,
-                    deletions,
-                })
+                .map(|(node, (additions, deletions))| activity_commit(node, additions, deletions))
                 .collect::<Vec<_>>();
             for stored in commits.chunks(BATCH_SIZE) {
                 context.checkpoint()?;

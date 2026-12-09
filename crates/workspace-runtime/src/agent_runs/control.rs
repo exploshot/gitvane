@@ -270,18 +270,7 @@ impl RunServices {
                 Err(error) => return Err(error),
             };
             self.queue_notify.notify_one();
-            if cancelled.worktree_id.is_some()
-                && cancelled.disposition == WorktreeDisposition::Active
-            {
-                let current = self.store.get_agent_run(run_id).await?;
-                return transition_record_async(
-                    self.store.as_ref(),
-                    &current,
-                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-                )
-                .await;
-            }
-            return Ok(cancelled);
+            return self.retain_active_worktree(cancelled).await;
         }
         if matches!(action, Control::Cancel)
             && record.run.state == RunState::WaitingForAccount
@@ -302,18 +291,7 @@ impl RunServices {
                 eprintln!("agent run account cancellation failed: {error}");
             }
             self.queue_notify.notify_one();
-            if cancelled.worktree_id.is_some()
-                && cancelled.disposition == WorktreeDisposition::Active
-            {
-                let current = self.store.get_agent_run(run_id).await?;
-                return transition_record_async(
-                    self.store.as_ref(),
-                    &current,
-                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-                )
-                .await;
-            }
-            return Ok(cancelled);
+            return self.retain_active_worktree(cancelled).await;
         }
         if !matches!(
             record.run.state,

@@ -183,23 +183,7 @@ impl RunServices {
                     None
                 } else if unavailable
                     && !(record.run.state == RunState::RecoveryBlocked
-                        && matches!(
-                            record.run.failure.as_ref(),
-                            Some(
-                                RunFailure::InboxDeliveryFailed
-                                    | RunFailure::InboxRelayUnavailable
-                                    | RunFailure::InboxRelayExited { .. }
-                                    | RunFailure::AgentCliExited { .. }
-                                    | RunFailure::RunnerLost
-                                    | RunFailure::RunnerStageFailed { .. }
-                                    | RunFailure::RunnerHostRejected { .. }
-                                    | RunFailure::RunnerExitCode { .. }
-                                    | RunFailure::RunnerFailed
-                                    | RunFailure::EgressSocketStalled
-                                    | RunFailure::OutputInvalid { .. }
-                                    | RunFailure::InboxProtocolRejected
-                            )
-                        ))
+                        && record.run.failure.as_ref().is_some_and(is_inbox_recoverable_failure))
                 {
                     match record.run.state {
                         RunState::RecoveryBlocked
@@ -243,20 +227,11 @@ impl RunServices {
                         {
                             Some(if record.run.state == RunState::Cancelling {
                                 RunTransition::confirmed_cancellation(&record.run)
-                            } else if let Some(
-                                failure @ (RunFailure::InboxDeliveryFailed
-                                | RunFailure::InboxRelayUnavailable
-                                | RunFailure::InboxRelayExited { .. }
-                                | RunFailure::AgentCliExited { .. }
-                                | RunFailure::RunnerLost
-                                | RunFailure::RunnerStageFailed { .. }
-                                | RunFailure::RunnerHostRejected { .. }
-                                | RunFailure::RunnerExitCode { .. }
-                                | RunFailure::RunnerFailed
-                                | RunFailure::EgressSocketStalled
-                                | RunFailure::OutputInvalid { .. }
-                                | RunFailure::InboxProtocolRejected),
-                            ) = record.run.failure.as_ref()
+                            } else if let Some(failure) = record
+                                .run
+                                .failure
+                                .as_ref()
+                                .filter(|failure| is_inbox_recoverable_failure(failure))
                             {
                                 RunTransition::Failed(failure.clone())
                             } else {
@@ -269,23 +244,11 @@ impl RunServices {
                             None
                         }
                         RunState::RecoveryBlocked
-                            if matches!(
-                                record.run.failure.as_ref(),
-                                Some(
-                                    RunFailure::InboxDeliveryFailed
-                                        | RunFailure::InboxRelayUnavailable
-                                        | RunFailure::InboxRelayExited { .. }
-                                        | RunFailure::AgentCliExited { .. }
-                                        | RunFailure::RunnerLost
-                                        | RunFailure::RunnerStageFailed { .. }
-                                        | RunFailure::RunnerHostRejected { .. }
-                                        | RunFailure::RunnerExitCode { .. }
-                                        | RunFailure::RunnerFailed
-                                        | RunFailure::EgressSocketStalled
-                                        | RunFailure::OutputInvalid { .. }
-                                        | RunFailure::InboxProtocolRejected
-                                )
-                            ) =>
+                            if record
+                                .run
+                                .failure
+                                .as_ref()
+                                .is_some_and(is_inbox_recoverable_failure) =>
                         {
                             None
                         }
@@ -707,6 +670,19 @@ impl RunServices {
         Ok((pending, blocked))
     }
 
+    pub(super) async fn retain_active_worktree(&self, run: AgentRun) -> Result<AgentRun> {
+        if run.worktree_id.is_none() || run.disposition != WorktreeDisposition::Active {
+            return Ok(run);
+        }
+        let current = self.store.get_agent_run(run.run_id).await?;
+        transition_record_async(
+            self.store.as_ref(),
+            &current,
+            RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+        )
+        .await
+    }
+
     pub(super) async fn fail_queued(&self, run_id: AgentRunId, failure: RunFailure) -> Result<()> {
         let current = self.store.get_agent_run(run_id).await?;
         if current.run.state == RunState::Queued {
@@ -723,15 +699,7 @@ impl RunServices {
                 }
                 Err(error) => return Err(error),
             };
-            if failed.worktree_id.is_some() && failed.disposition == WorktreeDisposition::Active {
-                let current = self.store.get_agent_run(run_id).await?;
-                transition_record_async(
-                    self.store.as_ref(),
-                    &current,
-                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-                )
-                .await?;
-            }
+            self.retain_active_worktree(failed).await?;
             #[cfg(feature = "test-support")]
             self.state_notify.notify_waiters();
         }
@@ -746,15 +714,7 @@ impl RunServices {
         let failed =
             transition_record_async(self.store.as_ref(), record, RunTransition::Failed(failure))
                 .await?;
-        if failed.worktree_id.is_some() && failed.disposition == WorktreeDisposition::Active {
-            let current = self.store.get_agent_run(failed.run_id).await?;
-            transition_record_async(
-                self.store.as_ref(),
-                &current,
-                RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
-            )
-            .await?;
-        }
+        self.retain_active_worktree(failed).await?;
         Ok(())
     }
 

@@ -191,14 +191,7 @@ impl RunServices {
             return Err(Error::invalid_agent_run(InvalidRequestSite::AuthorWorktreeNotRemovable));
         }
         let admission = self.admit_source(&record)?;
-        let identity = AgentWorktreeIdentity {
-            repository_id: record.run.repository_id.clone(),
-            worktree_id: record.run.worktree_id.ok_or_else(persistence)?,
-            canonical_path: PathBuf::from(
-                record.run.worktree_path.as_deref().ok_or_else(persistence)?,
-            ),
-            admin_identity: record.worktree_admin_identity.clone().ok_or_else(persistence)?,
-        };
+        let identity = recorded_worktree_identity(&record)?;
         let source = admission
             .canonical()
             .to_str()
@@ -240,14 +233,7 @@ impl RunServices {
             return Ok(AgentRunCleanup::AlreadyAbsent(record.run));
         }
         let admission = self.admit_source(&record)?;
-        let identity = AgentWorktreeIdentity {
-            repository_id: record.run.repository_id.clone(),
-            worktree_id: record.run.worktree_id.ok_or_else(persistence)?,
-            canonical_path: PathBuf::from(
-                record.run.worktree_path.as_deref().ok_or_else(persistence)?,
-            ),
-            admin_identity: record.worktree_admin_identity.clone().ok_or_else(persistence)?,
-        };
+        let identity = recorded_worktree_identity(&record)?;
         let source = admission
             .canonical()
             .to_str()

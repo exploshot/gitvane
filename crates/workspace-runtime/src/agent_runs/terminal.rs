@@ -430,20 +430,8 @@ impl RunServices {
                 }
                 continue;
             }
-            if let Some(
-                failure @ (RunFailure::InboxDeliveryFailed
-                | RunFailure::InboxRelayUnavailable
-                | RunFailure::InboxRelayExited { .. }
-                | RunFailure::AgentCliExited { .. }
-                | RunFailure::RunnerLost
-                | RunFailure::RunnerStageFailed { .. }
-                | RunFailure::RunnerHostRejected { .. }
-                | RunFailure::RunnerExitCode { .. }
-                | RunFailure::RunnerFailed
-                | RunFailure::OutputInvalid { .. }
-                | RunFailure::EgressSocketStalled
-                | RunFailure::InboxProtocolRejected),
-            ) = current.run.failure.as_ref()
+            if let Some(failure) =
+                current.run.failure.as_ref().filter(|failure| is_inbox_recoverable_failure(failure))
                 && current.run.state == RunState::RecoveryBlocked
             {
                 let Some(entry) = entries.get_mut(&run_id) else {
@@ -495,21 +483,7 @@ impl RunServices {
                 self.queue_notify.notify_one();
                 continue;
             }
-            if matches!(
-                &failure,
-                RunFailure::InboxDeliveryFailed
-                    | RunFailure::InboxRelayUnavailable
-                    | RunFailure::InboxRelayExited { .. }
-                    | RunFailure::AgentCliExited { .. }
-                    | RunFailure::RunnerLost
-                    | RunFailure::RunnerStageFailed { .. }
-                    | RunFailure::RunnerHostRejected { .. }
-                    | RunFailure::RunnerExitCode { .. }
-                    | RunFailure::RunnerFailed
-                    | RunFailure::EgressSocketStalled
-                    | RunFailure::OutputInvalid { .. }
-                    | RunFailure::InboxProtocolRejected
-            ) {
+            if is_inbox_recoverable_failure(&failure) {
                 let Some(entry) = entries.get_mut(&run_id) else {
                     continue;
                 };

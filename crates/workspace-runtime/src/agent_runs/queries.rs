@@ -913,9 +913,22 @@ impl RunServices {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<AgentRunPage> {
+        self.list_since(repository_path, None, cursor, limit).await
+    }
+
+    pub async fn list_since(
+        &self,
+        repository_path: String,
+        created_since_ms: Option<i64>,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<AgentRunPage> {
         let repository_id = self.admit_path(&repository_path)?;
-        let (rows, next) =
-            self.store.list_agent_runs(repository_id, cursor, limit).await?.into_parts();
+        let (rows, next) = self
+            .store
+            .list_agent_runs_since(repository_id, created_since_ms, cursor, limit)
+            .await?
+            .into_parts();
         let mut reconciled = Vec::with_capacity(rows.len());
         for run in rows {
             let record = self.store.get_agent_run(run.run_id).await?;

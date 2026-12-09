@@ -324,8 +324,8 @@ impl AgentRunBackend {
 
     pub fn stats(&self, repository: String) -> RuntimeFuture<RepositoryAgentRunStatsOutcome> {
         self.with_services(move |services| async move {
-            repository_agent_run_stats(&services, repository, Some(throughput_window_start_ms()))
-                .await
+            let since = throughput_window_start_ms()?;
+            repository_agent_run_stats(&services, repository, Some(since)).await
         })
     }
 

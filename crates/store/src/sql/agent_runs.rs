@@ -1089,13 +1089,19 @@ fn select_page(
 fn list_runs(
     snapshot: &Snapshot,
     repository_id: &str,
+    created_since_ms: Option<i64>,
     cursor: Option<&str>,
     limit: u32,
 ) -> Result<AgentRunPage> {
     validate_repository_id(repository_id)?;
     page_size(limit)?;
-    let runs =
-        all_runs(snapshot)?.into_iter().filter(|run| run.repository_id == repository_id).collect();
+    let runs = all_runs(snapshot)?
+        .into_iter()
+        .filter(|run| {
+            run.repository_id == repository_id
+                && created_since_ms.is_none_or(|since| run.created_at_ms >= since)
+        })
+        .collect();
     let page = select_page(runs, cursor, limit)?;
     AgentRunPage::new(page.rows.into_iter().map(|record| record.run).collect(), page.next_cursor)
 }
@@ -1537,8 +1543,18 @@ impl SqlStore {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<AgentRunPage> {
+        self.list_agent_runs_since(repository_id, None, cursor, limit).await
+    }
+
+    pub async fn list_agent_runs_since(
+        &self,
+        repository_id: String,
+        created_since_ms: Option<i64>,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<AgentRunPage> {
         self.read_runs(move |snapshot| {
-            list_runs(snapshot, &repository_id, cursor.as_deref(), limit)
+            list_runs(snapshot, &repository_id, created_since_ms, cursor.as_deref(), limit)
         })
         .await
     }

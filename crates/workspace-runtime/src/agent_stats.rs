@@ -185,7 +185,10 @@ pub async fn repository_agent_run_stats(
     let mut cursor = None;
     let mut seen = HashSet::new();
     loop {
-        let page = match services.list(repository_path.clone(), cursor, STATS_PAGE_LIMIT).await {
+        let page = match services
+            .list_since(repository_path.clone(), created_since_ms, cursor, STATS_PAGE_LIMIT)
+            .await
+        {
             Ok(page) => page,
             Err(error @ Error::RepositoryNotInSession { .. }) => {
                 return scope_refusal_or_missing_repository(error, &repository_path);
@@ -200,9 +203,6 @@ pub async fn repository_agent_run_stats(
         };
         let (rows, next) = page.into_parts();
         for run in rows {
-            if created_since_ms.is_some_and(|since| run.created_at_ms < since) {
-                continue;
-            }
             let reported = usage.get(&run.run_id).copied();
             stats.observe(run, reported)?;
         }

@@ -615,6 +615,7 @@ impl RepositoryWatchService {
                 watch_tree(&mut watcher, &worker_relevance, path.clone(), &mut walked)?;
         }
         let worker_stop = Arc::clone(&stop);
+        let exit_stop = Arc::clone(&stop);
         let exited = Arc::new(AtomicBool::new(false));
         let worker_exited = Arc::clone(&exited);
         let state = Arc::downgrade(&self.state);
@@ -647,17 +648,16 @@ impl RepositoryWatchService {
                     worker_stop,
                     topology_changed,
                     last_error,
-                    emit,
+                    Arc::clone(&emit),
                     event_template,
                     worker_context,
                 );
-                let exit_detail = match &result {
-                    Err(error) => Some(error.to_string()),
-                    Ok(()) if !worker_stop.load(Ordering::Acquire) => {
-                        Some(WORKER_ENDED_UNEXPECTEDLY.to_owned())
-                    }
-                    Ok(()) => None,
-                };
+                let exit_detail = (!exit_stop.load(Ordering::Acquire)).then(|| {
+                    result
+                        .as_ref()
+                        .err()
+                        .map_or_else(|| WORKER_ENDED_UNEXPECTEDLY.to_owned(), Error::to_string)
+                });
                 if let Some(state) = state.upgrade() {
                     match state.lock() {
                         Ok(mut state) => {
@@ -678,8 +678,15 @@ impl RepositoryWatchService {
                         Err(_) => eprintln!("repository watcher state lock poisoned"),
                     }
                 }
-                if let (Some(report), Some(detail)) = (report_exit, exit_detail) {
-                    report(RepositoryWatchEvent { error: Some(detail), ..exit_event });
+                let exit_event = RepositoryWatchEvent { error: exit_detail, ..exit_event };
+                match report_exit {
+                    Some(report) => report(exit_event),
+                    None if exit_event.error.is_some() => {
+                        if let Err(error) = emit(exit_event) {
+                            eprintln!("repository watcher exit not delivered: {error}");
+                        }
+                    }
+                    None => {}
                 }
                 result
             })

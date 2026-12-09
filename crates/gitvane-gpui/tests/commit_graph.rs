@@ -18,6 +18,7 @@ use gitvane_gpui::element_ids::{
     uncommitted_row_selector,
 };
 use gitvane_gpui::jobs::JobOutcome;
+use gitvane_gpui::model::GraphHeat;
 use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
     CardKey, CardMove, ChangeCounts, CodeSearchEffect, CodeSearchModel, CodeSearchStatus,
@@ -1068,6 +1069,7 @@ impl Render for GraphHost {
             cursor: None,
             issue_binding: ReferenceBinding::default(),
             insights: None,
+            heat: &GraphHeat::default(),
             reorder: reorder_model.gate(None),
             branch_draft: None,
         };

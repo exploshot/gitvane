@@ -1,4 +1,4 @@
-use shared_errors::{RemoteConnectError, RemoteConnectPhase, SshHostSpecsError};
+use shared_errors::{AppArmorCause, RemoteConnectError, RemoteConnectPhase, SshHostSpecsError};
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_connect::*;
 use shared_types::remote_events::{InvalidationKind, InvalidationMethod, RepositoryInvalidation};
@@ -453,7 +453,10 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
         (RemoteConnectError::InputTooLarge, Code::InputTooLarge),
         (RemoteConnectError::UnsupportedHost, Code::UnsupportedHost),
         (
-            RemoteConnectError::AppArmorProfileUnavailable { profile: "gitvane" },
+            RemoteConnectError::AppArmorProfileUnavailable {
+                profile: "gitvane",
+                cause: AppArmorCause::ProfileNotLoaded,
+            },
             Code::AppArmorProfileUnavailable,
         ),
         (

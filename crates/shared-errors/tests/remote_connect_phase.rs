@@ -1,6 +1,6 @@
 use shared_errors::{
-    DaemonArtifactError, DaemonBootstrapError, Error, RemoteConnectDiagnostics, RemoteConnectError,
-    RemoteConnectPhase, SshTunnelError,
+    AppArmorCause, DaemonArtifactError, DaemonBootstrapError, Error, RemoteConnectDiagnostics,
+    RemoteConnectError, RemoteConnectPhase, SshTunnelError,
 };
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -89,7 +89,13 @@ fn leaf_cases() -> Vec<(RemoteConnectError, RemoteConnectPhase)> {
         (RemoteConnectError::InvalidIntent { field: FIELD }, Phase::Upload),
         (RemoteConnectError::InputTooLarge, Phase::Upload),
         (RemoteConnectError::UnsupportedHost, Phase::Upload),
-        (RemoteConnectError::AppArmorProfileUnavailable { profile: PROFILE }, Phase::Upload),
+        (
+            RemoteConnectError::AppArmorProfileUnavailable {
+                profile: PROFILE,
+                cause: AppArmorCause::ProfileNotLoaded,
+            },
+            Phase::Upload,
+        ),
         (RemoteConnectError::ResourceDirectoryUnavailable { path: RESOURCE_PATH }, Phase::Upload),
         (RemoteConnectError::ConsentMissing, Phase::Upload),
         (RemoteConnectError::ConsentArtifactUnapproved, Phase::Upload),

@@ -3,7 +3,7 @@ use providers_remote::{
     DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES, OWNED_DATA_BUSY_EXIT,
     OWNED_DATA_BUSY_MARKER, SshDaemonLauncher, SshLauncherConfig,
 };
-use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
+use shared_errors::{AppArmorCause, RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::{
     BootstrapInstallDisposition, DaemonBootstrapReceipt, decode_bootstrap_request,
 };
@@ -79,12 +79,14 @@ impl Fixture {
         }
         if mode != "apparmor-absent" {
             fs::write(fixture.root.path().join("apparmor-enabled"), b"Y\n").unwrap();
-            let profiles: &[u8] =
-                if matches!(mode, "apparmor-loaded" | "apparmor-bypass" | "apparmor-race") {
-                    b"gitvane (enforce)\n"
-                } else {
-                    b""
-                };
+            let profiles: &[u8] = if matches!(
+                mode,
+                "apparmor-loaded" | "apparmor-bypass" | "apparmor-race" | "apparmor-no-exec"
+            ) {
+                b"gitvane (enforce)\n"
+            } else {
+                b""
+            };
             fs::write(fixture.root.path().join("apparmor-profiles"), profiles).unwrap();
         }
         if matches!(mode, "apparmor-loaded" | "apparmor-bypass" | "apparmor-race") {
@@ -308,9 +310,11 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
            *) gitvane_resource_refusal ;; \
          esac; \
          gitvane_profile_refusal() {{ printf '%s\\n' 'GITVANE_APPARMOR_PROFILE_UNAVAILABLE {nonce}' >&2; exit 93; }}; \
+         gitvane_exec_refusal() {{ printf '%s\\n' 'GITVANE_APPARMOR_EXEC_MISSING {nonce}' >&2; exit 96; }}; \
          if [ -e /sys/module/apparmor/parameters/enabled ]; then \
            case \"$(cat /sys/module/apparmor/parameters/enabled)\" in \
-             Y) [ -r /sys/kernel/security/apparmor/profiles ] && grep -Fxq 'gitvane (enforce)' /sys/kernel/security/apparmor/profiles && [ -x /usr/bin/aa-exec ] || gitvane_profile_refusal; \
+             Y) [ -r /sys/kernel/security/apparmor/profiles ] && grep -Fxq 'gitvane (enforce)' /sys/kernel/security/apparmor/profiles || gitvane_profile_refusal; \
+                [ -x /usr/bin/aa-exec ] || gitvane_exec_refusal; \
                 GITVANE_REQUIRED_APPARMOR_PROFILE='gitvane (enforce)'; export GITVANE_REQUIRED_APPARMOR_PROFILE; \
                 /usr/bin/aa-exec -p gitvane -- '{executable}' --serve-owned '{runtime}'; status=$?; \
                 if [ \"$status\" -eq 0 ]; then exit 0; fi; \
@@ -388,13 +392,22 @@ async fn substituted_aa_exec_cannot_launch_unconfined_daemon() {
     let mut launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
     let error =
         tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
-    assert!(matches!(&error, Error::AppArmorProfileUnavailable { profile: "gitvane" }));
+    assert!(matches!(
+        &error,
+        Error::AppArmorProfileUnavailable {
+            profile: "gitvane",
+            cause: AppArmorCause::ProfileNotLoaded
+        }
+    ));
     let resources = fixture.trusted_resources();
     assert!(resources.join("apparmor-argv").exists());
     assert!(!resources.join("daemon-started").exists());
     assert!(matches!(
         launcher.shutdown().await,
-        Err(Error::AppArmorProfileUnavailable { profile: "gitvane" })
+        Err(Error::AppArmorProfileUnavailable {
+            profile: "gitvane",
+            cause: AppArmorCause::ProfileNotLoaded
+        })
     ));
 }
 
@@ -405,13 +418,22 @@ async fn profile_disappearing_during_aa_exec_returns_typed_refusal() {
     let mut launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
     let error =
         tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
-    assert!(matches!(&error, Error::AppArmorProfileUnavailable { profile: "gitvane" }));
+    assert!(matches!(
+        &error,
+        Error::AppArmorProfileUnavailable {
+            profile: "gitvane",
+            cause: AppArmorCause::ProfileNotLoaded
+        }
+    ));
     assert!(!fixture.root.path().join("apparmor-profiles").exists());
     let resources = fixture.trusted_resources();
     assert!(!resources.join("daemon-started").exists());
     assert!(matches!(
         launcher.shutdown().await,
-        Err(Error::AppArmorProfileUnavailable { profile: "gitvane" })
+        Err(Error::AppArmorProfileUnavailable {
+            profile: "gitvane",
+            cause: AppArmorCause::ProfileNotLoaded
+        })
     ));
 }
 
@@ -422,7 +444,13 @@ async fn missing_apparmor_profile_refuses_daemon_launch_with_typed_failure() {
     let mut launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
     let error =
         tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
-    assert!(matches!(&error, Error::AppArmorProfileUnavailable { profile: "gitvane" }));
+    assert!(matches!(
+        &error,
+        Error::AppArmorProfileUnavailable {
+            profile: "gitvane",
+            cause: AppArmorCause::ProfileNotLoaded
+        }
+    ));
     let public = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
     assert!(!fixture.arguments().is_empty());
     assert_eq!(
@@ -435,11 +463,29 @@ async fn missing_apparmor_profile_refuses_daemon_launch_with_typed_failure() {
     );
     assert!(matches!(
         launcher.shutdown().await,
-        Err(Error::AppArmorProfileUnavailable { profile: "gitvane" })
+        Err(Error::AppArmorProfileUnavailable {
+            profile: "gitvane",
+            cause: AppArmorCause::ProfileNotLoaded
+        })
     ));
     let resources = Path::new(prepared.executable_path()).parent().unwrap();
     assert!(!resources.join("daemon-started").exists());
     assert!(!resources.join("apparmor-argv").exists());
+}
+
+#[tokio::test]
+async fn missing_aa_exec_refuses_daemon_launch_with_its_own_cause() {
+    let fixture = Fixture::shell("apparmor-no-exec");
+    let prepared = fixture.shell_receipt();
+    let mut launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
+    let error =
+        tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
+    assert!(matches!(
+        &error,
+        Error::AppArmorProfileUnavailable { profile: "gitvane", cause: AppArmorCause::ExecMissing }
+    ));
+    assert!(error.to_string().contains(shared_errors::APPARMOR_REMEDY));
+    assert!(!fixture.trusted_resources().join("daemon-started").exists());
 }
 
 #[tokio::test]
@@ -454,7 +500,13 @@ async fn missing_apparmor_profile_refusal_survives_stderr_tail_eviction() {
     let mut launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
     let error =
         tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
-    assert!(matches!(&error, Error::AppArmorProfileUnavailable { profile: "gitvane" }));
+    assert!(matches!(
+        &error,
+        Error::AppArmorProfileUnavailable {
+            profile: "gitvane",
+            cause: AppArmorCause::ProfileNotLoaded
+        }
+    ));
     let tail = launcher.stderr_tail();
     assert!(tail.truncated);
     assert!(!tail.bytes.is_empty());
@@ -466,7 +518,10 @@ async fn missing_apparmor_profile_refusal_survives_stderr_tail_eviction() {
     );
     assert!(matches!(
         launcher.shutdown().await,
-        Err(Error::AppArmorProfileUnavailable { profile: "gitvane" })
+        Err(Error::AppArmorProfileUnavailable {
+            profile: "gitvane",
+            cause: AppArmorCause::ProfileNotLoaded
+        })
     ));
 }
 

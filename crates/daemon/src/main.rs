@@ -171,11 +171,13 @@ fn verify_required_profile() -> std::result::Result<(), shared_errors::RemoteCon
         Err(std::env::VarError::NotUnicode(_)) => {
             return Err(shared_errors::RemoteConnectError::AppArmorProfileUnavailable {
                 profile: APPARMOR_PROFILE,
+                cause: shared_errors::AppArmorCause::ProfileNotLoaded,
             });
         }
     };
     let unavailable = || shared_errors::RemoteConnectError::AppArmorProfileUnavailable {
         profile: APPARMOR_PROFILE,
+        cause: shared_errors::AppArmorCause::ProfileNotLoaded,
     };
     if required != APPARMOR_PROFILE_LABEL {
         return Err(unavailable());

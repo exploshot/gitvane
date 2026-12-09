@@ -3,7 +3,7 @@ use crate::ssh_invocation::{add_hardened_arguments, add_pinned_host, add_port};
 use crate::ssh_spawn::spawn_with_retry;
 use crate::ssh_tail::SshStderrTail;
 use shared_errors::{
-    RESOURCE_DIRECTORY_ENV, RemoteConnectError as Error, RemoteConnectPhase as Phase,
+    AppArmorCause, RESOURCE_DIRECTORY_ENV, RemoteConnectError as Error, RemoteConnectPhase as Phase,
 };
 use shared_types::daemon_bootstrap::DaemonBootstrapReceipt;
 use shared_types::remote_connect::{HOST_BYTES, USER_BYTES, ssh_label, valid_ssh_host};
@@ -44,6 +44,8 @@ const APPARMOR_EXEC: &str = "/usr/bin/aa-exec";
 pub const APPARMOR_REQUIRED_ENV: &str = "GITVANE_REQUIRED_APPARMOR_PROFILE";
 pub const APPARMOR_REFUSAL_MARKER: &str = "GITVANE_APPARMOR_PROFILE_UNAVAILABLE";
 pub const APPARMOR_REFUSAL_EXIT: i32 = 93;
+pub const APPARMOR_EXEC_MISSING_MARKER: &str = "GITVANE_APPARMOR_EXEC_MISSING";
+pub const APPARMOR_EXEC_MISSING_EXIT: i32 = 96;
 pub const OWNED_DATA_BUSY_MARKER: &str = "GITVANE_OWNED_REMOTE_DATA_BUSY";
 pub const OWNED_DATA_BUSY_EXIT: i32 = 95;
 pub const DAEMON_READY_NONCE_ENV: &str = "GITVANE_READY_NONCE";
@@ -109,6 +111,7 @@ impl SshDaemonLauncher {
         let ready_line = daemon_ready_line(&nonce);
         let mut refusals = vec![
             RefusalMarker::new(LaunchRefusal::Profile, &nonce),
+            RefusalMarker::new(LaunchRefusal::ExecMissing, &nonce),
             RefusalMarker::new(LaunchRefusal::OwnedDataBusy, &nonce),
         ];
         refusals.extend(LINUX_RESOURCE_PATHS.map(|(name, path)| {
@@ -211,6 +214,7 @@ enum Stream {
 #[derive(Clone, Copy)]
 pub(crate) enum LaunchRefusal {
     Profile,
+    ExecMissing,
     OwnedDataBusy,
     Resources { name: &'static str, path: &'static str },
 }
@@ -218,13 +222,21 @@ impl LaunchRefusal {
     fn exit_code(self) -> i32 {
         match self {
             Self::Profile => APPARMOR_REFUSAL_EXIT,
+            Self::ExecMissing => APPARMOR_EXEC_MISSING_EXIT,
             Self::OwnedDataBusy => OWNED_DATA_BUSY_EXIT,
             Self::Resources { .. } => RESOURCE_REFUSAL_EXIT,
         }
     }
     fn error(self) -> Error {
         match self {
-            Self::Profile => Error::AppArmorProfileUnavailable { profile: APPARMOR_PROFILE },
+            Self::Profile => Error::AppArmorProfileUnavailable {
+                profile: APPARMOR_PROFILE,
+                cause: AppArmorCause::ProfileNotLoaded,
+            },
+            Self::ExecMissing => Error::AppArmorProfileUnavailable {
+                profile: APPARMOR_PROFILE,
+                cause: AppArmorCause::ExecMissing,
+            },
             Self::OwnedDataBusy => Error::Protocol(shared_errors::Error::OwnedRemoteDataBusy),
             Self::Resources { path, .. } => Error::ResourceDirectoryUnavailable { path },
         }
@@ -232,6 +244,7 @@ impl LaunchRefusal {
     pub(crate) fn marker(self, nonce: &str) -> String {
         match self {
             Self::Profile => format!("{APPARMOR_REFUSAL_MARKER} {nonce}"),
+            Self::ExecMissing => format!("{APPARMOR_EXEC_MISSING_MARKER} {nonce}"),
             Self::OwnedDataBusy => format!("{OWNED_DATA_BUSY_MARKER} {nonce}"),
             Self::Resources { name, .. } => format!("{RESOURCE_REFUSAL_MARKER} {nonce} {name}"),
         }
@@ -552,9 +565,11 @@ fn command(
            *) gitvane_resource_refusal ;; \
          esac; \
          gitvane_profile_refusal() {{ printf '%s\\n' '{APPARMOR_REFUSAL_MARKER} {nonce}' >&2; exit {APPARMOR_REFUSAL_EXIT}; }}; \
+         gitvane_exec_refusal() {{ printf '%s\\n' '{APPARMOR_EXEC_MISSING_MARKER} {nonce}' >&2; exit {APPARMOR_EXEC_MISSING_EXIT}; }}; \
          if [ -e {APPARMOR_ENABLED} ]; then \
            case \"$(cat {APPARMOR_ENABLED})\" in \
-              Y) [ -r {APPARMOR_PROFILES} ] && grep -Fxq '{APPARMOR_PROFILE_LABEL}' {APPARMOR_PROFILES} && [ -x {APPARMOR_EXEC} ] || gitvane_profile_refusal; \
+              Y) [ -r {APPARMOR_PROFILES} ] && grep -Fxq '{APPARMOR_PROFILE_LABEL}' {APPARMOR_PROFILES} || gitvane_profile_refusal; \
+                 [ -x {APPARMOR_EXEC} ] || gitvane_exec_refusal; \
                  {APPARMOR_REQUIRED_ENV}='{APPARMOR_PROFILE_LABEL}'; export {APPARMOR_REQUIRED_ENV}; \
                  {APPARMOR_EXEC} -p {APPARMOR_PROFILE} -- '{executable}' --serve-owned '{runtime}'; status=$?; \
                  if [ \"$status\" -eq 0 ]; then exit 0; fi; \

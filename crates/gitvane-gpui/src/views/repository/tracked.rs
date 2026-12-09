@@ -4,7 +4,7 @@ use shared_errors::Result;
 use super::RepositoryView;
 use super::operations::push_note;
 use crate::copy;
-use crate::jobs::{JobOutcome, discard, is_cancelled, settle, spawn_tracked};
+use crate::jobs::{JobOutcome, discard, is_cancelled, settle, tracked_view};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum LoadKind {
@@ -26,17 +26,9 @@ pub(super) enum LoadKind {
     Leases,
 }
 
-impl RepositoryView {
-    pub(super) fn spawn_tracked<T: 'static>(
-        &self,
-        label: impl Into<Option<&'static str>>,
-        work: impl Future<Output = Result<T>> + 'static,
-        cx: &mut Context<Self>,
-        apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
-    ) {
-        spawn_tracked(self.jobs.clone(), self.messages.clone(), label.into(), work, cx, apply);
-    }
+tracked_view!(RepositoryView);
 
+impl RepositoryView {
     pub(super) fn spawn_single_flight<T: 'static>(
         &mut self,
         kind: LoadKind,

@@ -327,6 +327,26 @@ pub fn spawn_tracked<V: 'static, T: 'static>(
     .detach();
 }
 
+macro_rules! tracked_view {
+    ($view:ty) => {
+        impl $view {
+            pub(crate) fn spawn_tracked<T: 'static>(
+                &self,
+                label: impl Into<Option<&'static str>>,
+                work: impl std::future::Future<Output = shared_errors::Result<T>> + 'static,
+                cx: &mut gpui::Context<Self>,
+                apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut gpui::Context<Self>)
+                + 'static,
+            ) {
+                let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+                $crate::jobs::spawn_tracked(jobs, messages, label.into(), work, cx, apply);
+            }
+        }
+    };
+}
+
+pub(crate) use tracked_view;
+
 pub async fn track_classified<T>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,

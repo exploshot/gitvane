@@ -30,7 +30,7 @@ use crate::element_ids::{
 use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
 };
-use crate::jobs::{BackgroundJobs, JobOutcome, settle, spawn_tracked, track};
+use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, tracked_view};
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, escape_control,
 };
@@ -180,6 +180,8 @@ pub struct ReviewView {
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
+
+tracked_view!(ReviewView);
 
 impl ReviewView {
     pub fn new(
@@ -387,16 +389,6 @@ impl ReviewView {
         if self.drafts.take_reload() {
             self.load_drafts(cx);
         }
-    }
-
-    fn spawn_tracked<T: 'static>(
-        &self,
-        label: impl Into<Option<&'static str>>,
-        work: impl Future<Output = shared_errors::Result<T>> + 'static,
-        cx: &mut Context<Self>,
-        apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut Context<Self>) + 'static,
-    ) {
-        spawn_tracked(self.jobs.clone(), self.messages.clone(), label.into(), work, cx, apply);
     }
 
     fn load_drafts(&mut self, cx: &mut Context<Self>) {

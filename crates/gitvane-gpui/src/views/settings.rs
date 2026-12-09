@@ -940,9 +940,6 @@ impl SettingsView {
         hovered: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.editing.is_some() {
-            return;
-        }
         if hovered {
             self.preview_draft(Some((key, value.to_owned())), cx);
             self.hover_owner = Some(value);
@@ -958,7 +955,7 @@ impl SettingsView {
         let draft = self
             .model
             .row(key)
-            .ok_or(Error::SettingsEdit { key, reason: SettingsEditRejection::StoredValueMissing })
+            .ok_or(SettingsEditRejection::StoredValueMissing)
             .and_then(|row| appearance_draft(row, &text));
         match draft {
             Ok(Some(draft)) => {
@@ -966,16 +963,14 @@ impl SettingsView {
                 self.previewing = true;
             }
             Ok(None) => self.revert_preview(cx),
-            Err(error) => {
+            Err(reason) => {
                 self.revert_preview(cx);
-                if let Error::SettingsEdit { reason, .. } = &error
-                    && !copy::is_incomplete_number(*reason)
-                {
+                if !copy::is_incomplete_number(reason) {
                     self.report(
                         MessageKind::SettingsFailed,
                         Some(key.to_owned()),
-                        copy::settings_rejection_summary(*reason),
-                        copy::labelled(error, text),
+                        copy::settings_rejection_summary(reason),
+                        copy::labelled(Error::SettingsEdit { key, reason }, text),
                         cx,
                     );
                 }

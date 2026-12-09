@@ -45,7 +45,7 @@ pub const SETTINGS_RULE_NONE: &str = "No rules yet. A rule tells the review whic
 pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
 pub const SETTINGS_NUMBER_OUT_OF_RANGE: &str = "The number is outside the allowed range";
 pub const SETTINGS_NUMBER_NOT_PARSABLE: &str = "The value is not a number";
-pub const SETTINGS_ACCENT_INVALID: &str = "The accent is not one of the available colors";
+pub const SETTINGS_VALUE_KIND_MISMATCH: &str = "The value is not one of the available choices";
 pub const SETTINGS_VALUE_MISSING: &str = "The setting has no stored value";
 pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Empty";
 pub const SETTINGS_NO_MATCHES: &str = "No settings match your search.";
@@ -401,9 +401,18 @@ pub fn settings_rejection_summary(reason: SettingsEditRejection) -> &'static str
         SettingsEditRejection::NumberNotParsable
         | SettingsEditRejection::NumberNotWhole
         | SettingsEditRejection::NumberUnitMismatch => SETTINGS_NUMBER_NOT_PARSABLE,
-        SettingsEditRejection::ValueKindMismatch => SETTINGS_ACCENT_INVALID,
         SettingsEditRejection::StoredValueMissing => SETTINGS_VALUE_MISSING,
-        _ => SETTINGS_NUMBER_REJECTED,
+        SettingsEditRejection::ValueKindMismatch => SETTINGS_VALUE_KIND_MISMATCH,
+        SettingsEditRejection::UnknownKey
+        | SettingsEditRejection::WrongScope
+        | SettingsEditRejection::NoRepository
+        | SettingsEditRejection::MissingSlot
+        | SettingsEditRejection::StoredValueMismatch
+        | SettingsEditRejection::ChordConflict
+        | SettingsEditRejection::DerivationNotParsable
+        | SettingsEditRejection::UnknownShortcut
+        | SettingsEditRejection::ChordInvalid
+        | SettingsEditRejection::ChordReserved => SETTINGS_NUMBER_REJECTED,
     }
 }
 

@@ -117,10 +117,7 @@ fn choice_control(
                 Some(color) => pressable(
                     color_swatch(color, selected),
                     control_id,
-                    press_if(
-                        enabled,
-                        typed_click(&handlers.typed, key, Some(option.value().to_owned())),
-                    ),
+                    press_if(enabled, set_click(&handlers.edit, key, SettingValue::Choice(option))),
                 )
                 .when(enabled, |swatch| {
                     swatch.on_hover(hover_preview(&handlers.hover, key, option.value()))

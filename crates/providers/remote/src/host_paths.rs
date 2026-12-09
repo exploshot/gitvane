@@ -3,6 +3,7 @@ use shared_errors::Result;
 use shared_types::remote_catalog::RepositoryGrants;
 use std::cmp::Reverse;
 use std::env::VarError;
+use std::io::ErrorKind;
 use std::path::Path;
 
 const REDACTED_REPOSITORY: &str = "<repository>";
@@ -21,26 +22,55 @@ fn root_form(path: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-fn canonical_root(path: &str) -> Option<String> {
-    std::fs::canonicalize(path)
-        .ok()
-        .and_then(|canonical| canonical.into_os_string().into_string().ok())
-        .and_then(|text| root_form(&text))
+fn canonical_root(path: &str) -> Result<Option<String>> {
+    match std::fs::canonicalize(path) {
+        Ok(canonical) => {
+            let text = canonical
+                .into_os_string()
+                .into_string()
+                .map_err(|_| transport("host path is not valid UTF-8"))?;
+            Ok(root_form(&text))
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(transport("host path cannot be canonicalised")),
+    }
 }
 
 fn quoted_form(text: &str) -> String {
     let mut quoted = String::with_capacity(text.len());
     for byte in text.bytes() {
         match byte {
+            0x07 => quoted.push_str("\\a"),
+            0x08 => quoted.push_str("\\b"),
+            b'\t' => quoted.push_str("\\t"),
+            b'\n' => quoted.push_str("\\n"),
+            0x0b => quoted.push_str("\\v"),
+            0x0c => quoted.push_str("\\f"),
+            b'\r' => quoted.push_str("\\r"),
             b'"' | b'\\' => {
                 quoted.push('\\');
                 quoted.push(char::from(byte));
             }
             0x20..=0x7e => quoted.push(char::from(byte)),
-            other => quoted.push_str(&format!("\\{other:03o}")),
+            other => {
+                quoted.push('\\');
+                for shift in [6, 3, 0] {
+                    quoted.push(char::from(b'0' + ((other >> shift) & 0o7)));
+                }
+            }
         }
     }
     quoted
+}
+
+fn with_quoted_forms(mut paths: Vec<String>) -> Vec<String> {
+    let quoted: Vec<String> = paths.iter().map(|path| quoted_form(path)).collect();
+    paths.extend(quoted);
+    paths.sort_by(|left, right| {
+        Reverse(left.len()).cmp(&Reverse(right.len())).then(left.cmp(right))
+    });
+    paths.dedup();
+    paths
 }
 
 fn continues_component(character: char) -> bool {
@@ -70,7 +100,7 @@ fn redact_path(text: &str, needle: &str, replacement: &str, strip_separator: boo
 
 fn host_homes() -> Result<Vec<String>> {
     match std::env::var(HOME_VARIABLE) {
-        Ok(home) => Ok(root_form(&home).into_iter().chain(canonical_root(&home)).collect()),
+        Ok(home) => Ok(root_form(&home).into_iter().chain(canonical_root(&home)?).collect()),
         Err(VarError::NotPresent) => Ok(Vec::new()),
         Err(VarError::NotUnicode(_)) => Err(transport("host home is not valid UTF-8")),
     }
@@ -81,24 +111,10 @@ impl HostPaths {
         let mut roots = Vec::new();
         for repository in &catalog.repositories {
             roots.extend(root_form(&repository.repository_path));
-            roots.extend(canonical_root(&repository.repository_path));
+            roots.extend(canonical_root(&repository.repository_path)?);
         }
-        let quoted: Vec<String> = roots
-            .iter()
-            .map(|root| quoted_form(root))
-            .filter(|form| !roots.contains(form))
-            .collect();
-        roots.extend(quoted);
-        roots.sort_by(|left, right| {
-            Reverse(left.len()).cmp(&Reverse(right.len())).then(left.cmp(right))
-        });
-        roots.dedup();
-        let mut homes = host_homes()?;
-        homes.sort_by(|left, right| {
-            Reverse(left.len()).cmp(&Reverse(right.len())).then(left.cmp(right))
-        });
-        homes.dedup();
-        Ok(Self { roots, homes })
+        let homes = host_homes()?;
+        Ok(Self { roots: with_quoted_forms(roots), homes: with_quoted_forms(homes) })
     }
 
     pub(crate) fn longest_needle_bytes(&self) -> usize {

@@ -59,7 +59,8 @@ const SCRIPTED_INCARNATION: &str = "scripted-incarnation";
 const SCRIPTED_VERSION: &str = "scripted-version";
 const AFTER_TERMINAL_READ_VALUE: u32 = 2;
 const GRANT: &str = "fixture-grant-one";
-const HOST_REPOSITORY_ROOT: &str = "/fixture/repository";
+const HOST_REPOSITORY_ROOT: &str = "/fixture/repo\tsitory\u{e9}";
+const HOST_REPOSITORY_ROOT_QUOTED: &str = "/fixture/repo\\tsitory\\303\\251";
 const HOST_WORKTREE_RELATIVE: &str = "worktrees/feature";
 const HOST_GRANT: &str = "fixture-host-grant-one";
 const LOWER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION - 1;
@@ -224,7 +225,9 @@ impl ReadHandler for Handler {
                     operation: "fixture",
                     exit_code: 128,
                     stdout: String::new(),
-                    stderr: format!("fatal: cannot lock {HOST_REPOSITORY_ROOT}/.git/index.lock"),
+                    stderr: format!(
+                        "fatal: cannot lock {HOST_REPOSITORY_ROOT}/.git/index.lock \"{HOST_REPOSITORY_ROOT_QUOTED}/x\""
+                    ),
                 });
             }
             Operation::OccupiedMutation { .. } => {
@@ -2472,6 +2475,7 @@ async fn remote_git_exit_and_occupied_refusal_carry_no_host_path() -> TestResult
     let exit = git.error.git_exit.as_ref().ok_or("missing git exit")?;
     assert!(!exit.stderr.is_empty());
     assert!(exit.stderr.contains(".git/index.lock"));
+    assert!(!exit.stderr.contains("sitory"), "{}", exit.stderr);
     let refusal = occupied.error.data.as_ref().ok_or("missing occupied payload")?;
     assert_eq!(refusal.worktree, HOST_WORKTREE_RELATIVE);
     for failure in [&git, &occupied] {

@@ -24,6 +24,8 @@ const SOCKET_NAME: &str = "conflict-agent-host.sock";
 const OWNER_MARKER_NAME: &str = "conflict-agent-host.active";
 const HOST_LOCK_NAME: &str = "conflict-agent-host.lock";
 const HOST_LOCK_MODE: u32 = 0o600;
+const FILE_PERMISSION_MASK: u32 = 0o777;
+const OWNER_MARKER_STAGING_NAME: &str = "conflict-agent-host.active.tmp";
 const HOST_LOCK_WAIT: Duration = Duration::from_secs(10);
 const HOST_LOCK_POLL: Duration = Duration::from_millis(5);
 const HOST_REQUIRED: &str = "persistent conflict agent run host";
@@ -204,20 +206,14 @@ pub fn start(
         Err(_) => return Err(unavailable()),
     }
     let identity = agents::current_process_identity_json().map_err(|_| unavailable())?;
-    let mut marker_file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&marker)
-        .map_err(|_| unavailable())?;
-    std::io::Write::write_all(&mut marker_file, identity.as_bytes()).map_err(|_| unavailable())?;
+    write_marker(data_dir, &marker, identity.as_bytes())?;
     let listener = match std::os::unix::net::UnixListener::bind(&path) {
         Ok(listener) => listener,
-        Err(_) => {
-            std::fs::remove_file(&marker).map_err(|_| unavailable())?;
-            return Err(unavailable());
-        }
+        Err(_) => return Err(abandon_start(&[&marker])),
     };
-    listener.set_nonblocking(true).map_err(|_| unavailable())?;
+    if listener.set_nonblocking(true).is_err() {
+        return Err(abandon_start(&[&path, &marker]));
+    }
     let task = runtime.spawn(async move {
         let listener = match UnixListener::from_std(listener) {
             Ok(listener) => listener,
@@ -246,6 +242,34 @@ pub fn start(
     Ok(HostHandle { path, marker, task })
 }
 
+fn write_marker(data_dir: &Path, marker: &Path, identity: &[u8]) -> Result<()> {
+    let staging = data_dir.join(OWNER_MARKER_STAGING_NAME);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .mode(HOST_LOCK_MODE)
+        .open(&staging)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, identity))
+        .and_then(|()| std::fs::rename(&staging, marker));
+    if written.is_err() {
+        return Err(abandon_start(&[&staging, marker]));
+    }
+    Ok(())
+}
+
+fn abandon_start(files: &[&Path]) -> Error {
+    for file in files {
+        if let Err(error) = std::fs::remove_file(file)
+            && error.kind() != ErrorKind::NotFound
+        {
+            eprintln!("conflict agent host start cleanup failed: {error}");
+        }
+    }
+    unavailable()
+}
+
 struct HostLock(std::fs::File);
 
 impl HostLock {
@@ -255,9 +279,17 @@ impl HostLock {
             .write(true)
             .create(true)
             .truncate(false)
+            .custom_flags(libc::O_NOFOLLOW)
             .mode(HOST_LOCK_MODE)
             .open(data_dir.join(HOST_LOCK_NAME))
             .map_err(|_| unavailable())?;
+        let metadata = file.metadata().map_err(|_| unavailable())?;
+        if !metadata.is_file()
+            || metadata.uid() != unsafe { libc::geteuid() }
+            || metadata.mode() & FILE_PERMISSION_MASK != HOST_LOCK_MODE
+        {
+            return Err(unavailable());
+        }
         let deadline = std::time::Instant::now() + HOST_LOCK_WAIT;
         loop {
             if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
@@ -286,7 +318,10 @@ fn owner_proven_dead(marker: &Path) -> Result<bool> {
     let limit =
         u64::try_from(agents::PROCESS_IDENTITY_JSON_MAX_BYTES).map_err(|_| unavailable())?;
     std::io::Read::read_to_string(&mut std::io::Read::take(file, limit + 1), &mut identity)
-        .map_err(|_| unavailable())?;
+        .map_err(|error| match error.kind() {
+            ErrorKind::InvalidData => Error::AgentLeaseOwnerStale,
+            _ => unavailable(),
+        })?;
     agents::process_identity_live_json(&identity)
         .map(|live| !live)
         .map_err(|_| Error::AgentLeaseOwnerStale)

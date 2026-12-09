@@ -64,29 +64,29 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette,
     CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
-    CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal, ContextAction,
-    ContextIntent, ContextLoad, ContextMenu, DependencyConfigDialog, DependencyInsightsModel,
-    DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus,
-    DiscardTarget, DivergenceKey, FileLocation, FindState, GraphColumn, GraphColumns, GraphHover,
-    GraphInsights, GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip,
-    HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill,
-    IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel,
-    LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
-    MenuHighlight, OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD, PageEffect,
-    PageRequest, PaletteStep, PurgeAction, RebaseDraft, RefRowView, RefSection, RefSectionKind,
-    ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
-    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
-    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
-    SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
-    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention,
-    StackModel, StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu,
-    TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
-    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, current_worktree,
-    message_notices, next_hit, reorder_block, row_scroll_offset_px, saved_view_id, short_oid,
-    sidebar_sections, sidebar_stops, stash_label, tracker_index, unavailable_line,
-    watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    CompareField, CompareFiles, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
+    ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyConfigDialog,
+    DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffMode,
+    DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey, FileLocation, FindState,
+    GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView,
+    GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind,
+    InsightsModel, IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
+    LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel,
+    ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction, OperationsModel,
+    OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest, PaletteStep, PurgeAction,
+    RangeSummary, RebaseDraft, RefRowView, RefSection, RefSectionKind, ReleaseModel,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
+    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
+    RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT,
+    SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel,
+    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention, StackModel,
+    StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu, TaskBase,
+    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
+    WorktreeReadout, WorktreeRowView, commit_prefix, current_worktree, message_notices, next_hit,
+    reorder_block, row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, sidebar_stops,
+    stash_label, tracker_index, unavailable_line, watch_start_effect, with_saved_views,
+    with_worktree_readouts, worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Unavailable};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
@@ -252,6 +252,7 @@ pub struct RepositoryView {
     compare_form: CompareForm,
     compare_subject: Option<String>,
     compare_file: Option<usize>,
+    compare_files: CompareFiles,
     card: CommitCard,
     issue_card: CommitCard,
     pill_card: CommitCard,
@@ -445,6 +446,7 @@ impl RepositoryView {
             compare_form: CompareForm::default(),
             compare_subject: None,
             compare_file: None,
+            compare_files: CompareFiles::default(),
             card: CommitCard::default(),
             issue_card: CommitCard::default(),
             pill_card: CommitCard::default(),
@@ -1944,12 +1946,81 @@ impl RepositoryView {
     fn load_compare(&mut self, subject: String, old: String, new: String, cx: &mut Context<Self>) {
         self.dependencies_mut(DiffSlot::History).set_commit(&new, std::slice::from_ref(&old));
         self.compare_file = None;
-        let loading = self.runtime.compare_diff(self.path.clone(), old, new);
-        self.load_diff_with(&subject, loading, DiffSlot::History, cx);
+        let generation = self.compare_files.begin(&subject);
+        self.diff.begin(&subject);
         self.compare_subject = Some(subject);
+        let loading = self.runtime.compare_files(self.path.clone(), old, new);
+        self.spawn_single_flight(
+            LoadKind::Diff { review: false },
+            copy::JOB_LOADING_DIFF,
+            loading,
+            cx,
+            move |view, outcome, cx| view.apply_compare_files(generation, outcome, cx),
+        );
+    }
+
+    fn apply_compare_files(
+        &mut self,
+        generation: u64,
+        outcome: Result<RangeSummary>,
+        cx: &mut Context<Self>,
+    ) {
+        match self.compare_files.apply(generation, outcome) {
+            Some(Ok(())) if self.compare_files.entries().is_empty() => {
+                let generation = self.diff.generation();
+                self.diff.apply(generation, Ok(Vec::new()));
+            }
+            Some(Ok(())) => {
+                self.load_compare_stats(generation, cx);
+                self.load_dependencies(DiffSlot::History, cx);
+                self.select_compare_file(0, cx);
+            }
+            Some(Err(error)) => {
+                self.diff.fail();
+                push_note(&self.messages, copy::DIFF_LOAD_FAILED, Some(error.to_string()), cx);
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    fn load_compare_stats(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(target) = self.compare_files.target().cloned() else {
+            return;
+        };
+        let loading = self.runtime.diff_stats(self.path.clone(), target);
+        self.spawn_tracked(copy::JOB_LOADING_STATS, loading, cx, move |view, outcome, cx| {
+            if let Some(Err(error)) = view.compare_files.apply_stats(generation, outcome) {
+                push_note(&view.messages, copy::DETAIL_STATS_FAILED, Some(error.to_string()), cx);
+            }
+        });
+    }
+
+    pub(super) fn range_files(&self) -> Option<&CompareFiles> {
+        let files = &self.compare_files;
+        (self.comparing() && files.target().is_some()).then_some(files)
     }
 
     fn select_compare_file(&mut self, index: usize, cx: &mut Context<Self>) {
+        let range =
+            self.range_files().map(|range| (range.request(index), range.subject().to_owned()));
+        if let Some((request, subject)) = range {
+            let Some((target, file)) = request else {
+                push_note(&self.messages, copy::DETAIL_FILE_NOT_IN_DIFF, None, cx);
+                return;
+            };
+            self.compare_file = Some(index);
+            let loading = self.runtime.file_diff(
+                self.path.clone(),
+                target,
+                file,
+                self.diff.ignore_whitespace(),
+            );
+            self.load_diff_with(&subject, loading, DiffSlot::History, cx);
+            self.select_dependency_file();
+            cx.notify();
+            return;
+        }
         let Some(title) = self.diff.file_titles().nth(index).cloned() else {
             push_note(&self.messages, copy::DETAIL_FILE_NOT_IN_DIFF, None, cx);
             return;
@@ -1962,8 +2033,12 @@ impl RepositoryView {
 
     fn diff_file_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let on_select: ActionHandler<usize> = Self::bind(&cx.entity(), Self::select_compare_file);
+        let entries = match self.range_files() {
+            Some(range) => range.entries(),
+            None => self.diff.file_entries(),
+        };
         div().id(COMPARE_FILES_ID).overflow_y_scroll().child(file_selector(
-            self.diff.file_entries(),
+            entries,
             self.compare_file,
             compare_file_id,
             std::convert::identity,
@@ -2149,10 +2224,9 @@ impl RepositoryView {
         if self.diff.mode() == DiffMode::File && self.revision_file().is_some() {
             self.load_file_view(path.clone(), sha.clone(), cx);
         }
-        let loading = self.runtime.commit_file_diff(
+        let loading = self.runtime.file_diff(
             self.path.clone(),
-            sha,
-            parents,
+            commit_diff_target(&sha, &parents),
             path,
             self.diff.ignore_whitespace(),
         );
@@ -2209,7 +2283,11 @@ impl RepositoryView {
 
     fn toggle_whitespace(&mut self, cx: &mut Context<Self>) {
         self.diff.toggle_ignore_whitespace();
-        if let Some((path, _)) = self.revision_file() {
+        if self.range_files().is_some() {
+            if let Some(index) = self.compare_file {
+                self.select_compare_file(index, cx);
+            }
+        } else if let Some((path, _)) = self.revision_file() {
             self.load_commit_file(path, cx);
         }
         cx.notify();
@@ -2228,7 +2306,10 @@ impl RepositoryView {
         self.reload_blame(cx);
         self.open_diff(cx);
         if self.comparing() {
-            self.scroll_to_file(&title, cx);
+            match self.range_files().and_then(|range| range.position(&title)) {
+                Some(index) => self.select_compare_file(index, cx),
+                None => self.scroll_to_file(&title, cx),
+            }
         } else {
             self.load_commit_file(path, cx);
         }
@@ -2240,6 +2321,8 @@ impl RepositoryView {
         let short = short_oid(sha);
         self.dependencies_mut(DiffSlot::History).set_commit(sha, &parents);
         self.dismiss_dependency_card();
+        self.compare_subject = None;
+        self.compare_files.cancel();
         self.diff.begin(&short);
     }
 
@@ -3292,6 +3375,9 @@ impl RepositoryView {
     }
 
     fn switcher_enter(&mut self, menu: SwitcherMenu, cx: &mut Context<Self>) {
+        if menu == SwitcherMenu::Branch && self.ref_actions_pending() {
+            return;
+        }
         let entries = self.switcher_entries(menu);
         let Some(entry) = self
             .switcher_search
@@ -4491,14 +4577,11 @@ impl RepositoryView {
                 })
             }
             _ => {
-                let files = (history
-                    && self.comparing()
-                    && self.diff.status() == DiffStatus::Ready)
-                    .then(|| {
-                        self.diff_file_list(cx)
-                            .flex_none()
-                            .max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
-                    });
+                let listed =
+                    self.range_files().is_some() || self.diff.status() == DiffStatus::Ready;
+                let files = (history && self.comparing() && listed).then(|| {
+                    self.diff_file_list(cx).flex_none().max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
+                });
                 let detail_pane = self.dependency_detail_pane(cx);
                 let banner = self.dependency_banner(cx);
                 if files.is_none() && detail_pane.is_none() && banner.is_none() {

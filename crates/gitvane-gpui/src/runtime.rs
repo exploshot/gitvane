@@ -163,7 +163,7 @@ use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     AccountViews, FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange,
     PageRequest, PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget,
-    RepositoryData, ReviewMarksSnapshot, ReviewTarget, StackOutcome, StackPlan,
+    RangeSummary, RepositoryData, ReviewMarksSnapshot, ReviewTarget, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::ProviderRequestMode;
@@ -674,13 +674,12 @@ impl DashboardRuntime {
     pub fn from_session(handle: Handle, session: Arc<DashboardSession>) -> Self {
         let clones =
             LocalClones::new(LocalCloneRegistry::new(session.repository_scope()), session.store());
-        let hub = session.watch_hub(&handle);
         Self::new(
             handle,
             session.service().clone(),
             session.reopen(),
             Arc::new(SessionActions(Arc::clone(&session))),
-            hub,
+            session.watch_hub(),
         )
         .with_clones(clones)
     }
@@ -848,7 +847,7 @@ pub enum PolicyOutcome {
 impl RepositoryRuntime {
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
         Self {
-            watches: session.watch_hub(&handle),
+            watches: session.watch_hub(),
             handle,
             session,
             remote: None,
@@ -2257,7 +2256,9 @@ impl RepositoryRuntime {
                     stack_panel::restore_backup(&session, path, operation_id).await?;
                 }
                 StackPlan::RefreshCheckout(operation_id) => {
-                    stack_panel::refresh_checkouts(&session, path, operation_id).await?;
+                    let refresh =
+                        stack_panel::refresh_checkouts(&session, path, operation_id).await?;
+                    return Ok(StackOutcome::CheckoutsRefreshed(refresh.refreshed_checkouts.len()));
                 }
                 StackPlan::Adopt(candidate_id, into_stack_id) => {
                     stack_panel::adopt_candidate(&session, path, candidate_id, into_stack_id)
@@ -2572,17 +2573,15 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn commit_file_diff(
+    pub fn file_diff(
         &self,
         path: PathBuf,
-        sha: String,
-        parents: Vec<String>,
+        target: DiffTarget,
         file: String,
         ignore_whitespace: bool,
     ) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {
-            let target = commit_diff_target(&sha, &parents);
             let read = ReadOperation::DiffPath { target, path: file.clone(), ignore_whitespace };
             let files = session.load(path, read).await?.into_diff_path()?;
             files
@@ -2613,12 +2612,12 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn compare_diff(
+    pub fn compare_files(
         &self,
         path: PathBuf,
         old_sha: String,
         new_sha: String,
-    ) -> RuntimeFuture<Vec<DiffFile>> {
+    ) -> RuntimeFuture<RangeSummary> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let resolve = |revision: String| {
@@ -2627,7 +2626,9 @@ impl RepositoryRuntime {
             let old_sha = resolve(old_sha).await?.into_resolve_revision()?;
             let new_sha = resolve(new_sha).await?.into_resolve_revision()?;
             let target = DiffTarget::TreeToTree { old_sha, new_sha };
-            session.load(path, ReadOperation::Diff { target }).await?.into_diff()
+            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
+            let files = session.load(path, read).await?.into_diff_files()?;
+            Ok(RangeSummary { target, files })
         })
     }
 

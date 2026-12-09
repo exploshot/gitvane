@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agents::{LeaseService, SystemLeaseClock};
@@ -92,7 +92,7 @@ pub struct DashboardSession {
     restoration: watch::Sender<GrantRestoration>,
     restore_timeout: Duration,
     statuses: StatusCoalescer,
-    watches: OnceLock<RepositoryWatchHub>,
+    watches: RepositoryWatchHub,
 }
 
 fn remote_endpoint(path: &Path) -> Option<String> {
@@ -196,10 +196,11 @@ impl DashboardSession {
                 cache,
                 Arc::clone(&scope),
                 scheduler.as_ref().clone(),
-                runtime,
+                runtime.clone(),
                 Arc::new(|_| Ok(())),
             ))),
         };
+        let watches = RepositoryWatchHub::new(runtime);
         let source = RuntimeDashboardSource {
             store: Arc::clone(&store),
             scope: Arc::clone(&scope),
@@ -227,7 +228,7 @@ impl DashboardSession {
             restoration,
             restore_timeout,
             statuses: StatusCoalescer::default(),
-            watches: OnceLock::new(),
+            watches,
         })
     }
 
@@ -556,8 +557,8 @@ impl DashboardSession {
         &self.service
     }
 
-    pub fn watch_hub(&self, handle: &tokio::runtime::Handle) -> RepositoryWatchHub {
-        self.watches.get_or_init(|| RepositoryWatchHub::new(handle.clone())).clone()
+    pub fn watch_hub(&self) -> RepositoryWatchHub {
+        self.watches.clone()
     }
 
     pub fn reopen(&self) -> Arc<RemoteReopen> {

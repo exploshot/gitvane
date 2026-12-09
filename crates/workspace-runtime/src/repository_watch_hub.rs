@@ -21,6 +21,14 @@ struct Fan {
     ended: bool,
 }
 
+impl Fan {
+    fn deliver(&mut self, event: &RepositoryWatchEvent, end: bool) {
+        self.ended |= end;
+        let ended = self.ended;
+        self.sinks.retain(|_, sink| sink.send(event.clone()).is_ok() && !ended);
+    }
+}
+
 struct Entry {
     service: RepositoryWatchService,
     fan: Arc<Mutex<Fan>>,
@@ -31,13 +39,18 @@ struct Entry {
 impl Entry {
     fn new() -> Arc<Self> {
         let fan = Arc::<Mutex<Fan>>::default();
-        let fanned = Arc::clone(&fan);
-        let service = RepositoryWatchService::new(move |event| {
-            let mut fan = fanned.blocking_lock();
-            fan.ended |= event.unavailable_reason.is_some();
-            let ended = fan.ended;
-            fan.sinks.retain(|_, sink| sink.send(event.clone()).is_ok() && !ended);
-            Ok(())
+        let service = RepositoryWatchService::new({
+            let fanned = Arc::clone(&fan);
+            move |event| {
+                fanned.blocking_lock().deliver(&event, event.unavailable_reason.is_some());
+                Ok(())
+            }
+        })
+        .with_exit_report({
+            let fanned = Arc::clone(&fan);
+            move |event| {
+                fanned.blocking_lock().deliver(&event, true);
+            }
         });
         Arc::new(Self { service, fan, holders: AtomicUsize::default(), started: Mutex::default() })
     }

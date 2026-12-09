@@ -236,6 +236,7 @@ impl RepositoryView {
         let subject = copy::workdir_compare_subject(&short_oid(&sha));
         self.dependencies_mut(DiffSlot::History).clear();
         self.compare_file = None;
+        self.compare_files.cancel();
         let loading =
             self.runtime.working_diff(self.path.clone(), DiffTarget::TreeToWorkdir { sha });
         self.load_diff_with(&subject, loading, DiffSlot::History, cx);
@@ -247,6 +248,7 @@ impl RepositoryView {
         let subject = copy::worktree_wip_subject(&target);
         self.dependencies_mut(DiffSlot::History).clear();
         self.compare_file = None;
+        self.compare_files.cancel();
         let loading = self.runtime.worktree_wip_diff(PathBuf::from(path), target);
         self.load_diff_with(&subject, loading, DiffSlot::History, cx);
         self.compare_subject = Some(subject);

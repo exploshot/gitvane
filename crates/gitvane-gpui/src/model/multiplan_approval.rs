@@ -184,10 +184,10 @@ impl MultiplanApprovalView {
 }
 
 pub fn ensure_pull_request_created(created: &CreatedPullRequest) -> Result<()> {
-    if created.confirmed {
-        Ok(())
-    } else {
-        Err(invalid(created.detail.as_deref().unwrap_or(copy::MULTIPLAN_OPEN_PR_FAILED)))
+    match (created.confirmed, created.detail.as_deref()) {
+        (true, _) => Ok(()),
+        (false, Some(detail)) => Err(invalid(detail)),
+        (false, None) => Err(invalid(copy::MULTIPLAN_OPEN_PR_FAILED)),
     }
 }
 

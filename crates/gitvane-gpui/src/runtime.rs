@@ -29,9 +29,7 @@ use gitvane_core::issue_intake::{
 };
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
-use gitvane_core::multiplan_pull_request::{
-    BranchPullRequest, DEFAULT_REMOTE_NAME, LinkedBranchRepository,
-};
+use gitvane_core::multiplan_pull_request::PlannedPullRequest;
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
@@ -986,24 +984,13 @@ impl RepositoryRuntime {
                 &content_hash,
             )
             .await?;
-            let repository = LinkedBranchRepository::resolve(
-                &store,
-                std::path::Path::new(&target.repository_path),
-            )
-            .await?;
-            repository
-                .create_pull_request(
-                    &store,
-                    None,
-                    BranchPullRequest {
-                        head_branch: target.head_branch,
-                        base_branch: None,
-                        title: target.title,
-                        body: String::new(),
-                        draft: false,
-                        remote_name: DEFAULT_REMOTE_NAME,
-                    },
-                )
+            let path = std::path::PathBuf::from(&target.repository_path);
+            let planned = PlannedPullRequest::resolve(&store, target, None).await?;
+            let prepared = planned.prepare(&store, None, None, String::new(), false).await?;
+            prepared
+                .create(&store, |operation| {
+                    session.stack_mutation(path, MutationInterruption::Unsupported, operation)
+                })
                 .await
         })
     }

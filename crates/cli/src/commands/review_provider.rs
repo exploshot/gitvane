@@ -4,6 +4,7 @@ use std::sync::Arc;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Subcommand;
 use gitvane_core::ci_finished::{CiFinished, ci_finished};
+use gitvane_core::guarded_pull_request::{REPOSITORY_MISMATCH, guarded_provider_write};
 use gitvane_core::provider_commands::{
     ProviderCommandSource, get_provider_job_log_impl, get_provider_review_impl,
     load_provider_review_events_impl, load_provider_review_page_impl, submit_provider_review_impl,
@@ -30,7 +31,6 @@ use super::review_provider_comment::{self, CommentWriteCommand};
 const INVALID_REPOSITORY: &str = "provider review repository is invalid";
 const INVALID_SUBMISSION: &str = "provider review submission is invalid";
 const INVALID_JOB_LOG: &str = "provider review job log request is invalid";
-const REPOSITORY_MISMATCH: &str = "provider review repository does not match the linked checkout";
 const SUBMISSION_CONFIRMATION_INVALID: &str = "provider review confirmation token is invalid";
 const SUBMISSION_CONFIRMATION_MISMATCH: &str =
     "provider review confirmation token names another submission";
@@ -230,29 +230,10 @@ where
     T: Serialize + Clone + Send + 'static,
     Fut: std::future::Future<Output = Result<T, Error>>,
 {
-    local
-        .stack_mutation(MutationInterruption::Unsupported, move |_, context| {
-            context.checkpoint()?;
-            let _guard = gitvane_core::stack_journal::block_on(
-                sql.lock_provider_repository(expected_link.provider_repository_id.clone()),
-            )?;
-            let current_link = gitvane_core::stack_journal::block_on(
-                sql.find_repository_provider_link_by_local_repository(
-                    expected_link.local_repository_id.clone(),
-                ),
-            )?;
-            let current_repository = gitvane_core::stack_journal::block_on(
-                sql.find_provider_repository(expected_link.provider_repository_id.clone()),
-            )?;
-            if current_link.as_ref() != Some(&expected_link)
-                || current_repository.as_ref() != Some(&cached)
-            {
-                return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() });
-            }
-            context.checkpoint()?;
-            gitvane_core::stack_journal::block_on(write())
-        })
-        .await
+    guarded_provider_write(sql, expected_link, cached, write, |operation| {
+        local.stack_mutation(MutationInterruption::Unsupported, operation)
+    })
+    .await
 }
 
 pub async fn submit_confirmed<S: ProviderCommandSource + 'static>(
@@ -286,24 +267,12 @@ pub(crate) async fn linked_repository_link(
     local: &Local,
     cached: &store::ProviderRepositoryRecord,
 ) -> Result<store::RepositoryProviderLinkRecord, Failure> {
-    let admission = local.admission()?;
-    let expected_link = sql
-        .find_repository_provider_link_by_provider_repository(cached.id.clone())
-        .await?
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?;
-    let expected_local = sql
-        .find_repository(expected_link.local_repository_id.clone())
-        .await?
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?;
-    if expected_local.canonical_git_dir.as_str()
-        != admission
-            .common()
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?
-    {
-        return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() }.into());
-    }
-    Ok(expected_link)
+    Ok(gitvane_core::guarded_pull_request::linked_repository_link(
+        sql,
+        local.admission()?.common(),
+        cached,
+    )
+    .await?)
 }
 
 pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Output, Failure> {

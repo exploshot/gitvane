@@ -1,91 +1,89 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use providers::contract::auth::ApiToken;
-use shared_errors::{Error, PullRequestStartRejection, Result};
+use shared_errors::{PullRequestStartRejection, Result};
 use shared_types::provider::ProviderProfile;
 use store::SqlStore;
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::multiplan_actions::OpenPullRequestTarget;
 
-use crate::cli_provider::{
-    CreatedPullRequest, LinkedAccount, PullRequestCreation, resolve_linked_account,
-};
+use crate::cli_provider::{LinkedAccount, resolve_linked_account};
+use crate::guarded_pull_request::{LOCAL_REF_PREFIX, PreparedPullRequest, PullRequestProposal};
 use crate::repository_provider_links::{
-    RemoteBranchReviewSnapshotOutcome, repository_link_discovery, require_remote_url_linked,
-    snapshot_remote_branch_review_at, start_refused,
+    RepositoryLinkDiscovery, repository_link_discovery, start_refused,
 };
 
-pub const DEFAULT_REMOTE_NAME: &str = "origin";
-const REMOTE_REF_PREFIX: &str = "refs/remotes";
-const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
-const SNAPSHOT_OPERATION: &str = "multiplan_remote_branch_snapshot";
+const HEAD_OPERATION: &str = "multiplan_head_resolution";
 
-pub struct BranchPullRequest<'a> {
-    pub head_branch: String,
-    pub base_branch: Option<String>,
-    pub title: String,
-    pub body: String,
-    pub draft: bool,
-    pub remote_name: &'a str,
-}
-
-pub struct LinkedBranchRepository {
+pub struct PlannedPullRequest {
     linked: LinkedAccount,
     canonical_git_dir: PathBuf,
+    remote_name: String,
+    target: OpenPullRequestTarget,
 }
 
-impl LinkedBranchRepository {
-    pub async fn resolve(sql: &SqlStore, repository_path: &Path) -> Result<Self> {
-        let checkout = repository_path
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
-        let canonical_git_dir = git_engine::repository_identity(checkout)?;
-        let discovery = repository_link_discovery(repository_path, &canonical_git_dir)?;
-        let linked = resolve_linked_account(sql, discovery).await?;
-        Ok(Self { linked, canonical_git_dir })
+fn linked_remote_name(
+    discovery: &RepositoryLinkDiscovery,
+    linked: &LinkedAccount,
+) -> Result<String> {
+    discovery
+        .identities
+        .iter()
+        .find(|identity| {
+            identity.full_path == linked.full_path && identity.host == linked.account.host.as_str()
+        })
+        .map(|identity| identity.remote_name.clone())
+        .ok_or_else(|| start_refused(PullRequestStartRejection::RemoteNotLinked))
+}
+
+impl PlannedPullRequest {
+    pub async fn resolve(
+        sql: &SqlStore,
+        target: OpenPullRequestTarget,
+        remote_name: Option<String>,
+    ) -> Result<Self> {
+        let canonical_git_dir = git_engine::repository_identity(&target.repository_path)?;
+        let discovery = repository_link_discovery(
+            std::path::Path::new(&target.repository_path),
+            &canonical_git_dir,
+        )?;
+        let linked = resolve_linked_account(sql, discovery.clone()).await?;
+        let remote_name = match remote_name {
+            Some(name) => name,
+            None => linked_remote_name(&discovery, &linked)?,
+        };
+        Ok(Self { linked, canonical_git_dir, remote_name, target })
     }
 
     pub fn profile(&self) -> &ProviderProfile {
         &self.linked.profile
     }
 
-    pub async fn create_pull_request(
-        &self,
+    pub async fn prepare(
+        self,
         sql: &SqlStore,
         token: Option<ApiToken>,
-        request: BranchPullRequest<'_>,
-    ) -> Result<CreatedPullRequest> {
-        let connection = self.linked.connect(token)?;
-        let base_branch = match request.base_branch {
-            Some(base) => base,
-            None => self.linked.default_branch(sql, &connection).await?,
-        };
-        if request.head_branch == base_branch {
-            return Err(start_refused(PullRequestStartRejection::DefaultBranch));
-        }
-        let remote_ref =
-            format!("{REMOTE_REF_PREFIX}/{}/{}", request.remote_name, request.head_branch);
-        let canonical = self.canonical_git_dir.clone();
-        let snapshot = run_blocking(SNAPSHOT_OPERATION, move || {
-            snapshot_remote_branch_review_at(&canonical, remote_ref)
+        base_branch: Option<String>,
+        body: String,
+        draft: bool,
+    ) -> Result<PreparedPullRequest> {
+        let repository = self.target.repository_path;
+        let revision = format!("{LOCAL_REF_PREFIX}/{}", self.target.head_branch);
+        let head_oid = run_blocking(HEAD_OPERATION, move || {
+            git_engine::resolve_revision(&repository, &revision)
         })
         .await?;
-        let RemoteBranchReviewSnapshotOutcome::Snapshot(snapshot) = snapshot else {
-            return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
-        };
-        require_remote_url_linked(
-            &snapshot.remote_url,
-            self.linked.account.host.as_str(),
-            &self.linked.account.origin,
-            &self.linked.full_path,
-        )?;
-        let creation = PullRequestCreation {
-            head_branch: request.head_branch,
+        let proposal = PullRequestProposal {
+            head_branch: self.target.head_branch,
+            head_oid,
             base_branch,
-            head_oid: snapshot.observed_oid,
-            title: request.title,
-            body: request.body,
-            draft: request.draft,
+            stack_parent: self.target.stack_parent_branch,
+            remote_name: self.remote_name,
+            title: self.target.title,
+            body,
+            draft,
         };
-        self.linked.create_pull_request(sql, &connection, &creation).await
+        PreparedPullRequest::prepare(sql, self.linked, token, self.canonical_git_dir, proposal)
+            .await
     }
 }

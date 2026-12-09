@@ -31,6 +31,7 @@ const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 pub struct OpenPullRequestTarget {
     pub repository_path: String,
     pub head_branch: String,
+    pub stack_parent_branch: Option<String>,
     pub title: String,
 }
 
@@ -299,18 +300,34 @@ pub async fn open_pull_request_target(
     if pr.repository_state != MultiplanRepositoryState::Available {
         return Err(refused(MultiplanRejection::RepositoryUnavailable));
     }
-    let head_branch = match &pr.source {
+    let stack_parent_branch =
+        stack_parent(&snapshot, pr).map(local_branch_name).transpose()?.map(str::to_owned);
+    Ok(OpenPullRequestTarget {
+        repository_path: repository_path(store, &pr.repository_id).await?,
+        head_branch: local_branch_name(pr)?.to_owned(),
+        stack_parent_branch,
+        title: pr.title.clone(),
+    })
+}
+
+fn local_branch_name(pr: &MultiplanPr) -> Result<&str> {
+    match &pr.source {
         MultiplanPrSource::Local { branch_ref } => branch_ref
             .strip_prefix(LOCAL_BRANCH_PREFIX)
             .filter(|name| valid_branch_name(name))
-            .ok_or_else(|| refused(MultiplanRejection::InvalidState))?,
-        MultiplanPrSource::Provider { .. } => {
-            return Err(refused(MultiplanRejection::InvalidState));
-        }
-    };
-    Ok(OpenPullRequestTarget {
-        repository_path: repository_path(store, &pr.repository_id).await?,
-        head_branch: head_branch.to_owned(),
-        title: pr.title.clone(),
-    })
+            .ok_or_else(|| refused(MultiplanRejection::InvalidState)),
+        MultiplanPrSource::Provider { .. } => Err(refused(MultiplanRejection::InvalidState)),
+    }
+}
+
+fn stack_parent<'a>(snapshot: &'a MultiplanSnapshot, pr: &MultiplanPr) -> Option<&'a MultiplanPr> {
+    let (stack, position) = pr.stack_id.as_ref().zip(pr.stack_position)?;
+    snapshot
+        .prs
+        .iter()
+        .filter(|other| other.stack_id.as_ref() == Some(stack))
+        .filter(|other| {
+            other.stack_position.is_some_and(|other_position| other_position < position)
+        })
+        .max_by_key(|other| other.stack_position)
 }

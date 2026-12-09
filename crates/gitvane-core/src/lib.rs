@@ -20,6 +20,7 @@ pub mod flow_start;
 pub mod inbox_filters;
 pub mod issue_intake;
 pub mod issue_previews;
+pub mod guarded_pull_request;
 pub mod issue_references;
 pub mod issue_trackers;
 pub mod live_jobs;

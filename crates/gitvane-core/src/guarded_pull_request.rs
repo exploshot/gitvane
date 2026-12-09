@@ -1,0 +1,180 @@
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use providers::contract::auth::ApiToken;
+use shared_errors::{Error, PullRequestStartRejection, Result};
+use shared_types::RemoteBranchReviewUnavailableReason;
+use store::{ProviderRepositoryRecord, RepositoryProviderLinkRecord, SqlStore};
+use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::jobs::JobContext;
+
+use crate::cli_provider::{
+    CreatedPullRequest, HeadlessConnection, LinkedAccount, PullRequestCreation,
+};
+use crate::repository_provider_links::{
+    RemoteBranchReviewSnapshotOutcome, require_remote_url_linked, snapshot_remote_branch_review_at,
+    start_refused,
+};
+use crate::stack_journal::block_on;
+
+pub const LOCAL_REF_PREFIX: &str = "refs/heads";
+pub const REPOSITORY_MISMATCH: &str =
+    "provider review repository does not match the linked checkout";
+const REMOTE_REF_PREFIX: &str = "refs/remotes";
+const SNAPSHOT_OPERATION: &str = "pull_request_remote_branch_snapshot";
+
+pub type GuardedOperation<T> = Box<dyn FnOnce(PathBuf, JobContext) -> Result<T> + Send>;
+
+pub struct PullRequestProposal {
+    pub head_branch: String,
+    pub head_oid: String,
+    pub base_branch: Option<String>,
+    pub stack_parent: Option<String>,
+    pub remote_name: String,
+    pub title: String,
+    pub body: String,
+    pub draft: bool,
+}
+
+pub struct PreparedPullRequest {
+    linked: LinkedAccount,
+    connection: HeadlessConnection,
+    creation: PullRequestCreation,
+    canonical_git_dir: PathBuf,
+}
+
+pub async fn linked_repository_link(
+    sql: &SqlStore,
+    canonical_git_dir: &Path,
+    cached: &ProviderRepositoryRecord,
+) -> Result<RepositoryProviderLinkRecord> {
+    let mismatch = || Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() };
+    let link = sql
+        .find_repository_provider_link_by_provider_repository(cached.id.clone())
+        .await?
+        .ok_or_else(mismatch)?;
+    let local =
+        sql.find_repository(link.local_repository_id.clone()).await?.ok_or_else(mismatch)?;
+    if canonical_git_dir.to_str() != Some(local.canonical_git_dir.as_str()) {
+        return Err(mismatch());
+    }
+    Ok(link)
+}
+
+pub async fn guarded_provider_write<T, Fut, Failure, WriteFut>(
+    sql: Arc<SqlStore>,
+    expected_link: RepositoryProviderLinkRecord,
+    cached: ProviderRepositoryRecord,
+    write: impl FnOnce() -> WriteFut + Send + 'static,
+    lease: impl FnOnce(GuardedOperation<T>) -> Fut,
+) -> std::result::Result<T, Failure>
+where
+    T: Send + 'static,
+    Fut: Future<Output = std::result::Result<T, Failure>>,
+    WriteFut: Future<Output = Result<T>>,
+{
+    let operation: GuardedOperation<T> = Box::new(move |_: PathBuf, context: JobContext| {
+        context.checkpoint()?;
+        let _guard =
+            block_on(sql.lock_provider_repository(expected_link.provider_repository_id.clone()))?;
+        let current_link = block_on(sql.find_repository_provider_link_by_local_repository(
+            expected_link.local_repository_id.clone(),
+        ))?;
+        let current_repository =
+            block_on(sql.find_provider_repository(expected_link.provider_repository_id.clone()))?;
+        if current_link.as_ref() != Some(&expected_link)
+            || current_repository.as_ref() != Some(&cached)
+        {
+            return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() });
+        }
+        context.checkpoint()?;
+        block_on(write())
+    });
+    lease(operation).await
+}
+
+impl PreparedPullRequest {
+    pub async fn prepare(
+        sql: &SqlStore,
+        linked: LinkedAccount,
+        token: Option<ApiToken>,
+        canonical_git_dir: PathBuf,
+        proposal: PullRequestProposal,
+    ) -> Result<Self> {
+        let connection = linked.connect(token)?;
+        let base_branch = match proposal.base_branch.or(proposal.stack_parent) {
+            Some(base) => base,
+            None => linked.default_branch(sql, &connection).await?,
+        };
+        if proposal.head_branch == base_branch {
+            return Err(start_refused(PullRequestStartRejection::DefaultBranch));
+        }
+        let remote_ref =
+            format!("{REMOTE_REF_PREFIX}/{}/{}", proposal.remote_name, proposal.head_branch);
+        let git_dir = canonical_git_dir.clone();
+        let snapshot = run_blocking(SNAPSHOT_OPERATION, move || {
+            snapshot_remote_branch_review_at(&git_dir, remote_ref)
+        })
+        .await?;
+        let snapshot = match snapshot {
+            RemoteBranchReviewSnapshotOutcome::Snapshot(snapshot) => snapshot,
+            RemoteBranchReviewSnapshotOutcome::Unavailable(
+                RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
+            ) => return Err(start_refused(PullRequestStartRejection::StaleRemoteBranch)),
+            RemoteBranchReviewSnapshotOutcome::Unavailable(_) => {
+                return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
+            }
+        };
+        if snapshot.observed_oid != proposal.head_oid {
+            return Err(start_refused(PullRequestStartRejection::StaleRemoteBranch));
+        }
+        require_remote_url_linked(
+            &snapshot.remote_url,
+            linked.account.host.as_str(),
+            &linked.account.origin,
+            &linked.full_path,
+        )?;
+        let creation = PullRequestCreation {
+            head_branch: proposal.head_branch,
+            base_branch,
+            head_oid: proposal.head_oid,
+            title: proposal.title,
+            body: proposal.body,
+            draft: proposal.draft,
+        };
+        Ok(Self { linked, connection, creation, canonical_git_dir })
+    }
+
+    pub fn creation(&self) -> &PullRequestCreation {
+        &self.creation
+    }
+
+    pub fn repository(&self) -> &str {
+        &self.linked.full_path
+    }
+
+    pub async fn create<Fut, Failure>(
+        self,
+        sql: &Arc<SqlStore>,
+        lease: impl FnOnce(GuardedOperation<CreatedPullRequest>) -> Fut,
+    ) -> std::result::Result<CreatedPullRequest, Failure>
+    where
+        Fut: Future<Output = std::result::Result<CreatedPullRequest, Failure>>,
+        Failure: From<Error>,
+    {
+        let cached = self.linked.cached_repository(sql).await?;
+        let expected_link = linked_repository_link(sql, &self.canonical_git_dir, &cached).await?;
+        let write_sql = Arc::clone(sql);
+        guarded_provider_write(
+            Arc::clone(sql),
+            expected_link,
+            cached,
+            move || async move {
+                self.linked.create_pull_request(&write_sql, &self.connection, &self.creation).await
+            },
+            lease,
+        )
+        .await
+    }
+}

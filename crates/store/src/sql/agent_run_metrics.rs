@@ -17,7 +17,14 @@ fn observe_run(
     run_id: AgentRunId,
     state: RunState,
 ) -> Result<AgentRunMetrics> {
-    let steps = steps_since(snapshot, run_id, None, AGENT_RUN_PAGE_LIMIT)?;
+    let mut steps = Vec::new();
+    let mut after_sequence = None;
+    loop {
+        let page = steps_since(snapshot, run_id, after_sequence, AGENT_RUN_PAGE_LIMIT)?;
+        let Some(last) = page.last() else { break };
+        after_sequence = Some(last.sequence);
+        steps.extend(page);
+    }
     Ok(AgentRunMetrics::observe(state, &steps, run_usage(snapshot, run_id)?))
 }
 

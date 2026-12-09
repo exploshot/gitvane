@@ -1236,3 +1236,21 @@ fn branch_create_refuses_ambiguous_abbreviated_oid() {
     assert_failure(&reply, "revision_ambiguous", "invalid_input");
     assert!(fixture.repo.find_branch("ambiguous", BranchType::Local).is_err());
 }
+
+#[test]
+fn branch_list_contains_filters_to_branches_holding_the_revision() {
+    let fixture = common::repository();
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch(FAST_FORWARD_BRANCH, &base, false).unwrap();
+    common::commit_file(&fixture, common::TRACKED, "two\n");
+    let advanced = fixture.repo.head().unwrap().target().unwrap();
+    let population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert_eq!(population, 2);
+    for (revision, expected) in [(fixture.head, population), (advanced, 1)] {
+        let (exit, reply) =
+            json_in(&fixture.path, ["branch", "list", "--contains", &revision.to_string()]);
+        assert_eq!(exit, 0, "{reply}");
+        assert_success(&reply, "branch.list", "branches");
+        assert_eq!(reply["result"]["data"].as_array().unwrap().len(), expected);
+    }
+}

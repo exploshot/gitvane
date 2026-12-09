@@ -23,7 +23,7 @@ use crate::element_ids::{
     SPLIT_HANDLE_ID,
 };
 use crate::flow_backend::FlowBackend;
-use crate::jobs::{BackgroundJobs, spawn_tracked, track};
+use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail};
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -201,6 +201,17 @@ impl AgentsView {
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.runs_job_cancellable(job, JobTracking::finished(), work, apply, cx);
+    }
+
+    fn runs_job_cancellable<T: 'static>(
+        &mut self,
+        job: RunsJob,
+        tracking: JobTracking<T>,
+        work: RuntimeFuture<T>,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if job.reload {
             self.reload.begin();
         }
@@ -209,37 +220,46 @@ impl AgentsView {
             cx.notify();
         }
         let (jobs, messages, epoch) = (self.jobs.clone(), self.messages.clone(), self.epoch);
-        spawn_tracked(jobs, messages, job.label, work, cx, move |view, outcome, cx| {
-            if job.pending {
-                view.model.set_pending(false);
-            }
-            if !job.flow && view.epoch != epoch {
-                return;
-            }
-            match outcome {
-                Ok(value) => {
-                    if job.reload {
-                        view.reload.succeeded();
-                    }
-                    view.messages.update(cx, |messages, cx| messages.dismiss_group(job.group, cx));
-                    apply(view, value, cx);
+        spawn_tracked_with(
+            jobs,
+            messages,
+            job.label,
+            tracking,
+            work,
+            cx,
+            move |view, outcome, cx| {
+                if job.pending {
+                    view.model.set_pending(false);
                 }
-                Err(error) => {
-                    if job.reload {
-                        view.reload.failed(Instant::now());
-                    }
-                    if let Some(failed) = job.failed {
-                        failed(view);
-                    }
-                    let (kind, detail) = if job.flow {
-                        (MessageKind::FlowLibraryFailed, error.to_string())
-                    } else {
-                        (MessageKind::AgentRunFailed, failure_detail(&error))
-                    };
-                    report_to(&view.messages, job.group, kind, None, job.failure, detail, cx);
+                if !job.flow && view.epoch != epoch {
+                    return;
                 }
-            }
-        });
+                match outcome {
+                    Ok(value) => {
+                        if job.reload {
+                            view.reload.succeeded();
+                        }
+                        view.messages
+                            .update(cx, |messages, cx| messages.dismiss_group(job.group, cx));
+                        apply(view, value, cx);
+                    }
+                    Err(error) => {
+                        if job.reload {
+                            view.reload.failed(Instant::now());
+                        }
+                        if let Some(failed) = job.failed {
+                            failed(view);
+                        }
+                        let (kind, detail) = if job.flow {
+                            (MessageKind::FlowLibraryFailed, error.to_string())
+                        } else {
+                            (MessageKind::AgentRunFailed, failure_detail(&error))
+                        };
+                        report_to(&view.messages, job.group, kind, None, job.failure, detail, cx);
+                    }
+                }
+            },
+        );
     }
 
     fn dismiss_run_load_failures(&self, cx: &mut Context<Self>) {
@@ -539,13 +559,23 @@ impl AgentsView {
             AgentRunAction::NewTask => {
                 if !self.task_pending() {
                     self.task = Some(AgentTaskDraft::default());
+                    self.load_task_branches(cx);
                 }
             }
             AgentRunAction::EditTask(field, text) => {
                 self.update_task(|draft| draft.set(field, text))
             }
             AgentRunAction::SetTaskKind(kind) => self.update_task(|draft| draft.set_kind(kind)),
-            AgentRunAction::ClearTaskBase => self.update_task(AgentTaskDraft::clear_base),
+            AgentRunAction::ClearTaskBase => {
+                self.update_task(AgentTaskDraft::clear_base);
+                self.load_task_branches(cx);
+            }
+            AgentRunAction::SetTaskBranchMenu(open) => {
+                self.update_task(|draft| draft.set_branch_menu(open))
+            }
+            AgentRunAction::PickTaskBranch(name) => {
+                self.update_task(|draft| draft.pick_branch(name))
+            }
             AgentRunAction::SubmitTask => self.submit_task(cx),
             AgentRunAction::CloseTask => {
                 if !self.task_pending() {
@@ -559,6 +589,7 @@ impl AgentsView {
     pub fn prepare_task(&mut self, base: TaskBase, cx: &mut Context<Self>) {
         if !self.task_pending() {
             self.task.get_or_insert_with(AgentTaskDraft::default).set_base(base);
+            self.load_task_branches(cx);
         }
         cx.notify();
     }
@@ -570,6 +601,11 @@ impl AgentsView {
             let summary = copy::flow_unsaved_blocks(name);
             self.warn(summary, cx);
         }
+        cx.notify();
+    }
+
+    pub fn open_mode(&mut self, mode: AgentsMode, cx: &mut Context<Self>) {
+        self.runs.set_mode(mode);
         cx.notify();
     }
 

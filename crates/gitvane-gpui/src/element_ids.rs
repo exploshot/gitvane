@@ -618,6 +618,10 @@ pub const GRAPH_EMPTY_SELECTOR: &str = "graph-empty";
 pub const GRAPH_HEADER_SELECTOR: &str = "graph-column-header";
 pub const GRAPH_INSIGHTS_TOGGLE_ID: &str = "graph-insights-toggle";
 pub const GRAPH_INSIGHTS_CLEAR_ID: &str = "graph-insights-clear";
+const GRAPH_HEAT_METRIC_PREFIX: &str = "graph-heat-metric-";
+pub fn graph_heat_metric_id(index: usize) -> SharedString {
+    SharedString::from(format!("{GRAPH_HEAT_METRIC_PREFIX}{index}"))
+}
 const GRAPH_INSIGHT_BIN_PREFIX: &str = "graph-insight-bin-";
 
 pub fn graph_insight_bin_id(index: usize) -> SharedString {
@@ -2832,6 +2836,7 @@ pub const AGENT_TASK_TITLE_ID: &str = "agent-task-title";
 pub const AGENT_TASK_INSTRUCTIONS_ID: &str = "agent-task-instructions";
 pub const AGENT_TASK_BRANCH_ID: &str = "agent-task-branch";
 pub const AGENT_TASK_BASE_ID: &str = "agent-task-base";
+pub const AGENT_TASK_BASE_BRANCH_ID: &str = "agent-task-base-branch";
 pub const AGENT_TASK_HEAD_ID: &str = "agent-task-head";
 pub const AGENT_TASK_START_ID: &str = "agent-task-start";
 pub const AGENT_TASK_BASE_CLEAR_ID: &str = "agent-task-base-clear";

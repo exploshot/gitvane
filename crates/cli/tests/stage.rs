@@ -18,6 +18,8 @@ const OUTSIDE_REPO_PATH: &str = "../outside.txt";
 const NEW_FILE: &str = "new.txt";
 const UNMATCHED_FILE: &str = "absent.txt";
 const ROOT_README: &str = "README.md";
+const JOINED_SEGMENT_LENGTH: usize = 130;
+const SEPARATE_ARGUMENTS_HINT: &str = "pass each path as its own argument";
 const GIT_PATHSPEC_EXIT: i32 = 128;
 const EMBEDDED_PATH: &str = "scratch/deep/checkout";
 const EMBEDDED_SIBLING: &str = "scratch/deep/sibling.txt";
@@ -102,6 +104,20 @@ fn stage_rejects_path_outside_repository() {
     let (exit, reply) = json_in(&fixture.path, ["stage", OUTSIDE_REPO_PATH]);
     assert_eq!(exit, 2);
     common::assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn stage_hints_when_a_whitespace_joined_path_exceeds_the_file_name_limit() {
+    let fixture = repository();
+    let directory = "a".repeat(JOINED_SEGMENT_LENGTH);
+    fs::create_dir(fixture.path.join(&directory)).unwrap();
+    let file = "f".repeat(JOINED_SEGMENT_LENGTH);
+    let other_directory = "b".repeat(JOINED_SEGMENT_LENGTH);
+    let joined = format!("{directory}/{file}.txt {other_directory}/g.txt");
+    let (exit, reply) = json_in(&fixture.path, ["stage", joined.as_str()]);
+    assert_eq!(exit, 2);
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains(SEPARATE_ARGUMENTS_HINT), "{reply}");
 }
 
 #[test]

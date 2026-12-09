@@ -293,12 +293,18 @@ impl RepositoryView {
         }
         match outcome.and_then(|result| plan.report(result)) {
             Ok(report) => {
+                if plan.kind == CommandKind::Pull {
+                    self.commands.record_pull_outcome(plan.branch(), &report);
+                }
                 self.messages.update(cx, |messages, cx| {
                     messages.push_lines(report.tone, report.summary, &report.details, cx)
                 });
                 true
             }
             Err(error) => {
+                if plan.kind == CommandKind::Pull {
+                    self.commands.clear_pull_outcome();
+                }
                 let remote = plan.remote().filter(|_| plan.kind == CommandKind::Fetch);
                 self.report_command_failure(plan.kind.failure(&error), remote, &error, cx);
                 false

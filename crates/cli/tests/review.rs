@@ -143,3 +143,61 @@ fn trailing_json_is_rejected() {
     let submission = format!("{} true", submission_payload());
     assert_invalid_payload(&fixture, "submit", &submission, "line 1 column", "trailing characters");
 }
+
+fn thread_comment(
+    id: &str,
+    thread_id: &str,
+    body: &str,
+) -> shared_types::provider::ProviderReviewComment {
+    serde_json::from_value(json!({
+        "id": id,
+        "nodeId": null,
+        "kind": null,
+        "reviewId": null,
+        "reviewState": null,
+        "author": {"login": "reviewer", "kind": null},
+        "authorAssociation": null,
+        "body": body,
+        "createdAt": "2026-01-01T00:00:00Z",
+        "lastEditedAt": null,
+        "path": "src/lib.rs",
+        "line": 7,
+        "startLine": null,
+        "originalLine": null,
+        "side": null,
+        "diffHunk": null,
+        "subject": null,
+        "headOid": null,
+        "threadId": thread_id,
+        "resolved": false,
+        "resolvedBy": null,
+        "outdated": true,
+        "collapsed": null,
+        "minimized": null,
+        "reactions": [],
+        "permissions": null,
+        "viewerCanResolve": null,
+        "viewerCanReply": null
+    }))
+    .unwrap()
+}
+
+#[test]
+fn provider_comment_lines_group_comments_per_thread() {
+    let comments = [
+        thread_comment("1", "thread-a", "first"),
+        thread_comment("2", "thread-a", "reply"),
+        thread_comment("3", "thread-b", "other"),
+    ];
+    let threads = shared_types::provider::ProviderReviewThread::group(&comments);
+    assert!(!threads.is_empty());
+    assert_eq!(threads.len(), 2);
+    assert_eq!(threads[0].comments.len(), 2);
+    let lines = gitvane_cli::views::provider_comment_lines(&comments).unwrap();
+    let headers = lines.iter().filter(|line| line.starts_with("src/lib.rs:7")).count();
+    assert_eq!(headers, threads.len());
+    assert_eq!(lines[0], "src/lib.rs:7\tunresolved\toutdated");
+    assert_eq!(lines[1], "  reviewer\t2026-01-01T00:00:00Z");
+    assert_eq!(lines[2], "    first");
+    assert_eq!(lines[4], "    reply");
+}

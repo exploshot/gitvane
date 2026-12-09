@@ -356,6 +356,9 @@ pub enum ReadOperation {
         object: String,
         content: bool,
     },
+    BundleVerify {
+        file: String,
+    },
     ListTree {
         revision: String,
         path: Option<String>,
@@ -498,6 +501,7 @@ pub enum ReadResult {
     FileAtRevision(Vec<u8>),
     ListFiles(Vec<String>),
     ReadObject(git_engine::ObjectRead),
+    BundleVerify(shared_types::BundleReport),
     ListTree(Vec<git_engine::TreeEntry>),
     GrepTree(git_engine::GrepReport),
     FileBlame(FileBlame),
@@ -601,6 +605,7 @@ impl ReadOperation {
             Self::FileAtRevision { .. } => "get_file_at_revision",
             Self::ListFiles { .. } => "list_files",
             Self::ReadObject { .. } => "read_object",
+            Self::BundleVerify { .. } => "bundle_verify",
             Self::ListTree { .. } => "list_tree",
             Self::ArchiveTree { .. } => "archive_tree",
             Self::GrepTree { .. } => "grep_tree",
@@ -705,9 +710,10 @@ impl ReadOperation {
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
             Self::FileHistory { .. } | Self::FileAtRevision { .. } => GitOperationKind::HeavyRead,
-            Self::ListFiles { .. } | Self::ReadObject { .. } | Self::ListTree { .. } => {
-                GitOperationKind::Read
-            }
+            Self::ListFiles { .. }
+            | Self::ReadObject { .. }
+            | Self::BundleVerify { .. }
+            | Self::ListTree { .. } => GitOperationKind::Read,
             Self::ArchiveTree { .. } | Self::GrepTree { .. } => GitOperationKind::HeavyRead,
             Self::FileBlame { .. } => GitOperationKind::BackgroundRead,
             Self::GraphPage { .. } | Self::LogPage { .. } | Self::SubmoduleHistory { .. } => {
@@ -803,6 +809,7 @@ impl ReadResult {
         into_file_at_revision => FileAtRevision: Vec<u8>,
         into_list_files => ListFiles: Vec<String>,
         into_read_object => ReadObject: git_engine::ObjectRead,
+        into_bundle_verify => BundleVerify: shared_types::BundleReport,
         into_list_tree => ListTree: Vec<git_engine::TreeEntry>,
         into_grep_tree => GrepTree: git_engine::GrepReport,
         into_file_blame => FileBlame: FileBlame,
@@ -942,6 +949,7 @@ impl ReadResult {
                 )
                 | (Self::ListFiles(_), ReadOperation::ListFiles { .. })
                 | (Self::ReadObject(_), ReadOperation::ReadObject { .. })
+                | (Self::BundleVerify(_), ReadOperation::BundleVerify { .. })
                 | (Self::ListTree(_), ReadOperation::ListTree { .. })
                 | (Self::GrepTree(_), ReadOperation::GrepTree { .. })
                 | (Self::FileBlame(_), ReadOperation::FileBlame { .. })
@@ -1896,6 +1904,9 @@ fn dispatch_read(
         )),
         ReadOperation::ReadObject { object, content } => {
             Ok(ReadResult::ReadObject(git_engine::read_object(path, &object, content)?))
+        }
+        ReadOperation::BundleVerify { file } => {
+            Ok(ReadResult::BundleVerify(git_engine::bundle_verify(path, &file, environment)?))
         }
         ReadOperation::ListTree { revision, path: tree_path, recursive } => {
             Ok(ReadResult::ListTree(git_engine::list_tree(

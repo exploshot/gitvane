@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::write_provider_review_comment_impl;
 use shared_errors::Error;
@@ -369,6 +369,21 @@ impl From<ClassifierArg> for ProviderMinimizeClassifier {
             ClassifierArg::Spam => Self::Spam,
         }
     }
+}
+
+const UNNAMED_VALUE: &str = "review comment value has no command line name";
+
+pub(crate) fn value_name<A, P>(value: P) -> Result<String, Error>
+where
+    A: ValueEnum + Into<P>,
+    P: PartialEq,
+{
+    A::value_variants()
+        .iter()
+        .find(|candidate| (*candidate).clone().into() == value)
+        .and_then(ValueEnum::to_possible_value)
+        .map(|possible| possible.get_name().to_owned())
+        .ok_or_else(|| Error::Validation { reason: UNNAMED_VALUE.to_owned() })
 }
 
 fn anchor_text(anchor: &ProviderThreadAnchor) -> String {

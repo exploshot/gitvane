@@ -468,6 +468,42 @@ pub struct ProviderReviewComment {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProviderReviewThread {
+    pub thread_id: Option<String>,
+    pub resolved: Option<bool>,
+    pub outdated: Option<bool>,
+    pub path: Option<String>,
+    pub line: Option<u64>,
+    pub side: Option<crate::DiffSide>,
+    pub comments: Vec<ProviderReviewComment>,
+}
+
+impl ProviderReviewThread {
+    pub fn group(comments: &[ProviderReviewComment]) -> Vec<Self> {
+        let mut threads: Vec<Self> = Vec::new();
+        for comment in comments {
+            let existing = comment.thread_id.as_ref().and_then(|id| {
+                threads.iter().position(|thread| thread.thread_id.as_ref() == Some(id))
+            });
+            match existing {
+                Some(index) => threads[index].comments.push(comment.clone()),
+                None => threads.push(Self {
+                    thread_id: comment.thread_id.clone(),
+                    resolved: comment.resolved,
+                    outdated: comment.outdated,
+                    path: comment.path.clone(),
+                    line: comment.line,
+                    side: comment.side,
+                    comments: vec![comment.clone()],
+                }),
+            }
+        }
+        threads
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProviderPendingReview {
     pub review_id: String,
     pub commit_oid: String,

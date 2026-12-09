@@ -102,6 +102,7 @@ use shared_types::remote_clone::{
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
 use shared_types::repository_insights::{GraphDateMap, GraphDateSelection, HistorySizeOutcome};
+use shared_types::repository_insights::{GraphHeatMetric, GraphHeatRange};
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::review_marks::{ReviewMarkRequest, ReviewMarkSet};
 use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewOrigin};
@@ -3534,6 +3535,23 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn graph_heat_range(
+        &self,
+        path: PathBuf,
+        snapshot: String,
+        start: u64,
+        count: u32,
+        metric: GraphHeatMetric,
+    ) -> RuntimeFuture<GraphHeatRange> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::GraphHeatRange { snapshot, start, count, metric })
+                .await?
+                .into_graph_heat_range()
+        })
+    }
+
     pub fn graph_range_first_commit(
         &self,
         path: PathBuf,
@@ -3718,7 +3736,7 @@ fn within_path(file: &DiffFileSummary, limit: &str) -> bool {
 }
 
 async fn resolve_revision(
-    session: &DashboardSession,
+    session: &Arc<DashboardSession>,
     path: &Path,
     revision: String,
 ) -> Result<String> {
@@ -3729,7 +3747,7 @@ async fn resolve_revision(
 }
 
 async fn history_range(
-    session: &DashboardSession,
+    session: &Arc<DashboardSession>,
     path: PathBuf,
     base: String,
     head: String,

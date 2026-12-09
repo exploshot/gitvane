@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{div, px, rgb};
+use gpui::{Div, div, px, rgb};
 
 use crate::theme;
 
@@ -12,15 +12,12 @@ pub fn selected_row<E: Styled + ParentElement>(element: E, selected: bool) -> E 
     if !selected {
         return element;
     }
-    element.child(
-        div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .w(px(theme::GRAPH_ROW_ACCENT_BAR_PX))
-            .bg(rgb(theme::palette().accent)),
-    )
+    element
+        .child(edge_bar(theme::GRAPH_ROW_ACCENT_BAR_PX).left_0().bg(rgb(theme::palette().accent)))
+}
+
+pub fn edge_bar(width_px: f32) -> Div {
+    div().absolute().top_0().bottom_0().w(px(width_px))
 }
 
 pub fn hover_wash<E: StatefulInteractiveElement + Styled>(element: E) -> E {

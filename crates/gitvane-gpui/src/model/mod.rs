@@ -51,6 +51,7 @@ mod footer;
 mod form_focus;
 mod graph;
 mod graph_columns;
+mod graph_heat;
 mod graph_hover;
 mod graph_insights;
 mod graph_refs;
@@ -284,6 +285,7 @@ pub use graph::{
     row_scroll_offset_px,
 };
 pub use graph_columns::{GraphColumn, GraphColumns, rail_width};
+pub use graph_heat::{GRAPH_HEAT_CHOICES, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
 pub use graph_hover::GraphHover;
 pub use graph_insights::{
     BinRange, GRAPH_INSIGHTS_BAR_MIN_FRACTION, GraphInsights, bar_fraction, bin_bounds,

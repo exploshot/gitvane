@@ -434,6 +434,8 @@ pub enum AgentRunAction {
     SubmitTask,
     CloseTask,
     ClearTaskBase,
+    SetTaskBranchMenu(bool),
+    PickTaskBranch(String),
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
@@ -1082,7 +1084,7 @@ impl AgentRunsModel {
         self.runs
             .iter()
             .filter(|run| RunGroup::of(run.state) != RunGroup::Finished)
-            .map(|run| run.id)
+            .map(|run| run.run_id)
             .collect()
     }
 

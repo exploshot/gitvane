@@ -30,6 +30,8 @@ mod branches;
 mod branches_batch;
 #[path = "../branches_tag_targets.rs"]
 mod branches_tag_targets;
+#[path = "../bundle.rs"]
+mod bundle;
 #[path = "../canonical_oid_validation.rs"]
 mod canonical_oid_validation;
 #[path = "../../src/capped_output.rs"]

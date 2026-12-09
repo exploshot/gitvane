@@ -772,6 +772,18 @@ impl GraphModel {
         Some((self.rows.nodes().get(index)?, self.dates.get(index)?.as_str()))
     }
 
+    pub fn commit_positions(&self, window: Range<usize>) -> Option<Range<u64>> {
+        let slots = self.slots();
+        let ordinal = |display: usize| match place(&slots, display) {
+            Placed::Commit(ordinal) => Some(ordinal),
+            Placed::Wip(_) => None,
+        };
+        let first = window.clone().find_map(ordinal)?;
+        let last = window.rev().find_map(ordinal)?;
+        let origin = self.rows.origin();
+        Some((origin + first) as u64..(origin + last + 1) as u64)
+    }
+
     pub fn row_at(&self, display: usize) -> Option<GraphRowKey> {
         let slots = self.slots();
         match place(&slots, display) {

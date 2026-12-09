@@ -1,8 +1,11 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
+
+use shared_types::repository_insights::GraphHeatMetric;
 
 use git_engine::StagePathspecWarning;
 use gpui::prelude::*;
@@ -90,6 +93,7 @@ use crate::model::{
     worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Unavailable};
+use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
@@ -245,6 +249,7 @@ pub struct RepositoryView {
     history_job: Rc<Cell<Option<u64>>>,
     find: FindState,
     graph_insights: GraphInsights,
+    graph_heat: GraphHeat,
     files_focus: FocusHandle,
     graph_selected: Option<String>,
     graph_members: CommitSelection,
@@ -442,6 +447,7 @@ impl RepositoryView {
             scroll_anchor: None,
             find: FindState::default(),
             graph_insights: GraphInsights::default(),
+            graph_heat: GraphHeat::default(),
             files_focus: cx.focus_handle(),
             graph_selected: None,
             graph_members: CommitSelection::default(),
@@ -1660,6 +1666,9 @@ impl RepositoryView {
 
     fn toggle_insights(&mut self, cx: &mut Context<Self>) {
         self.graph_insights.toggle();
+        if !self.graph_insights.is_enabled() {
+            self.graph_heat.select(None);
+        }
         self.refresh_insights(cx);
         cx.notify();
     }
@@ -1676,6 +1685,59 @@ impl RepositoryView {
         self.spawn_tracked(copy::JOB_GRAPH_INSIGHTS, loading, cx, |view, outcome, _| {
             view.graph_insights.finish_load(outcome.ok())
         });
+    }
+
+    fn select_heat_metric(&mut self, metric: Option<GraphHeatMetric>, cx: &mut Context<Self>) {
+        self.graph_heat.select(metric);
+        cx.notify();
+    }
+
+    fn sync_graph_heat(&mut self, window: Range<usize>, cx: &mut Context<Self>) {
+        if self.graph_heat.metric().is_none() {
+            return;
+        }
+        let Some(snapshot) = self.graph.snapshot() else {
+            return;
+        };
+        let Some(span) = self.graph.commit_positions(window) else {
+            return;
+        };
+        let Some(request) = self.graph_heat.plan(snapshot, span) else {
+            return;
+        };
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(GRAPH_HEAT_REQUEST_DELAY).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.load_graph_heat(request, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn load_graph_heat(&mut self, request: HeatRequest, cx: &mut Context<Self>) {
+        if !self.graph_heat.is_wanted(&request) {
+            return;
+        }
+        let loading = self.runtime.graph_heat_range(
+            self.path.clone(),
+            request.snapshot.clone(),
+            request.start,
+            request.count,
+            request.metric,
+        );
+        self.spawn_tracked(
+            copy::JOB_GRAPH_HEAT,
+            loading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(range) => view.graph_heat.apply(range),
+                Err(error) => {
+                    if view.graph_heat.first_failure(&request) {
+                        view.report_read_error(copy::GRAPH_HEAT_LOAD_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
     }
 
     fn pick_insight_bin(&mut self, bin: usize, cx: &mut Context<Self>) {
@@ -3480,6 +3542,7 @@ impl RepositoryView {
                         branch: data.current_branch(),
                         upstream: data.current_upstream(),
                         no_verify: self.commands.push_no_verify(),
+                        pull_outcome: self.commands.pull_outcome_for(data.current_branch()),
                     }),
                     _ => None,
                 }),
@@ -5186,11 +5249,15 @@ impl RepositoryView {
             Self::view_action(&entity, Self::toggle_insights);
         let on_insight_pick: BinPick = Self::bind(&entity, Self::pick_insight_bin);
         let on_insight_clear: InsightsClear = Self::view_action(&entity, Self::clear_insights);
+        let on_heat_metric: ActionHandler<Option<GraphHeatMetric>> =
+            Self::bind(&entity, Self::select_heat_metric);
         let insights = Some(GraphInsightsProps {
             state: &self.graph_insights,
             on_toggle: &on_insights_toggle,
             on_pick: &on_insight_pick,
             on_clear: &on_insight_clear,
+            heat: &self.graph_heat,
+            on_metric: &on_heat_metric,
         });
         let branch_drop = self.branch_drop_wiring(&entity);
         let branch_target = self.management.branch_form_sha();
@@ -5222,6 +5289,7 @@ impl RepositoryView {
                 open_pending: self.ref_actions_pending(),
                 issue_binding: self.settings.issue_binding(),
                 insights,
+                heat: &self.graph_heat,
                 reorder: self.history_reorder.gate(reorder_block(&self.operations)),
                 branch_draft: branch_target.map(|sha| {
                     let draft = BranchNameDraft {
@@ -5571,6 +5639,7 @@ impl Render for RepositoryView {
             } else if self.graph.wants_before(window.start, viewport, self.find.query()) {
                 self.load_before(cx);
             }
+            self.sync_graph_heat(window.clone(), cx);
             if !self.graph.in_flight() && self.revealing.is_none() {
                 self.sync_history_job(cx);
             }

@@ -22,7 +22,7 @@ use shared_types::provider::{
     ProviderPullRequestTimeline, ProviderReactRequest, ProviderReactionGroup, ProviderReplyRequest,
     ProviderRepository, ProviderRequestState, ProviderResolveThreadRequest, ProviderReviewAction,
     ProviderReviewComment, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewState,
-    ProviderReviewSubmit, ProviderSubmitPendingRequest,
+    ProviderReviewSubmit, ProviderReviewThread, ProviderSubmitPendingRequest,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{
@@ -1596,12 +1596,6 @@ fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {
 
 type ThreadRefusal = (&'static str, Error);
 
-struct ThreadGroup<'a> {
-    key: &'a str,
-    head: &'a ProviderReviewComment,
-    replies: Vec<&'a ProviderReviewComment>,
-}
-
 fn thread_comment(
     comment: &ProviderReviewComment,
     original: Option<&[String]>,
@@ -1653,23 +1647,18 @@ fn thread_rows(
     viewer_can_dismiss: bool,
 ) -> (Vec<Arc<ReviewThread>>, Vec<ThreadRefusal>) {
     let mut refusals = Vec::new();
-    let mut groups: Vec<ThreadGroup<'_>> = Vec::new();
-    for comment in comments {
-        let key = match &comment.thread_id {
-            Some(thread_id) => thread_id.as_str(),
-            None => comment.id.as_str(),
-        };
-        match groups.iter_mut().find(|group| group.key == key) {
-            Some(group) => group.replies.push(comment),
-            None => groups.push(ThreadGroup { key, head: comment, replies: Vec::new() }),
-        }
-    }
     let mut threads: Vec<ReviewThread> = Vec::new();
-    for group in groups {
-        let head = group.head;
-        let resolved = std::iter::once(head)
-            .chain(group.replies.iter().copied())
-            .any(|comment| comment.resolved == Some(true));
+    for group in ProviderReviewThread::group(comments) {
+        let Some(head) = refuse(
+            group.comments.first().map(Some).ok_or_else(|| Error::Validation {
+                reason: copy::REVIEW_THREAD_LINE_INVALID.to_owned(),
+            }),
+            copy::REVIEW_THREAD_ANCHOR_REFUSED,
+            &mut refusals,
+        ) else {
+            continue;
+        };
+        let resolved = group.comments.iter().any(|comment| comment.resolved == Some(true));
         let outdated = head.outdated == Some(true)
             || head.head_oid.as_deref().is_some_and(|oid| oid != head_oid);
         let state = if head.path.is_none() {
@@ -1720,8 +1709,9 @@ fn thread_rows(
             anchor,
             hunk,
             raw_original,
-            comments: std::iter::once(head)
-                .chain(group.replies.iter().copied())
+            comments: group
+                .comments
+                .iter()
                 .map(|comment| thread_comment(comment, original.as_deref(), viewer_can_dismiss))
                 .collect(),
         });

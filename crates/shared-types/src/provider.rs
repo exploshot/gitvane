@@ -480,18 +480,25 @@ pub struct ProviderReviewThread {
 
 impl ProviderReviewThread {
     pub fn group(comments: &[ProviderReviewComment]) -> Vec<Self> {
-        comments
-            .chunk_by(|a, b| a.thread_id.is_some() && a.thread_id == b.thread_id)
-            .map(|run| Self {
-                thread_id: run[0].thread_id.clone(),
-                resolved: run[0].resolved,
-                outdated: run[0].outdated,
-                path: run[0].path.clone(),
-                line: run[0].line,
-                side: run[0].side,
-                comments: run.to_vec(),
-            })
-            .collect()
+        let mut threads: Vec<Self> = Vec::new();
+        for comment in comments {
+            let existing = comment.thread_id.as_ref().and_then(|id| {
+                threads.iter().position(|thread| thread.thread_id.as_ref() == Some(id))
+            });
+            match existing {
+                Some(index) => threads[index].comments.push(comment.clone()),
+                None => threads.push(Self {
+                    thread_id: comment.thread_id.clone(),
+                    resolved: comment.resolved,
+                    outdated: comment.outdated,
+                    path: comment.path.clone(),
+                    line: comment.line,
+                    side: comment.side,
+                    comments: vec![comment.clone()],
+                }),
+            }
+        }
+        threads
     }
 }
 

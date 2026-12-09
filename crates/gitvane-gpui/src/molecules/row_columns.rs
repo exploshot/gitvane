@@ -1,6 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, Stateful, div, px, rgb};
 
+use crate::atoms::edge_bar;
 use crate::element_ids::{GRAPH_ROW_ACCENT_BAR_SELECTOR, GRAPH_ROW_CURSOR_RING_SELECTOR};
 use crate::model::{GraphColumn, GraphColumns};
 use crate::theme;
@@ -37,13 +38,9 @@ pub fn graph_row_states(
         .border_color(palette.row_divider.rgba())
         .when(selected, |row| {
             row.bg(palette.accent_bg.rgba()).child(
-                div()
+                edge_bar(theme::GRAPH_ROW_ACCENT_BAR_PX)
                     .debug_selector(|| GRAPH_ROW_ACCENT_BAR_SELECTOR.to_owned())
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
                     .left_0()
-                    .w(px(theme::GRAPH_ROW_ACCENT_BAR_PX))
                     .bg(rgb(palette.accent)),
             )
         })

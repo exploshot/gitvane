@@ -247,6 +247,7 @@ pub const GRAPH_INSIGHTS_SHOW: &str = "Show history insights";
 pub const GRAPH_INSIGHTS_HIDE: &str = "Hide history insights";
 pub const GRAPH_INSIGHTS_TITLE: &str = "Commit dates";
 pub const JOB_GRAPH_HEAT: &str = "Loading commit heat";
+pub const GRAPH_HEAT_LOAD_FAILED: &str = "Commit heat could not be loaded";
 pub const GRAPH_HEAT_OVERLAY: &str = "Commit heat";
 pub const GRAPH_HEAT_OFF: &str = "Off";
 pub const GRAPH_HEAT_CHURN: &str = "Churn";

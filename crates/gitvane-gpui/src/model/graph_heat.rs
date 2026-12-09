@@ -29,6 +29,7 @@ pub struct GraphHeat {
     snapshot: Option<String>,
     values: HashMap<u64, u64>,
     wanted: Option<HeatRequest>,
+    failed: Option<(String, GraphHeatMetric)>,
 }
 
 fn saturation(metric: GraphHeatMetric) -> f32 {
@@ -38,7 +39,7 @@ fn saturation(metric: GraphHeatMetric) -> f32 {
     }
 }
 
-pub fn heat_percent(metric: GraphHeatMetric, value: u64) -> u32 {
+fn heat_percent(metric: GraphHeatMetric, value: u64) -> u32 {
     let intensity = ((value as f32).ln_1p() / saturation(metric).ln_1p()).min(1.0);
     ((ALPHA_BASE + ALPHA_RANGE * intensity) * PERCENT).round() as u32
 }
@@ -52,10 +53,14 @@ impl GraphHeat {
         self.metric = metric;
         self.values.clear();
         self.wanted = None;
+        self.failed = None;
     }
 
-    pub fn percent(&self, position: u64) -> Option<u32> {
+    pub fn percent(&self, snapshot: &str, position: u64) -> Option<u32> {
         let metric = self.metric?;
+        if self.snapshot.as_deref() != Some(snapshot) {
+            return None;
+        }
         self.values.get(&position).map(|value| heat_percent(metric, *value))
     }
 
@@ -67,13 +72,28 @@ impl GraphHeat {
             self.wanted = None;
         }
         let start = span.clone().find(|position| !self.values.contains_key(position))?;
-        let count = u32::try_from(span.end - start).ok()?.min(GRAPH_HEAT_RANGE_LIMIT);
-        let request = HeatRequest { snapshot: snapshot.to_owned(), start, count, metric };
-        if self.wanted.as_ref() == Some(&request) {
+        let count = (span.end - start).min(u64::from(GRAPH_HEAT_RANGE_LIMIT)) as u32;
+        let unchanged = self.wanted.as_ref().is_some_and(|wanted| {
+            wanted.snapshot == snapshot
+                && wanted.start == start
+                && wanted.count == count
+                && wanted.metric == metric
+        });
+        if unchanged {
             return None;
         }
+        let request = HeatRequest { snapshot: snapshot.to_owned(), start, count, metric };
         self.wanted = Some(request.clone());
         Some(request)
+    }
+
+    pub fn first_failure(&mut self, request: &HeatRequest) -> bool {
+        let key = (request.snapshot.clone(), request.metric);
+        if self.failed.as_ref() == Some(&key) {
+            return false;
+        }
+        self.failed = Some(key);
+        true
     }
 
     pub fn is_wanted(&self, request: &HeatRequest) -> bool {

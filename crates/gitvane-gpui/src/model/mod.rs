@@ -283,7 +283,7 @@ pub use graph::{
 };
 pub use graph_columns::{GraphColumn, GraphColumns, rail_width};
 pub use graph_heat::{
-    GRAPH_HEAT_CHOICES, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest, heat_percent,
+    GRAPH_HEAT_CHOICES, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest,
 };
 pub use graph_hover::GraphHover;
 pub use graph_insights::{

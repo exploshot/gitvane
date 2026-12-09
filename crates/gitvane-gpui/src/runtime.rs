@@ -97,9 +97,8 @@ use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
-use shared_types::repository_insights::{
-    GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange, HistorySizeOutcome,
-};
+use shared_types::repository_insights::{GraphDateMap, GraphDateSelection, HistorySizeOutcome};
+use shared_types::repository_insights::{GraphHeatMetric, GraphHeatRange};
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::review_marks::{ReviewMarkRequest, ReviewMarkSet};
 use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewOrigin};

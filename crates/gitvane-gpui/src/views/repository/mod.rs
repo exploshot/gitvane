@@ -71,28 +71,28 @@ use crate::model::{
     ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyConfigDialog,
     DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffMode,
     DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey, FileLocation, FindState,
-    GRAPH_HEAT_REQUEST_DELAY, GraphColumn, GraphColumns, GraphHeat, GraphHover, GraphInsights,
-    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip, HeatRequest,
-    HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill,
-    IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel,
-    LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
-    MenuHighlight, OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD, PageEffect,
-    PageRequest, PaletteStep, PurgeAction, RangeSummary, RebaseDraft, RefRowView, RefSection,
-    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
-    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
-    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
-    SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
-    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention,
-    StackModel, StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu,
-    TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
-    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, current_worktree,
-    message_notices, next_hit, reorder_block, row_scroll_offset_px, saved_view_id, short_oid,
-    sidebar_sections, sidebar_stops, stash_label, tracker_index, unavailable_line,
-    watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView,
+    GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind,
+    InsightsModel, IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
+    LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel,
+    ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction, OperationsModel,
+    OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest, PaletteStep, PurgeAction,
+    RangeSummary, RebaseDraft, RefRowView, RefSection, RefSectionKind, ReleaseModel,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
+    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
+    RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT,
+    SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel,
+    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention, StackModel,
+    StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu, TaskBase,
+    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
+    WorktreeReadout, WorktreeRowView, commit_prefix, current_worktree, message_notices, next_hit,
+    reorder_block, row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, sidebar_stops,
+    stash_label, tracker_index, unavailable_line, watch_start_effect, with_saved_views,
+    with_worktree_readouts, worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Unavailable};
+use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
@@ -1685,13 +1685,16 @@ impl RepositoryView {
     }
 
     fn sync_graph_heat(&mut self, window: Range<usize>, cx: &mut Context<Self>) {
-        let Some(snapshot) = self.graph.snapshot().map(str::to_owned) else {
+        if self.graph_heat.metric().is_none() {
+            return;
+        }
+        let Some(snapshot) = self.graph.snapshot() else {
             return;
         };
         let Some(span) = self.graph.commit_positions(window) else {
             return;
         };
-        let Some(request) = self.graph_heat.plan(&snapshot, span) else {
+        let Some(request) = self.graph_heat.plan(snapshot, span) else {
             return;
         };
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -1714,9 +1717,19 @@ impl RepositoryView {
             request.count,
             request.metric,
         );
-        self.spawn_tracked(copy::JOB_GRAPH_HEAT, loading, cx, |view, outcome, _| {
-            outcome.into_iter().for_each(|range| view.graph_heat.apply(range));
-        });
+        self.spawn_tracked(
+            copy::JOB_GRAPH_HEAT,
+            loading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(range) => view.graph_heat.apply(range),
+                Err(error) => {
+                    if view.graph_heat.first_failure(&request) {
+                        view.report_read_error(copy::GRAPH_HEAT_LOAD_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
     }
 
     fn pick_insight_bin(&mut self, bin: usize, cx: &mut Context<Self>) {

@@ -195,7 +195,9 @@ fn commit_item(
             issue_binding: props.issue_binding,
             reorder: props.reorder.refusal(&view.sha),
             found: props.model.hit_rank(props.found, &view.sha).is_some(),
-            heat: props.heat.percent((props.model.origin() + view.index) as u64),
+            heat: props.model.snapshot().and_then(|snapshot| {
+                props.heat.percent(snapshot, (props.model.origin() + view.index) as u64)
+            }),
         },
         props.columns,
         menu,

@@ -648,6 +648,9 @@ pub enum Error {
     #[error("issue #{number} is a pull request")]
     ProviderIssueIsPullRequest { number: u64 },
 
+    #[error("provider conversation truncated: {subject} stopped after {retrieved} items")]
+    ProviderConversationTruncated { subject: &'static str, retrieved: usize },
+
     #[error("the provider cannot serve this job log")]
     ProviderJobLogUnavailable,
 

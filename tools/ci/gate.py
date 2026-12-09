@@ -1216,10 +1216,10 @@ def exchange_paths(source, target):
         raise OSError(code, os.strerror(code), os.fspath(target))
 
 
-def explain_engine_cache(raw):
+def explain_engine_cache(raw, engine):
     try:
-        message = probe_command([sys.executable, str(GATE_SUMMARY), 'engine-cache', str(raw)],
-                                check=True).stdout
+        message = probe_command([sys.executable, str(GATE_SUMMARY), 'engine-cache', str(raw),
+                                 '--engine', engine or ''], check=True).stdout
     except (OSError, subprocess.SubprocessError) as error:
         message = f'Cannot classify lane failure ({error})\n'.encode()
     sys.stderr.buffer.write(message)
@@ -1228,7 +1228,7 @@ def explain_engine_cache(raw):
 def lane_run(args):
     status = run(args)
     if status and not args.timed_out:
-        explain_engine_cache(args.raw)
+        explain_engine_cache(args.raw, args.engine)
     return status
 
 

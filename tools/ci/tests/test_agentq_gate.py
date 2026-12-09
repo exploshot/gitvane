@@ -32,7 +32,7 @@ class AgentqGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             raw = Path(temporary) / 'raw.log'
             raw.write_text(raw_text)
-            args = SimpleNamespace(raw=raw, timed_out=False)
+            args = SimpleNamespace(raw=raw, timed_out=False, engine='ssh-runner-7')
             stderr = SimpleNamespace(buffer=io.BytesIO())
             with mock.patch.object(gate, 'run', return_value=status), \
                     mock.patch.object(sys, 'stderr', stderr):
@@ -46,6 +46,7 @@ class AgentqGateTests(unittest.TestCase):
         self.assertGreaterEqual(len(records), 1)
         message = self.lane_stderr(text, 1)
         self.assertIn('on Dagger engine b56d9e4a1707', message)
+        self.assertIn('via runner ssh-runner-7', message)
         for record in records:
             self.assertIn(record, message)
 

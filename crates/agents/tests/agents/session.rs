@@ -11824,34 +11824,7 @@ async fn start_live_acceptance_session(
 ) {
     let Fixture { _root: root, worktree, scratch_root, gateway_service, .. } =
         Fixture::new_on_live_scratch();
-    let runtime = root.path().join("runtime");
-    fs::DirBuilder::new().mode(PRIVATE_RUNTIME_MODE).create(&runtime).expect("runtime directory");
-    let sidecar = if cfg!(target_os = "linux") {
-        Some((
-            PathBuf::from(live_required("NGG_MICROVM_BENCH_SIDECAR_DIR")),
-            live_required("NGG_MICROVM_BENCH_SIDECAR_SHA256"),
-        ))
-    } else {
-        None
-    };
-    let manifest = PathBuf::from(live_required("NGG_MICROVM_BENCH_MANIFEST"));
-    let (manifest_bytes, kernel_bytes, rootfs_bytes) = pinned_guest_sizes(&manifest);
-    let artifacts = SessionArtifacts::new(
-        SessionArtifactFiles {
-            manifest,
-            manifest_bytes,
-            kernel: PathBuf::from(live_required("NGG_MICROVM_BENCH_KERNEL")),
-            kernel_sha256: live_digest("NGG_MICROVM_BENCH_KERNEL_SHA256"),
-            kernel_bytes,
-            base_disk: PathBuf::from(live_required("NGG_MICROVM_BENCH_ROOTFS")),
-            base_disk_sha256: live_digest("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
-            base_disk_bytes: rootfs_bytes,
-        },
-        sidecar,
-        runtime,
-    )
-    .expect("live artifacts");
-    let artifacts = trust_fixture_sidecar_owner(artifacts);
+    let artifacts = live_session_artifacts(&root.path().join("runtime"));
     let architecture = if cfg!(target_arch = "aarch64") {
         GuestArchitecture::Aarch64
     } else {
@@ -12300,11 +12273,14 @@ async fn live_bundle_memory_probe(
         let input =
             AgentRunInput::new(BoundedText::new("measure bundle memory".to_owned())?, vec![])?
                 .with_conflict_bundle(bundle);
+        let stdin = agents::conflict_delivery::guest_stdin_bytes(&input)?;
+        let staged = agents::conflict_delivery::launch_descriptor(&input, &stdin)?
+            .ok_or_else(|| std::io::Error::other("bundle probe lacks a staged bundle"))?;
         let command = GuestCommandSpec {
             program: "/bin/codex",
             arguments: vec![BUNDLE_MEMORY_SCRIPT_PATH.to_owned(), mode.to_owned()],
-            environment: Vec::new(),
-            stdin: agents::conflict_delivery::guest_stdin_bytes(&input)?,
+            environment: vec![(STAGED_CONFLICT_BUNDLE_PATH_ENV.to_owned(), staged.path)],
+            stdin,
             stdin_mode: GuestStdinMode::ClosedAfterPayload,
             input,
             resume_session: None,
@@ -12543,7 +12519,7 @@ print(json.dumps(results, sort_keys=True), flush=True)
     } else {
         GuestArchitecture::X86_64
     };
-    let artifacts = live_egress_artifacts(fixture._root.path());
+    let artifacts = live_session_artifacts(&fixture._root.path().join("native-egress-runtime"));
     let run_id = AgentRunId::from_bytes(RUN_BYTES);
     let description = SessionDescription::new(
         run_id,
@@ -12714,7 +12690,7 @@ print(json.dumps(results, sort_keys=True), flush=True)
         RepositoryLeaseFence::new(FENCE).expect("fence"),
         fixture.worktree.clone(),
         fixture._root.path().join("checkout"),
-        live_egress_artifacts(fixture._root.path()),
+        live_session_artifacts(&fixture._root.path().join("native-egress-runtime")),
         SessionCapacity::new(
             fixture.scratch_root.clone(),
             ResourceLimits::new(
@@ -12835,44 +12811,31 @@ fn trust_fixture_sidecar_owner(artifacts: SessionArtifacts) -> SessionArtifacts 
     artifacts
 }
 
-fn live_egress_artifacts(root: &Path) -> SessionArtifacts {
-    fn required(name: &str) -> String {
-        std::env::var(name).expect("required live guest egress artifact")
-    }
-
-    fn digest(name: &str) -> [u8; DIGEST_BYTES] {
-        let value = required(name);
-        assert_eq!(value.len(), DIGEST_BYTES * 2);
-        std::array::from_fn(|index| {
-            u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).expect("artifact digest")
-        })
-    }
-
+fn live_session_artifacts(runtime: &Path) -> SessionArtifacts {
+    fs::DirBuilder::new().mode(PRIVATE_RUNTIME_MODE).create(runtime).expect("runtime directory");
     let sidecar = if cfg!(target_os = "linux") {
         Some((
-            PathBuf::from(required("NGG_MICROVM_BENCH_SIDECAR_DIR")),
-            required("NGG_MICROVM_BENCH_SIDECAR_SHA256"),
+            PathBuf::from(live_required("NGG_MICROVM_BENCH_SIDECAR_DIR")),
+            live_required("NGG_MICROVM_BENCH_SIDECAR_SHA256"),
         ))
     } else {
         None
     };
-    let runtime = root.join("native-egress-runtime");
-    fs::create_dir(&runtime).expect("runtime directory");
-    let manifest = PathBuf::from(required("NGG_MICROVM_BENCH_MANIFEST"));
+    let manifest = PathBuf::from(live_required("NGG_MICROVM_BENCH_MANIFEST"));
     let (manifest_bytes, kernel_bytes, rootfs_bytes) = pinned_guest_sizes(&manifest);
     let artifacts = SessionArtifacts::new(
         SessionArtifactFiles {
             manifest,
             manifest_bytes,
-            kernel: PathBuf::from(required("NGG_MICROVM_BENCH_KERNEL")),
-            kernel_sha256: digest("NGG_MICROVM_BENCH_KERNEL_SHA256"),
+            kernel: PathBuf::from(live_required("NGG_MICROVM_BENCH_KERNEL")),
+            kernel_sha256: live_digest("NGG_MICROVM_BENCH_KERNEL_SHA256"),
             kernel_bytes,
-            base_disk: PathBuf::from(required("NGG_MICROVM_BENCH_ROOTFS")),
-            base_disk_sha256: digest("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
+            base_disk: PathBuf::from(live_required("NGG_MICROVM_BENCH_ROOTFS")),
+            base_disk_sha256: live_digest("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
             base_disk_bytes: rootfs_bytes,
         },
         sidecar,
-        runtime,
+        runtime.to_path_buf(),
     )
     .expect("live artifacts");
     trust_fixture_sidecar_owner(artifacts)

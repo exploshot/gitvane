@@ -918,6 +918,7 @@ pub struct FetchedReleases {
     pub rows: Vec<DependencyReleaseRow>,
     pub failed: BTreeMap<Ecosystem, usize>,
     pub no_stable_release: usize,
+    pub unchecked: usize,
     pub policy_failure: Option<Error>,
     pub today: i64,
     pub fetched_at_millis: i64,
@@ -992,6 +993,7 @@ where
         .filter_map(|row| row.resolved.as_ref().map(|resolved| (row, resolved)))
         .collect();
     let mut admitted_keys = std::collections::BTreeSet::new();
+    let total = candidates.len();
     let candidates: Vec<_> = candidates
         .into_iter()
         .filter(|(row, _)| {
@@ -1000,10 +1002,12 @@ where
                 || (admitted_keys.len() < MAX_ONLINE_SCAN_ROWS && admitted_keys.insert(key))
         })
         .collect();
+    let unchecked = total - candidates.len();
     let mut fetch = FetchedReleases {
         rows: Vec::new(),
         failed: BTreeMap::new(),
         no_stable_release: 0,
+        unchecked,
         policy_failure: None,
         today: now_ms.div_euclid(MILLIS_PER_DAY),
         fetched_at_millis: now_ms,

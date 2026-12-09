@@ -19,8 +19,18 @@ use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProg
 use workspace_runtime::multiplan::{
     analyse_multiplan, approval_gate, approval_state, approve_snapshot, build_state, merge_guard,
     mint_build_local_pr_id, multiplan_build_local_pr_id, multiplan_local_pr_id, queued_builds,
-    ready_build_package, require_flow_merge_identity, require_flow_package, start_ready_build,
+    ready_build_package, require_flow_merge_identity, require_flow_package, start_package,
 };
+
+async fn start_ready_build(
+    store: Arc<store::SqlStore>,
+    runner: Arc<dyn FlowNodeRunner>,
+    gate: MultiplanFlowApproval,
+    path: String,
+) -> workspace_runtime::Result<FlowExecution> {
+    let package = ready_build_package(&store, &gate, path).await?;
+    start_package(store, runner, package, None).await
+}
 
 const MULTIPLAN_ID: &str = "multiplan-1";
 const FIRST_ID: &str = "pr-1";
@@ -584,8 +594,6 @@ async fn ready_approval_enters_the_persisted_flow_execution() {
         Arc::clone(&runner) as Arc<dyn FlowNodeRunner>,
         gate.clone(),
         path.clone(),
-        "refs/heads/GV-2".to_owned(),
-        None,
     )
     .await
     .expect("flow execution");
@@ -597,15 +605,7 @@ async fn ready_approval_enters_the_persisted_flow_execution() {
         store::load_multiplan(&store, MULTIPLAN_ID).expect("claimed multiplan").expect("multiplan");
     assert_eq!(claimed.prs.len(), 1);
     assert_eq!(claimed.prs[0].status, MultiplanPrStatus::InProgress);
-    let repeated = start_ready_build(
-        Arc::clone(&store),
-        runner,
-        gate,
-        path,
-        "refs/heads/GV-2".to_owned(),
-        None,
-    )
-    .await;
+    let repeated = start_ready_build(Arc::clone(&store), runner, gate, path).await;
     assert!(matches!(repeated, Err(Error::Multiplan { reason: MultiplanRejection::BuildBlocked })));
 }
 
@@ -929,8 +929,6 @@ async fn provider_head_delivery_keeps_stack_blocked_until_observed_provider_merg
         Arc::clone(&runner),
         gate.clone(),
         fixture.path.clone(),
-        "refs/heads/feature/provider".to_owned(),
-        None,
     )
     .await
     .expect("provider build");

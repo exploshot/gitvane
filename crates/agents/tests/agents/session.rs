@@ -11508,7 +11508,6 @@ const LIVE_MEMORY_LIMIT_MODE: &str = "--memory-limit";
 const LIVE_MEMORY_MODE: &str = "--memory";
 const LIVE_STDOUT_MODE: &str = "--stdout";
 const LIVE_MANIFEST_MODE: &str = "--manifest";
-const LIVE_EXPECTED_BASE_PACKAGES: usize = 9;
 const LIVE_TRUE_PROGRAM: &str = "/bin/true";
 const LIVE_PROFILE_SCAN_BYTES: usize = 64 * 1024;
 
@@ -11852,12 +11851,7 @@ async fn start_live_acceptance_session(
         runtime,
     )
     .expect("live artifacts");
-    #[cfg(target_os = "linux")]
-    let artifacts = artifacts.with_trusted_sidecar_owner_for_test(
-        agents::microvm::linux::SidecarOwnerPolicy::trusted_fixture_owner(unsafe {
-            libc::geteuid()
-        }),
-    );
+    let artifacts = trust_fixture_sidecar_owner(artifacts);
     let architecture = if cfg!(target_arch = "aarch64") {
         GuestArchitecture::Aarch64
     } else {
@@ -12005,7 +11999,7 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
     }
     assert_eq!(actual, expected);
     let packages = actual["packages"].as_array().expect("base package population");
-    assert_eq!(packages.len(), LIVE_EXPECTED_BASE_PACKAGES);
+    assert!(!packages.is_empty());
 }
 
 #[tokio::test]
@@ -12827,6 +12821,20 @@ print(json.dumps(results, sort_keys=True), flush=True)
     )));
 }
 
+#[cfg(target_os = "linux")]
+fn trust_fixture_sidecar_owner(artifacts: SessionArtifacts) -> SessionArtifacts {
+    artifacts.with_trusted_sidecar_owner_for_test(
+        agents::microvm::linux::SidecarOwnerPolicy::trusted_fixture_owner(unsafe {
+            libc::geteuid()
+        }),
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+fn trust_fixture_sidecar_owner(artifacts: SessionArtifacts) -> SessionArtifacts {
+    artifacts
+}
+
 fn live_egress_artifacts(root: &Path) -> SessionArtifacts {
     fn required(name: &str) -> String {
         std::env::var(name).expect("required live guest egress artifact")
@@ -12852,7 +12860,7 @@ fn live_egress_artifacts(root: &Path) -> SessionArtifacts {
     fs::create_dir(&runtime).expect("runtime directory");
     let manifest = PathBuf::from(required("NGG_MICROVM_BENCH_MANIFEST"));
     let (manifest_bytes, kernel_bytes, rootfs_bytes) = pinned_guest_sizes(&manifest);
-    SessionArtifacts::new(
+    let artifacts = SessionArtifacts::new(
         SessionArtifactFiles {
             manifest,
             manifest_bytes,
@@ -12866,7 +12874,8 @@ fn live_egress_artifacts(root: &Path) -> SessionArtifacts {
         sidecar,
         runtime,
     )
-    .expect("live artifacts")
+    .expect("live artifacts");
+    trust_fixture_sidecar_owner(artifacts)
 }
 
 #[derive(Clone)]

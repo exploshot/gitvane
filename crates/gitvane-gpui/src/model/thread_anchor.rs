@@ -46,9 +46,13 @@ pub struct HunkLine {
     pub raw: SharedString,
 }
 
+fn strip_line_ending(text: &str) -> &str {
+    text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n')).map_or(text, |stripped| stripped)
+}
+
 impl HunkLine {
     pub fn from_diff(line: &DiffLine) -> Self {
-        let raw = line.content.trim_end_matches(['\r', '\n']);
+        let raw = strip_line_ending(&line.content);
         Self {
             origin: line.origin,
             old_lineno: line.old_lineno,
@@ -176,7 +180,7 @@ fn hunk_lines<'a>(
             old_lineno,
             new_lineno,
             text: SharedString::from(diff_text(text).into_owned()),
-            raw: SharedString::from(text.trim_end_matches('\r').to_owned()),
+            raw: SharedString::from(text.to_owned()),
         });
     }
     (!parsed.is_empty()).then(|| Vec::from(parsed))

@@ -511,7 +511,7 @@ pub struct PullRequestCardView {
     pub counts: DashboardPullRequestCounts,
     pub groups: Vec<PullRequestGroupView>,
     pub chips: Vec<FilterChip>,
-    pub hidden: Option<u32>,
+    pub hidden: Option<usize>,
     pub team_lines: Vec<String>,
 }
 
@@ -840,10 +840,4 @@ pub fn state_pill(state: &PrQueryState) -> PillView {
         PrQueryState::Locked => (copy::REPO_PR_STATE_LOCKED, BadgeTone::Neutral),
     };
     PillView::new(label, tone)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PullRequestHeaderMenu {
-    Scope,
-    Overflow,
 }

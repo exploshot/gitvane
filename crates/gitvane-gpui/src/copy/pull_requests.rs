@@ -206,7 +206,7 @@ pub fn saved_filter_rejected(name: &str) -> String {
 pub fn saved_view_rejected(name: &str) -> String {
     format!("Saved view \"{name}\" is not supported")
 }
-pub fn pr_hidden_by_filter(count: u32) -> String {
+pub fn pr_hidden_by_filter(count: usize) -> String {
     format!("{count} hidden by filter")
 }
 

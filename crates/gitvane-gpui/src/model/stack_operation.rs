@@ -166,7 +166,7 @@ pub fn pause_detail(
     entries
 }
 
-fn tier_label(tier: StackResolutionTier) -> &'static str {
+pub fn tier_label(tier: StackResolutionTier) -> &'static str {
     match tier {
         StackResolutionTier::CherryPick => copy::STACK_TIER_REPLAYED,
         StackResolutionTier::SyntheticAnchor => copy::STACK_TIER_AUTO_RESOLVED,

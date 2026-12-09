@@ -13,10 +13,10 @@ use shared_types::{
     StackMergeKind, StackMergePatchPairing, StackNode, StackNodeOutcome, StackNodePreview,
     StackNodePreviewVerdict, StackOperation, StackOperationKind, StackOperationState, StackPause,
     StackPauseReason, StackPreview, StackPreviewEdge, StackProjectedChain, StackProvenance,
-    StackProviderBinding, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
-    StackStepAction, StackStepState, StackSubmissionAction, StackSubmissionOutcome,
-    StackSubmissionPreview, StackSubmissionReceipt, StackSubmissionRejection,
-    StackSubmissionRemoteTip, StackSyntheticAnchorVerdict,
+    StackProviderBinding, StackResolutionTier, StackRestorePoint, StackRestorePointRefusal,
+    StackRestorePointStatus, StackStepAction, StackStepState, StackSubmissionAction,
+    StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionReceipt,
+    StackSubmissionRejection, StackSubmissionRemoteTip, StackSyntheticAnchorVerdict,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use workspace_runtime::graph_rows::{RailStyle, RowRail};
@@ -24,7 +24,8 @@ use workspace_runtime::graph_rows::{RailStyle, RowRail};
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::model::stack_operation::{
-    AgentLane, AgentTrack, agent_entries, pause_detail, pause_entries, selected_pause, step_entries,
+    AgentLane, AgentTrack, agent_entries, pause_detail, pause_entries, selected_pause,
+    step_entries, tier_label,
 };
 use crate::model::times::relative_long;
 use crate::model::{
@@ -1023,7 +1024,16 @@ fn operation_entry(
         actions.push((StackAction::ToggleOperation(index), label));
     }
     if let Some(restore) = expanded {
-        parts.push(branches.join(copy::STACK_BRANCH_SEPARATOR));
+        parts.push(
+            branches
+                .iter()
+                .map(|(name, tier)| match tier {
+                    Some(tier) => format!("{name} ({})", tier_label(*tier)),
+                    None => (*name).to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join(copy::STACK_BRANCH_SEPARATOR),
+        );
         parts.extend(restore);
     }
     StackEntry {
@@ -1033,13 +1043,14 @@ fn operation_entry(
     }
 }
 
-fn operation_branches(operation: &StackOperation) -> Vec<&str> {
-    let mut names: Vec<&str> = Vec::new();
+fn operation_branches(operation: &StackOperation) -> Vec<(&str, Option<StackResolutionTier>)> {
+    let mut names: Vec<(&str, Option<StackResolutionTier>)> = Vec::new();
     for step in &operation.steps {
         if matches!(step.action, StackStepAction::RefUpdate { .. })
-            && !names.contains(&step.branch_name.as_str())
+            && !names.iter().any(|(name, _)| *name == step.branch_name)
         {
-            names.push(&step.branch_name);
+            let tier = (step.state != StackStepState::Skipped).then_some(step.resolution).flatten();
+            names.push((&step.branch_name, tier));
         }
     }
     names

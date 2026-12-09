@@ -17,7 +17,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     BranchCardView, CardView, CommitCardView, CommitRowView, CommitSelection, GraphColumns,
-    GraphHover, GraphModel, GraphRefView, GraphRow, ReorderGate, SelectionGesture, WorktreeRowView,
+    GraphHeat, GraphHover, GraphModel, GraphRefView, GraphRow, ReorderGate, SelectionGesture,
+    WorktreeRowView,
 };
 use crate::molecules::{
     BranchDropWiring, BranchNameDraft, ColumnGestureHandler, CommitHovercard, CommitRowHandlers,
@@ -72,6 +73,7 @@ pub struct CommitGraph<'a> {
     pub open_pending: bool,
     pub issue_binding: ReferenceBinding<'a>,
     pub insights: Option<GraphInsightsProps<'a>>,
+    pub heat: &'a GraphHeat,
     pub reorder: ReorderGate<'a>,
     pub branch_draft: Option<(&'a str, BranchNameDraft<'a>)>,
 }
@@ -193,6 +195,7 @@ fn commit_item(
             issue_binding: props.issue_binding,
             reorder: props.reorder.refusal(&view.sha),
             found: props.model.hit_rank(props.found, &view.sha).is_some(),
+            heat: props.heat.percent((props.model.origin() + view.index) as u64),
         },
         props.columns,
         menu,

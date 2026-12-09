@@ -760,6 +760,7 @@ pub const GRAPH_INSIGHTS_HEIGHT_PX: f32 = 44.0;
 pub const GRAPH_INSIGHTS_BAR_GAP_PX: f32 = 1.0;
 pub const GRAPH_INSIGHTS_TOGGLE_INSET_PX: f32 = 4.0;
 pub const GRAPH_ROW_ACCENT_BAR_PX: f32 = 2.0;
+pub const GRAPH_HEAT_STRIPE_PX: f32 = 4.0;
 pub const TEXT_10_PX: f32 = 10.0;
 pub const CODE_SEARCH_MAX_PATTERN_BYTES: usize = 4096;
 pub const COMPARE_MAX_REVISION_BYTES: usize = 256;

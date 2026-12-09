@@ -21,10 +21,10 @@ use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
     CardKey, CardMove, ChangeCounts, CodeSearchEffect, CodeSearchModel, CodeSearchStatus,
-    CommitCard, CommitCardView, CommitSelection, GraphColumn, GraphColumns, GraphHover, GraphModel,
-    GraphRefAction, GraphRefView, GraphRow, GraphStatus, HistoryReorder, PageEffect, PageRequest,
-    RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView, cursor_target, next_hit,
-    rail_width, row_scroll_offset_px, scroll_into_view, short_ref_label, tracker_index,
+    CommitCard, CommitCardView, CommitSelection, GraphColumn, GraphColumns, GraphHeat, GraphHover,
+    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HistoryReorder, PageEffect,
+    PageRequest, RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView, cursor_target,
+    next_hit, rail_width, row_scroll_offset_px, scroll_into_view, short_ref_label, tracker_index,
     worktree_rows, worktree_status_targets,
 };
 use gitvane_gpui::model::{
@@ -1068,6 +1068,7 @@ impl Render for GraphHost {
             cursor: None,
             issue_binding: ReferenceBinding::default(),
             insights: None,
+            heat: &GraphHeat::default(),
             reorder: reorder_model.gate(None),
             branch_draft: None,
         };

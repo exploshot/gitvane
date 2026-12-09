@@ -3,10 +3,13 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Div, SharedString, Stateful, div, px, relative, rgb};
 
+use shared_types::repository_insights::GraphHeatMetric;
+
+use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::element_ids::{GRAPH_INSIGHTS_CLEAR_ID, graph_insight_bin_id};
-use crate::model::{GraphInsights, bar_fraction};
-use crate::molecules::InsightsToggleAction;
+use crate::element_ids::{GRAPH_INSIGHTS_CLEAR_ID, graph_heat_metric_id, graph_insight_bin_id};
+use crate::model::{GRAPH_HEAT_CHOICES, GraphHeat, GraphInsights, bar_fraction};
+use crate::molecules::{InsightsToggleAction, choice_segments};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -18,6 +21,32 @@ pub struct GraphInsightsProps<'a> {
     pub on_toggle: &'a InsightsToggleAction,
     pub on_pick: &'a BinPick,
     pub on_clear: &'a InsightsClear,
+    pub heat: &'a GraphHeat,
+    pub on_metric: &'a ActionHandler<Option<GraphHeatMetric>>,
+}
+
+fn metric_label(metric: Option<GraphHeatMetric>) -> &'static str {
+    match metric {
+        None => copy::GRAPH_HEAT_OFF,
+        Some(GraphHeatMetric::Churn) => copy::GRAPH_HEAT_CHURN,
+        Some(GraphHeatMetric::FilesChanged) => copy::GRAPH_HEAT_FILES_CHANGED,
+    }
+}
+
+fn metric_select(props: &GraphInsightsProps) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_6_PX))
+        .child(SharedString::from(copy::GRAPH_HEAT_OVERLAY))
+        .child(choice_segments(
+            GRAPH_HEAT_CHOICES,
+            props.heat.metric(),
+            graph_heat_metric_id,
+            metric_label,
+            |metric| metric,
+            props.on_metric,
+        ))
 }
 
 fn bar(
@@ -79,6 +108,7 @@ pub fn graph_insights(props: &GraphInsightsProps) -> Option<Div> {
                     .flex_none()
                     .justify_between()
                     .child(SharedString::from(copy::GRAPH_INSIGHTS_TITLE))
+                    .child(metric_select(props))
                     .children(status)
                     .children(clear_button(props)),
             )

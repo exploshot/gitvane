@@ -1,8 +1,11 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
+
+use shared_types::repository_insights::GraphHeatMetric;
 
 use git_engine::StagePathspecWarning;
 use gpui::prelude::*;
@@ -68,25 +71,26 @@ use crate::model::{
     ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyConfigDialog,
     DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffMode,
     DiffModel, DiffPane, DiffStatus, DiscardTarget, DivergenceKey, FileLocation, FindState,
-    GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction, GraphRefView,
-    GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind,
-    InsightsModel, IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
-    LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel,
-    ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction, OperationsModel,
-    OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest, PaletteStep, PurgeAction,
-    RangeSummary, RebaseDraft, RefRowView, RefSection, RefSectionKind, ReleaseModel,
-    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
-    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
-    RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT,
-    SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel,
-    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention, StackModel,
-    StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu, TaskBase,
-    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, WorktreeRowView, commit_prefix, current_worktree, message_notices, next_hit,
-    reorder_block, row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, sidebar_stops,
-    stash_label, tracker_index, unavailable_line, watch_start_effect, with_saved_views,
-    with_worktree_readouts, worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    GRAPH_HEAT_REQUEST_DELAY, GraphColumn, GraphColumns, GraphHeat, GraphHover, GraphInsights,
+    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip, HeatRequest,
+    HistoryPurgeModel, HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill,
+    IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel,
+    LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
+    MenuHighlight, OperationAction, OperationsModel, OwnershipGapsModel, PRIMARY_FIELD, PageEffect,
+    PageRequest, PaletteStep, PurgeAction, RangeSummary, RebaseDraft, RefRowView, RefSection,
+    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
+    SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention,
+    StackModel, StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu,
+    TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, current_worktree,
+    message_notices, next_hit, reorder_block, row_scroll_offset_px, saved_view_id, short_oid,
+    sidebar_sections, sidebar_stops, stash_label, tracker_index, unavailable_line,
+    watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Unavailable};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
@@ -244,6 +248,7 @@ pub struct RepositoryView {
     history_job: Rc<Cell<Option<u64>>>,
     find: FindState,
     graph_insights: GraphInsights,
+    graph_heat: GraphHeat,
     files_focus: FocusHandle,
     graph_selected: Option<String>,
     graph_members: CommitSelection,
@@ -439,6 +444,7 @@ impl RepositoryView {
             scroll_anchor: None,
             find: FindState::default(),
             graph_insights: GraphInsights::default(),
+            graph_heat: GraphHeat::default(),
             files_focus: cx.focus_handle(),
             graph_selected: None,
             graph_members: CommitSelection::default(),
@@ -1652,6 +1658,9 @@ impl RepositoryView {
 
     fn toggle_insights(&mut self, cx: &mut Context<Self>) {
         self.graph_insights.toggle();
+        if !self.graph_insights.is_enabled() {
+            self.graph_heat.select(None);
+        }
         self.refresh_insights(cx);
         cx.notify();
     }
@@ -1667,6 +1676,46 @@ impl RepositoryView {
         let loading = self.runtime.graph_date_map(self.path.clone(), snapshot);
         self.spawn_tracked(copy::JOB_GRAPH_INSIGHTS, loading, cx, |view, outcome, _| {
             view.graph_insights.finish_load(outcome.ok())
+        });
+    }
+
+    fn select_heat_metric(&mut self, metric: Option<GraphHeatMetric>, cx: &mut Context<Self>) {
+        self.graph_heat.select(metric);
+        cx.notify();
+    }
+
+    fn sync_graph_heat(&mut self, window: Range<usize>, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.graph.snapshot().map(str::to_owned) else {
+            return;
+        };
+        let Some(span) = self.graph.commit_positions(window) else {
+            return;
+        };
+        let Some(request) = self.graph_heat.plan(&snapshot, span) else {
+            return;
+        };
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(GRAPH_HEAT_REQUEST_DELAY).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.load_graph_heat(request, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn load_graph_heat(&mut self, request: HeatRequest, cx: &mut Context<Self>) {
+        if !self.graph_heat.is_wanted(&request) {
+            return;
+        }
+        let loading = self.runtime.graph_heat_range(
+            self.path.clone(),
+            request.snapshot.clone(),
+            request.start,
+            request.count,
+            request.metric,
+        );
+        self.spawn_tracked(copy::JOB_GRAPH_HEAT, loading, cx, |view, outcome, _| {
+            outcome.into_iter().for_each(|range| view.graph_heat.apply(range));
         });
     }
 
@@ -5122,11 +5171,15 @@ impl RepositoryView {
             Self::view_action(&entity, Self::toggle_insights);
         let on_insight_pick: BinPick = Self::bind(&entity, Self::pick_insight_bin);
         let on_insight_clear: InsightsClear = Self::view_action(&entity, Self::clear_insights);
+        let on_heat_metric: ActionHandler<Option<GraphHeatMetric>> =
+            Self::bind(&entity, Self::select_heat_metric);
         let insights = Some(GraphInsightsProps {
             state: &self.graph_insights,
             on_toggle: &on_insights_toggle,
             on_pick: &on_insight_pick,
             on_clear: &on_insight_clear,
+            heat: &self.graph_heat,
+            on_metric: &on_heat_metric,
         });
         let branch_drop = self.branch_drop_wiring(&entity);
         let branch_target = self.management.branch_form_sha();
@@ -5158,6 +5211,7 @@ impl RepositoryView {
                 open_pending: self.ref_actions_pending(),
                 issue_binding: self.settings.issue_binding(),
                 insights,
+                heat: &self.graph_heat,
                 reorder: self.history_reorder.gate(reorder_block(&self.operations)),
                 branch_draft: branch_target.map(|sha| {
                     let draft = BranchNameDraft {
@@ -5507,6 +5561,7 @@ impl Render for RepositoryView {
             } else if self.graph.wants_before(window.start, viewport, self.find.query()) {
                 self.load_before(cx);
             }
+            self.sync_graph_heat(window.clone(), cx);
             if !self.graph.in_flight() && self.revealing.is_none() {
                 self.sync_history_job(cx);
             }

@@ -97,7 +97,9 @@ use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
-use shared_types::repository_insights::{GraphDateMap, GraphDateSelection, HistorySizeOutcome};
+use shared_types::repository_insights::{
+    GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange, HistorySizeOutcome,
+};
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::review_marks::{ReviewMarkRequest, ReviewMarkSet};
 use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewOrigin};
@@ -3484,6 +3486,23 @@ impl RepositoryRuntime {
                 .load(path, ReadOperation::GraphDateMap { snapshot })
                 .await?
                 .into_graph_date_map()
+        })
+    }
+
+    pub fn graph_heat_range(
+        &self,
+        path: PathBuf,
+        snapshot: String,
+        start: u64,
+        count: u32,
+        metric: GraphHeatMetric,
+    ) -> RuntimeFuture<GraphHeatRange> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::GraphHeatRange { snapshot, start, count, metric })
+                .await?
+                .into_graph_heat_range()
         })
     }
 

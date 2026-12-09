@@ -149,6 +149,7 @@ pub struct CommitRowState<'a> {
     pub issue_binding: ReferenceBinding<'a>,
     pub reorder: Option<ReorderReason>,
     pub found: bool,
+    pub heat: Option<u32>,
 }
 
 pub struct BranchNameDraft<'a> {
@@ -177,6 +178,16 @@ pub fn branch_name_field(draft: &BranchNameDraft) -> AnyElement {
         .into_any_element()
 }
 
+fn heat_stripe(percent: u32) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .w(px(theme::GRAPH_HEAT_STRIPE_PX))
+        .bg(theme::tint(theme::palette().accent, percent).rgba())
+}
+
 pub fn commit_row(
     view: &CommitRowView,
     rail: RowRail,
@@ -186,8 +197,17 @@ pub fn commit_row(
     name_field: Option<AnyElement>,
     handlers: CommitRowHandlers,
 ) -> Stateful<Div> {
-    let CommitRowState { hover, selected, member, cursor, now, issue_binding, reorder, found } =
-        state;
+    let CommitRowState {
+        hover,
+        selected,
+        member,
+        cursor,
+        now,
+        issue_binding,
+        reorder,
+        found,
+        heat,
+    } = state;
     let selector = commit_row_selector(&view.sha);
     let editing = name_field.is_some();
     let hover = hover
@@ -288,6 +308,7 @@ pub fn commit_row(
         found,
         cursor,
     )
+    .children(heat.map(heat_stripe))
     .h_full()
     .on_hover(move |hovered, window, cx| focus(hovered, window, cx))
     .on_mouse_move(move |event, window, cx| moved(event, window, cx))

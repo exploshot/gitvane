@@ -27,7 +27,7 @@ async fn start_ready_build(
     runner: Arc<dyn FlowNodeRunner>,
     gate: MultiplanFlowApproval,
     path: String,
-) -> workspace_runtime::Result<FlowExecution> {
+) -> shared_errors::Result<FlowExecution> {
     let package = ready_build_package(&store, &gate, path).await?;
     start_package(store, runner, package, None).await
 }

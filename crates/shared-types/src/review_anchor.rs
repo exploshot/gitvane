@@ -7,6 +7,15 @@ pub enum DiffSide {
     New,
 }
 
+impl std::fmt::Display for DiffSide {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Old => "Old",
+            Self::New => "New",
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewAnchor {

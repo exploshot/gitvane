@@ -119,6 +119,7 @@ const MAC_SHIFT_GLYPH: &str = "⇧";
 const OTHER_PRIMARY_LABEL: &str = "Ctrl";
 const OTHER_ALT_LABEL: &str = "Alt";
 const OTHER_SHIFT_LABEL: &str = "Shift";
+const OTHER_TOKEN_SEPARATOR: &str = "+";
 const KEY_DISPLAY_OVERRIDES: &[(&str, &str)] =
     &[("up", "↑"), ("down", "↓"), ("left", "←"), ("right", "→")];
 
@@ -238,7 +239,16 @@ impl Chord {
     }
 
     pub fn label(&self, platform: Platform) -> SharedString {
-        self.tokens(platform).iter().map(ToString::to_string).collect::<String>().into()
+        let separator = match platform {
+            Platform::Mac => "",
+            Platform::Other => OTHER_TOKEN_SEPARATOR,
+        };
+        self.tokens(platform)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(separator)
+            .into()
     }
 }
 

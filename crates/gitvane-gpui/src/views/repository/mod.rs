@@ -82,10 +82,11 @@ use crate::model::{
     StackModel, StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu,
     TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
     WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
-    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, message_notices, next_hit,
-    reorder_block, row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, sidebar_stops,
-    stash_label, tracker_index, unavailable_line, watch_start_effect, with_saved_views,
-    with_worktree_readouts, worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, current_worktree,
+    message_notices, next_hit, reorder_block, row_scroll_offset_px, saved_view_id, short_oid,
+    sidebar_sections, sidebar_stops, stash_label, tracker_index, unavailable_line,
+    watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Unavailable};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
@@ -1794,25 +1795,18 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn sidebar_worktree_readouts(
-        &self,
-        data: &RepositoryData,
-    ) -> BTreeMap<String, WorktreeReadout> {
-        let mut readouts = self.worktree_counts.clone();
-        let current = data.worktrees.listed().and_then(|listing| {
-            listing.iter().find(|tree| Path::new(&tree.path) == self.path.as_path())
-        });
-        if let (Some(tree), Some(counts)) = (current, self.working.change_counts()) {
-            readouts.insert(tree.path.clone(), WorktreeReadout::Counts(counts));
-        }
-        readouts
-    }
-
     pub(super) fn sidebar_sections(&self, data: &RepositoryData) -> Vec<RefSection> {
+        let current = data
+            .worktrees
+            .listed()
+            .and_then(|listing| current_worktree(&self.path, listing))
+            .zip(self.working.change_counts())
+            .map(|(tree, counts)| (tree.path.as_str(), WorktreeReadout::Counts(counts)));
         self.sidebar_layout.arrange(with_saved_views(
             with_worktree_readouts(
                 sidebar_sections(data, &self.filter),
-                &self.sidebar_worktree_readouts(data),
+                &self.worktree_counts,
+                current,
             ),
             &self.saved_views,
             &self.repository_pull_requests.view_chips(),
@@ -2291,12 +2285,6 @@ impl RepositoryView {
             DiffEffect::Failed(detail) => {
                 push_note(&self.messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
             }
-            DiffEffect::Refused => push_note(
-                &self.messages,
-                copy::DIFF_LOAD_FAILED,
-                Some(copy::DIFF_TOO_LARGE.to_owned()),
-                cx,
-            ),
             DiffEffect::Stale => {}
         }
         cx.notify();

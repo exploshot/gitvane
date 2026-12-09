@@ -8,7 +8,7 @@ const TICK_FAILED: &str = "build window tick failed";
 const BUILD_START_FAILED: &str = "build window could not start a queued build";
 const BUILD_STARTED: &str = "build window started a queued build";
 
-pub(crate) async fn run(binding: &DaemonReadBinding) -> Infallible {
+pub(crate) async fn run(binding: DaemonReadBinding) -> Infallible {
     let mut ticker = tokio::time::interval(TICK_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {

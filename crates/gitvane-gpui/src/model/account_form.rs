@@ -4,7 +4,6 @@ use shared_types::provider::{
     ProviderSignInState, ProviderSignInStatus, ProviderTokenKind,
 };
 use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerSource};
-
 use shared_errors::Error;
 
 use crate::copy;

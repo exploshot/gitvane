@@ -303,7 +303,7 @@ impl RepositoryView {
             return;
         };
         let connection_id = tracker.connection_id.clone();
-        self.spawn_tracked(None, backend.tracker_email(tracker), cx, move |view, loaded, cx| {
+        self.spawn_tracked(None::<&'static str>, backend.tracker_email(tracker), cx, move |view, loaded, cx| {
             if let Err(error) = view.integrations.form.prefill_email(&connection_id, loaded) {
                 view.report_operation_error(copy::TRACKER_EMAIL_LOAD_FAILED, &error, cx);
             }

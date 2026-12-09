@@ -23,7 +23,7 @@ use workspace_runtime::local_review_quality;
 use workspace_runtime::repository_scope::RepositoryAdmission;
 
 use crate::data_dir;
-use crate::reply::{Failure, Output};
+use crate::reply::{Failure, OperationResult, Output};
 use crate::target::{Local, Target};
 use crate::views;
 
@@ -117,12 +117,6 @@ pub enum AgentReviewCommand {
         #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
     },
-}
-
-#[derive(Serialize)]
-struct OperationResult<'a, T: Serialize> {
-    operation: &'static str,
-    data: &'a T,
 }
 
 fn output<T: Serialize>(

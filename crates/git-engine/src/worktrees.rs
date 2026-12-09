@@ -1367,12 +1367,23 @@ fn present<T>(result: std::io::Result<T>) -> Result<Option<T>, Error> {
     }
 }
 
-fn read_worktree_link(path: &Path) -> Result<Option<String>, Error> {
-    let Some(file) = present(std::fs::File::open(path))? else {
-        return Ok(None);
+fn read_link_bytes(path: &Path, operation: &'static str) -> Result<Option<Vec<u8>>, Error> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if is_absent(&error) => return Ok(None),
+        Err(error) => return Err(worktree_err(operation, &error.to_string())),
     };
     let mut bytes = Vec::new();
-    file.take((MAX_WORKTREE_LINK_BYTES + 1) as u64).read_to_end(&mut bytes).map_err(prune_error)?;
+    file.take((MAX_WORKTREE_LINK_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| worktree_err(operation, &error.to_string()))?;
+    Ok(Some(bytes))
+}
+
+fn read_worktree_link(path: &Path) -> Result<Option<String>, Error> {
+    let Some(bytes) = read_link_bytes(path, PRUNE_OPERATION)? else {
+        return Ok(None);
+    };
     if bytes.len() > MAX_WORKTREE_LINK_BYTES {
         return Err(worktree_err(PRUNE_OPERATION, WORKTREE_LINK_TOO_LONG));
     }
@@ -5149,11 +5160,17 @@ fn reject_registered_agent_target(repo: &Repository, target: &Path) -> Result<()
 }
 
 fn registered_gitlink(admin: &Path) -> Result<Option<PathBuf>, Error> {
-    let Some(link) = read_worktree_link(&admin.join(GITDIR_FILE))? else {
+    let Some(bytes) = read_link_bytes(&admin.join(GITDIR_FILE), ADD_OPERATION)? else {
+        return Ok(None);
+    };
+    if bytes.len() > MAX_WORKTREE_LINK_BYTES {
+        return Ok(None);
+    }
+    let Ok(link) = std::str::from_utf8(bytes.trim_ascii_end()) else {
         return Ok(None);
     };
     let mut resolved = PathBuf::new();
-    for component in canonicalize_path(admin, ADD_OPERATION)?.join(&link).components() {
+    for component in canonicalize_path(admin, ADD_OPERATION)?.join(link).components() {
         match component {
             Component::ParentDir => {
                 resolved.pop();

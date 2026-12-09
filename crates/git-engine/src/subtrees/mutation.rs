@@ -267,11 +267,20 @@ pub fn pull_subtree_with_remote(
 }
 
 pub fn subtree_push_credential_identity(
+    repo_path: &str,
     prefix: &str,
     remote_url: &str,
 ) -> Result<Option<crate::RemoteIdentity>, Error> {
-    crate::remote_credential_identity(remote_url)
-        .map_err(|_| refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlRejected))
+    let repo = open_repository(repo_path)?;
+    let url = validated_remote_url(PUSH_OPERATION, prefix, &repo, remote_url, None)?;
+    let scheme = sanitized_url(&url.fetch_url)
+        .map_err(|_| refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlRejected))?
+        .scheme;
+    match scheme {
+        SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative => Ok(None),
+        _ => crate::remote_credential_identity(&url.fetch_url)
+            .map_err(|_| refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlRejected)),
+    }
 }
 
 pub fn push_subtree_with_remote(

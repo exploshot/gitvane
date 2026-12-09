@@ -1523,7 +1523,11 @@ impl Local {
                 git_engine::submodule_credential_identity(path, submodule_path)?
             }
             TransportOperation::PushSubtree { request } => {
-                git_engine::subtree_push_credential_identity(&request.prefix, &request.remote_url)?
+                git_engine::subtree_push_credential_identity(
+                    path,
+                    &request.prefix,
+                    &request.remote_url,
+                )?
             }
             _ => None,
         };
@@ -1591,6 +1595,7 @@ impl Local {
             }
             TransportOperation::PushSubtree { request } => {
                 return match git_engine::subtree_push_credential_identity(
+                    path,
                     &request.prefix,
                     &request.remote_url,
                 )? {

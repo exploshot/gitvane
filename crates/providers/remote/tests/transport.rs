@@ -63,6 +63,8 @@ const HOST_REPOSITORY_ROOT: &str = "/fixture/repository";
 const CANONICAL_TARGET_NAME: &str = "canon\tsitory\u{e9}";
 const CANONICAL_TARGET_QUOTED: &str = "canon\\tsitory\\303\\251";
 const CANONICAL_TARGET_MIXED: &str = "canon\\tsitory\u{e9}";
+const LATE_REPOSITORY_ROOT: &str = "/fixture/late-root";
+const LATE_GRANT: &str = "fixture-grant-late";
 const HOST_WORKTREE_RELATIVE: &str = "worktrees/feature";
 const HOST_GRANT: &str = "fixture-host-grant-one";
 const LOWER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION - 1;
@@ -150,6 +152,7 @@ struct State {
     release: Notify,
     close_on_open: Mutex<Option<StdUnixStream>>,
     symlinked_grant: Mutex<Option<(String, String)>>,
+    late_root: AtomicBool,
 }
 
 impl State {
@@ -162,6 +165,9 @@ impl State {
     fn git_exit_stderr(&self) -> String {
         let root = self.granted_root();
         let canonical = self.symlinked_grant.lock().expect("symlinked grant lock").clone();
+        if self.late_root.load(Ordering::SeqCst) {
+            return format!("fatal: cannot lock {LATE_REPOSITORY_ROOT}/.git/index.lock");
+        }
         match canonical {
             Some((_, directory)) => format!(
                 "fatal: cannot lock {root}/.git/index.lock \"{directory}/{CANONICAL_TARGET_QUOTED}/x\" {directory}/{CANONICAL_TARGET_MIXED}/y"
@@ -1838,11 +1844,23 @@ impl ReadHandler for EventHandler {
             session_id: welcome.session_id.clone(),
             incarnation: welcome.incarnation.clone(),
             host_grant_id: host_grant()?,
-            repositories: vec![GrantedRepository {
-                grant_id: grant()?,
-                label: ProtocolText::try_from("Fixture repository".to_owned())?,
-                repository_path: self.reads.0.granted_root(),
-            }],
+            repositories: [(GRANT, self.reads.0.granted_root())]
+                .into_iter()
+                .chain(
+                    self.reads
+                        .0
+                        .late_root
+                        .load(Ordering::SeqCst)
+                        .then(|| (LATE_GRANT, LATE_REPOSITORY_ROOT.to_owned())),
+                )
+                .map(|(grant_id, repository_path)| {
+                    Ok(GrantedRepository {
+                        grant_id: RemoteGrantId::try_from(grant_id.to_owned())?,
+                        label: ProtocolText::try_from("Fixture repository".to_owned())?,
+                        repository_path,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?,
         }))
     }
     fn session_closed(&self, session: &RemoteSessionId) {
@@ -2643,5 +2661,37 @@ async fn unreadable_response_names_the_request_method() -> TestResult {
     assert_eq!(code, "remote_protocol_version_mismatch");
     assert!(message.contains("repository.read"), "{message}");
     server_task.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_git_exit_redacts_a_root_granted_after_session_start() -> TestResult {
+    let state = Arc::new(State::default());
+    let server = Arc::new(RemoteServer::new(
+        EventHandler { reads: Handler(Arc::clone(&state)), events: std::sync::Mutex::new(None) },
+        AuthSecret::from_bytes([7; 32]),
+        RemoteIncarnationId::try_from("fixture-incarnation".to_owned())?,
+        ProtocolText::try_from("fixture".to_owned())?,
+        limits(),
+    )?);
+    let (stream, task) = pair(server).await?;
+    let client = RemoteClient::<Operation, u32>::connect_private_stream(
+        stream,
+        &AuthSecret::from_bytes([7; 32]),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    state.late_root.store(true, Ordering::SeqCst);
+    let RpcResponse::Failure(git) =
+        client.request(grant()?, Operation::GitExitMutation { value: 1 }).await?
+    else {
+        panic!("a failing git exit must fail");
+    };
+    let exit = git.error.git_exit.as_ref().ok_or("missing git exit")?;
+    assert!(exit.stderr.contains(".git/index.lock"), "{}", exit.stderr);
+    assert!(!exit.stderr.contains(LATE_REPOSITORY_ROOT), "{}", exit.stderr);
+    client.close().await?;
+    timeout(WAIT, task).await???;
     Ok(())
 }

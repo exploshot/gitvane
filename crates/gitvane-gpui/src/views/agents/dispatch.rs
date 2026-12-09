@@ -4,12 +4,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::Context;
 
-use super::super::settings::report_to;
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::copy;
 use crate::jobs::{JobCanceller, JobOutcome};
-use crate::messages::{MessageKind, failure_detail};
+use crate::messages::failure_detail;
 use crate::model::AgentTaskDraft;
 use crate::runtime::RuntimeFuture;
 use shared_errors::Error;

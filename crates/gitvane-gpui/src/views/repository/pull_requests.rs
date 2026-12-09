@@ -134,7 +134,10 @@ impl RepositoryView {
             RepositoryPullRequestsAction::ReplaceToken { span, original, fix } => {
                 self.replace_pull_request_token(span, &original, &fix, cx);
             }
-            RepositoryPullRequestsAction::SetQuery(query) => self.set_pull_request_query(query, cx),
+            RepositoryPullRequestsAction::SetQuery(query) => {
+                self.set_pull_request_query(query, cx);
+                self.focus_search(REPO_PR_SEARCH_ID, cx);
+            }
             RepositoryPullRequestsAction::CloseSuggestions => {
                 self.repository_pull_requests.close_suggestions();
             }

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Local, NaiveDate};
+use chrono::{DateTime, Days, Local, NaiveDate};
+use shared_errors::{AgentHistoryRejection, Error, Result};
 use shared_types::AgentRun;
 use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStatsOutcome};
 
@@ -11,6 +12,7 @@ use crate::copy;
 use crate::theme;
 
 const PERCENT_FULL: u64 = 100;
+const MIDNIGHT_GAP_HOURS: u32 = 1;
 
 pub const TILE_LABELS: [&str; 4] = [
     copy::AGENT_METRICS_RUNS,
@@ -103,6 +105,19 @@ fn tile(label: &'static str, value: String) -> StatTile {
 fn day_of(run: &AgentRun) -> Option<NaiveDate> {
     DateTime::from_timestamp_millis(run.created_at_ms)
         .map(|started| started.with_timezone(&Local).date_naive())
+}
+
+pub fn throughput_window_start_ms() -> Result<i64> {
+    let invalid_window = || Error::AgentHistory { reason: AgentHistoryRejection::InvalidWindow };
+    let first = Local::now()
+        .date_naive()
+        .checked_sub_days(Days::new(theme::AGENT_METRICS_THROUGHPUT_DAYS as u64 - 1))
+        .ok_or_else(invalid_window)?;
+    (0..=MIDNIGHT_GAP_HOURS)
+        .filter_map(|hour| first.and_hms_opt(hour, 0, 0))
+        .find_map(|start| start.and_local_timezone(Local).earliest())
+        .map(|start| start.timestamp_millis())
+        .ok_or_else(invalid_window)
 }
 
 fn days(runs: &[AgentRun], today: NaiveDate) -> Vec<DayRow> {

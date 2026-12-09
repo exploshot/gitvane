@@ -277,6 +277,7 @@ define_error_codes! {
     Error::AgentRunHostUnavailable { reason: crate::RunHostUnavailableReason::InitializationFailed } => "agent_run_host_unavailable", Unavailable,
     Error::ConflictAgentRefused { .. } => "conflict_agent_refused", Refused,
     Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest } => "agent_history_invalid_request", InvalidInput,
+    Error::AgentHistory { reason: AgentHistoryRejection::InvalidWindow } => "agent_history_invalid_window", InvalidInput,
     Error::AgentHistory { reason: AgentHistoryRejection::InvalidRetentionSettings } => "agent_history_invalid_retention_settings", InvalidInput,
     Error::AgentHistory { reason: AgentHistoryRejection::ArtifactMissing { .. } } => "agent_history_artifact_missing", NotFound,
     Error::AgentHistory { reason: AgentHistoryRejection::ArtifactDigestMismatch { .. } } => "agent_history_artifact_digest_mismatch", Conflict,

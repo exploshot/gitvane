@@ -153,6 +153,7 @@ pub fn aggregate_agent_runs(
 pub async fn repository_agent_run_stats(
     services: &RunServices,
     repository_path: String,
+    created_since_ms: Option<i64>,
 ) -> Result<RepositoryAgentRunStatsOutcome> {
     validate_agent_run_repository_path(&repository_path)?;
     match path_available(Path::new(&repository_path)) {
@@ -184,7 +185,10 @@ pub async fn repository_agent_run_stats(
     let mut cursor = None;
     let mut seen = HashSet::new();
     loop {
-        let page = match services.list(repository_path.clone(), cursor, STATS_PAGE_LIMIT).await {
+        let page = match services
+            .list_since(repository_path.clone(), created_since_ms, cursor, STATS_PAGE_LIMIT)
+            .await
+        {
             Ok(page) => page,
             Err(error @ Error::RepositoryNotInSession { .. }) => {
                 return scope_refusal_or_missing_repository(error, &repository_path);

@@ -14,7 +14,7 @@ const SANDBOX_PROGRAM: &str = "/usr/bin/sandbox-exec";
 #[cfg(target_os = "linux")]
 const SANDBOX_PROGRAM: &str = "/usr/bin/bwrap";
 #[cfg(target_os = "linux")]
-const SANDBOX_PROBE_ARGUMENTS: &[&str] = &["--unshare-all", "--ro-bind", "/", "/", "--", "true"];
+const SANDBOX_PROBE_EXECUTABLE: &str = "/usr/bin/true";
 #[cfg(target_os = "macos")]
 const MACOS_READ_ROOTS: &[&str] =
     &["/System", "/Library", "/usr", "/bin", "/sbin", "/dev", "/private/etc", "/nix/store"];
@@ -47,8 +47,9 @@ pub fn available() -> bool {
 fn program_functional() -> bool {
     static FUNCTIONAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FUNCTIONAL.get_or_init(|| {
+        let worktree = std::env::temp_dir();
         Command::new(SANDBOX_PROGRAM)
-            .args(SANDBOX_PROBE_ARGUMENTS)
+            .args(bwrap_arguments(&worktree, Path::new(SANDBOX_PROBE_EXECUTABLE), &[]))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -167,47 +168,52 @@ fn launcher(
     #[cfg(target_os = "linux")]
     {
         refuse_denied_inside_readable_roots(worktree, denied)?;
-        let mut wrapped: Vec<OsString> = vec![
-            "--die-with-parent".into(),
-            "--unshare-all".into(),
-            "--proc".into(),
-            "/proc".into(),
-            "--dev".into(),
-            "/dev".into(),
-            "--symlink".into(),
-            SANDBOX_WORKTREE.into(),
-            "/tmp".into(),
-            "--dir".into(),
-            SANDBOX_WORKTREE.into(),
-        ];
-        for root in LINUX_READ_ROOTS {
-            wrapped.extend([
-                OsString::from("--ro-bind-try"),
-                OsString::from(root),
-                OsString::from(root),
-            ]);
-        }
-        wrapped.extend([
-            "--ro-bind".into(),
-            executable.as_os_str().to_owned(),
-            "/runner".into(),
-            "--bind".into(),
-            worktree.as_os_str().to_owned(),
-            SANDBOX_WORKTREE.into(),
-            "--chdir".into(),
-            SANDBOX_WORKTREE.into(),
-            "--setenv".into(),
-            "HOME".into(),
-            SANDBOX_HOME.into(),
-            "--setenv".into(),
-            "TMPDIR".into(),
-            SANDBOX_WORKTREE.into(),
-            "--".into(),
-            "/runner".into(),
-        ]);
-        wrapped.extend_from_slice(arguments);
-        Ok((PathBuf::from(SANDBOX_PROGRAM), wrapped))
+        Ok((PathBuf::from(SANDBOX_PROGRAM), bwrap_arguments(worktree, executable, arguments)))
     }
+}
+
+#[cfg(target_os = "linux")]
+fn bwrap_arguments(worktree: &Path, executable: &Path, arguments: &[OsString]) -> Vec<OsString> {
+    let mut wrapped: Vec<OsString> = vec![
+        "--die-with-parent".into(),
+        "--unshare-all".into(),
+        "--proc".into(),
+        "/proc".into(),
+        "--dev".into(),
+        "/dev".into(),
+        "--symlink".into(),
+        SANDBOX_WORKTREE.into(),
+        "/tmp".into(),
+        "--dir".into(),
+        SANDBOX_WORKTREE.into(),
+    ];
+    for root in LINUX_READ_ROOTS {
+        wrapped.extend([
+            OsString::from("--ro-bind-try"),
+            OsString::from(root),
+            OsString::from(root),
+        ]);
+    }
+    wrapped.extend([
+        "--ro-bind".into(),
+        executable.as_os_str().to_owned(),
+        "/runner".into(),
+        "--bind".into(),
+        worktree.as_os_str().to_owned(),
+        SANDBOX_WORKTREE.into(),
+        "--chdir".into(),
+        SANDBOX_WORKTREE.into(),
+        "--setenv".into(),
+        "HOME".into(),
+        SANDBOX_HOME.into(),
+        "--setenv".into(),
+        "TMPDIR".into(),
+        SANDBOX_WORKTREE.into(),
+        "--".into(),
+        "/runner".into(),
+    ]);
+    wrapped.extend_from_slice(arguments);
+    wrapped
 }
 
 #[cfg(target_os = "macos")]

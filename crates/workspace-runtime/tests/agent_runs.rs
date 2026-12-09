@@ -15692,7 +15692,7 @@ async fn ownership_reports_vanished_worktree_and_repository() {
         AgentWorktreeOwnershipSnapshot::RepositoryUnavailable { repository_path: path }
             if path == repository_path
     ));
-    let stats = repository_agent_run_stats(&fixture.services, repository_path)
+    let stats = repository_agent_run_stats(&fixture.services, repository_path, None)
         .await
         .expect("repository agent run statistics");
     assert_eq!(stats, RepositoryAgentRunStatsOutcome::RepositoryUnavailable);
@@ -15702,7 +15702,7 @@ async fn ownership_reports_vanished_worktree_and_repository() {
 async fn repository_agent_stats_separate_non_repository_from_scope_refusal() {
     let fixture = fixture().await;
     let non_repository = fixture._scratch.path().to_str().expect("non-repository path").to_owned();
-    let unavailable = repository_agent_run_stats(&fixture.services, non_repository)
+    let unavailable = repository_agent_run_stats(&fixture.services, non_repository, None)
         .await
         .expect("non-repository unavailable");
     assert_eq!(unavailable, RepositoryAgentRunStatsOutcome::RepositoryUnavailable);
@@ -15712,6 +15712,7 @@ async fn repository_agent_stats_separate_non_repository_from_scope_refusal() {
     let refused = repository_agent_run_stats(
         &fixture.services,
         fixture.path.to_str().expect("repository path").to_owned(),
+        None,
     )
     .await
     .expect_err("scope refusal must remain an error");
@@ -15811,6 +15812,7 @@ async fn repository_agent_stats_aggregate_reported_usage_and_amount() {
     let outcome = repository_agent_run_stats(
         &fixture.services,
         fixture.path.to_str().expect("path").to_owned(),
+        None,
     )
     .await
     .expect("statistics");
@@ -15857,6 +15859,7 @@ async fn repository_agent_stats_keep_omitted_usage_fields_unreported() {
     let outcome = repository_agent_run_stats(
         &fixture.services,
         fixture.path.to_str().expect("path").to_owned(),
+        None,
     )
     .await
     .expect("statistics");
@@ -15902,6 +15905,7 @@ async fn repository_agent_stats_distinguish_unreported_from_reported_zero() {
     let outcome = repository_agent_run_stats(
         &fixture.services,
         fixture.path.to_str().expect("path").to_owned(),
+        None,
     )
     .await
     .expect("statistics");

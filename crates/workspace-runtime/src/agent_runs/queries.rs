@@ -916,9 +916,22 @@ impl RunServices {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<AgentRunPage> {
+        self.list_since(repository_path, None, cursor, limit).await
+    }
+
+    pub async fn list_since(
+        &self,
+        repository_path: String,
+        created_since_ms: Option<i64>,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<AgentRunPage> {
         let repository_id = self.admit_path(&repository_path)?;
-        let (rows, next) =
-            self.store.list_agent_runs(repository_id, cursor, limit).await?.into_parts();
+        let (rows, next) = self
+            .store
+            .list_agent_runs_since(repository_id, created_since_ms, cursor, limit)
+            .await?
+            .into_parts();
         let mut reconciled = Vec::with_capacity(rows.len());
         for run in rows {
             let record = self.store.get_agent_run(run.run_id).await?;
@@ -932,11 +945,11 @@ impl RunServices {
         repository_path: String,
         run_ids: Vec<AgentRunId>,
     ) -> Result<Vec<(AgentRunId, AgentRunMetrics)>> {
-        self.admit_path(&repository_path)?;
+        let repository_id = self.admit_path(&repository_path)?;
         if run_ids.len() > MAX_PAGE_ROWS {
             return Err(Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest });
         }
-        self.store.list_agent_run_metrics(run_ids).await
+        self.store.list_agent_run_metrics(repository_id, run_ids).await
     }
 
     pub async fn list_worktree_ownership(

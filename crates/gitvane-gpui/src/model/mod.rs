@@ -156,6 +156,7 @@ pub use agent_environment::{
 pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget};
 pub use agent_metrics::{
     DayRow, KindRow, MetricsReady, MetricsView, Share, TILE_LABELS, metrics_view,
+    throughput_window_start_ms,
 };
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ConsoleTab, ControlRequest, DETAIL_TAB_CONSOLE,

@@ -90,10 +90,11 @@ fn panel_of(
 }
 
 fn tiles(view: Option<&MetricsReady>) -> Div {
+    let range = copy::agent_metrics_window_range(theme::AGENT_METRICS_THROUGHPUT_DAYS);
     div().flex().gap_3().children(TILE_SELECTORS.into_iter().zip(TILE_LABELS).enumerate().map(
         |(index, (selector, label))| {
             let tile = view.and_then(|ready| ready.tiles.get(index));
-            stat_panel(selector, label, tile, copy::AGENT_METRICS_RANGE).flex_1()
+            stat_panel(selector, label, tile, &range).flex_1()
         },
     ))
 }

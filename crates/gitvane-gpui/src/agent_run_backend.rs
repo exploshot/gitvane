@@ -30,7 +30,9 @@ use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
 
-use crate::model::{RunBusSnapshot, RunToolingSnapshot, TaskSubmission};
+use crate::model::{
+    RunBusSnapshot, RunToolingSnapshot, TaskSubmission, throughput_window_start_ms,
+};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 #[derive(Clone)]
@@ -322,7 +324,8 @@ impl AgentRunBackend {
 
     pub fn stats(&self, repository: String) -> RuntimeFuture<RepositoryAgentRunStatsOutcome> {
         self.with_services(move |services| async move {
-            repository_agent_run_stats(&services, repository).await
+            let since = throughput_window_start_ms()?;
+            repository_agent_run_stats(&services, repository, Some(since)).await
         })
     }
 

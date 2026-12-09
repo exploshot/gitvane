@@ -83,10 +83,10 @@ use crate::model::{
     StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu, TaskBase,
     ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
     WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision, current_worktree,
-    message_notices, next_hit, reorder_block, row_scroll_offset_px, saved_view_id, short_oid,
-    sidebar_sections, sidebar_stops, stash_label, tracker_index, unavailable_line,
-    watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
+    WorktreeReadout, WorktreeRowView, commit_prefix, commit_range, contains_revision,
+    current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
+    saved_view_id, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
+    unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
     worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Unavailable};
@@ -4129,12 +4129,23 @@ impl RepositoryView {
             push_note(&self.messages, copy::CODE_SEARCH_TOO_LONG, None, cx);
             return;
         }
-        let Some((generation, request)) =
-            self.code_search.begin(self.code_search_ready(), &pattern)
-        else {
-            return;
+        let ready = self.code_search_ready();
+        let (generation, loading) = match commit_range(&pattern) {
+            Some((base, head)) => {
+                let Some(generation) = self.code_search.begin_range(ready, &pattern) else {
+                    return;
+                };
+                let range =
+                    self.runtime.history_range(self.path.clone(), base.to_owned(), head.to_owned());
+                (generation, range)
+            }
+            None => {
+                let Some((generation, request)) = self.code_search.begin(ready, &pattern) else {
+                    return;
+                };
+                (generation, self.runtime.history_search(self.path.clone(), request))
+            }
         };
-        let loading = self.runtime.history_search(self.path.clone(), request);
         self.spawn_tracked(copy::JOB_CODE_SEARCH, loading, cx, move |view, outcome, cx| match view
             .code_search
             .apply(generation, outcome)

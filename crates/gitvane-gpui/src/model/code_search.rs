@@ -8,6 +8,8 @@ use crate::copy;
 use crate::model::LoadGate;
 use crate::theme;
 
+const RANGE_SEPARATOR: &str = "..";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodeSearchStatus {
     Idle,
@@ -53,6 +55,12 @@ impl Default for CodeSearchModel {
             gate: LoadGate::default(),
         }
     }
+}
+
+pub fn commit_range(pattern: &str) -> Option<(&str, &str)> {
+    let (base, head) = pattern.split_once(RANGE_SEPARATOR)?;
+    let (base, head) = (base.trim(), head.trim());
+    (!base.is_empty() && !head.is_empty() && !head.starts_with('.')).then_some((base, head))
 }
 
 impl CodeSearchModel {
@@ -118,6 +126,15 @@ impl CodeSearchModel {
             path: None,
         };
         Some((self.gate.begin(), request))
+    }
+
+    pub fn begin_range(&mut self, history_ready: bool, pattern: &str) -> Option<u64> {
+        if !self.can_search(history_ready, pattern) {
+            return None;
+        }
+        self.status = CodeSearchStatus::Searching;
+        self.hits.clear();
+        Some(self.gate.begin())
     }
 
     pub fn apply(

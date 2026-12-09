@@ -106,14 +106,15 @@ use shared_types::{
     BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
     CommitIdentity, CommitNode, CreateLocalPullRequestRequest, DestructiveOperation,
     DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
-    GraphSeedFilter, HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JiraTransition,
-    JobId, JobProgress, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
-    LocalPullRequestId, LocalPullRequestSource, MergeConflict, MergeRecoveryToken,
-    OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
-    RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
-    ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
-    SubmoduleInspection, SuggestionApplyRequest, SyncAdvisoryCorpusRequest, WorkingFileRead,
-    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
+    GraphPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
+    HistorySearchRequest, ImageBlobRead, JiraTransition, JobId, JobProgress,
+    LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
+    LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence,
+    ProjectFileWrite, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
+    RepositorySettings, RepositoryStatus, ReviewAnalysisManifest, ReviewAnalysisPage,
+    ReviewAnalysisScope, ReviewRepositoryProgress, StackListing, SubmoduleInspection,
+    SuggestionApplyRequest, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
@@ -176,6 +177,7 @@ mod review_drafts;
 pub(crate) mod review_hotspots;
 
 const COMMIT_LIST_PAGE_LIMIT: u32 = 50;
+const HISTORY_RANGE_LIMIT: u32 = 200;
 const HEAD_REVISION: &str = "HEAD";
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const WATCH_OPERATION: &str = "repository_watch";
@@ -2654,6 +2656,46 @@ impl RepositoryRuntime {
                 .load(path, ReadOperation::BranchesContaining { revision })
                 .await?
                 .into_branches()
+        })
+    }
+
+    pub fn history_range(
+        &self,
+        path: PathBuf,
+        base: String,
+        head: String,
+    ) -> RuntimeFuture<HistorySearchOutcome> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let resolve = |revision: String| {
+                session.load(path.clone(), ReadOperation::ResolveRevision { revision })
+            };
+            let base = resolve(base).await?.into_resolve_revision()?;
+            let head = resolve(head).await?.into_resolve_revision()?;
+            let operation = ReadOperation::LogPage {
+                request: GraphPageRequest {
+                    seed_filter: Some(GraphSeedFilter { hidden_refs: vec![base], solo_ref: None }),
+                    pinned_sha: None,
+                    cursor: None,
+                    limit: HISTORY_RANGE_LIMIT,
+                },
+                positive_refs: vec![head],
+                filter: git_engine::LogFilter::default(),
+                graph: false,
+                oneline: false,
+                cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+            };
+            let page = session.load(path, operation).await?.into_log_page()?;
+            Ok(HistorySearchOutcome {
+                examined: u32::try_from(page.nodes.len())
+                    .map_err(|error| Error::Validation { reason: error.to_string() })?,
+                truncated: page.has_more,
+                hits: page
+                    .nodes
+                    .into_iter()
+                    .map(|node| HistorySearchHit { sha: node.sha, summary: node.summary })
+                    .collect(),
+            })
         })
     }
 

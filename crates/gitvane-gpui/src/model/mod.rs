@@ -176,7 +176,7 @@ pub use ci_insights::{
     ci_seconds, ci_unavailable_line,
 };
 pub use branch_contains::{ContainsFilter, contains_revision};
-pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus};
+pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus, commit_range};
 pub use command_palette::{
     CommandPalette, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
     PaletteTarget, palette_entries,

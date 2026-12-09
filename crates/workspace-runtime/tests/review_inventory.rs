@@ -12,7 +12,6 @@ use workspace_runtime::review_inventory::{
 };
 
 const INVENTORY_FILE_COUNT: usize = 3_145;
-const MINIMUM_LOCAL_FILE_POPULATION: usize = 3_001;
 
 struct DenyCredentials;
 
@@ -73,11 +72,7 @@ fn linked_repository_completes_a_github_ceiling_inventory() {
     let (directory, fence) = fixture(INVENTORY_FILE_COUNT);
     let path = directory.path().to_str().expect("path is UTF-8");
     let selected = select_review_inventory(&fence, Some(path)).expect("local inventory");
-    let ReviewInventorySelection::Local { file_count } = selected else {
-        panic!("linked comparison must select local inventory")
-    };
-    assert!(file_count >= MINIMUM_LOCAL_FILE_POPULATION);
-    assert_eq!(file_count, INVENTORY_FILE_COUNT);
+    assert_eq!(selected, ReviewInventorySelection::Local);
 }
 
 #[test]
@@ -195,6 +190,6 @@ fn missing_linked_head_can_be_fetched_before_local_inventory_selection() {
     assert!(outstanding.is_empty());
     assert_eq!(
         select_review_inventory(&fence, Some(path)).expect("complete local inventory"),
-        ReviewInventorySelection::Local { file_count: 1 }
+        ReviewInventorySelection::Local
     );
 }

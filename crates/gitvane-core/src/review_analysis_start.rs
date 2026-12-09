@@ -980,7 +980,7 @@ pub async fn start_review_analysis(
         &target,
         &connection,
         &captured,
-        matches!(selection, ReviewInventorySelection::Local { .. }),
+        matches!(selection, ReviewInventorySelection::Local),
     )?;
     let scope = capture.scope;
     let order_settings_store = Arc::clone(store);
@@ -995,7 +995,7 @@ pub async fn start_review_analysis(
     let (table, table_source) = rules.resolve(&target.repository.remote_repository_id);
     progress(&sink, ReviewRepositoryPhase::PreparingRepository)?;
     let repository = match (selection, linked) {
-        (ReviewInventorySelection::Local { .. }, Some((link, admission))) => {
+        (ReviewInventorySelection::Local, Some((link, admission))) => {
             PreparedRepository::Linked(Box::new(PreparedLinkedRepository {
                 admission,
                 scope: repository_scope,
@@ -1012,7 +1012,7 @@ pub async fn start_review_analysis(
                 lease,
             }))
         }
-        (ReviewInventorySelection::Local { .. }, None) => {
+        (ReviewInventorySelection::Local, None) => {
             return Err(rejected(ReviewCaptureRejection::LocalRepositoryRequired));
         }
     };

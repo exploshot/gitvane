@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use git_engine::{ReviewDiffFileEvidence, review_commit_pair_present};
+use git_engine::{ReviewDiffFileEvidence, ReviewDiffInventoryFile, review_commit_pair_present};
 use shared_errors::{Error, Result, ReviewCaptureRejection};
 use shared_types::{DiffFileStatus, validate_oid, validate_repository_path};
 
@@ -23,7 +23,7 @@ pub struct ReviewInventoryFence {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum ReviewInventorySelection {
     Provider,
-    Local { file_count: usize },
+    Local,
 }
 
 fn refused(reason: ReviewCaptureRejection) -> Error {
@@ -37,7 +37,7 @@ enum CommitPairProbe {
 }
 
 enum LocalInventoryProbe {
-    Present(usize),
+    Present,
     Unavailable(Error),
 }
 
@@ -76,6 +76,12 @@ pub fn local_review_files(
     validate_oid(head_oid, "review head oid")?;
     let inventory =
         ReviewDiffFileEvidence::exact_tree_to_tree_review_inventory(path, base_oid, head_oid)?;
+    local_files_from_inventory(inventory)
+}
+
+fn local_files_from_inventory(
+    inventory: Vec<ReviewDiffInventoryFile>,
+) -> Result<Vec<LocalReviewFile>> {
     if inventory.is_empty() {
         return Err(refused(ReviewCaptureRejection::LocalComparisonUnavailable));
     }
@@ -112,10 +118,17 @@ pub fn local_review_files(
 }
 
 fn probe_local_inventory(path: &str, base_oid: &str, head_oid: &str) -> LocalInventoryProbe {
-    match local_review_files(path, base_oid, head_oid) {
-        Ok(files) => LocalInventoryProbe::Present(files.len()),
+    match probe_local_files(path, base_oid, head_oid) {
+        Ok(()) => LocalInventoryProbe::Present,
         Err(error) => LocalInventoryProbe::Unavailable(error),
     }
+}
+
+fn probe_local_files(path: &str, base_oid: &str, head_oid: &str) -> Result<()> {
+    validate_oid(base_oid, "review base oid")?;
+    validate_oid(head_oid, "review head oid")?;
+    let inventory = ReviewDiffFileEvidence::tree_to_tree_changed_paths(path, base_oid, head_oid)?;
+    local_files_from_inventory(inventory).map(drop)
 }
 
 pub fn select_review_inventory(
@@ -153,9 +166,7 @@ pub fn select_review_inventory(
         }
     };
     match probe_local_inventory(path, base_oid, head_oid) {
-        LocalInventoryProbe::Present(file_count) => {
-            Ok(ReviewInventorySelection::Local { file_count })
-        }
+        LocalInventoryProbe::Present => Ok(ReviewInventorySelection::Local),
         LocalInventoryProbe::Unavailable(error) if incomplete => {
             eprintln!("linked repository unavailable for review inventory: {error}");
             Err(refused(ReviewCaptureRejection::LocalComparisonUnavailable))

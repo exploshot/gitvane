@@ -393,6 +393,31 @@ impl ReviewDiffFileEvidence {
         collect_review_diff_files(&diff, ReviewDiffRetention::InventoryOnly, &|| Ok(()))
             .map(|result| result.1)
     }
+
+    pub fn tree_to_tree_changed_paths(
+        repo_path: &str,
+        old_sha: &str,
+        new_sha: &str,
+    ) -> Result<Vec<ReviewDiffInventoryFile>, Error> {
+        let repository = open_repository(repo_path)?;
+        let diff = review_unmatched_tree_to_tree_diff(&repository, old_sha, new_sha)?;
+        Ok(diff
+            .deltas()
+            .map(|delta| {
+                let status = file_status(delta.status());
+                ReviewDiffInventoryFile {
+                    old_path: match status {
+                        DiffFileStatus::Added => None,
+                        _ => delta.old_file().path_bytes().map(ToOwned::to_owned),
+                    },
+                    new_path: delta.new_file().path_bytes().map(ToOwned::to_owned),
+                    status,
+                    added_lines: 0,
+                    deleted_lines: 0,
+                }
+            })
+            .collect())
+    }
 }
 
 fn review_file_tree_to_tree_diff<'repository>(
@@ -419,7 +444,9 @@ fn review_file_tree_to_tree_diff<'repository>(
         .map_err(|error| git_err("review_file_diff_tree_to_tree", error))?;
     checkpoint()?;
     if previous_path.is_some() {
-        let mut find = review_similarity_options(&diff);
+        let whole = review_unmatched_tree_to_tree_diff(repository, old_sha, new_sha)?;
+        checkpoint()?;
+        let mut find = review_similarity_options(review_exceeds_pair_budget(&whole));
         diff.find_similar(Some(&mut find))
             .map_err(|error| git_err("review_file_diff_find_similar", error))?;
         checkpoint()?;
@@ -427,7 +454,7 @@ fn review_file_tree_to_tree_diff<'repository>(
     Ok(diff)
 }
 
-fn review_tree_to_tree_diff<'repository>(
+fn review_unmatched_tree_to_tree_diff<'repository>(
     repository: &'repository Repository,
     old_sha: &str,
     new_sha: &str,
@@ -436,16 +463,24 @@ fn review_tree_to_tree_diff<'repository>(
     let new_tree = resolve_tree(repository, new_sha)?;
     let mut options = DiffOptions::new();
     options.disable_pathspec_match(true).show_binary(true);
-    let mut diff = repository
+    repository
         .diff_tree_to_tree(Some(&old_tree), Some(&new_tree), Some(&mut options))
-        .map_err(|error| git_err("review_diff_tree_to_tree", error))?;
-    let mut find = review_similarity_options(&diff);
+        .map_err(|error| git_err("review_diff_tree_to_tree", error))
+}
+
+fn review_tree_to_tree_diff<'repository>(
+    repository: &'repository Repository,
+    old_sha: &str,
+    new_sha: &str,
+) -> Result<Diff<'repository>, Error> {
+    let mut diff = review_unmatched_tree_to_tree_diff(repository, old_sha, new_sha)?;
+    let mut find = review_similarity_options(review_exceeds_pair_budget(&diff));
     diff.find_similar(Some(&mut find))
         .map_err(|error| git_err("review_diff_find_similar", error))?;
     Ok(diff)
 }
 
-fn review_similarity_options(diff: &Diff<'_>) -> DiffFindOptions {
+fn review_exceeds_pair_budget(diff: &Diff<'_>) -> bool {
     let policy = REVIEW_DIFF_SIMILARITY_POLICY;
     let (targets, sources) =
         diff.deltas().fold((0_usize, 0_usize), |(targets, sources), delta| match delta.status() {
@@ -456,9 +491,14 @@ fn review_similarity_options(diff: &Diff<'_>) -> DiffFindOptions {
         });
     let pair_budget =
         policy.similarity_sources_per_target.saturating_mul(policy.similarity_sources_per_target);
+    targets.saturating_mul(sources) > pair_budget
+}
+
+fn review_similarity_options(exact_only: bool) -> DiffFindOptions {
+    let policy = REVIEW_DIFF_SIMILARITY_POLICY;
     let mut options = DiffFindOptions::new();
     options
-        .exact_match_only(targets.saturating_mul(sources) > pair_budget)
+        .exact_match_only(exact_only)
         .renames(policy.renames)
         .copies(policy.copies)
         .copies_from_unmodified(policy.copies_from_unmodified)

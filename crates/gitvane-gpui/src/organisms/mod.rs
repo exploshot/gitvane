@@ -140,6 +140,7 @@ pub use diff_viewer::{
 };
 pub use discard_confirmation::{
     consequence_confirmation, danger_panel, danger_tint_panel, discard_confirmation,
+    labelled_confirmation,
 };
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_decision_confirmation::flow_decision_confirmation;
@@ -221,7 +222,7 @@ pub use repository_sidebar::{
     SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
-pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide};
+pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, stack_modal};
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog};
 pub use review_summary::review_summary;
 pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};

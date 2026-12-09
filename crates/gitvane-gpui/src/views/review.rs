@@ -8,7 +8,7 @@ use std::time::Instant;
 use gitvane_core::issue_intake::{IssueCursor, IssueScope};
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, DispatchPhase, Entity,
+    App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, DispatchPhase, Div, Entity,
     EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Subscription, WeakEntity,
     Window, canvas, point, px,
@@ -17,8 +17,8 @@ use gpui_base::v_flex;
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 
 use crate::atoms::{
-    ButtonKind, RangeAction, SearchInput, action_click, button, flow_width_px, jump_to_row,
-    keep_top, muted_text, press_if, split_pane_handle,
+    ActionHandler, ButtonKind, RangeAction, SearchInput, action_click, button, flow_width_px,
+    jump_to_row, keep_top, muted_text, press_if, split_pane_handle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -35,20 +35,21 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, escape_control,
 };
 use crate::model::{
-    BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget, CommitCard,
-    ComposerSurface, ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect,
-    DiffLayout, DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange,
-    OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel,
-    PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
-    ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
-    SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre,
-    failure_detail, is_browsable, node_file, ownership_window_start, patch_download_name,
-    sync_outcome, thread_slot,
+    BannerSurface, BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget,
+    CommitCard, ComposerSurface, ConstellationSession, DependencyAction, DependencyInsightsModel,
+    DependencySettled, DiffEffect, DiffLayout, DraftComposer, DraftRecoveryAction, LineAnchor,
+    LineRange, MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState,
+    ProviderReviewModel, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts,
+    ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget,
+    ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose,
+    ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail, is_browsable,
+    node_file, ownership_window_start, patch_download_name, sync_outcome, thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
-    CardReview, DraftEditor, DraftEditorExtra, GapAction, ThreadAction, ThreadIntent, draft_editor,
-    hovercard_host, hunk_actions, keyed_hover, preview_runtime_hovercard,
+    CardReview, DraftEditor, DraftEditorExtra, GapAction, ThreadAction, ThreadIntent,
+    dependency_banner, draft_editor, hovercard_host, hunk_actions, keyed_hover,
+    preview_runtime_hovercard,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
@@ -56,7 +57,7 @@ use crate::organisms::{
     PendingEdit, RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl,
     ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
     discard_confirmation, node_canvas, review_submit_dialog, review_workspace, scrim_modal,
-    step_hunk,
+    stack_modal, step_hunk,
 };
 use crate::picker::picked_save_path;
 use crate::pull_requests::ProviderRequestMode;
@@ -107,6 +108,7 @@ pub enum ReviewEvent {
     OpenReview(ReviewTarget),
     OpenPreview { common: PathBuf, number: u64 },
     PullRequestsResynced(ProviderRepository),
+    OpenDependencySettings,
 }
 
 fn requires_linked_repository(error: &Error) -> bool {
@@ -142,7 +144,7 @@ pub struct ReviewView {
     noticed: HashSet<ReviewNotice>,
     credential_pending: bool,
     overflow_open: bool,
-    issue_menu_open: bool,
+    verdict_menu_open: bool,
     issue_read: u64,
     issue_writes_pending: usize,
     mode: ReviewMode,
@@ -157,6 +159,7 @@ pub struct ReviewView {
     analysis: Option<ReviewIntent>,
     analysis_groups: ReviewGroups,
     stack: ReviewStackNav,
+    stack_open: bool,
     ownership: OwnershipGapsModel,
     saving_marks: bool,
     check_log: Option<CheckLog>,
@@ -216,7 +219,7 @@ impl ReviewView {
             noticed: HashSet::new(),
             credential_pending: false,
             overflow_open: false,
-            issue_menu_open: false,
+            verdict_menu_open: false,
             issue_read: 0,
             issue_writes_pending: 0,
             mode: ReviewMode::Files,
@@ -231,6 +234,7 @@ impl ReviewView {
             analysis: None,
             analysis_groups: ReviewGroups::default(),
             stack: ReviewStackNav::default(),
+            stack_open: false,
             ownership: OwnershipGapsModel::default(),
             saving_marks: false,
             check_log: None,
@@ -1139,15 +1143,7 @@ impl ReviewView {
         );
     }
 
-    fn set_issue_menu(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.issue_menu_open = open;
-        if open && !self.model.issue_options_loaded() {
-            self.load_issue_options(cx);
-        }
-    }
-
     fn toggle_issue(&mut self, key: String, link: bool, cx: &mut Context<Self>) {
-        self.issue_menu_open = false;
         let generation = self.model.generation();
         self.issue_writes_pending += 1;
         let saving = self.runtime.set_pull_request_issue(self.model.target().clone(), key, link);
@@ -1672,6 +1668,22 @@ impl ReviewView {
                 cx.notify();
             },
         );
+    }
+
+    fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {
+        if action == DependencyAction::OpenSettings {
+            cx.emit(ReviewEvent::OpenDependencySettings);
+        }
+    }
+
+    fn dependency_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let path = self.model.selected_file()?.path.as_str();
+        let view = self.dependencies.banner_view(path, BannerSurface::PullRequest)?;
+        let entity = cx.entity();
+        let handler: ActionHandler<DependencyAction> = Rc::new(move |action, cx: &mut App| {
+            entity.update(cx, |view, cx| view.dependency_action(action, cx))
+        });
+        Some(dependency_banner(&view, &handler))
     }
 
     fn dismiss_dependency_card(&mut self) {
@@ -2570,41 +2582,50 @@ impl ReviewView {
     }
 
     pub fn handle(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
+        if !matches!(action, ReviewAction::SetOverflow(_) | ReviewAction::SetVerdictMenu(_)) {
+            self.overflow_open = false;
+            self.verdict_menu_open = false;
+        }
         match action {
             ReviewAction::Back => cx.emit(ReviewEvent::Closed),
             ReviewAction::ToggleReviewed => self.toggle_reviewed(cx),
             ReviewAction::Refresh => {
-                self.overflow_open = false;
                 self.refresh(cx);
             }
             ReviewAction::OpenProvider => {
-                self.overflow_open = false;
                 self.open_provider(cx);
             }
             ReviewAction::CopyOid => {
-                self.overflow_open = false;
                 if let Some(request) = self.model.request() {
                     cx.write_to_clipboard(ClipboardItem::new_string(request.head_oid.clone()));
                 }
             }
             ReviewAction::CopyBranch(side) => self.copy_branch(side, cx),
             ReviewAction::CopyLink => {
-                self.overflow_open = false;
                 if let Some(request) = self.model.request() {
                     cx.write_to_clipboard(ClipboardItem::new_string(request.web_url.clone()));
                 }
             }
             ReviewAction::LinkRepository => cx.emit(ReviewEvent::OpenRepository),
             ReviewAction::Reanalyze => {
-                self.overflow_open = false;
                 self.load_constellation(cx);
             }
             ReviewAction::Preview => self.preview(cx),
             ReviewAction::ConfirmInstallPreviewRuntime => self.install_preview_runtime(cx),
             ReviewAction::CancelInstallPreviewRuntime => self.install_confirm = false,
             ReviewAction::DownloadPatch => self.download_patch(cx),
-            ReviewAction::SetOverflow(open) => self.overflow_open = open,
-            ReviewAction::SetIssueMenu(open) => self.set_issue_menu(open, cx),
+            ReviewAction::SetOverflow(open) => {
+                self.overflow_open = open;
+                self.verdict_menu_open = false;
+                if open && !self.model.issue_options_loaded() {
+                    self.load_issue_options(cx);
+                }
+            }
+            ReviewAction::SetVerdictMenu(open) => {
+                self.verdict_menu_open = open;
+                self.overflow_open = false;
+            }
+            ReviewAction::SetStackModal(open) => self.stack_open = open,
             ReviewAction::ToggleIssue { key, link } => self.toggle_issue(key, link, cx),
             ReviewAction::SelectFile(index) => self.select(index, cx),
             ReviewAction::ToggleDirectory(path) => {
@@ -2750,6 +2771,7 @@ impl ReviewView {
                 }
             }
             ReviewAction::OpenStackLayer(index) => {
+                self.stack_open = false;
                 if let Some(target) = self.stack.sibling(index, self.model.target()) {
                     cx.emit(ReviewEvent::OpenReview(target));
                 }
@@ -2955,6 +2977,12 @@ impl Render for ReviewView {
             },
             &on_layout,
         );
+        let diff = match self.dependency_banner(cx) {
+            Some(banner) => {
+                v_flex().flex_1().min_w_0().min_h_0().child(banner).child(diff.flex_1().min_h_0())
+            }
+            None => diff,
+        };
         let header = self.model.header();
         let target = self.model.target();
         let verdicts = ReviewVerdict::ALL
@@ -3144,7 +3172,9 @@ impl Render for ReviewView {
                 availability: self.model.availability(),
                 loading: self.loading,
                 overflow_open: self.overflow_open,
-                issue_menu_open: self.issue_menu_open,
+                verdict_menu_open: self.verdict_menu_open,
+                stack: self.stack.layers(),
+                stack_designation: target.stack_designation.as_deref(),
                 issue_entries: &issue_entries,
                 tree_width: self.tree.width(),
                 side_width: self.side.width(),
@@ -3203,7 +3233,6 @@ impl Render for ReviewView {
                     group_files: &group_files,
                     selected_file: self.model.selected(),
                     analysis_state: self.constellation.state(),
-                    stack: &self.stack,
                     ownership: self.ownership.rows(),
                     comparison: comparison.as_ref().map(|(view, handler)| (view, handler)),
                 },
@@ -3224,6 +3253,7 @@ impl Render for ReviewView {
         .children(self.range_held().then(|| Self::gesture_tracker(entity.clone())))
         .children(dialog)
         .children(install_dialog)
+        .children(self.stack_open.then(|| stack_modal(self.stack.layers(), &on_action)))
         .children(preview_card)
         .children(dependency_card)
         .children(check_log_dialog)

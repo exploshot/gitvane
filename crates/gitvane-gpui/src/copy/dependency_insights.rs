@@ -35,6 +35,12 @@ pub const DEPENDENCY_HEAD_EVIDENCE: &str = "Head revision advisory evidence";
 pub const DEPENDENCY_HISTORY_TAG: &str = "History";
 pub const DEPENDENCY_HISTORY_HINT: &str =
     "Historical dependencies checked against current advisories";
+pub const DEPENDENCY_REVIEW_TAG: &str = "Review";
+pub const DEPENDENCY_REVIEW_HINT: &str =
+    "Dependencies at the reviewed head checked against current advisories";
+pub const DEPENDENCY_PR_TAG: &str = "PR";
+pub const DEPENDENCY_PR_HINT: &str =
+    "Dependencies at the pull request head checked against current advisories";
 pub const DEPENDENCY_ONLINE_ON: &str = "Online";
 pub const DEPENDENCY_ONLINE_OFF: &str = "Offline";
 pub const DEPENDENCY_ONLINE_ENABLED_HINT: &str =

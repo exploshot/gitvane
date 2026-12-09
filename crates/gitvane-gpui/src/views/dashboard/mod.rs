@@ -761,7 +761,7 @@ impl DashboardView {
             QueueTarget::Repository(path) => self.open_row(path, RowFailureSource::Attention, cx),
             QueueTarget::Reconnect(path) => self.reopen_remote(path, cx),
             QueueTarget::Inbox => cx.emit(DashboardEvent::ShowPullRequests),
-            QueueTarget::PullRequest(target) => cx.emit(DashboardEvent::ShowReview(target)),
+            QueueTarget::PullRequest(target) => cx.emit(DashboardEvent::ShowReview(*target)),
             QueueTarget::Programme(id) => cx.emit(DashboardEvent::ShowProgramme(id)),
             QueueTarget::Agents(run) => cx.emit(DashboardEvent::ShowAgents(run)),
         }

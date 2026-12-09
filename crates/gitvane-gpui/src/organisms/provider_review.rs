@@ -8,10 +8,10 @@ use gpui::{
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconButtonKind, IconName, IconSize, SurfaceVariant, TooltipExt,
-    action_click, back_action, badge, control_button, heading, icon, icon_button, markdown_text,
-    meta_text, mono_text, muted_text, press, press_if, scrolled_rows, side_card, skeleton_line,
-    surface, text_action, virtual_list,
+    ActionHandler, BadgeTone, IconName, IconSize, SurfaceVariant, TooltipExt, action_click,
+    back_action, badge, control_button, heading, icon, markdown_text, meta_text, mono_text,
+    muted_text, press, press_if, scrolled_rows, side_card, skeleton_line, surface, text_action,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,23 +19,24 @@ use crate::element_ids::{
     REVIEW_COPY_OID_MENU_ID, REVIEW_DESCRIPTION_EMPTY_SELECTOR, REVIEW_DESCRIPTION_ID,
     REVIEW_DESCRIPTION_OVERFLOW_ID, REVIEW_DESCRIPTION_TOGGLE_ID, REVIEW_DETAILS_FETCHED_ID,
     REVIEW_DETAILS_MERGEABILITY_ID, REVIEW_DETAILS_SELECTOR, REVIEW_DRAFTS_SAVED_ID,
-    REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LINK_REPOSITORY_ID,
-    REVIEW_LOADING_SELECTOR, REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID,
-    REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIEW_CARD_KEY,
+    REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_ISSUE_ROW_PREFIX,
+    REVIEW_LINK_REPOSITORY_ID, REVIEW_LOADING_SELECTOR, REVIEW_MODE_CONSTELLATION_ID,
+    REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR,
+    REVIEW_OPEN_PROVIDER_ID, REVIEW_PATCH_ID, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_ID,
     REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REANALYZE_ID, REVIEW_REFRESH_ID,
-    REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR,
-    REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id,
-    verdict_id,
+    REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_STACK_LINK_ID, REVIEW_TREE_LIST_ID,
+    REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_MENU_ID,
+    REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
     BranchSide, DraftPhase, DraftRecoveryAction, FileStats, IssueMenuEntry, LineCounts, PillView,
-    ReviewAvailability, ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewVerdict,
-    TooltipCard,
+    ReviewAvailability, ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewStackLayer,
+    ReviewVerdict, TooltipCard,
 };
 use crate::molecules::{
-    DropdownAlign, ReviewHeaderControls, ReviewIssueEvent, ReviewIssueMenu, ThreadIntent,
-    changed_file_row, clamped_content, directory_row, dropdown_host, empty_state, file_stat_cells,
-    icon_empty_state, inspector_field_row, inspector_mono_field_row, keyed_hover, labelled_row,
+    DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, clamped_content,
+    directory_row, disabled_reason, dropdown_host, empty_state, file_stat_cells, icon_empty_state,
+    inspector_field_row, inspector_mono_field_row, keyed_hover, labelled_row, menu_highlight,
     menu_row, mode_pill, review_header_controls, section_caption, timeline_rows,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
@@ -59,7 +60,8 @@ pub enum ReviewAction {
     CancelInstallPreviewRuntime,
     DownloadPatch,
     SetOverflow(bool),
-    SetIssueMenu(bool),
+    SetVerdictMenu(bool),
+    SetStackModal(bool),
     ToggleIssue { key: String, link: bool },
     SelectFile(usize),
     ToggleReviewed,
@@ -160,7 +162,9 @@ pub struct ReviewWorkspace<'a> {
     pub patch_block: Option<&'static str>,
     pub credential_pending: bool,
     pub issues: &'a [SharedString],
-    pub issue_menu_open: bool,
+    pub verdict_menu_open: bool,
+    pub stack: &'a [ReviewStackLayer],
+    pub stack_designation: Option<&'a str>,
     pub issue_entries: &'a [IssueMenuEntry],
     pub link_available: bool,
     pub analysis_busy: bool,
@@ -173,18 +177,11 @@ fn ready(props: &ReviewWorkspace<'_>) -> bool {
     props.availability == ReviewAvailability::Ready
 }
 
-fn gated_tooltip(
+fn block_reason(
     props: &ReviewWorkspace<'_>,
-    label: &'static str,
     blocked: Option<&'static str>,
-) -> (bool, &'static str) {
-    if !ready(props) {
-        return (false, copy::REVIEW_LOADING);
-    }
-    match blocked {
-        Some(reason) => (false, reason),
-        None => (true, label),
-    }
+) -> Option<&'static str> {
+    if ready(props) { blocked } else { Some(copy::REVIEW_LOADING) }
 }
 
 pub(super) fn action_button(
@@ -223,10 +220,33 @@ pub(super) fn grouped_actions(groups: impl IntoIterator<Item = Div>) -> Div {
 
 fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     let has_link = props.header.is_some_and(|header| !header.web_url.is_empty());
+    let (at_start, at_end) = step_bounds(props);
+    let (previous_label, next_label) = step_labels(props.mode);
+    let preview_reason = block_reason(props, props.preview_block);
+    let patch_reason = block_reason(props, props.patch_block);
     let items = [
+        (
+            REVIEW_PREVIOUS_FILE_ID,
+            previous_label,
+            ready(props) && !at_start,
+            ReviewAction::PreviousFile,
+        ),
+        (REVIEW_NEXT_FILE_ID, next_label, ready(props) && !at_end, ReviewAction::NextFile),
+        (
+            REVIEW_CONVERSATION_COMMENT_ID,
+            copy::REVIEW_CONVERSATION_COMMENT,
+            ready(props),
+            ReviewAction::OpenConversationComment,
+        ),
         (REVIEW_COPY_OID_MENU_ID, copy::REVIEW_COPY_OID, ready(props), ReviewAction::CopyOid),
         (REVIEW_COPY_LINK_ID, copy::REVIEW_COPY_LINK, has_link, ReviewAction::CopyLink),
         (REVIEW_OPEN_PROVIDER_ID, copy::REPO_PR_OPEN_BROWSER, has_link, ReviewAction::OpenProvider),
+        (
+            REVIEW_PATCH_ID,
+            copy::REVIEW_PATCH_DOWNLOAD,
+            patch_reason.is_none(),
+            ReviewAction::DownloadPatch,
+        ),
         (REVIEW_REFRESH_ID, copy::REVIEW_REFRESH, !props.loading, ReviewAction::Refresh),
         (
             REVIEW_REANALYZE_ID,
@@ -236,10 +256,37 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
         ),
     ];
     let panel = props.overflow_open.then(|| {
+        let preview = menu_row(
+            REVIEW_PREVIEW_ID,
+            copy::REVIEW_PREVIEW,
+            false,
+            press_if(preview_reason.is_none(), action_click(on_action, ReviewAction::Preview)),
+        );
+        let preview = match props.preview_hover {
+            Some(hover) => preview.on_hover(keyed_hover(hover, REVIEW_PREVIEW_CARD_KEY)),
+            None => preview,
+        };
+        let issues = props.issue_entries.iter().map(|entry| {
+            let action =
+                ReviewAction::ToggleIssue { key: entry.key.to_string(), link: !entry.linked };
+            let row = menu_row(
+                verdict_id(REVIEW_ISSUE_ROW_PREFIX, &entry.key),
+                entry.label.clone(),
+                false,
+                press(action_click(on_action, action)),
+            );
+            menu_highlight(row, entry.linked).into_any_element()
+        });
         v_flex()
+            .child(preview)
+            .children(preview_reason.map(disabled_reason))
             .children(items.into_iter().map(|(id, label, enabled, action)| {
-                menu_row(id, label, false, press_if(enabled, action_click(on_action, action)))
+                let row =
+                    menu_row(id, label, false, press_if(enabled, action_click(on_action, action)));
+                let reason = (id == REVIEW_PATCH_ID).then_some(patch_reason).flatten();
+                v_flex().child(row).children(reason.map(disabled_reason)).into_any_element()
             }))
+            .children(issues)
             .into_any_element()
     });
     let dismiss = Rc::clone(on_action);
@@ -265,6 +312,48 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
     )
 }
 
+fn verdict_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
+    let panel = props.verdict_menu_open.then(|| {
+        v_flex()
+            .children(props.verdicts.iter().map(|control| {
+                let verdict = control.verdict;
+                v_flex()
+                    .child(menu_row(
+                        verdict_id(REVIEW_VERDICT_PREFIX, verdict.slug()),
+                        verdict.label(),
+                        false,
+                        press_if(
+                            control.blocked.is_none(),
+                            action_click(on_action, ReviewAction::OpenSubmit(verdict)),
+                        ),
+                    ))
+                    .children(control.blocked.map(disabled_reason))
+            }))
+            .into_any_element()
+    });
+    let dismiss = Rc::clone(on_action);
+    let trigger = control_button(
+        REVIEW_VERDICT_MENU_ID,
+        IconName::MessageSquare,
+        Some(copy::REVIEW_BUTTON.into()),
+        copy::REVIEW_BUTTON.into(),
+        press_if(
+            ready(props),
+            action_click(on_action, ReviewAction::SetVerdictMenu(!props.verdict_menu_open)),
+        ),
+    )
+    .h(px(theme::CONTROL_H_PX))
+    .debug_selector(|| REVIEW_VERDICT_MENU_ID.to_owned());
+    dropdown_host(
+        REVIEW_VERDICT_MENU_ID,
+        trigger,
+        panel,
+        theme::MENU_WIDTH_PX,
+        DropdownAlign::End,
+        move |_, _, cx| dismiss(ReviewAction::SetVerdictMenu(false), cx),
+    )
+}
+
 fn step_bounds(props: &ReviewWorkspace<'_>) -> (bool, bool) {
     match props.mode {
         ReviewMode::Files => (
@@ -287,95 +376,10 @@ fn step_labels(mode: ReviewMode) -> (&'static str, &'static str) {
 }
 
 fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
-    let (at_start, at_end) = step_bounds(props);
-    let (previous_label, next_label) = step_labels(props.mode);
-    let step = |id: &'static str,
-                glyph: IconName,
-                label: &'static str,
-                at_limit: bool,
-                action: ReviewAction| {
-        let (enabled, tooltip) = gated_tooltip(props, label, at_limit.then_some(label));
-        icon_button(
-            id,
-            glyph,
-            tooltip,
-            IconButtonKind::Chrome,
-            press_if(enabled, action_click(on_action, action)),
-        )
-        .into_any_element()
-    };
-    let issue_handler = Rc::clone(on_action);
-    let on_issue: ActionHandler<ReviewIssueEvent> = Rc::new(move |event, cx| {
-        issue_handler(
-            match event {
-                ReviewIssueEvent::SetOpen(open) => ReviewAction::SetIssueMenu(open),
-                ReviewIssueEvent::Toggle { key, link } => ReviewAction::ToggleIssue { key, link },
-            },
-            cx,
-        )
-    });
-    let controls = review_header_controls(
-        &ReviewHeaderControls {
-            preview: gated_tooltip(props, copy::REVIEW_PREVIEW, props.preview_block),
-            patch: gated_tooltip(props, copy::REVIEW_PATCH_DOWNLOAD, props.patch_block),
-            credential_pending: props.credential_pending,
-            issues: props.issues,
-            issue_menu: ReviewIssueMenu {
-                open: props.issue_menu_open,
-                entries: props.issue_entries,
-            },
-        },
-        &on_issue,
-        action_click(on_action, ReviewAction::Preview),
-        props.preview_hover.map(|hover| keyed_hover(hover, REVIEW_PREVIEW_CARD_KEY)),
-        action_click(on_action, ReviewAction::DownloadPatch),
-    );
-    let verdict_buttons = action_group(props.verdicts.iter().map(|control| {
-        let verdict = control.verdict;
-        action_button(
-            verdict_id(REVIEW_VERDICT_PREFIX, verdict.slug()),
-            verdict_glyph(verdict),
-            verdict.label(),
-            gated_tooltip(props, verdict.label(), control.blocked),
-            action_click(on_action, ReviewAction::OpenSubmit(verdict)),
-        )
-    }));
-    grouped_actions([
-        controls,
-        verdict_buttons,
-        action_group([
-            step(
-                REVIEW_PREVIOUS_FILE_ID,
-                IconName::ChevronUp,
-                previous_label,
-                at_start,
-                ReviewAction::PreviousFile,
-            ),
-            step(
-                REVIEW_NEXT_FILE_ID,
-                IconName::ChevronDown,
-                next_label,
-                at_end,
-                ReviewAction::NextFile,
-            ),
-            step(
-                REVIEW_CONVERSATION_COMMENT_ID,
-                IconName::MessageSquarePlus,
-                copy::REVIEW_CONVERSATION_COMMENT,
-                false,
-                ReviewAction::OpenConversationComment,
-            ),
-            overflow_menu(props, on_action).into_any_element(),
-        ]),
+    action_group([
+        verdict_menu(props, on_action).into_any_element(),
+        overflow_menu(props, on_action).into_any_element(),
     ])
-}
-
-fn verdict_glyph(verdict: ReviewVerdict) -> IconName {
-    match verdict {
-        ReviewVerdict::Comment => IconName::MessageSquare,
-        ReviewVerdict::Approve => IconName::CircleCheck,
-        ReviewVerdict::RequestChanges => IconName::CircleX,
-    }
 }
 
 fn mode_switch(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
@@ -409,10 +413,30 @@ fn pills(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         .children(ready(props).then(|| mode_switch(props, on_action)));
     match props.header {
         Some(header) => row
-            .child(badge(header.state, header.state_tone))
-            .children(header.draft.then(|| badge(copy::PR_DRAFT, BadgeTone::Neutral)))
-            .children(header.from_fork.then(|| badge(copy::REVIEW_FORK, BadgeTone::Neutral))),
-        None => row.children(props.state.map(|pill| badge(pill.label.clone(), pill.tone))),
+            .child(meta_text(header.state))
+            .children(header.draft.then(|| meta_text(copy::PR_DRAFT)))
+            .children(header.from_fork.then(|| meta_text(copy::REVIEW_FORK))),
+        None => row.children(props.state.map(|pill| meta_text(pill.label.clone()))),
+    }
+}
+
+fn stack_position(props: &ReviewWorkspace<'_>) -> Option<(usize, usize)> {
+    let index = props.stack.iter().position(|layer| layer.current)?;
+    Some((index + 1, props.stack.len()))
+}
+
+fn stack_strip(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> AnyElement {
+    match (stack_position(props), props.stack_designation) {
+        (Some((position, total)), _) => text_action(
+            REVIEW_STACK_LINK_ID,
+            copy::review_stack_link(position, total),
+            press(action_click(on_action, ReviewAction::SetStackModal(true))),
+        )
+        .into_any_element(),
+        (None, Some(designation)) => {
+            meta_text(copy::review_stack_designation(designation)).into_any_element()
+        }
+        (None, None) => div().into_any_element(),
     }
 }
 
@@ -445,10 +469,15 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
                 )
                 .debug_selector(|| REVIEW_LINK_REPOSITORY_ID.to_owned())
             }))
+            .child(stack_strip(props, on_action))
+            .child(review_header_controls(&ReviewHeaderControls {
+                credential_pending: props.credential_pending,
+                issues: props.issues,
+            }))
             .children(
                 (props.side.pending_phase == DraftPhase::Ready && !props.side.pending.is_empty())
                     .then(|| {
-                        badge(copy::REVIEW_DRAFTS_SAVED, BadgeTone::Neutral)
+                        meta_text(copy::REVIEW_DRAFTS_SAVED)
                             .id(REVIEW_DRAFTS_SAVED_ID)
                             .hint(copy::REVIEW_DRAFTS_HINT)
                     }),

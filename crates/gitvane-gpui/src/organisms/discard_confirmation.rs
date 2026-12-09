@@ -47,6 +47,17 @@ pub fn consequence_confirmation(
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
+    labelled_confirmation(ids, text, consequence, copy::ACTION_CANCEL, on_confirm, on_cancel)
+}
+
+pub fn labelled_confirmation(
+    ids: ConfirmationIds,
+    text: &ManagementConfirmation,
+    consequence: &ConsequenceView,
+    cancel_label: &'static str,
+    on_confirm: ClickHandler,
+    on_cancel: ClickHandler,
+) -> Div {
     let danger = rgb(theme::palette().danger);
     danger_panel()
         .debug_selector(|| ids.selector.to_owned())
@@ -78,10 +89,8 @@ pub fn consequence_confirmation(
                         on_confirm(event, window, cx)
                     }),
                 ))
-                .child(secondary_button(
-                    ids.cancel_id,
-                    copy::ACTION_CANCEL,
-                    move |event, window, cx| on_cancel(event, window, cx),
-                )),
+                .child(secondary_button(ids.cancel_id, cancel_label, move |event, window, cx| {
+                    on_cancel(event, window, cx)
+                })),
         )
 }

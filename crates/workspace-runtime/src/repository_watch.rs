@@ -102,6 +102,7 @@ pub struct RepositoryWatchEvent {
 }
 
 type EmitInvalidation = Arc<dyn Fn(RepositoryWatchEvent) -> Result<(), Error> + Send + Sync>;
+type ReportExit = Arc<dyn Fn(RepositoryWatchEvent) + Send + Sync>;
 type WatchWorker = JoinHandle<Result<(), Error>>;
 type RefChanges = Arc<Mutex<Option<BTreeSet<String>>>>;
 type NewDirectories = Arc<Mutex<Vec<PathBuf>>>;
@@ -208,6 +209,7 @@ struct WatchState {
 pub struct RepositoryWatchService {
     state: Arc<Mutex<WatchState>>,
     emit: EmitInvalidation,
+    report_exit: Option<ReportExit>,
     profile: WatchProfile,
 }
 
@@ -276,6 +278,7 @@ fn build_recovery_coverage(
 }
 
 pub const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
+const WORKER_ENDED_UNEXPECTEDLY: &str = "repository watcher worker ended unexpectedly";
 const EXCLUSIVE_WATCH_GENERATION: u32 = 0;
 
 impl RepositoryWatchService {
@@ -298,8 +301,17 @@ impl RepositoryWatchService {
                 closed: false,
             })),
             emit: Arc::new(emit),
+            report_exit: None,
             profile,
         }
+    }
+
+    pub fn with_exit_report(
+        mut self,
+        report: impl Fn(RepositoryWatchEvent) + Send + Sync + 'static,
+    ) -> Self {
+        self.report_exit = Some(Arc::new(report));
+        self
     }
 
     pub fn reset_owner(&self, window: &str, owner: &str) -> Result<(), Error> {
@@ -607,6 +619,7 @@ impl RepositoryWatchService {
         let worker_exited = Arc::clone(&exited);
         let state = Arc::downgrade(&self.state);
         let emit = Arc::clone(&self.emit);
+        let report_exit = self.report_exit.clone();
         let event_template = RepositoryWatchEvent {
             subscription,
             repo_path: repo_path.to_string(),
@@ -616,6 +629,7 @@ impl RepositoryWatchService {
             unavailable_reason: None,
             ref_changes: None,
         };
+        let exit_event = event_template.clone();
         let policy = self.profile.policy();
         let worker_context = RecoveryWorker {
             policy,
@@ -630,16 +644,19 @@ impl RepositoryWatchService {
             .spawn(move || {
                 let result = run_events(
                     receiver,
-                    worker_stop,
+                    Arc::clone(&worker_stop),
                     topology_changed,
                     last_error,
-                    emit,
+                    Arc::clone(&emit),
                     event_template,
                     worker_context,
                 );
-                if let Err(error) = &result {
-                    eprintln!("repository watcher stopped with an error: {error}");
-                }
+                let exit_detail = (!worker_stop.load(Ordering::Acquire)).then(|| {
+                    result
+                        .as_ref()
+                        .err()
+                        .map_or_else(|| WORKER_ENDED_UNEXPECTEDLY.to_owned(), Error::to_string)
+                });
                 if let Some(state) = state.upgrade() {
                     match state.lock() {
                         Ok(mut state) => {
@@ -659,6 +676,14 @@ impl RepositoryWatchService {
                         }
                         Err(_) => eprintln!("repository watcher state lock poisoned"),
                     }
+                }
+                let exit_event = RepositoryWatchEvent { error: exit_detail, ..exit_event };
+                if let Some(report) = report_exit {
+                    report(exit_event);
+                } else if exit_event.error.is_some()
+                    && let Err(error) = emit(exit_event)
+                {
+                    eprintln!("repository watcher exit not delivered: {error}");
                 }
                 result
             })
@@ -1145,17 +1170,9 @@ fn run_events(
                     lock(&last_error)?.take()
                 };
                 event.ref_changes = match &worker.ref_changes {
-                    Some(ref_changes) => match lock_ref_changes(ref_changes) {
-                        Ok(mut changes) => changes
-                            .replace(BTreeSet::new())
-                            .map(|changes| changes.into_iter().collect()),
-                        Err(error) if terminal => {
-                            event.ref_changes = None;
-                            emit(event.clone())?;
-                            return Err(error);
-                        }
-                        Err(error) => return Err(error),
-                    },
+                    Some(ref_changes) => lock_ref_changes(ref_changes)?
+                        .replace(BTreeSet::new())
+                        .map(|changes| changes.into_iter().collect()),
                     None => None,
                 };
                 if terminal {

@@ -1,13 +1,14 @@
-use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::Context;
 
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::copy;
-use crate::jobs::JobCanceller;
-use crate::model::{AgentTaskDraft, RunControl};
+use crate::jobs::{JobCanceller, JobOutcome};
+use crate::model::AgentTaskDraft;
 use crate::runtime::RuntimeFuture;
 use shared_types::{AgentRun, AgentRunId};
 
@@ -63,11 +64,21 @@ impl AgentsView {
         on_failed: fn(&mut Self),
         cx: &mut Context<Self>,
     ) {
-        let cancel_requested = Rc::new(Cell::new(false));
+        let cancel_requested = Arc::new(AtomicBool::new(false));
         let canceller: JobCanceller = {
-            let cancel_requested = Rc::clone(&cancel_requested);
-            Rc::new(move |_, _| cancel_requested.set(true))
+            let cancel_requested = Arc::clone(&cancel_requested);
+            Rc::new(move |_, _| cancel_requested.store(true, Ordering::SeqCst))
         };
+        let backend = self.runs_backend.clone();
+        let work: RuntimeFuture<StartedRun> = Box::pin(async move {
+            let run = work.await?;
+            if !cancel_requested.load(Ordering::SeqCst) {
+                return Ok(StartedRun { run, cancelled: false });
+            }
+            let current = backend.detail(run.run_id).await?;
+            let run = backend.cancel(run.run_id, current.run.revision).await?;
+            Ok(StartedRun { run, cancelled: true })
+        });
         self.runs_job_cancellable(
             RunsJob::new(
                 Some(copy::JOB_STARTING_AGENT_RUN),
@@ -76,20 +87,28 @@ impl AgentsView {
             )
             .failing(on_failed),
             Some(canceller),
+            StartedRun::outcome,
             work,
-            move |view, run, cx| {
+            move |view, started, cx| {
                 on_started(view);
-                let (run_id, revision) = (run.run_id, run.revision);
-                view.runs.apply_run(run);
+                let run_id = started.run.run_id;
+                view.runs.apply_run(started.run);
                 view.runs.select(run_id);
                 view.reload_runs(cx);
-                if cancel_requested.get() {
-                    view.run_control((run_id, revision, RunControl::Cancel), cx);
-                } else {
-                    view.load_detail(run_id, false, cx);
-                }
+                view.load_detail(run_id, false, cx);
             },
             cx,
         );
+    }
+}
+
+struct StartedRun {
+    run: AgentRun,
+    cancelled: bool,
+}
+
+impl StartedRun {
+    fn outcome(&self) -> JobOutcome {
+        if self.cancelled { JobOutcome::Cancelled } else { JobOutcome::Finished }
     }
 }

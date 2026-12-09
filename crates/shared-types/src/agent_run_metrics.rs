@@ -44,9 +44,9 @@ impl RunProgress {
         match self {
             Self::Unknown => None,
             Self::Steps { completed, total } => u64::from(completed.min(total))
-                .saturating_mul(PERCENT_FULL)
-                .checked_div(u64::from(total))
-                .map(|percent| percent.min(PERCENT_FULL) as u8),
+                .checked_mul(PERCENT_FULL)
+                .and_then(|scaled| scaled.checked_div(u64::from(total)))
+                .map(|percent| percent as u8),
         }
     }
 }

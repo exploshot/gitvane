@@ -219,6 +219,7 @@ pub enum StackOutcome {
     SubmissionPreviewed(Box<StackSubmissionPreview>),
     Submitted(Box<StackSubmissionReceipt>),
     Recovered,
+    CheckoutsRefreshed(usize),
     Imported(Box<StackImportOutcome>),
     UpstreamChecked(Box<StackUpstreamMergeCheck>),
     PullRequestUrl(String),
@@ -471,6 +472,7 @@ pub struct StackSections {
     pub import_review: Vec<StackEntry>,
     pub restore_points: Vec<StackRestoreRow>,
     pub restore_overflow: Option<String>,
+    pub restores_loaded: bool,
     pub recoveries: Vec<StackEntry>,
     pub show_recoveries: bool,
     pub upstream_matched: StackGrid,
@@ -530,6 +532,7 @@ pub struct StackModel {
     warned_trunks: Vec<String>,
     warned_unsupported: Vec<String>,
     refreshed_at: Option<i64>,
+    restores_loaded: bool,
     gate: LoadGate,
 }
 
@@ -1928,6 +1931,10 @@ impl StackModel {
         self.gate.begin()
     }
 
+    pub fn mark_restores_unloaded(&mut self) {
+        self.restores_loaded = false;
+    }
+
     pub fn generation(&self) -> u64 {
         self.gate.current()
     }
@@ -1951,6 +1958,7 @@ impl StackModel {
             self.show_recoveries = false;
         }
         self.data = Some(data);
+        self.restores_loaded = true;
         let stale = matches!(
             &self.renaming,
             Some(id) if selected_id.as_deref() != Some(id.as_str())
@@ -2625,6 +2633,7 @@ impl StackModel {
                 })
                 .collect(),
             restore_overflow: self.restore_overflow(data),
+            restores_loaded: self.restores_loaded,
             recoveries: if self.show_recoveries { recovery_entries(data) } else { Vec::new() },
             show_recoveries: self.show_recoveries,
             ..StackSections::default()
@@ -3111,6 +3120,13 @@ impl StackModel {
             (Some(root), _) => root.clone(),
             (None, Ok(stack)) => stack_label(stack),
             (None, Err(_)) => copy::stack_branch_count(preview.layers_bottom_to_top.len()),
+        }
+    }
+
+    pub fn cancel_label(&self) -> &'static str {
+        match self.pending {
+            Some(Pending::RefreshCheckout(..)) => copy::STACK_CONFIRM_REFRESH_CANCEL,
+            _ => copy::ACTION_CANCEL,
         }
     }
 

@@ -25,9 +25,11 @@ use crate::element_ids::{
     STACK_CONFIRMATION, STACK_FORM_CANCEL_ID, STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID,
     STACK_PANEL_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
 };
-use crate::model::{ManagementConfirmation, SplitLayout, StackAction, StackBody, StackPlanView};
+use crate::model::{
+    ConsequenceView, ManagementConfirmation, SplitLayout, StackAction, StackBody, StackPlanView,
+};
 use crate::molecules::empty_state;
-use crate::organisms::{IntentAction, discard_confirmation, inspector_panel};
+use crate::organisms::{IntentAction, inspector_panel, labelled_confirmation};
 use crate::theme;
 
 pub type StackHandler = ActionHandler<StackAction>;
@@ -129,7 +131,7 @@ pub fn stack_panel(
     form: Option<StackFormView>,
     plan: Option<StackPlanSurface>,
     draft: bool,
-    confirmation: Option<ManagementConfirmation>,
+    confirmation: Option<(ManagementConfirmation, &'static str)>,
     side: StackSide<'_>,
     on_action: &StackHandler,
 ) -> Div {
@@ -145,13 +147,12 @@ pub fn stack_panel(
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .children(form.map(|view| stack_form(view, on_action)))
-        .children(confirmation.map(|text| {
-            discard_confirmation(
+        .children(confirmation.map(|(text, cancel_label)| {
+            labelled_confirmation(
                 STACK_CONFIRMATION,
-                text.title,
-                &text.subject,
-                text.warning,
-                text.confirm,
+                &text,
+                &ConsequenceView::none(),
+                cancel_label,
                 Box::new(action_click(on_action, StackAction::Confirm)),
                 Box::new(action_click(on_action, StackAction::Cancel)),
             )

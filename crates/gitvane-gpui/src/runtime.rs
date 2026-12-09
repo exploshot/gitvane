@@ -921,27 +921,18 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         let cell = Arc::clone(&self.run_services);
         run_on(&self.handle, async move {
-            let store = session.store();
-            let path =
-                workspace_runtime::multiplan::repository_path(&store, &repository_id).await?;
-            session.repository_scope().require_granted_repository_path(Path::new(&path))?;
-            let gate =
-                workspace_runtime::multiplan::ready_build_gate(&store, &multiplan_id, &pr_key)?;
             let services = resolve_run_services(&cell, &session)?;
             let guest = flow_start::installed_check_guest()?;
-            let runner = flow_start::live_flow_runner(
-                services,
+            let store = session.store();
+            let scope = session.repository_scope();
+            workspace_runtime::multiplan::start_approved_build(
                 Arc::clone(&store),
-                guest,
-                session.repository_scope(),
-            );
-            workspace_runtime::multiplan::start_ready_build(
-                store,
-                runner,
-                gate,
-                path,
-                target_branch,
-                None,
+                &scope,
+                |_| Ok(flow_start::live_flow_runner(services, store, guest, Arc::clone(&scope))),
+                &multiplan_id,
+                &pr_key,
+                &repository_id,
+                Some(&target_branch),
             )
             .await
         })

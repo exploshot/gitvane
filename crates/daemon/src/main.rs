@@ -1,4 +1,5 @@
 #![cfg(unix)]
+mod build_window_tick;
 mod config;
 mod host_transport;
 mod owned_runtime;
@@ -404,7 +405,10 @@ async fn serve_claimed(
     };
     runtime.work_started();
     let mut connections = JoinSet::new();
-    let outcome = serve_listener(runtime, &binding, &mut connections, stop).await;
+    let outcome = tokio::select! {
+        outcome = serve_listener(runtime, &binding, &mut connections, stop) => outcome,
+        never = build_window_tick::run(&binding) => match never {},
+    };
     run_host_task.abort();
     let connections_drained = owned_runtime::abort_and_join_connections(&mut connections).await;
     let drained = binding.shutdown_and_drain().await.map_err(owned_runtime::lifecycle);

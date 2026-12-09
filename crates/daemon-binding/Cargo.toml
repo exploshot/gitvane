@@ -11,6 +11,7 @@ test-support = ["agents/test-support", "providers-remote/test-support", "store/t
 agents = { workspace = true }
 git-engine = { workspace = true }
 gitvane-core = { workspace = true }
+jiff = { workspace = true }
 workspace-runtime = { workspace = true }
 providers-remote = { path = "../providers/remote" }
 shared-types = { workspace = true }

@@ -27,6 +27,7 @@ use workspace_runtime::agent_leases::{
 };
 use workspace_runtime::agent_run_remote::{self, AgentRunResult, PERSISTENT_AGENT_RUN_HOST};
 use workspace_runtime::agent_runs::RunServices;
+use workspace_runtime::build_window::{DueBuildReport, run_all_due_builds};
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
@@ -1559,6 +1560,62 @@ impl DaemonReadBinding {
         Ok(true)
     }
 
+    fn run_host(&self) -> Result<&Arc<AgentRunHost>> {
+        self.agent_run_host.as_ref().ok_or_else(|| Error::AgentRun {
+            reason: AgentRunError::IsolationUnavailable {
+                required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
+                micro_vm_refusal: None,
+            },
+        })
+    }
+
+    fn flow_runner(&self, grant: Arc<Grant>) -> Result<(Arc<DaemonFlowRunner>, Arc<SqlStore>)> {
+        let (runs, store) = self.run_host()?.current()?;
+        let guest = self.workers.as_ref().and_then(|host| host.backend.as_ref()).map(|backend| {
+            Arc::new(BackendGuest::new(Arc::clone(backend))) as Arc<dyn LocalCheckGuest>
+        });
+        let runner = Arc::new(DaemonFlowRunner {
+            inner: Arc::new(
+                LiveFlowRunner::new(runs, Arc::clone(&store), guest).with_repository_admission(
+                    Arc::clone(&self.scope),
+                    Arc::clone(&grant.admission),
+                ),
+            ),
+            lifecycle: Arc::clone(&self.lifecycle),
+            operation: GrantOperation::begin(grant)?,
+        });
+        Ok((runner, store))
+    }
+
+    pub async fn run_due_builds(&self, now: jiff::Timestamp) -> Result<DueBuildReport> {
+        let _registration = WorkerRegistration::new(Arc::clone(&self.lifecycle));
+        if self.lifecycle.closed.load(Ordering::Acquire) {
+            return Err(session_unavailable());
+        }
+        let (_, store) = self.run_host()?.current()?;
+        let runner_for = |path: &str| -> Result<Arc<dyn FlowNodeRunner>> {
+            let admission = Arc::new(self.scope.admit(Path::new(path))?);
+            let repository_path = admission
+                .canonical()
+                .to_str()
+                .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?
+                .to_owned();
+            let grant = Arc::new(Grant {
+                admission,
+                repository_path,
+                active: AtomicBool::new(true),
+                operations: AtomicUsize::new(0),
+                operations_drained: Notify::new(),
+                revoked: Cancellation::default(),
+                withdrawn: Cancellation::default(),
+                label: None,
+            });
+            let (runner, _) = self.flow_runner(grant)?;
+            Ok(runner)
+        };
+        run_all_due_builds(store, &runner_for, &self.scope, now).await
+    }
+
     pub fn host_grant(&self, session_id: &RemoteSessionId) -> Result<RemoteGrantId> {
         let session = self.session(session_id)?;
         ensure_active(&session)?;
@@ -1949,28 +2006,7 @@ impl DaemonReadBinding {
                 FlowResult::ForRun(execution)
             }
             operation => {
-                let host = self.agent_run_host.as_ref().ok_or_else(|| Error::AgentRun {
-                    reason: AgentRunError::IsolationUnavailable {
-                        required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
-                        micro_vm_refusal: None,
-                    },
-                })?;
-                let (runs, store) = host.current()?;
-                let guest =
-                    self.workers.as_ref().and_then(|host| host.backend.as_ref()).map(|backend| {
-                        Arc::new(BackendGuest::new(Arc::clone(backend))) as Arc<dyn LocalCheckGuest>
-                    });
-                let runner = Arc::new(DaemonFlowRunner {
-                    inner: Arc::new(
-                        LiveFlowRunner::new(runs, Arc::clone(&store), guest)
-                            .with_repository_admission(
-                                Arc::clone(&self.scope),
-                                Arc::clone(&grant.admission),
-                            ),
-                    ),
-                    lifecycle: Arc::clone(&self.lifecycle),
-                    operation: GrantOperation::begin(Arc::clone(&grant))?,
-                });
+                let (runner, store) = self.flow_runner(Arc::clone(&grant))?;
                 let service = FlowService::new(Arc::clone(&store), runner);
                 match operation {
                     FlowOperation::Start { flow_id, version, mut package, definition } => {

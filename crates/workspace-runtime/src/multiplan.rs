@@ -24,6 +24,7 @@ use shared_types::multiplan::{
 use crate::flow_execution::{self, FlowNodeRunner};
 use crate::flow_service::FlowService;
 use crate::flows;
+use crate::repository_scope::RepositoryScope;
 use crate::unix_millis;
 
 const LOCAL_APPROVER: &str = "local";
@@ -902,6 +903,38 @@ pub async fn start_ready_build(
     if package.target_branch != target_branch {
         return Err(rejected(MultiplanRejection::ApprovalRequired));
     }
+    start_package(store, runner, package, configured_flow_id).await
+}
+
+pub async fn start_approved_build<F>(
+    store: Arc<store::SqlStore>,
+    scope: &RepositoryScope,
+    runner_for: F,
+    multiplan_id: &str,
+    pr_key: &str,
+    repository_id: &str,
+    expected_target_branch: Option<&str>,
+) -> Result<FlowExecution>
+where
+    F: FnOnce(&str) -> Result<Arc<dyn FlowNodeRunner>>,
+{
+    let path = repository_path(&store, repository_id).await?;
+    scope.require_granted_repository_path(Path::new(&path))?;
+    let gate = ready_build_gate(&store, multiplan_id, pr_key)?;
+    let package = ready_build_package(&store, &gate, path.clone()).await?;
+    if expected_target_branch.is_some_and(|expected| expected != package.target_branch) {
+        return Err(rejected(MultiplanRejection::ApprovalRequired));
+    }
+    let runner = runner_for(&path)?;
+    start_package(store, runner, package, None).await
+}
+
+async fn start_package(
+    store: Arc<store::SqlStore>,
+    runner: Arc<dyn FlowNodeRunner>,
+    package: FlowPackage,
+    configured_flow_id: Option<String>,
+) -> Result<FlowExecution> {
     let flow_id = match configured_flow_id {
         Some(id) => id,
         None => flows::BUILTIN_FLOW_ID.to_owned(),

@@ -597,6 +597,11 @@ impl AgentsView {
         cx.notify();
     }
 
+    pub fn open_mode(&mut self, mode: AgentsMode, cx: &mut Context<Self>) {
+        self.runs.set_mode(mode);
+        cx.notify();
+    }
+
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.shown = shown;
         if !shown {

@@ -179,6 +179,14 @@ impl ThreadFace<'_> {
             .children(comment.can_edit().then(|| {
                 self.control(index, ThreadControl::Edit, copy::THREAD_EDIT, ThreadIntent::Edit(at))
             }))
+            .children(self.thread.suggestion_range(comment).map(|_| {
+                self.control(
+                    index,
+                    ThreadControl::Apply,
+                    copy::THREAD_APPLY_SUGGESTION,
+                    ThreadIntent::ApplySuggestion(at),
+                )
+            }))
             .children(comment.can_minimize().then(|| {
                 self.control(
                     index,

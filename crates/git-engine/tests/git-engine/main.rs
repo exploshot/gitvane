@@ -326,6 +326,8 @@ mod submodule_review_regressions;
 mod submodules;
 #[path = "../subtrees.rs"]
 mod subtrees;
+#[path = "../suggestion_apply.rs"]
+mod suggestion_apply;
 #[path = "../tags.rs"]
 mod tags;
 #[path = "../transport_tls.rs"]

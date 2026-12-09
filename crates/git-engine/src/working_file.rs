@@ -214,7 +214,7 @@ fn working_file_error(operation: &'static str, path: &str, detail: String) -> Er
     Error::WorkingFile { operation, path: path.to_string(), detail }
 }
 
-fn unavailable_reason(reason: WorkingFileUnavailable) -> &'static str {
+pub(crate) fn unavailable_reason(reason: WorkingFileUnavailable) -> &'static str {
     match reason {
         WorkingFileUnavailable::Missing => MISSING_REASON,
         WorkingFileUnavailable::NotRegularFile => NOT_REGULAR_REASON,

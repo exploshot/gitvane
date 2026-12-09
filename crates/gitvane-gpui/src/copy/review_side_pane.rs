@@ -184,6 +184,12 @@ pub const THREAD_REPLY: &str = "Reply";
 pub const THREAD_RESOLVE: &str = "Resolve";
 pub const THREAD_UNRESOLVE: &str = "Unresolve";
 pub const THREAD_EDIT: &str = "Edit";
+pub const THREAD_APPLY_SUGGESTION: &str = "Apply suggestion";
+pub const JOB_APPLYING_SUGGESTION: &str = "Applying the suggestion";
+pub const SUGGESTION_AUTHOR_FAILED: &str = "Could not insert the suggestion";
+pub const SUGGESTION_APPLY_FAILED: &str = "Could not apply the suggestion";
+pub const SUGGESTION_APPLY_UNLINKED: &str =
+    "Link a local checkout of the pull request to apply suggestions";
 pub const THREAD_DELETE: &str = "Delete";
 pub const THREAD_MINIMIZE: &str = "Minimize";
 pub const THREAD_SHOW_COMMENT: &str = "Show";

@@ -18,7 +18,7 @@ use shared_types::{
 use shared_types::{BranchIntegrationOutcome, BranchIntegrationRequest};
 use shared_types::{
     ConflictResolution, PatchApplyOutcome, PatchApplyRequest, ProjectFileWrite, RebasePause,
-    RebasePlan, RebaseRecovery, WorkingFileSave, WorkingFileSaveRequest,
+    RebasePlan, RebaseRecovery, SuggestionApplyRequest, WorkingFileSave, WorkingFileSaveRequest,
 };
 use shared_types::{
     HistoryEdit, RebaseExecution, RefDeleteRequest, RefSetRequest, RefWriteOutcome, ResetRequest,
@@ -59,6 +59,9 @@ const REVERT_TARGET_UNSUPPORTED: &str = "a hunk can be reverted only from a comm
 pub enum MutationOperation {
     SaveWorkingFile {
         request: WorkingFileSaveRequest,
+    },
+    ApplySuggestion {
+        request: SuggestionApplyRequest,
     },
     IgnoreFile {
         file: String,
@@ -372,6 +375,7 @@ pub enum MutationOperation {
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum MutationResult {
     SaveWorkingFile(WorkingFileSave),
+    ApplySuggestion(WorkingFileSave),
     IgnoreFile(()),
     WriteProjectConfig(usize),
     DiscardHunk(()),
@@ -480,6 +484,7 @@ impl MutationOperation {
     pub(crate) fn lease_scope(&self) -> MutationLeaseScope {
         match self {
             Self::SaveWorkingFile { .. }
+            | Self::ApplySuggestion { .. }
             | Self::DiscardHunk { .. }
             | Self::RestorePaths { .. }
             | Self::ApplyPatch { .. }
@@ -510,6 +515,7 @@ impl MutationOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
             Self::SaveWorkingFile { .. } => "save_working_file",
+            Self::ApplySuggestion { .. } => "apply_suggestion",
             Self::IgnoreFile { .. } => "ignore_file",
             Self::WriteProjectConfig { .. } => "write_project_config",
             Self::DiscardHunk { .. } => "discard_hunk",
@@ -629,6 +635,7 @@ impl MutationResult {
     }
     crate::result_accessors::result_accessors!(RESULT_MISMATCH;
         into_save_working_file => SaveWorkingFile: WorkingFileSave,
+        into_apply_suggestion => ApplySuggestion: WorkingFileSave,
         into_ignore_file => IgnoreFile: (),
         into_write_project_config => WriteProjectConfig: usize,
         into_discard_hunk => DiscardHunk: (),
@@ -713,6 +720,7 @@ impl MutationResult {
         matches!(
             (self, operation),
             (Self::SaveWorkingFile(_), MutationOperation::SaveWorkingFile { .. })
+                | (Self::ApplySuggestion(_), MutationOperation::ApplySuggestion { .. })
                 | (Self::IgnoreFile(_), MutationOperation::IgnoreFile { .. })
                 | (Self::WriteProjectConfig(_), MutationOperation::WriteProjectConfig { .. })
                 | (Self::DiscardHunk(_), MutationOperation::DiscardHunk { .. })
@@ -1024,6 +1032,9 @@ fn dispatch_mutation(
     match operation {
         MutationOperation::SaveWorkingFile { request } => {
             git_engine::save_working_file(path, &request).map(MutationResult::SaveWorkingFile)
+        }
+        MutationOperation::ApplySuggestion { request } => {
+            git_engine::apply_suggestion(path, &request).map(MutationResult::ApplySuggestion)
         }
         MutationOperation::IgnoreFile { file } => {
             git_engine::ignore_file(path, &file).map(MutationResult::IgnoreFile)

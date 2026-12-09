@@ -24,7 +24,10 @@ use shared_types::provider::{
     ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewSubmit,
 };
 use shared_types::review_marks::ReviewMarkSet;
-use shared_types::{DiffFile, DiffFileStatus, DiffLine, ReviewAnalysisScope, WorkspaceReview};
+use shared_types::{
+    DiffFile, DiffFileStatus, DiffLine, DiffSide, ReviewAnalysisScope, SuggestionApplyRequest,
+    WorkspaceReview,
+};
 use workspace_runtime::file_hotspots::FileHotspot;
 use workspace_runtime::review_inventory::LocalReviewFile;
 
@@ -170,10 +173,38 @@ pub struct ReviewThread {
     pub outdated: bool,
     pub anchor: Option<ThreadAnchor>,
     pub hunk: Option<Vec<HunkLine>>,
+    pub raw_original: Option<Vec<String>>,
     pub comments: Vec<ReviewThreadComment>,
 }
 
+pub struct SuggestionRange<'a> {
+    pub first: u32,
+    pub last: u32,
+    pub original: &'a [String],
+    pub suggested: &'a [String],
+}
+
 impl ReviewThread {
+    pub fn suggestion_range(&self, comment: &ReviewThreadComment) -> Option<SuggestionRange<'_>> {
+        let ThreadSlot::Line { side: DiffSide::New, first, line } = self.anchor.as_ref()?.slot
+        else {
+            return None;
+        };
+        let mut suggestions = comment.segments.iter().filter_map(|segment| match segment {
+            BodySegment::Suggestion { original, suggested } => Some((original, suggested)),
+            BodySegment::Markdown(_) => None,
+        });
+        let (original, suggested) = suggestions.next().filter(|_| suggestions.next().is_none())?;
+        let anchored = usize::try_from(line.checked_sub(first)?.checked_add(1)?).ok()?;
+        let raw = self.raw_original.as_deref()?;
+        (original.len() == anchored && raw.len() == anchored).then_some(SuggestionRange {
+            first,
+            last: line,
+            original: raw,
+            suggested: suggested.as_slice(),
+        })
+    }
+
     pub fn replyable(&self) -> bool {
         self.can_reply == Some(true) && self.id.is_some() && self.root_comment_id.is_some()
     }
@@ -541,6 +572,25 @@ impl ProviderReviewModel {
         let id = comment.node_id.clone().ok_or_else(thread_write_unavailable)?;
         let kind = comment.kind.ok_or_else(thread_write_unavailable)?;
         Ok((id, kind, comment))
+    }
+
+    pub fn suggestion_request(
+        &self,
+        at: CommentRef,
+        head: Option<String>,
+    ) -> Result<SuggestionApplyRequest> {
+        let thread = self.thread_at(at.thread)?;
+        let comment = thread.comments.get(at.comment).ok_or_else(thread_write_unavailable)?;
+        let range = thread.suggestion_range(comment).ok_or_else(thread_write_unavailable)?;
+        let path = thread.anchor.as_ref().ok_or_else(thread_write_unavailable)?.path.clone();
+        Ok(SuggestionApplyRequest {
+            path,
+            line_start: range.first,
+            line_end: range.last,
+            expected_head: head.ok_or_else(thread_write_unavailable)?,
+            expected_lines: range.original.to_vec(),
+            replacement: range.suggested.to_vec(),
+        })
     }
 
     pub fn reply_target(&self, thread: usize) -> Result<ThreadComposeKind> {
@@ -1467,7 +1517,7 @@ fn thread_rows(
             copy::REVIEW_THREAD_HUNK_REFUSED,
             &mut refusals,
         );
-        let original = match (anchor.as_ref(), hunk.as_deref(), outdated) {
+        let anchored = match (anchor.as_ref(), hunk.as_deref(), outdated) {
             (Some(anchor), Some(hunk), false) => refuse(
                 anchored_original(anchor, hunk, head.original_line),
                 copy::REVIEW_THREAD_ORIGINAL_REFUSED,
@@ -1475,6 +1525,10 @@ fn thread_rows(
             ),
             _ => None,
         };
+        let original: Option<Vec<String>> =
+            anchored.as_ref().map(|lines| lines.iter().map(|line| line.text.to_string()).collect());
+        let raw_original: Option<Vec<String>> =
+            anchored.map(|lines| lines.iter().map(|line| line.raw.to_string()).collect());
         threads.push(ReviewThread {
             id: head.thread_id.clone(),
             root_comment_id: head.node_id.clone(),
@@ -1487,6 +1541,7 @@ fn thread_rows(
             outdated,
             anchor,
             hunk,
+            raw_original,
             comments: std::iter::once(head)
                 .chain(group.replies.iter().copied())
                 .map(|comment| thread_comment(comment, original.as_deref()))

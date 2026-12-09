@@ -10,7 +10,7 @@ use shared_errors::{Error, Result};
 use shared_types::provider::ProviderThreadAnchor;
 use shared_types::{
     DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffFileStatus, DiffHunk, DiffLine,
-    DiffLineOrigin, DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
+    DiffLineOrigin, DiffSide, DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -22,8 +22,9 @@ use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_
 use crate::model::diff_threads::{LineKey, marked_lines, weave_threads};
 use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::{
-    CommentPrompt, ConsequenceView, LoadGate, ManagementConfirmation, ReviewThread, RowHeights,
-    TextFlow, ThreadAnchor, ThreadBlock, ThreadComposeKind, ThreadSlot, ThreadUi, char_count,
+    CommentPrompt, ConsequenceView, HunkLine, LoadGate, ManagementConfirmation, ReviewThread,
+    RowHeights, TextFlow, ThreadAnchor, ThreadBlock, ThreadComposeKind, ThreadSlot, ThreadUi,
+    anchored_lines, char_count,
 };
 use crate::theme;
 
@@ -717,6 +718,18 @@ impl RangeSource for DiffModel {
 }
 
 impl DiffModel {
+    pub fn new_side_lines(&self, path: &str, first: u32, last: u32) -> Option<Vec<String>> {
+        let file = self.files.iter().find(|file| file.new_path.as_deref() == Some(path))?;
+        file.hunks.iter().find_map(|hunk| {
+            let lines: Vec<HunkLine> = hunk.lines.iter().map(HunkLine::from_diff).collect();
+            let end = lines.iter().position(|line| {
+                line.origin != DiffLineOrigin::Deletion && line.new_lineno == Some(last)
+            })?;
+            let anchored = anchored_lines(DiffSide::New, (first, last), lines.get(..=end)?, last)?;
+            Some(anchored.into_iter().map(|line| line.raw.to_string()).collect())
+        })
+    }
+
     pub fn hunk_selection(&self, file: usize, hunk: usize) -> Option<HunkSelection> {
         let selection = self.files.get(file)?.hunks.get(hunk)?.selection.clone()?;
         match self.chosen.get(&(file, hunk)) {

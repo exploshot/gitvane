@@ -96,6 +96,8 @@ mod tree_search;
 pub use structural_policy::StructuralPolicy;
 mod ref_write;
 mod submodules;
+mod suggestion_apply;
+pub use suggestion_apply::apply_suggestion;
 mod subtrees;
 mod tag_sort;
 mod tags;

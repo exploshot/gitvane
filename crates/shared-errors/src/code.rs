@@ -589,6 +589,7 @@ define_error_codes! {
     Error::HistoryEditRefused { .. } => "history_edit_refused", Refused,
     Error::WorktreeRemovalPartiallySucceeded { .. } => "worktree_removal_partially_succeeded", Internal,
     Error::ReviewAnchor { .. } => "review_anchor", Refused,
+    Error::SuggestionApply { .. } => "suggestion_apply", Refused,
     Error::ReviewCapture { .. } => "review_capture", Refused,
     Error::ReviewRepository { .. } => "review_repository", Refused,
     Error::LocalReviewRefused { .. } => "local_review_refused", Refused,

@@ -56,6 +56,7 @@ pub mod stash;
 pub mod structural_identity;
 pub mod submodule;
 pub mod subtree;
+pub mod suggestion_apply;
 
 pub use account_registry::AccountRegistryRejection;
 pub use branch_hygiene::BranchHygieneRejection;
@@ -75,6 +76,7 @@ pub use stash::StashMutationRefusal;
 pub use structural_identity::StructuralIdentityRejection;
 pub use submodule::{SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
+pub use suggestion_apply::SuggestionApplyRejection;
 
 use std::path::PathBuf;
 
@@ -1020,6 +1022,9 @@ pub enum Error {
 
     #[error("review anchor rejected: {reason}")]
     ReviewAnchor { reason: ReviewAnchorRejection },
+
+    #[error("suggestion not applied: {reason}")]
+    SuggestionApply { reason: SuggestionApplyRejection },
 
     #[error("review capture rejected: {reason}")]
     ReviewCapture { reason: ReviewCaptureRejection },

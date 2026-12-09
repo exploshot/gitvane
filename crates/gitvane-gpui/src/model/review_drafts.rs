@@ -10,7 +10,7 @@ use crate::copy;
 use crate::model::review_actions::MAX_REVIEW_BODY_BYTES;
 use crate::model::{
     CardNote, CommentTarget, ReviewVerdict, ThreadAnchor, ThreadComposeKind, draft_anchor,
-    draft_lines,
+    draft_lines, suggestion_block,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,6 +173,20 @@ impl DraftComposer {
         self.body = body;
     }
 
+    pub fn target(&self) -> &CommentTarget {
+        &self.target
+    }
+
+    pub fn append_suggestion(&mut self, lines: &[String]) {
+        if self.saving {
+            return;
+        }
+        if !self.body.is_empty() && !self.body.ends_with('\n') {
+            self.body.push('\n');
+        }
+        self.body.push_str(&suggestion_block(lines));
+    }
+
     pub fn saving(&self) -> bool {
         self.saving
     }
@@ -239,6 +253,10 @@ impl ReviewDrafts {
             self.phase = DraftPhase::Failed;
         }
         admitted
+    }
+
+    pub fn checkout_path(&self) -> Option<&str> {
+        self.binding.as_ref().map(|binding| binding.repo_path.as_str())
     }
 
     pub fn phase(&self) -> DraftPhase {

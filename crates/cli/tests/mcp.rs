@@ -4529,6 +4529,7 @@ fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
     let expected = [
         "git.file.read",
         "git.file.save",
+        "git.file.apply-suggestion",
         "git.file.ignore",
         "git.file.open",
         "git.file.reveal",

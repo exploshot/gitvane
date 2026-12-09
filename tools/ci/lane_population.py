@@ -224,7 +224,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 20),
     ('gitvane-core', 'issue_intake', 4),
     ('gitvane-core', 'remote_integrations', 2),
-    ('gitvane-core', 'remote_reopen', 18),
+    ('gitvane-core', 'remote_reopen', 22),
     ('gitvane-core', 'remote_session_workers', 4),
     ('gitvane-core', 'stack_land', 27),
     ('gitvane-core', 'stack_import_binding', 23),
@@ -315,7 +315,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1854)
 EXPECTED_NAME_DIGESTS = {
-    'gitvane-core/remote_reopen': '215c99af503b18c648625f85191cabaf86d890360ee480aeabb2ff43896fe7a7',
+    'gitvane-core/remote_reopen': '97db40725f47f1b968ec09dbfeeacdc4382c8982f16350c14b62b4424af870c2',
     'gitvane-core/remote_session_workers': '2be8d158ec06769b8ff7666a34a41fc47ed1417fb745c77571c0f614c5a51974',
     'gitvane-gpui/settings_numbers': '50d723431a86cda1ff2c52eeab37588e1fe870d77f95889473bec45ff7051f74',
     'gitvane-gpui/settings_editors': 'bb3e80b05f508f8a6798227eb6ab0eeb40b30fde065cfa6a4e0f42b581f56728',

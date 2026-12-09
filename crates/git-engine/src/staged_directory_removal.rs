@@ -565,15 +565,7 @@ fn remove_snapshot_directory_bound_with_record(
             return Err(io::ErrorKind::InvalidData.into());
         }
     }
-    let mut recorded_metadata = entries
-        .iter()
-        .map(|entry| {
-            entry
-                .metadata
-                .map(|metadata| (entry.relative.clone(), metadata))
-                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
-        })
-        .collect::<io::Result<std::collections::BTreeMap<_, _>>>()?;
+    let mut recorded_metadata = recorded_snapshot_metadata(entries)?;
     if recorded_metadata.len() != entries.len() {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -887,9 +879,10 @@ pub fn record_snapshot_directory(root: &Path) -> io::Result<Vec<SnapshotEntry>> 
     Ok(entries)
 }
 
-#[cfg(not(unix))]
-pub fn remove_snapshot_directory(root: &Path, entries: &[SnapshotEntry]) -> io::Result<()> {
-    let mut recorded_metadata = entries
+fn recorded_snapshot_metadata(
+    entries: &[SnapshotEntry],
+) -> io::Result<std::collections::BTreeMap<std::path::PathBuf, SnapshotMetadata>> {
+    entries
         .iter()
         .map(|entry| {
             entry
@@ -897,7 +890,12 @@ pub fn remove_snapshot_directory(root: &Path, entries: &[SnapshotEntry]) -> io::
                 .map(|metadata| (entry.relative.clone(), metadata))
                 .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
         })
-        .collect::<io::Result<std::collections::BTreeMap<_, _>>>()?;
+        .collect()
+}
+
+#[cfg(not(unix))]
+pub fn remove_snapshot_directory(root: &Path, entries: &[SnapshotEntry]) -> io::Result<()> {
+    let mut recorded_metadata = recorded_snapshot_metadata(entries)?;
     if recorded_metadata.len() != entries.len() {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -1851,33 +1849,6 @@ fn remove_staged_directory_without_checkout_bound_with(
             std::fs::File::open(parent_path)?.sync_all()?;
             Ok(true)
         }
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::DirectoryNotEmpty
-                    | io::ErrorKind::NotFound
-                    | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            if let Some(provenance_name) = provenance_name {
-                restore_snapshot_entry(
-                    &quarantine_directory,
-                    OsStr::new(provenance_name),
-                    &directory,
-                    OsStr::new(provenance_name),
-                    &quarantine_path,
-                )?;
-            }
-            restore_staged_directory(
-                &parent,
-                staged_name,
-                &quarantine_directory,
-                quarantine_name,
-                &quarantine_path,
-                &identity,
-                &mut record_quarantine,
-            )
-        }
         Err(error) => {
             if let Some(provenance_name) = provenance_name {
                 restore_snapshot_entry(
@@ -1888,7 +1859,7 @@ fn remove_staged_directory_without_checkout_bound_with(
                     &quarantine_path,
                 )?;
             }
-            restore_staged_directory(
+            let restored = restore_staged_directory(
                 &parent,
                 staged_name,
                 &quarantine_directory,
@@ -1896,7 +1867,16 @@ fn remove_staged_directory_without_checkout_bound_with(
                 &quarantine_path,
                 &identity,
                 &mut record_quarantine,
-            )?;
+            );
+            if matches!(
+                error.kind(),
+                io::ErrorKind::DirectoryNotEmpty
+                    | io::ErrorKind::NotFound
+                    | io::ErrorKind::NotADirectory
+            ) {
+                return restored;
+            }
+            restored?;
             Err(error)
         }
     }

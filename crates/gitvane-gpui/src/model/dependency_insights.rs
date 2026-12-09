@@ -2036,13 +2036,17 @@ impl DependencyInsightsModel {
         let (node, facts) = self.selected_node()?;
         let state = &self.inventory;
         let versions = [
-            (copy::DEPENDENCY_VERSION_CURRENT, Some(node.resolved_version.as_str()), None),
-            (copy::DEPENDENCY_VERSION_WANTED, facts.wanted(), None),
-            (copy::DEPENDENCY_VERSION_LATEST, facts.latest(), facts.age()),
+            (copy::DEPENDENCY_VERSION_CURRENT, Some(node.resolved_version.as_str())),
+            (copy::DEPENDENCY_VERSION_WANTED, facts.wanted()),
+            (copy::DEPENDENCY_VERSION_LATEST, facts.latest()),
         ]
         .into_iter()
-        .filter_map(|(tag, version, age_days)| {
-            version.map(|version| VersionRowView { tag, version: version.to_owned(), age_days })
+        .filter_map(|(tag, version)| {
+            version.map(|version| VersionRowView {
+                tag,
+                version: version.to_owned(),
+                age_days: facts.release_age(version),
+            })
         })
         .collect();
         let why = match &node.relation {

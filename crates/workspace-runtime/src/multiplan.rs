@@ -891,21 +891,6 @@ pub async fn ready_build_package(
         .await
 }
 
-pub async fn start_ready_build(
-    store: Arc<store::SqlStore>,
-    runner: Arc<dyn FlowNodeRunner>,
-    gate: MultiplanFlowApproval,
-    repository_path: String,
-    target_branch: String,
-    configured_flow_id: Option<String>,
-) -> Result<FlowExecution> {
-    let package = ready_build_package(&store, &gate, repository_path).await?;
-    if package.target_branch != target_branch {
-        return Err(rejected(MultiplanRejection::ApprovalRequired));
-    }
-    start_package(store, runner, package, configured_flow_id).await
-}
-
 pub async fn start_approved_build<F>(
     store: Arc<store::SqlStore>,
     scope: &RepositoryScope,
@@ -929,7 +914,7 @@ where
     start_package(store, runner, package, None).await
 }
 
-async fn start_package(
+pub async fn start_package(
     store: Arc<store::SqlStore>,
     runner: Arc<dyn FlowNodeRunner>,
     package: FlowPackage,

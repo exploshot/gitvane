@@ -405,10 +405,9 @@ async fn serve_claimed(
     };
     runtime.work_started();
     let mut connections = JoinSet::new();
-    let outcome = tokio::select! {
-        outcome = serve_listener(runtime, &binding, &mut connections, stop) => outcome,
-        never = build_window_tick::run(&binding) => match never {},
-    };
+    let build_window_task = tokio::spawn(build_window_tick::run(binding.clone()));
+    let outcome = serve_listener(runtime, &binding, &mut connections, stop).await;
+    build_window_task.abort();
     run_host_task.abort();
     let connections_drained = owned_runtime::abort_and_join_connections(&mut connections).await;
     let drained = binding.shutdown_and_drain().await.map_err(owned_runtime::lifecycle);

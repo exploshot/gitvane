@@ -139,28 +139,7 @@ impl CacheRoot {
                 Component::Normal(name) => name,
                 _ => return Err(invalid()),
             };
-            let next = match openat(
-                &directory,
-                name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            ) {
-                Ok(next) => File::from(next),
-                Err(rustix::io::Errno::NOENT) if create => {
-                    mkdirat(&directory, name, PRIVATE_DIRECTORY_MODE).map_err(|_| unavailable())?;
-                    File::from(
-                        openat(
-                            &directory,
-                            name,
-                            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                            Mode::empty(),
-                        )
-                        .map_err(|_| invalid())?,
-                    )
-                }
-                Err(rustix::io::Errno::NOENT) => return Err(unavailable()),
-                Err(_) => return Err(invalid()),
-            };
+            let next = open_directory_component(&directory, name, create)?;
             current.push(name);
             directory = next;
         }
@@ -172,28 +151,7 @@ impl CacheRoot {
         let mut current = self.path.clone();
         for component in relative.components() {
             let Component::Normal(name) = component else { return Err(invalid()) };
-            let next = match openat(
-                &directory,
-                name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            ) {
-                Ok(next) => File::from(next),
-                Err(rustix::io::Errno::NOENT) if create => {
-                    mkdirat(&directory, name, PRIVATE_DIRECTORY_MODE).map_err(|_| unavailable())?;
-                    File::from(
-                        openat(
-                            &directory,
-                            name,
-                            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                            Mode::empty(),
-                        )
-                        .map_err(|_| invalid())?,
-                    )
-                }
-                Err(rustix::io::Errno::NOENT) => return Err(unavailable()),
-                Err(_) => return Err(invalid()),
-            };
+            let next = open_directory_component(&directory, name, create)?;
             current.push(name);
             directory = next;
         }
@@ -1620,6 +1578,26 @@ fn copy_pinned_verified(
     output.sync_all().map_err(|_| unavailable())?;
     output.seek(SeekFrom::Start(0)).map_err(|_| unavailable())?;
     verify_open_file(output, digest, bytes)
+}
+
+fn open_directory_component(directory: &File, name: &OsStr, create: bool) -> Result<File> {
+    let open_existing = || {
+        openat(
+            directory,
+            name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+    };
+    match open_existing() {
+        Ok(next) => Ok(File::from(next)),
+        Err(rustix::io::Errno::NOENT) if create => {
+            mkdirat(directory, name, PRIVATE_DIRECTORY_MODE).map_err(|_| unavailable())?;
+            open_existing().map(File::from).map_err(|_| invalid())
+        }
+        Err(rustix::io::Errno::NOENT) => Err(unavailable()),
+        Err(_) => Err(invalid()),
+    }
 }
 
 fn invalid() -> Error {

@@ -125,11 +125,7 @@ fn line_status(
     snapshot: &str,
 ) -> Result<(u64, bool), Error> {
     let lines = read.open_table(LINE_META).map_err(failure)?;
-    let current = lines
-        .get(repository_key.as_slice())
-        .map_err(failure)?
-        .map(|value| decode::<LineMeta>(value.value(), MAX_META_BYTES))
-        .transpose()?;
+    let current = load_meta::<LineMeta>(&lines, repository_key)?;
     Ok(match current {
         Some(value) if value.snapshot == line_identity(snapshot) => {
             (value.indexed_count, value.ready)
@@ -148,11 +144,7 @@ pub fn begin_repository_activity_lines(
     validate_snapshot(snapshot)?;
     let write = crate::commit_index::begin_rebuildable_write(db)?;
     let mut lines = write.open_table(LINE_META).map_err(failure)?;
-    let previous = lines
-        .get(repository_key.as_slice())
-        .map_err(failure)?
-        .map(|value| decode::<LineMeta>(value.value(), MAX_META_BYTES))
-        .transpose()?;
+    let previous = load_meta::<LineMeta>(&lines, &repository_key)?;
     let result = match previous {
         Some(current)
             if current.snapshot == line_identity(snapshot)
@@ -160,31 +152,20 @@ pub fn begin_repository_activity_lines(
         {
             let ready = current.ready && current.indexed_count == indexed_count;
             if current.ready && !ready {
-                lines
-                    .insert(
-                        repository_key.as_slice(),
-                        encode(&LineMeta { ready: false, ..current.clone() }, MAX_META_BYTES)?
-                            .as_slice(),
-                    )
-                    .map_err(failure)?;
+                store_meta(
+                    &mut lines,
+                    &repository_key,
+                    &LineMeta { ready: false, ..current.clone() },
+                )?;
             }
             (current.indexed_count, ready)
         }
         _ => {
-            lines
-                .insert(
-                    repository_key.as_slice(),
-                    encode(
-                        &LineMeta {
-                            snapshot: line_identity(snapshot),
-                            indexed_count: 0,
-                            ready: false,
-                        },
-                        MAX_META_BYTES,
-                    )?
-                    .as_slice(),
-                )
-                .map_err(failure)?;
+            store_meta(
+                &mut lines,
+                &repository_key,
+                &LineMeta { snapshot: line_identity(snapshot), indexed_count: 0, ready: false },
+            )?;
             (0, false)
         }
     };
@@ -231,14 +212,8 @@ pub fn append_repository_activity_lines(
         .ok_or_else(|| failure("activity line coverage overflow"))?;
     let write = crate::commit_index::begin_rebuildable_write(db)?;
     let mut lines = write.open_table(LINE_META).map_err(failure)?;
-    let mut current: LineMeta = decode(
-        lines
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("activity lines have not begun"))?
-            .value(),
-        MAX_META_BYTES,
-    )?;
+    let mut current: LineMeta =
+        require_meta(&lines, &repository_key, "activity lines have not begun")?;
     if current.snapshot != line_identity(snapshot)
         || current.indexed_count != start
         || current.ready
@@ -297,9 +272,7 @@ pub fn append_repository_activity_lines(
             .map_err(failure)?;
     }
     current.indexed_count = end;
-    lines
-        .insert(repository_key.as_slice(), encode(&current, MAX_META_BYTES)?.as_slice())
-        .map_err(failure)?;
+    store_meta(&mut lines, &repository_key, &current)?;
     drop(stored);
     drop(statistics);
     drop(rank);
@@ -323,14 +296,7 @@ where
     validate_snapshot(snapshot)?;
     let read = db.begin_read().map_err(failure)?;
     let lines = read.open_table(LINE_META).map_err(failure)?;
-    let current: LineMeta = decode(
-        lines
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("activity lines have not begun"))?
-            .value(),
-        MAX_META_BYTES,
-    )?;
+    let current: LineMeta = require_meta(&lines, &repository_key, "activity lines have not begun")?;
     if current.snapshot != line_identity(snapshot) || current.indexed_count != indexed_count {
         return Err(failure("activity line coverage is incomplete"));
     }
@@ -424,9 +390,7 @@ where
         return Err(failure("activity line snapshot changed"));
     }
     current.ready = true;
-    lines
-        .insert(repository_key.as_slice(), encode(&current, MAX_META_BYTES)?.as_slice())
-        .map_err(failure)?;
+    store_meta(&mut lines, &repository_key, &current)?;
     drop(lines);
     write.commit().map_err(failure)
 }
@@ -443,6 +407,45 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8], limit: u64) -> Result<T,
         SUBJECT,
         "activity cache record exceeds decode budget",
     )
+}
+
+fn load_meta<T: serde::de::DeserializeOwned>(
+    table: &impl ReadableTable<&'static [u8], &'static [u8]>,
+    repository_key: &[u8; 32],
+) -> Result<Option<T>, Error> {
+    table
+        .get(repository_key.as_slice())
+        .map_err(failure)?
+        .map(|value| decode::<T>(value.value(), MAX_META_BYTES))
+        .transpose()
+}
+
+fn require_meta<T: serde::de::DeserializeOwned>(
+    table: &impl ReadableTable<&'static [u8], &'static [u8]>,
+    repository_key: &[u8; 32],
+    missing: &'static str,
+) -> Result<T, Error> {
+    load_meta(table, repository_key)?.ok_or_else(|| failure(missing))
+}
+
+fn store_meta<T: Serialize>(
+    table: &mut redb::Table<'_, &'static [u8], &'static [u8]>,
+    repository_key: &[u8; 32],
+    value: &T,
+) -> Result<(), Error> {
+    table
+        .insert(repository_key.as_slice(), encode(value, MAX_META_BYTES)?.as_slice())
+        .map_err(failure)?;
+    Ok(())
+}
+
+fn fresh_activity_meta(snapshot: &str) -> ActivityMeta {
+    ActivityMeta {
+        snapshot: cache_identity(snapshot),
+        indexed_count: 0,
+        cached_count: 0,
+        ready: false,
+    }
 }
 
 fn day_key(day: i64) -> u64 {
@@ -544,23 +547,11 @@ pub(crate) fn evict_repository_activity(
 fn reset_activity(db: &Database, repository_key: &[u8; 32], snapshot: &str) -> Result<(), Error> {
     let write = crate::commit_index::begin_rebuildable_write(db)?;
     clear_activity(&write, repository_key)?;
-    write
-        .open_table(META)
-        .map_err(failure)?
-        .insert(
-            repository_key.as_slice(),
-            encode(
-                &ActivityMeta {
-                    snapshot: cache_identity(snapshot),
-                    indexed_count: 0,
-                    cached_count: 0,
-                    ready: false,
-                },
-                MAX_META_BYTES,
-            )?
-            .as_slice(),
-        )
-        .map_err(failure)?;
+    store_meta(
+        &mut write.open_table(META).map_err(failure)?,
+        repository_key,
+        &fresh_activity_meta(snapshot),
+    )?;
     write.commit().map_err(failure)
 }
 
@@ -576,11 +567,7 @@ pub fn begin_repository_activity(
     let coverage;
     {
         let mut metadata = write.open_table(META).map_err(failure)?;
-        let previous = metadata
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .map(|value| decode::<ActivityMeta>(value.value(), MAX_META_BYTES))
-            .transpose()?;
+        let previous = load_meta::<ActivityMeta>(&metadata, &repository_key)?;
         coverage = match previous {
             Some(previous)
                 if previous.snapshot == cache_identity(snapshot)
@@ -592,19 +579,11 @@ pub fn begin_repository_activity(
                 if previous.snapshot == legacy_identity(snapshot)
                     || previous.snapshot == snapshot && previous.indexed_count <= indexed_count =>
             {
-                metadata
-                    .insert(
-                        repository_key.as_slice(),
-                        encode(
-                            &ActivityMeta {
-                                snapshot: cache_identity(snapshot),
-                                ..previous.clone()
-                            },
-                            MAX_META_BYTES,
-                        )?
-                        .as_slice(),
-                    )
-                    .map_err(failure)?;
+                store_meta(
+                    &mut metadata,
+                    &repository_key,
+                    &ActivityMeta { snapshot: cache_identity(snapshot), ..previous.clone() },
+                )?;
                 (previous.indexed_count, previous.ready)
             }
             Some(previous) if previous.snapshot != cache_identity(snapshot) => {
@@ -612,44 +591,25 @@ pub fn begin_repository_activity(
                 if !compatible {
                     clear_activity(&write, &repository_key)?;
                 }
-                metadata
-                    .insert(
-                        repository_key.as_slice(),
-                        encode(
-                            &ActivityMeta {
-                                snapshot: if compatible {
-                                    rebuilding_identity(snapshot)
-                                } else {
-                                    cache_identity(snapshot)
-                                },
-                                indexed_count: 0,
-                                cached_count: if compatible { previous.cached_count } else { 0 },
-                                ready: false,
-                            },
-                            MAX_META_BYTES,
-                        )?
-                        .as_slice(),
-                    )
-                    .map_err(failure)?;
+                store_meta(
+                    &mut metadata,
+                    &repository_key,
+                    &ActivityMeta {
+                        snapshot: if compatible {
+                            rebuilding_identity(snapshot)
+                        } else {
+                            cache_identity(snapshot)
+                        },
+                        indexed_count: 0,
+                        cached_count: if compatible { previous.cached_count } else { 0 },
+                        ready: false,
+                    },
+                )?;
                 (0, false)
             }
             _ => {
                 clear_activity(&write, &repository_key)?;
-                metadata
-                    .insert(
-                        repository_key.as_slice(),
-                        encode(
-                            &ActivityMeta {
-                                snapshot: cache_identity(snapshot),
-                                indexed_count: 0,
-                                cached_count: 0,
-                                ready: false,
-                            },
-                            MAX_META_BYTES,
-                        )?
-                        .as_slice(),
-                    )
-                    .map_err(failure)?;
+                store_meta(&mut metadata, &repository_key, &fresh_activity_meta(snapshot))?;
                 (0, false)
             }
         };
@@ -672,16 +632,8 @@ pub fn rebind_repository_activity_snapshot(
     {
         let mut counts = write.open_table(META).map_err(failure)?;
         let mut lines = write.open_table(LINE_META).map_err(failure)?;
-        let current = counts
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .map(|value| decode::<ActivityMeta>(value.value(), MAX_META_BYTES))
-            .transpose()?;
-        let line = lines
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .map(|value| decode::<LineMeta>(value.value(), MAX_META_BYTES))
-            .transpose()?;
+        let current = load_meta::<ActivityMeta>(&counts, &repository_key)?;
+        let line = load_meta::<LineMeta>(&lines, &repository_key)?;
         let (Some(mut current), Some(mut line)) = (current, line) else {
             return Ok(false);
         };
@@ -696,12 +648,8 @@ pub fn rebind_repository_activity_snapshot(
         }
         current.snapshot = cache_identity(snapshot);
         line.snapshot = line_identity(snapshot);
-        counts
-            .insert(repository_key.as_slice(), encode(&current, MAX_META_BYTES)?.as_slice())
-            .map_err(failure)?;
-        lines
-            .insert(repository_key.as_slice(), encode(&line, MAX_META_BYTES)?.as_slice())
-            .map_err(failure)?;
+        store_meta(&mut counts, &repository_key, &current)?;
+        store_meta(&mut lines, &repository_key, &line)?;
     }
     write.commit().map_err(failure)?;
     Ok(true)
@@ -725,16 +673,8 @@ pub fn repository_activity_ready(
         Err(redb::TableError::TableDoesNotExist(_)) => return Ok(false),
         Err(error) => return Err(failure(error)),
     };
-    let count = counts
-        .get(repository_key.as_slice())
-        .map_err(failure)?
-        .map(|value| decode::<ActivityMeta>(value.value(), MAX_META_BYTES))
-        .transpose()?;
-    let line = lines
-        .get(repository_key.as_slice())
-        .map_err(failure)?
-        .map(|value| decode::<LineMeta>(value.value(), MAX_META_BYTES))
-        .transpose()?;
+    let count = load_meta::<ActivityMeta>(&counts, &repository_key)?;
+    let line = load_meta::<LineMeta>(&lines, &repository_key)?;
     Ok(matches!((count, line), (Some(count), Some(line))
         if count.snapshot == cache_identity(snapshot)
             && count.indexed_count == indexed_count
@@ -768,22 +708,10 @@ pub fn replace_repository_activity_prefix(
     let write = db.begin_write().map_err(failure)?;
     let mut counts = write.open_table(META).map_err(failure)?;
     let mut lines = write.open_table(LINE_META).map_err(failure)?;
-    let mut count: ActivityMeta = decode(
-        counts
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("activity cache has not begun"))?
-            .value(),
-        MAX_META_BYTES,
-    )?;
-    let mut line: LineMeta = decode(
-        lines
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("activity lines have not begun"))?
-            .value(),
-        MAX_META_BYTES,
-    )?;
+    let mut count: ActivityMeta =
+        require_meta(&counts, &repository_key, "activity cache has not begun")?;
+    let mut line: LineMeta =
+        require_meta(&lines, &repository_key, "activity lines have not begun")?;
     if count.snapshot != cache_identity(previous)
         || count.indexed_count != old_count
         || count.cached_count != old_count
@@ -965,12 +893,8 @@ pub fn replace_repository_activity_prefix(
     count.cached_count = new_count;
     line.snapshot = line_identity(snapshot);
     line.indexed_count = new_count;
-    counts
-        .insert(repository_key.as_slice(), encode(&count, MAX_META_BYTES)?.as_slice())
-        .map_err(failure)?;
-    lines
-        .insert(repository_key.as_slice(), encode(&line, MAX_META_BYTES)?.as_slice())
-        .map_err(failure)?;
+    store_meta(&mut counts, &repository_key, &count)?;
+    store_meta(&mut lines, &repository_key, &line)?;
     drop(days);
     drop(rank);
     drop(statistics);
@@ -991,14 +915,8 @@ pub fn missing_repository_activity(
     validate_snapshot(snapshot)?;
     let read = db.begin_read().map_err(failure)?;
     let metadata = read.open_table(META).map_err(failure)?;
-    let current: ActivityMeta = decode(
-        metadata
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("activity cache has not begun"))?
-            .value(),
-        MAX_META_BYTES,
-    )?;
+    let current: ActivityMeta =
+        require_meta(&metadata, &repository_key, "activity cache has not begun")?;
     if !active_identity(&current.snapshot, snapshot) {
         return Err(failure("activity cache snapshot changed"));
     }
@@ -1034,14 +952,8 @@ pub fn append_repository_activity(
     let write = crate::commit_index::begin_rebuildable_write(db)?;
     {
         let mut metadata = write.open_table(META).map_err(failure)?;
-        let mut current: ActivityMeta = decode(
-            metadata
-                .get(repository_key.as_slice())
-                .map_err(failure)?
-                .ok_or_else(|| failure("activity cache has not begun"))?
-                .value(),
-            MAX_META_BYTES,
-        )?;
+        let mut current: ActivityMeta =
+            require_meta(&metadata, &repository_key, "activity cache has not begun")?;
         if !active_identity(&current.snapshot, snapshot) || current.indexed_count != start {
             return Err(failure("activity append does not follow the current snapshot"));
         }
@@ -1123,9 +1035,7 @@ pub fn append_repository_activity(
             .checked_add(commits.len() as u64)
             .ok_or_else(|| failure("activity cached count overflow"))?;
         current.ready = false;
-        metadata
-            .insert(repository_key.as_slice(), encode(&current, MAX_META_BYTES)?.as_slice())
-            .map_err(failure)?;
+        store_meta(&mut metadata, &repository_key, &current)?;
     }
     write.commit().map_err(failure)?;
     Ok(end)
@@ -1145,14 +1055,8 @@ pub fn finish_repository_activity(
     }
     let read = db.begin_read().map_err(failure)?;
     let metadata = read.open_table(META).map_err(failure)?;
-    let current: ActivityMeta = decode(
-        metadata
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("activity cache has not begun"))?
-            .value(),
-        MAX_META_BYTES,
-    )?;
+    let current: ActivityMeta =
+        require_meta(&metadata, &repository_key, "activity cache has not begun")?;
     if !active_identity(&current.snapshot, snapshot) || current.indexed_count != indexed_count {
         return Err(failure("activity coverage differs from indexed history"));
     }
@@ -1201,14 +1105,8 @@ pub fn finish_repository_activity(
     }
     let write = db.begin_write().map_err(failure)?;
     let mut metadata = write.open_table(META).map_err(failure)?;
-    let mut current: ActivityMeta = decode(
-        metadata
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("activity cache has not begun"))?
-            .value(),
-        MAX_META_BYTES,
-    )?;
+    let mut current: ActivityMeta =
+        require_meta(&metadata, &repository_key, "activity cache has not begun")?;
     if !active_identity(&current.snapshot, snapshot)
         || current.indexed_count != indexed_count
         || current.cached_count != indexed_count
@@ -1217,9 +1115,7 @@ pub fn finish_repository_activity(
     }
     current.snapshot = cache_identity(snapshot);
     current.ready = true;
-    metadata
-        .insert(repository_key.as_slice(), encode(&current, MAX_META_BYTES)?.as_slice())
-        .map_err(failure)?;
+    store_meta(&mut metadata, &repository_key, &current)?;
     drop(metadata);
     write.commit().map_err(failure)
 }
@@ -1242,11 +1138,7 @@ pub fn get_repository_activity_days(
         Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
         Err(error) => return Err(failure(error)),
     };
-    let current = metadata
-        .get(repository_key.as_slice())
-        .map_err(failure)?
-        .map(|value| decode::<ActivityMeta>(value.value(), MAX_META_BYTES))
-        .transpose()?;
+    let current = load_meta::<ActivityMeta>(&metadata, &repository_key)?;
     let Some(current) = current.filter(|value| value.snapshot == cache_identity(snapshot)) else {
         return Ok(None);
     };
@@ -1304,11 +1196,7 @@ pub fn get_repository_activity_commits(
         Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
         Err(error) => return Err(failure(error)),
     };
-    let current = metadata
-        .get(repository_key.as_slice())
-        .map_err(failure)?
-        .map(|value| decode::<ActivityMeta>(value.value(), MAX_META_BYTES))
-        .transpose()?;
+    let current = load_meta::<ActivityMeta>(&metadata, &repository_key)?;
     if !current.is_some_and(|value| value.snapshot == cache_identity(snapshot)) {
         return Ok(None);
     }

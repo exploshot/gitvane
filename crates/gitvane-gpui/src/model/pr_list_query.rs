@@ -297,7 +297,7 @@ impl RowFacts {
         let texts = std::iter::once(pull_request.title.as_str())
             .chain(pull_request.author.as_deref())
             .chain(display.labels.iter().flatten().map(|label| label.name.as_str()));
-        search_text.extend(pull_request.number.to_string().chars());
+        search_text.push_str(&pull_request.number.to_string());
         for text in texts {
             search_text.push_str(TEXT_SEPARATOR);
             search_text.extend(text.chars().flat_map(char::to_lowercase));

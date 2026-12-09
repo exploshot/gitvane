@@ -79,11 +79,15 @@ struct InvalidationChannel {
     discontinuity: Cancellation,
 }
 
+// see NGG-3772
+const MAX_REVOKED_GRANTS: usize = 1024;
+
 #[derive(Default)]
 struct InvalidationState {
     queue: VecDeque<PendingInvalidation>,
     latest: BTreeMap<RemoteGrantId, RepositoryInvalidation>,
     revoked: BTreeSet<RemoteGrantId>,
+    revoked_order: VecDeque<RemoteGrantId>,
     newly_revoked: Vec<RemoteGrantId>,
     resync_pending: bool,
     closed: bool,
@@ -354,7 +358,14 @@ impl InvalidationSink {
             .lock()
             .map(|mut state| {
                 state.latest.remove(grant_id);
-                state.revoked.insert(grant_id.clone());
+                if state.revoked.insert(grant_id.clone()) {
+                    state.revoked_order.push_back(grant_id.clone());
+                    if state.revoked_order.len() > MAX_REVOKED_GRANTS {
+                        if let Some(oldest) = state.revoked_order.pop_front() {
+                            state.revoked.remove(&oldest);
+                        }
+                    }
+                }
                 state.newly_revoked.push(grant_id.clone());
             })
             .map_err(|_| transport("invalidation sink state unavailable"))

@@ -917,7 +917,6 @@ pub enum ReleaseStatus {
 pub struct FetchedReleases {
     pub rows: Vec<DependencyReleaseRow>,
     pub failed: BTreeMap<Ecosystem, usize>,
-    pub beyond_cap: usize,
     pub no_stable_release: usize,
     pub policy_failure: Option<Error>,
     pub today: i64,
@@ -933,7 +932,7 @@ pub enum ReleaseFetch {
 impl FetchedReleases {
     pub fn incident(&self) -> Option<Error> {
         let failed: usize = self.failed.values().sum();
-        if failed == 0 && self.beyond_cap == 0 && self.no_stable_release == 0 {
+        if failed == 0 && self.no_stable_release == 0 {
             return None;
         }
         let ecosystem = if self.failed.is_empty() {
@@ -945,9 +944,8 @@ impl FetchedReleases {
             reason: DependencyInsightsRejection::ReleaseRequestFailed {
                 ecosystem,
                 detail: format!(
-                    "{failed} lookups failed, {} not checked beyond the {MAX_ONLINE_SCAN_ROWS} \
-                     row cap, {} without a stable release",
-                    self.beyond_cap, self.no_stable_release,
+                    "{failed} lookups failed, {} without a stable release",
+                    self.no_stable_release,
                 ),
             },
         })
@@ -993,18 +991,25 @@ where
         })
         .filter_map(|row| row.resolved.as_ref().map(|resolved| (row, resolved)))
         .collect();
-    let beyond_cap = candidates.len().saturating_sub(MAX_ONLINE_SCAN_ROWS);
+    let mut admitted_keys = std::collections::BTreeSet::new();
+    let candidates: Vec<_> = candidates
+        .into_iter()
+        .filter(|(row, _)| {
+            let key = release_cache_key(row);
+            admitted_keys.contains(&key)
+                || (admitted_keys.len() < MAX_ONLINE_SCAN_ROWS && admitted_keys.insert(key))
+        })
+        .collect();
     let mut fetch = FetchedReleases {
         rows: Vec::new(),
         failed: BTreeMap::new(),
-        beyond_cap,
         no_stable_release: 0,
         policy_failure: None,
         today: now_ms.div_euclid(MILLIS_PER_DAY),
         fetched_at_millis: now_ms,
     };
     let mut failed_lookups = std::collections::BTreeSet::new();
-    for (row, resolved) in candidates.into_iter().take(MAX_ONLINE_SCAN_ROWS) {
+    for (row, resolved) in candidates {
         checkpoint()?;
         let ecosystem = row.identity.ecosystem;
         let current = load_settings().await?;

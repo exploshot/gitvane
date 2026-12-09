@@ -1148,11 +1148,14 @@ impl InventoryData {
             ReleaseFetch::Offline => self.releases_offline = true,
             ReleaseFetch::Fetched(fetched) => {
                 self.releases_checked_millis = Some(fetched.fetched_at_millis);
+                let by_node: std::collections::HashMap<_, _> = fetched
+                    .rows
+                    .iter()
+                    .map(|row| ((&row.identity, row.resolved_version.as_str()), row))
+                    .collect();
                 for (node, facts) in self.nodes.iter().zip(&mut self.facts) {
-                    let Some(row) = fetched.rows.iter().find(|row| {
-                        row.identity == node.identity
-                            && row.resolved_version == node.resolved_version
-                    }) else {
+                    let Some(row) = by_node.get(&(&node.identity, node.resolved_version.as_str()))
+                    else {
                         continue;
                     };
                     facts.release = Some(ReleaseFacts {

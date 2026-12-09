@@ -8,6 +8,7 @@ use crate::theme::{self, AppearanceDraft};
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
+use shared_types::settings_id::SettingId;
 use shared_types::settings_schema::{
     MICRO_VM_ONLY_KEYS, SETTING_DESCRIPTORS, SettingCategory, SettingDescriptor, SettingGroup,
     SettingScope,
@@ -15,14 +16,33 @@ use shared_types::settings_schema::{
 use workspace_runtime::settings_document::{Origin, SettingDisplay, SettingRow, SettingsDocument};
 use workspace_runtime::signing_rows::SigningRow;
 
-pub const ACCENT_KEY: &str = "appearance.accent";
-pub const FONT_SIZE_KEY: &str = "appearance.fontSizePx";
-pub const SCALE_PERCENT_KEY: &str = "appearance.scalePercent";
 const SEARCH_FIELD_SEPARATOR: &str = "\n";
 
-pub fn setting_enabled(key: &str, status: Option<&AgentSettingsStatus>) -> bool {
-    !MICRO_VM_ONLY_KEYS.contains(&key)
+pub fn setting_enabled(id: Option<SettingId>, status: Option<&AgentSettingsStatus>) -> bool {
+    !id.is_some_and(|id| MICRO_VM_ONLY_KEYS.contains(&id))
         || status.is_some_and(|status| status.effective_backend == Some(IsolationClass::MicroVm))
+}
+
+pub fn appearance_draft(row: &SettingRow, text: &str) -> Result<Option<AppearanceDraft>> {
+    let key = row.descriptor.id.key();
+    let reject = |reason| Error::SettingsEdit { key, reason };
+    let out_of_range = |_| reject(SettingsEditRejection::StoredNumberInvalid);
+    match (row.descriptor.id, &row.display) {
+        (SettingId::Accent, SettingDisplay::Choice { .. }) => theme::accent_named(text)
+            .map(|accent| Some(AppearanceDraft::Accent(accent)))
+            .ok_or_else(|| reject(SettingsEditRejection::ValueKindMismatch)),
+        (SettingId::FontSizePx, SettingDisplay::Number { bounds, .. }) => {
+            let value = copy::parse_number(*bounds, text).map_err(reject)?;
+            u8::try_from(value).map(|px| Some(AppearanceDraft::FontSize(px))).map_err(out_of_range)
+        }
+        (SettingId::ScalePercent, SettingDisplay::Number { bounds, .. }) => {
+            let value = copy::parse_number(*bounds, text).map_err(reject)?;
+            u16::try_from(value)
+                .map(|percent| Some(AppearanceDraft::ScalePercent(percent)))
+                .map_err(out_of_range)
+        }
+        _ => Ok(None),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,12 +172,13 @@ fn search_text() -> &'static [String] {
         SETTING_DESCRIPTORS
             .iter()
             .map(|descriptor| {
+                let text = copy::setting_copy(descriptor.id);
                 [
-                    descriptor.label,
-                    descriptor.key,
-                    descriptor.description,
-                    descriptor.keywords,
-                    descriptor.section,
+                    text.label,
+                    descriptor.id.key(),
+                    text.description,
+                    text.keywords,
+                    text.section,
                     copy::category_label(descriptor.category),
                 ]
                 .join(SEARCH_FIELD_SEPARATOR)
@@ -257,38 +278,10 @@ impl SettingsModel {
         }
     }
 
-    pub fn appearance_draft(
-        &self,
-        key: &'static str,
-        text: &str,
-    ) -> Result<Option<AppearanceDraft>> {
-        let reject = |reason| Error::SettingsEdit { key, reason };
-        let bounds = match self.display(key) {
-            Some(SettingDisplay::Number { bounds, .. }) => bounds,
-            Some(SettingDisplay::Choice { .. }) if key == ACCENT_KEY => {
-                return theme::accent_named(text)
-                    .map(|accent| Some(AppearanceDraft::Accent(accent)))
-                    .ok_or_else(|| reject(SettingsEditRejection::ValueKindMismatch));
-            }
-            _ => return Ok(None),
-        };
-        let value = bounds.parse(text).map_err(reject)?;
-        let out_of_range = |_| reject(SettingsEditRejection::StoredNumberInvalid);
-        match key {
-            FONT_SIZE_KEY => u8::try_from(value)
-                .map(|px| Some(AppearanceDraft::FontSize(px)))
-                .map_err(out_of_range),
-            SCALE_PERCENT_KEY => u16::try_from(value)
-                .map(|percent| Some(AppearanceDraft::ScalePercent(percent)))
-                .map_err(out_of_range),
-            _ => Ok(None),
-        }
-    }
-
     pub fn row(&self, key: &str) -> Option<&SettingRow> {
         match &self.state {
             SettingsState::Loaded(document) => {
-                document.rows(self.scope).find(|row| row.descriptor.key == key)
+                document.rows(self.scope).find(|row| row.descriptor.id.key() == key)
             }
             SettingsState::Unavailable => None,
         }
@@ -299,7 +292,7 @@ impl SettingsModel {
             SettingsState::Loaded(document) => document
                 .rows(SettingScope::Repository)
                 .filter(|row| row.origin == Origin::Overridden)
-                .map(|row| row.descriptor.key)
+                .map(|row| row.descriptor.id.key())
                 .collect(),
             SettingsState::Unavailable => Vec::new(),
         }
@@ -325,7 +318,7 @@ impl SettingsModel {
                 .rows(SettingScope::Global)
                 .find_map(|row| match &row.display {
                     SettingDisplay::Bindings(bindings) => {
-                        Some((row.descriptor.key, bindings.clone()))
+                        Some((row.descriptor.id.key(), bindings.clone()))
                     }
                     _ => None,
                 })
@@ -363,9 +356,7 @@ impl SettingsModel {
                     .rows(self.scope)
                     .filter(|row| {
                         category.is_none_or(|category| row.descriptor.category == category)
-                            && matching
-                                .iter()
-                                .any(|descriptor| descriptor.key == row.descriptor.key)
+                            && matching.iter().any(|descriptor| descriptor.id == row.descriptor.id)
                     })
                     .collect(),
                 SettingsState::Unavailable => Vec::new(),

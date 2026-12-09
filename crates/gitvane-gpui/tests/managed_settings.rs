@@ -39,10 +39,8 @@ use shared_types::provider::{
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::{RemoteDeploymentConsentGrant, RemoteDeploymentConsentList};
-use shared_types::settings_schema::{
-    AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION, SETTING_DESCRIPTORS, SettingCategory,
-    SettingOption,
-};
+use shared_types::settings_id::{SettingChoice, SettingId};
+use shared_types::settings_schema::{AGENT_CLI_KEYS, SETTING_DESCRIPTORS, SettingCategory};
 use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{
     AgentSettingsStatus, RemoteEntry, StoreIdentity, SubmoduleListing, SubtreeListing,
@@ -71,7 +69,6 @@ const STORAGE_TITLES: [&str; 5] = [
 const HOME_VARIABLE: &str = "HOME";
 const CHILD_TEST: &str = "every_managed_page_loads_child";
 const SIGNING_CHILD_TEST: &str = "signing_edits_child";
-const SSH_FORMAT: &str = "ssh";
 const LOCAL_KEY: &str = "local-signing-key";
 const LOCAL_LEVEL: &str = "local";
 const INVALID_PROGRAM: &str = "../escape";
@@ -509,10 +506,12 @@ fn no_secret_value_is_reachable_from_managed_rows_or_the_settings_file() {
     let offenders: Vec<&str> = SETTING_DESCRIPTORS
         .iter()
         .filter(|descriptor| {
-            let text = format!("{} {}", descriptor.key, descriptor.label).to_lowercase();
+            let text =
+                format!("{} {}", descriptor.id.key(), copy::setting_copy(descriptor.id).label)
+                    .to_lowercase();
             SECRET_WORDS.iter().any(|word| text.contains(word))
         })
-        .map(|descriptor| descriptor.key)
+        .map(|descriptor| descriptor.id.key())
         .collect();
     assert!(offenders.is_empty(), "{offenders:?}");
 }
@@ -828,17 +827,13 @@ fn signing_edits_child(cx: &mut TestAppContext) {
     assert!(rows.iter().all(|row| row.effective.is_none()));
     fixture.view.update(window_cx, |view, cx| {
         view.apply_edit(
-            signing_edit(SigningKey::Format, SettingValue::Choice(SSH_FORMAT.to_owned())),
+            signing_edit(SigningKey::Format, SettingValue::Choice(SettingChoice::Ssh)),
             cx,
         )
     });
     let ssh = SettingDisplay::Choice {
-        options: &[
-            SettingOption { value: "openpgp", label: "OpenPGP" },
-            SettingOption { value: "ssh", label: "SSH" },
-            SettingOption { value: "x509", label: "X.509" },
-        ],
-        current: SSH_FORMAT.to_owned(),
+        options: &[SettingChoice::OpenPgp, SettingChoice::Ssh, SettingChoice::X509],
+        current: SettingChoice::Ssh,
     };
     assert!(settle(window_cx, |cx| signing_display(&fixture, SigningKey::Format, cx)
         == Some(ssh.clone())));
@@ -888,39 +883,40 @@ fn agent_status(codex: Option<bool>, claude: Option<bool>, guest: bool) -> Agent
 
 #[test]
 fn only_an_installed_agent_cli_is_enabled() {
-    let agents_keys: Vec<&str> = SETTING_DESCRIPTORS
+    let agents_ids: Vec<SettingId> = SETTING_DESCRIPTORS
         .iter()
         .filter(|descriptor| descriptor.category == SettingCategory::Agents)
-        .map(|descriptor| descriptor.key)
+        .map(|descriptor| descriptor.id)
         .collect();
-    assert!(AGENT_CLI_KEYS.iter().all(|key| agents_keys.contains(key)));
-    for key in AGENT_CLI_KEYS {
+    assert!(AGENT_CLI_KEYS.iter().all(|id| agents_ids.contains(id)));
+    for key in AGENT_CLI_KEYS.map(Some) {
         let host = agent_status(Some(true), Some(false), false);
-        let installed = cli_gate(key, CODEX_CLI_OPTION, Some(&host));
+        let installed = cli_gate(key, SettingChoice::Codex, Some(&host));
         assert!(installed.enabled);
         assert_eq!(installed.status, Some(copy::AGENT_CLI_INSTALLED));
-        let missing = cli_gate(key, CLAUDE_CODE_CLI_OPTION, Some(&host));
+        let missing = cli_gate(key, SettingChoice::ClaudeCode, Some(&host));
         assert!(!missing.enabled);
         assert_eq!(missing.status, Some(copy::AGENT_CLI_MISSING));
         let guest = agent_status(Some(false), Some(true), true);
         assert_eq!(
-            cli_gate(key, CODEX_CLI_OPTION, Some(&guest)).status,
+            cli_gate(key, SettingChoice::Codex, Some(&guest)).status,
             Some(copy::AGENT_CLI_GUEST_MISSING)
         );
         assert_eq!(
-            cli_gate(key, CLAUDE_CODE_CLI_OPTION, Some(&guest)).status,
+            cli_gate(key, SettingChoice::ClaudeCode, Some(&guest)).status,
             Some(copy::AGENT_CLI_GUEST_INSTALLED)
         );
-        let unknown = cli_gate(key, CODEX_CLI_OPTION, Some(&agent_status(None, None, false)));
+        let unknown = cli_gate(key, SettingChoice::Codex, Some(&agent_status(None, None, false)));
         assert!(!unknown.enabled && unknown.status.is_none());
-        let unloaded = cli_gate(key, CODEX_CLI_OPTION, None);
+        let unloaded = cli_gate(key, SettingChoice::Codex, None);
         assert!(!unloaded.enabled && unloaded.status.is_none());
     }
-    let unrelated: Vec<&str> =
-        agents_keys.into_iter().filter(|key| !AGENT_CLI_KEYS.contains(key)).collect();
+    let unrelated: Vec<SettingId> =
+        agents_ids.into_iter().filter(|id| !AGENT_CLI_KEYS.contains(id)).collect();
     assert!(!unrelated.is_empty());
-    for key in unrelated {
-        let gate = cli_gate(key, CODEX_CLI_OPTION, Some(&agent_status(Some(false), None, false)));
+    for id in unrelated {
+        let gate =
+            cli_gate(Some(id), SettingChoice::Codex, Some(&agent_status(Some(false), None, false)));
         assert!(gate.enabled && gate.status.is_none());
     }
 }

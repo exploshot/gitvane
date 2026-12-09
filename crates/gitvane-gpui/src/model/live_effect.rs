@@ -3,7 +3,8 @@ use std::path::Path;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
-use shared_types::settings_schema::{NumberUnit, SettingCategory, SettingScope, option_label};
+use shared_types::settings_id::SettingId;
+use shared_types::settings_schema::{CountUnit, NumberUnit, SettingCategory, SettingScope};
 use workspace_runtime::settings_document::{NumberBounds, SettingDisplay};
 use workspace_runtime::signing_rows::SigningKey;
 
@@ -14,7 +15,6 @@ use crate::model::{
     ManagedDetail, ManagedPage, ManagedRow, ManagedState, SettingsModel, SettingsState,
 };
 
-const RESTORE_SESSION_KEY: &str = "general.restoreSessionOnLaunch";
 const STORAGE_ROW_TITLES: [&str; 4] = [
     copy::STORAGE_GRAPH_ROWS,
     copy::STORAGE_VIEW_ROWS,
@@ -22,13 +22,10 @@ const STORAGE_ROW_TITLES: [&str; 4] = [
     copy::STORAGE_SESSION_ROWS,
 ];
 
-type EffectDescriber = fn(&str) -> Option<&'static str>;
-
-const APPEARANCE_EFFECTS: [(&str, EffectDescriber); 2] =
-    [("appearance.density", copy::effect_density), ("appearance.theme", copy::effect_theme)];
-const WORKTREE_FALLBACKS: [(&str, &str); 2] = [
-    ("worktrees.defaultParentTemplate", copy::EFFECT_WORKTREE_PARENT_DEFAULT),
-    ("worktrees.branchPrefix", copy::EFFECT_WORKTREE_PREFIX_NONE),
+const APPEARANCE_EFFECTS: [SettingId; 2] = [SettingId::Density, SettingId::Theme];
+const WORKTREE_FALLBACKS: [(SettingId, &str); 2] = [
+    (SettingId::WorktreeParentTemplate, copy::EFFECT_WORKTREE_PARENT_DEFAULT),
+    (SettingId::WorktreeBranchPrefix, copy::EFFECT_WORKTREE_PREFIX_NONE),
 ];
 
 const GENERIC_CATEGORIES: [SettingCategory; 7] = [
@@ -79,7 +76,7 @@ fn row_text(rows: &[ManagedRow], id: &'static str) -> Result<String> {
 }
 
 fn row_line(rows: &[ManagedRow], id: &'static str) -> Result<String> {
-    row_text(rows, id).map(|text| copy::effect_line(id, &text))
+    row_text(rows, id).map(|text| copy::labelled(id, text))
 }
 
 fn mismatch(key: &'static str) -> Error {
@@ -90,9 +87,7 @@ fn display_text(key: &'static str, display: &SettingDisplay) -> Result<String> {
     match display {
         SettingDisplay::Toggle(true) => Ok(copy::EFFECT_ENABLED.to_owned()),
         SettingDisplay::Toggle(false) => Ok(copy::EFFECT_DISABLED.to_owned()),
-        SettingDisplay::Choice { options, current } => {
-            option_label(options, current).map(str::to_owned).ok_or(mismatch(key))
-        }
+        SettingDisplay::Choice { current, .. } => Ok(copy::choice_label(*current).to_owned()),
         SettingDisplay::Number { value, bounds } => Ok(copy::number_value(bounds.unit, *value)),
         SettingDisplay::Text(text) => Ok(text.clone()),
         SettingDisplay::UnsetText => Ok(copy::VALUE_UNSET.to_owned()),
@@ -113,12 +108,13 @@ fn category_lines(model: &SettingsModel, category: SettingCategory) -> Result<Ve
         .scope_rows(category)
         .filter(|row| !is_blank(&row.display))
         .map(|row| {
-            display_text(row.descriptor.key, &row.display).map(|text| match row.display {
+            let label = copy::setting_copy(row.descriptor.id).label;
+            display_text(row.descriptor.id.key(), &row.display).map(|text| match row.display {
                 SettingDisplay::Number {
-                    bounds: NumberBounds { unit: NumberUnit::Count(unit), .. },
+                    bounds: NumberBounds { unit: NumberUnit::Count(CountUnit::Vcpus), .. },
                     ..
-                } if unit == row.descriptor.label => text,
-                _ => copy::effect_line(row.descriptor.label, &text),
+                } => text,
+                _ => copy::labelled(label, text),
             })
         })
         .collect()
@@ -126,10 +122,11 @@ fn category_lines(model: &SettingsModel, category: SettingCategory) -> Result<Ve
 
 fn appearance_lines(model: &SettingsModel) -> Result<Vec<String>> {
     let mut lines = category_lines(model, SettingCategory::Appearance)?;
-    for (key, describe) in APPEARANCE_EFFECTS {
+    for id in APPEARANCE_EFFECTS {
+        let key = id.key();
         match model.display(key).ok_or(missing(key))? {
             SettingDisplay::Choice { current, .. } => {
-                lines.push(describe(current).ok_or(mismatch(key))?.to_owned());
+                lines.push(copy::effect_choice(*current).ok_or(mismatch(key))?.to_owned());
             }
             _ => return Err(mismatch(key)),
         }
@@ -144,23 +141,25 @@ fn worktree_lines(model: &SettingsModel) -> Result<Vec<String>> {
             continue;
         }
         if let Some((_, fallback)) =
-            WORKTREE_FALLBACKS.iter().find(|(key, _)| *key == row.descriptor.key)
+            WORKTREE_FALLBACKS.iter().find(|(id, _)| *id == row.descriptor.id)
         {
-            lines.push(copy::effect_line(row.descriptor.label, fallback));
+            let label = copy::setting_copy(row.descriptor.id).label;
+            lines.push(copy::labelled(label, fallback));
         }
     }
     Ok(lines)
 }
 
 fn session_effect(inputs: &EffectInputs<'_>) -> Result<Option<String>> {
-    let restore = inputs.model.display(RESTORE_SESSION_KEY).ok_or(missing(RESTORE_SESSION_KEY))?;
+    let key = SettingId::RestoreSessionOnLaunch.key();
+    let restore = inputs.model.display(key).ok_or(missing(key))?;
     match (restore, inputs.saved_tabs) {
         (SettingDisplay::Toggle(false), _) => Ok(Some(copy::EFFECT_SESSION_OFF.to_owned())),
         (SettingDisplay::Toggle(true), Some(session)) => {
             Ok(Some(copy::effect_session_tabs(session)))
         }
         (SettingDisplay::Toggle(true), None) => Ok(None),
-        _ => Err(mismatch(RESTORE_SESSION_KEY)),
+        _ => Err(mismatch(key)),
     }
 }
 
@@ -175,7 +174,7 @@ fn signing_lines(model: &SettingsModel) -> Result<Vec<String>> {
                     reason: SettingsEditRejection::StoredValueMissing,
                 })?;
             display_text(config_key, &row.display)
-                .map(|text| copy::effect_line(copy::signing_label(key), &text))
+                .map(|text| copy::labelled(copy::signing_label(key), text))
         })
         .collect()
 }
@@ -185,9 +184,9 @@ fn sandbox_lines(inputs: &EffectInputs<'_>) -> Result<Vec<String>> {
     if let Some(status) = inputs.agent_status {
         let backend =
             copy::agent_backend_detail(status.effective_backend, status.fallback_reason.as_ref());
-        lines.push(copy::effect_line(copy::EFFECT_BACKEND, &backend));
+        lines.push(copy::labelled(copy::EFFECT_BACKEND, backend));
         if status.effective_backend == Some(IsolationClass::OsSandbox) {
-            lines.push(copy::effect_line(copy::EFFECT_NETWORK, copy::EFFECT_NETWORK_OFF));
+            lines.push(copy::labelled(copy::EFFECT_NETWORK, copy::EFFECT_NETWORK_OFF));
         }
     }
     lines.extend(category_lines(inputs.model, SettingCategory::Sandboxing)?);
@@ -271,9 +270,9 @@ fn page_cards(
             heading: copy::MODEL_AVAILABLE_CAPACITY,
             lines: vec![
                 row_text(rows, MODEL_CAPACITY_ID)?,
-                copy::effect_line(
+                copy::labelled(
                     copy::MODEL_COOLING_CAPACITY,
-                    &row_text(rows, MODEL_COOLING_CAPACITY_ID)?,
+                    row_text(rows, MODEL_COOLING_CAPACITY_ID)?,
                 ),
             ],
         }]),

@@ -10,7 +10,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{TryRecvError, channel};
 
-use git_engine::signing::OPENPGP;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
@@ -19,6 +18,7 @@ use gpui::{
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
+use shared_types::settings_id::SettingChoice;
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use store::{SqlStore, get_workspace_session};
 use workspace_runtime::repository_settings;
@@ -45,7 +45,7 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
     ModelBusy, RepositoryTarget, SavedSession, SettingsDestination, SettingsModel, SettingsPage,
-    SettingsState, agent_status_rows, category_group, live_effect, page_group,
+    SettingsState, agent_status_rows, appearance_draft, category_group, live_effect, page_group,
 };
 use crate::molecules::{
     ShortcutCommand, ShortcutHandler, appearance_preview, empty_state, managed_row, muted_row,
@@ -651,11 +651,7 @@ impl SettingsView {
                 cx.emit(SettingsApplied);
             }
             SettingsEvent::Invalid { path, line, reason } => {
-                let location = match line {
-                    Some(line) => format!(":{line}"),
-                    None => String::new(),
-                };
-                let detail = format!("{}{location}: {reason}", path.display());
+                let detail = copy::settings_invalid_detail(path.display(), line, &reason);
                 let scope = match self.scope_of(&path) {
                     Ok(Some(scope)) => scope,
                     Ok(None) => {
@@ -927,8 +923,10 @@ impl SettingsView {
     }
 
     fn preview_editing(&mut self, cx: &mut Context<Self>) {
-        let draft = match &self.editing {
-            Some((key, buffer)) => self.model.appearance_draft(key, buffer),
+        let editing =
+            self.editing.as_ref().and_then(|(key, buffer)| Some((self.model.row(key)?, buffer)));
+        let draft = match editing {
+            Some((row, buffer)) => appearance_draft(row, buffer),
             None => Ok(None),
         };
         match draft {
@@ -949,7 +947,9 @@ impl SettingsView {
     fn begin(&mut self, key: &'static str, cx: &mut Context<Self>) {
         let current = match self.model.display(key) {
             Some(SettingDisplay::Text(text)) => Ok(text.clone()),
-            Some(SettingDisplay::Number { value, bounds }) => Ok(bounds.unit.format(*value)),
+            Some(SettingDisplay::Number { value, bounds }) => {
+                Ok(copy::number_value(bounds.unit, *value))
+            }
             Some(SettingDisplay::Derivations(_) | SettingDisplay::UnsetText) => Ok(String::new()),
             Some(_) => Err(SettingsEditRejection::ValueKindMismatch),
             None => Err(SettingsEditRejection::StoredValueMissing),
@@ -990,7 +990,7 @@ impl SettingsView {
             return;
         };
         match display {
-            SettingDisplay::Number { value, bounds } => match bounds.parse(&text) {
+            SettingDisplay::Number { value, bounds } => match copy::parse_number(bounds, &text) {
                 Ok(parsed) if parsed == value => self.revert_preview(cx),
                 Ok(parsed) => {
                     self.previewing = false;
@@ -1008,21 +1008,29 @@ impl SettingsView {
                         MessageKind::SettingsFailed,
                         Some(key.to_owned()),
                         copy::SETTINGS_NUMBER_REJECTED,
-                        copy::number_rejection(
-                            &Error::SettingsEdit { key, reason }.to_string(),
-                            &text,
-                        ),
+                        copy::labelled(Error::SettingsEdit { key, reason }, text),
                         cx,
                     )
                 }
             },
-            SettingDisplay::Choice { current, .. } if current == text => self.revert_preview(cx),
-            SettingDisplay::Choice { .. } => {
-                self.previewing = false;
-                self.apply_edit(
-                    SettingEdit { key, change: SettingChange::Set(SettingValue::Choice(text)) },
-                    cx,
-                )
+            SettingDisplay::Choice { options, current } => {
+                match options.iter().copied().find(|option| option.value() == text) {
+                    Some(choice) if choice == current => self.revert_preview(cx),
+                    Some(choice) => {
+                        self.previewing = false;
+                        self.apply_edit(
+                            SettingEdit {
+                                key,
+                                change: SettingChange::Set(SettingValue::Choice(choice)),
+                            },
+                            cx,
+                        )
+                    }
+                    None => {
+                        self.revert_preview(cx);
+                        self.reject(key, SettingsEditRejection::ValueKindMismatch, cx)
+                    }
+                }
             }
             SettingDisplay::Derivations(_) if text.trim().is_empty() => {}
             SettingDisplay::Derivations(_) => match parse_derivation(&text) {
@@ -1034,7 +1042,7 @@ impl SettingsView {
                     MessageKind::SettingsFailed,
                     Some(key.to_owned()),
                     copy::SETTINGS_RULE_REJECTED,
-                    format!("{}: {text}", Error::SettingsEdit { key, reason }),
+                    copy::labelled(Error::SettingsEdit { key, reason }, text),
                     cx,
                 ),
             },
@@ -1135,7 +1143,7 @@ impl SettingsView {
                 MessageKind::SettingsFailed,
                 Some(path.display().to_string()),
                 copy::SETTINGS_OPEN_FAILED,
-                format!("{}: {}", copy::SETTINGS_FILE_MISSING, path.display()),
+                copy::labelled(copy::SETTINGS_FILE_MISSING, path.display()),
                 cx,
             ),
             Err(error) => self.report(
@@ -1398,7 +1406,7 @@ impl SettingsView {
                     setting_row(
                         row,
                         scope,
-                        state(row.descriptor.key),
+                        state(row.descriptor.id.key()),
                         &handlers,
                         SettingRowHost { window: &mut *window, cx: &mut *cx },
                     )
@@ -1408,7 +1416,7 @@ impl SettingsView {
                     matches!(
                         &row.display,
                         SettingDisplay::Choice { current, .. }
-                            if row.key == SigningKey::Format && current == OPENPGP
+                            if row.key == SigningKey::Format && *current == SettingChoice::OpenPgp
                     )
                 });
                 let signing = (!page.signing.is_empty()).then(|| {

@@ -1,20 +1,16 @@
 use std::path::Path;
 
 use git_engine::signing::{
-    COMMIT_KEY, FALSE, FORMAT_KEY, KEY_KEY, OPENPGP, PROGRAM_KEY, SSH, SSH_PROGRAM_KEY, TAG_KEY,
-    TRUE, X509,
+    COMMIT_KEY, FALSE, FORMAT_KEY, KEY_KEY, PROGRAM_KEY, SSH_PROGRAM_KEY, TAG_KEY, TRUE,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
-use shared_types::settings_schema::SettingOption;
+use shared_types::settings_id::SettingChoice;
 use shared_types::{SigningFormat, SigningSettings, SourcedSigningValue};
 
 use crate::settings_document::{SettingDisplay, SettingValue};
 
-const FORMATS: [SettingOption; 3] = [
-    SettingOption { value: OPENPGP, label: "OpenPGP" },
-    SettingOption { value: SSH, label: "SSH" },
-    SettingOption { value: X509, label: "X.509" },
-];
+const FORMATS: [SettingChoice; 3] =
+    [SettingChoice::OpenPgp, SettingChoice::Ssh, SettingChoice::X509];
 const PATH_UNREADABLE: &str = "the repository path is not valid UTF-8";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,11 +56,11 @@ pub struct SigningRow {
     pub effective: Option<SourcedSigningValue>,
 }
 
-fn format_name(format: SigningFormat) -> &'static str {
+fn format_choice(format: SigningFormat) -> SettingChoice {
     match format {
-        SigningFormat::Openpgp => OPENPGP,
-        SigningFormat::Ssh => SSH,
-        SigningFormat::X509 => X509,
+        SigningFormat::Openpgp => SettingChoice::OpenPgp,
+        SigningFormat::Ssh => SettingChoice::Ssh,
+        SigningFormat::X509 => SettingChoice::X509,
     }
 }
 
@@ -80,10 +76,7 @@ pub fn signing_rows(settings: &SigningSettings) -> Vec<SigningRow> {
     let displays = [
         (
             SigningKey::Format,
-            SettingDisplay::Choice {
-                options: &FORMATS,
-                current: format_name(global.format).to_owned(),
-            },
+            SettingDisplay::Choice { options: &FORMATS, current: format_choice(global.format) },
             effective.map(|values| &values.format),
         ),
         (SigningKey::Key, text(&global.key), effective.map(|values| &values.key)),
@@ -128,7 +121,8 @@ pub fn save(key: SigningKey, value: SettingValue) -> Result<()> {
     let written = match value {
         SettingValue::Toggle(true) => TRUE.to_owned(),
         SettingValue::Toggle(false) => FALSE.to_owned(),
-        SettingValue::Choice(text) | SettingValue::Text(text) => text,
+        SettingValue::Choice(choice) => choice.value().to_owned(),
+        SettingValue::Text(text) => text,
         SettingValue::Number(_)
         | SettingValue::Bindings(_)
         | SettingValue::Ecosystems(_)

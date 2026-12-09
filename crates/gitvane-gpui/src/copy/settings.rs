@@ -1,4 +1,8 @@
-use shared_types::settings_schema::{NumberUnit, SettingCategory, SettingGroup, SettingScope};
+use shared_errors::SettingsEditRejection;
+use shared_types::settings_id::{SettingChoice, SettingId};
+use shared_types::settings_schema::{
+    CountUnit, NumberUnit, SettingCategory, SettingGroup, SettingScope,
+};
 use shared_types::{Ecosystem, SourcedSigningValue};
 use workspace_runtime::settings_document::NumberBounds;
 use workspace_runtime::signing_rows::SigningKey;
@@ -39,11 +43,6 @@ pub const SETTINGS_RULE_EXAMPLE: &str = "A rule pairs files that belong together
 pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
 pub const SETTINGS_RULE_NONE: &str = "No rules yet. A rule tells the review which files belong together so they are read in sequence.";
 pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
-
-pub fn number_rejection(reason: &str, text: &str) -> String {
-    format!("{reason}: {text}")
-}
-
 pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Empty";
 pub const SETTINGS_NO_MATCHES: &str = "No settings match your search.";
 pub const SETTINGS_NO_REPOSITORY: &str = "Open a repository to edit its settings.";
@@ -81,6 +80,105 @@ pub const SETTINGS_DANGER_WARNING: &str =
 pub const SETTINGS_DANGER_CONFIRM: &str = "Reset overrides";
 pub const SETTINGS_DANGER_KEY: &str = "settings-reset-all";
 pub const JOB_SAVING_SETTING: &str = "Saving setting";
+
+pub struct SettingCopy {
+    pub label: &'static str,
+    pub description: &'static str,
+    pub section: &'static str,
+    pub keywords: &'static str,
+}
+
+const fn setting(
+    label: &'static str,
+    description: &'static str,
+    section: &'static str,
+    keywords: &'static str,
+) -> SettingCopy {
+    SettingCopy { label, description, section, keywords }
+}
+
+#[rustfmt::skip]
+pub const fn setting_copy(id: SettingId) -> SettingCopy {
+    match id {
+        SettingId::RestoreSessionOnLaunch => setting("Restore session", "Reopen the previous tabs on launch.", "Startup", "tabs startup reopen"),
+        SettingId::Density => setting("Row density", "Compact shows more rows, spacious is easier to hit.", "Layout", ""),
+        SettingId::Theme => setting("Theme", "Light, dark or follow the system.", "Colour", "dark light mode colour scheme"),
+        SettingId::Accent => setting("Accent", "Accent colour of the interface.", "Colour", "color highlight"),
+        SettingId::FontSizePx => setting("Font size", "Base interface font size.", "Text", "text size type"),
+        SettingId::ScalePercent => setting("Interface scale", "Zoom of the whole interface.", "Text", "zoom dpi"),
+        SettingId::ContentWidth => setting("Content width", "Fluid or readable page width.", "Layout", ""),
+        SettingId::GraphHoverLineage => setting("Graph hover highlight", "Which commits stay bright while hovering a commit in the graph.", "Layout", "history lineage dim"),
+        SettingId::DiffLayout => setting("Diff layout", "Unified or split diff.", "Diff", "split unified side by side"),
+        SettingId::ReviewOrder => setting("Review order", "Rules that order files in a review.", "Ordering", ""),
+        SettingId::OfflineOnly => setting("Offline only", "Never contact advisory sources.", "Scanning", ""),
+        SettingId::EnabledEcosystems => setting("Ecosystems", "Package ecosystems to scan.", "Scanning", ""),
+        SettingId::OnlineScanEnabled => setting("Online scan", "Query advisory sources online.", "Scanning", ""),
+        SettingId::SyncCadenceHours => setting("Sync cadence", "Hours between advisory syncs.", "Advisory data", ""),
+        SettingId::CorpusBudgetBytes => setting("Corpus budget", "Disk budget of the advisory corpus.", "Advisory data", ""),
+        SettingId::DefaultIntegration => setting("Default integration", "Operation used to integrate a branch.", "Branch integration", ""),
+        SettingId::ShowIntegrationChoiceMenu => setting("Show choice menu", "Offer the other integration operations.", "Branch integration", ""),
+        SettingId::GraphPageSize => setting("Graph page size", "Commits loaded per graph page.", "Graph", ""),
+        SettingId::GraphNodeLimit => setting("Graph node limit", "Commits kept in a graph snapshot.", "Graph", ""),
+        SettingId::RefreshIntervalMs => setting("Refresh interval", "Delay between status refreshes.", "Refresh", ""),
+        SettingId::ReconciliationIntervalMs => setting("Reconciliation interval", "Delay between full reconciliations.", "Refresh", ""),
+        SettingId::KeyboardBindings => setting("Shortcuts", "Chord bound to each shortcut id.", "Shortcuts", "hotkeys keybindings chords"),
+        SettingId::ReviewerCli => setting("Reviewer CLI", "Agent CLI for review runs.", "Agent CLIs", ""),
+        SettingId::FeatureCli => setting("Feature CLI", "Agent CLI for feature runs.", "Agent CLIs", ""),
+        SettingId::ConflictCli => setting("Conflict CLI", "Agent CLI for conflict runs.", "Agent CLIs", ""),
+        SettingId::CodexModel => setting("Codex model", "Model used by the Codex CLI.", "Models", ""),
+        SettingId::ClaudeCodeModel => setting("Claude Code model", "Model used by the Claude Code CLI.", "Models", ""),
+        SettingId::MaxConcurrentAgents => setting("Concurrent agents", "Agent runs executing at once.", "Limits", "parallel workers"),
+        SettingId::IsolationBackend => setting("Isolation backend", "Sandbox that isolates agent runs.", "Isolation", ""),
+        SettingId::NetworkPolicy => setting("Network policy", "Network access of agent runs.", "Isolation", ""),
+        SettingId::MicrovmScratchRoot => setting("Scratch root", "Directory on an external disk for micro VM scratch space.", "Isolation", "disk path folder directory external"),
+        SettingId::CpuCount => setting("vCPUs", "Virtual CPUs per agent run.", "Resource limits", "cores processors"),
+        SettingId::MemoryBytes => setting("Memory", "Memory per agent run.", "Resource limits", "ram"),
+        SettingId::RuntimeSeconds => setting("Runtime limit", "Wall-clock limit per agent run.", "Resource limits", ""),
+        SettingId::OutputBytes => setting("Output limit", "Output kept per agent run.", "Resource limits", ""),
+        SettingId::WorktreeParentTemplate => setting("Parent directory", "Where new worktrees are created.", "Creation", "folder path directory"),
+        SettingId::WorktreeBranchPrefix => setting("Branch prefix", "Prefix of new worktree branches.", "Creation", ""),
+        SettingId::PruneStaleOnOpen => setting("Prune on open", "Prune stale worktrees on open.", "Maintenance", ""),
+        SettingId::StructuralMerge => setting("Structural merge", "Resolve merges structurally.", "Merging", ""),
+        SettingId::OsSandboxAgents => setting("OS sandbox", "Run agents in an OS sandbox.", "Isolation", ""),
+        SettingId::PullRequestsAutomaticSync => setting("Automatic sync", "Sync pull requests in the background.", "Synchronisation", ""),
+        SettingId::FetchPrune => setting("Prune on fetch", "Prune deleted remote branches.", "Fetch", "delete remote branches"),
+        SettingId::FetchTags => setting("Fetch tags", "Fetch tags with every fetch.", "Fetch", ""),
+    }
+}
+
+pub const fn choice_label(choice: SettingChoice) -> &'static str {
+    match choice {
+        SettingChoice::Compact => "Compact",
+        SettingChoice::Comfortable => "Standard",
+        SettingChoice::Spacious => "Spacious",
+        SettingChoice::System => "System",
+        SettingChoice::Light => "Light",
+        SettingChoice::Dark => "Dark",
+        SettingChoice::Violet => "Violet",
+        SettingChoice::Blue => "Blue",
+        SettingChoice::Teal => "Teal",
+        SettingChoice::Rose => "Rose",
+        SettingChoice::Amber => "Amber",
+        SettingChoice::Fluid => "Fluid",
+        SettingChoice::Readable => "Readable",
+        SettingChoice::Ancestors => "Ancestors only",
+        SettingChoice::Descendants => "Descendants only",
+        SettingChoice::Both => "Ancestors and descendants",
+        SettingChoice::Unified => "Unified",
+        SettingChoice::Split => "Split",
+        SettingChoice::FastForwardOrMerge => "Fast-forward or merge",
+        SettingChoice::Merge => "Merge commit",
+        SettingChoice::Rebase => "Rebase",
+        SettingChoice::Codex => "Codex",
+        SettingChoice::ClaudeCode => "Claude Code",
+        SettingChoice::MicroVm => "Micro VM",
+        SettingChoice::Off => "Off",
+        SettingChoice::Allowlist => "Allowlist",
+        SettingChoice::OpenPgp => "OpenPGP",
+        SettingChoice::Ssh => "SSH",
+        SettingChoice::X509 => "X.509",
+    }
+}
 
 pub fn invalid_group(scope: SettingScope) -> &'static str {
     match scope {
@@ -246,7 +344,6 @@ pub const EFFECT_WORKTREE_PARENT_DEFAULT: &str = "Beside the repository folder";
 pub const EFFECT_WORKTREE_PREFIX_NONE: &str = "None, new branches keep the name you give them";
 pub const SETTINGS_SESSION_READ_FAILED: &str = "Could not read the saved session for Settings";
 pub const SETTINGS_SESSION_READ_GROUP: &str = "settings-session-read";
-const EFFECT_LINE_SEPARATOR: &str = ": ";
 
 pub fn effect_session_tabs(session: SavedSession) -> String {
     match session {
@@ -260,14 +357,55 @@ pub fn effect_session_tabs(session: SavedSession) -> String {
 const PLURAL_SUFFIX: char = 's';
 const SINGULAR_COUNT: u64 = 1;
 
+const fn unit_label(unit: CountUnit) -> &'static str {
+    match unit {
+        CountUnit::Pixels => "px",
+        CountUnit::Percent => "%",
+        CountUnit::Commits => "commits",
+        CountUnit::Agents => "agents",
+        CountUnit::Vcpus => "vCPUs",
+    }
+}
+
 pub fn number_value(unit: NumberUnit, value: u64) -> String {
     let singular = match unit {
-        NumberUnit::Count(label) if value == SINGULAR_COUNT => label.strip_suffix(PLURAL_SUFFIX),
+        NumberUnit::Count(count) if value == SINGULAR_COUNT => {
+            unit_label(count).strip_suffix(PLURAL_SUFFIX)
+        }
         _ => None,
     };
-    match singular {
-        Some(singular) => format!("{value} {singular}"),
-        None => unit.format(value),
+    match (unit, singular) {
+        (NumberUnit::Count(_), Some(singular)) => format!("{value} {singular}"),
+        (NumberUnit::Count(count), None) => {
+            format!("{} {}", unit.format(value), unit_label(count))
+        }
+        (NumberUnit::Duration(_) | NumberUnit::Bytes, _) => unit.format(value),
+    }
+}
+
+fn without_suffix<'a>(text: &'a str, suffix: &str) -> Option<&'a str> {
+    let split = text.len().checked_sub(suffix.len())?;
+    let tail = text.get(split..)?;
+    text.get(..split).filter(|_| tail.eq_ignore_ascii_case(suffix))
+}
+
+pub fn parse_number(bounds: NumberBounds, text: &str) -> Result<u64, SettingsEditRejection> {
+    bounds.parse(number_digits(bounds.unit, text))
+}
+
+fn number_digits(unit: NumberUnit, text: &str) -> &str {
+    let text = text.trim();
+    let NumberUnit::Count(count) = unit else {
+        return text;
+    };
+    let label = unit_label(count);
+    let stripped = [Some(label), label.strip_suffix(PLURAL_SUFFIX)]
+        .into_iter()
+        .flatten()
+        .find_map(|suffix| without_suffix(text, suffix));
+    match stripped {
+        Some(digits) => digits.trim_end(),
+        None => text,
     }
 }
 
@@ -284,26 +422,17 @@ pub fn effect_accounts(count: usize) -> String {
     super::plural(count, "account", "accounts")
 }
 
-pub fn effect_density(value: &str) -> Option<&'static str> {
-    match value {
-        "comfortable" => Some("Rows, lists and panels use the standard spacing."),
-        "compact" => Some("Rows, lists and panels are tighter, so more fit on screen."),
-        "spacious" => Some("Rows, lists and panels have extra room around them."),
-        _ => None,
-    }
-}
+const EFFECT_CHOICES: [(SettingChoice, &str); 6] = [
+    (SettingChoice::Comfortable, "Rows, lists and panels use the standard spacing."),
+    (SettingChoice::Compact, "Rows, lists and panels are tighter, so more fit on screen."),
+    (SettingChoice::Spacious, "Rows, lists and panels have extra room around them."),
+    (SettingChoice::System, "The interface follows the operating system appearance."),
+    (SettingChoice::Light, "The interface always uses the light theme."),
+    (SettingChoice::Dark, "The interface always uses the dark theme."),
+];
 
-pub fn effect_theme(value: &str) -> Option<&'static str> {
-    match value {
-        "system" => Some("The interface follows the operating system appearance."),
-        "light" => Some("The interface always uses the light theme."),
-        "dark" => Some("The interface always uses the dark theme."),
-        _ => None,
-    }
-}
-
-pub fn effect_line(label: &str, value: &str) -> String {
-    format!("{label}{EFFECT_LINE_SEPARATOR}{value}")
+pub fn effect_choice(choice: SettingChoice) -> Option<&'static str> {
+    EFFECT_CHOICES.iter().find(|(candidate, _)| *candidate == choice).map(|(_, text)| *text)
 }
 pub const APPEARANCE_PREVIEW_TITLE: &str = "Preview";
 pub const APPEARANCE_PREVIEW_TEXT: &str =

@@ -159,12 +159,12 @@ fn check_ranges(
 ) -> Result<()> {
     for descriptor in SETTING_DESCRIPTORS.iter().filter(|descriptor| descriptor.scope == scope) {
         let SettingKind::Number { min, max, .. } = descriptor.kind else { continue };
-        let Some(item) = lookup(document, descriptor.key) else { continue };
+        let Some(item) = lookup(document, descriptor.id.key()) else { continue };
         let in_range = item
             .as_integer()
             .is_some_and(|value| value >= 0 && (min..=max).contains(&value.unsigned_abs()));
         if !in_range {
-            let reason = format!("{} must be between {min} and {max}", descriptor.key);
+            let reason = format!("{} must be between {min} and {max}", descriptor.id.key());
             return Err(rejection(path, text, item.span(), reason));
         }
     }

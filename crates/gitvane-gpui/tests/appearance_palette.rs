@@ -17,7 +17,7 @@ where
 {
     let options = SETTING_DESCRIPTORS
         .iter()
-        .filter(|descriptor| descriptor.key == key)
+        .filter(|descriptor| descriptor.id.key() == key)
         .filter_map(|descriptor| match descriptor.kind {
             SettingKind::Choice { options } => Some(options),
             _ => None,
@@ -28,8 +28,9 @@ where
     options
         .into_iter()
         .map(|option| {
-            let parsed = serde_json::from_value(serde_json::Value::String(option.value.to_owned()));
-            assert!(parsed.is_ok(), "{} is not a variant of {key}", option.value);
+            let parsed =
+                serde_json::from_value(serde_json::Value::String(option.value().to_owned()));
+            assert!(parsed.is_ok(), "{} is not a variant of {key}", option.value());
             parsed.expect("parsed above")
         })
         .collect()

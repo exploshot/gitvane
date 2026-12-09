@@ -12,6 +12,7 @@ use shared_types::durable::DEFAULT_INTERFACE_SCALE_PERCENT;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use shared_types::remote_protocol::ProtocolText;
 use shared_types::repository_settings::RepositorySettingsOperation;
+use shared_types::settings_id::SettingId;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingDescriptor, SettingScope};
 use shared_types::{
     AppSettings, CommitIdentity, RepositoryEndpoint, RepositorySettings,
@@ -319,9 +320,9 @@ fn resolved_repository(settings: &RepositorySettings) -> Result<serde_json::Valu
     let mut value = setting_value(settings)?;
     for descriptor in repository_descriptors() {
         let resolved = settings
-            .toggle(descriptor.key)
+            .toggle(descriptor.id)
             .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })?;
-        let pointer = format!("/{}", descriptor.key.replace('.', "/"));
+        let pointer = format!("/{}", descriptor.id.key().replace('.', "/"));
         *value
             .pointer_mut(&pointer)
             .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })? =
@@ -404,7 +405,7 @@ pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SettingsKey {
-    Repository(&'static str),
+    Repository(SettingId),
     RestoreSessionOnLaunch,
     AppearanceDensity,
     AppearanceTheme,
@@ -506,7 +507,7 @@ fn repository_descriptors() -> impl Iterator<Item = &'static SettingDescriptor> 
 
 pub fn settings_key_names() -> impl Iterator<Item = String> {
     repository_descriptors()
-        .map(|descriptor| format!("{SETTINGS_REPOSITORY_PREFIX}{}", descriptor.key))
+        .map(|descriptor| format!("{SETTINGS_REPOSITORY_PREFIX}{}", descriptor.id.key()))
         .chain(SETTINGS_KEYS.iter().map(|(name, _)| (*name).to_owned()))
 }
 
@@ -518,7 +519,7 @@ impl SettingsKey {
     fn repository_value(&self, settings: &RepositorySettings) -> Result<serde_json::Value, Error> {
         match self {
             Self::Repository(key) => settings
-                .toggle(key)
+                .toggle(*key)
                 .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })
                 .and_then(|value| setting_value(&value)),
             _ => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
@@ -527,7 +528,7 @@ impl SettingsKey {
 
     fn repository_operation(&self, value: bool) -> Option<RepositorySettingsOperation> {
         match self {
-            Self::Repository(key) => RepositorySettingsOperation::set(key, value),
+            Self::Repository(key) => RepositorySettingsOperation::set(*key, value),
             _ => None,
         }
     }
@@ -639,8 +640,8 @@ impl SettingsKey {
     fn parse(key: &str) -> Result<Self, Error> {
         if let Some(descriptor_key) = key.strip_prefix(SETTINGS_REPOSITORY_PREFIX) {
             return repository_descriptors()
-                .find(|descriptor| descriptor.key == descriptor_key)
-                .map(|descriptor| Self::Repository(descriptor.key))
+                .find(|descriptor| descriptor.id.key() == descriptor_key)
+                .map(|descriptor| Self::Repository(descriptor.id))
                 .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() });
         }
         let canonical = if SETTINGS_APP_KEY_ALIASES.iter().any(|alias| key.starts_with(alias)) {
@@ -715,11 +716,11 @@ impl SettingsKey {
         };
         match self {
             Self::Repository(key) => {
-                let operation =
-                    RepositorySettingsOperation::set(key, value.parse().map_err(|_| invalid())?)
-                        .ok_or_else(|| Error::Validation {
-                            reason: SETTINGS_UNKNOWN_KEY.to_owned(),
-                        })?;
+                let operation = RepositorySettingsOperation::set(
+                    *key,
+                    value.parse().map_err(|_| invalid())?,
+                )
+                .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })?;
                 settings.repository.apply(operation);
             }
             Self::RestoreSessionOnLaunch => {

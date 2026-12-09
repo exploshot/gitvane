@@ -10,9 +10,8 @@ use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountCredentialReference, AccountToolKind};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::{ProviderKind, ProviderTokenKind};
-use shared_types::settings_schema::{
-    AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION, SettingScope,
-};
+use shared_types::settings_id::{SettingChoice, SettingId};
+use shared_types::settings_schema::{AGENT_CLI_KEYS, SettingScope};
 use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{
     AgentSettingsStatus, RepositoryTrackerBinding, StoreIdentity, TrackerConnection, TrackerSource,
@@ -341,7 +340,7 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
     let unavailable = accounts.unavailable.iter().map(|entry| {
         row(
             &entry.connection_id,
-            format!("{} ({})", entry.connection_id, copy::UNAVAILABLE_ACCOUNT),
+            copy::unavailable_account(&entry.connection_id),
             unavailable_detail(entry),
             vec![action(
                 copy::ACTION_DISCONNECT,
@@ -365,10 +364,9 @@ pub fn tracker_detail(
         TrackerSource::Jira => copy::ACCOUNT_JIRA,
     };
     let keys = binding.map(|binding| {
-        format!(
-            "{}: {}",
+        copy::labelled(
             copy::REPO_SETTINGS_PREFIXES,
-            binding.prefixes.join(copy::REPO_SETTINGS_PREFIX_SEPARATOR)
+            binding.prefixes.join(copy::REPO_SETTINGS_PREFIX_SEPARATOR),
         )
     });
     [kind, tracker.base_url.as_str()]
@@ -444,12 +442,7 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
     let connecting = logins.iter().find(|login| login.connecting);
     let (state, actions) = match (cli_available(snapshot, tile.tool), connecting) {
         (false, _) => (
-            format!(
-                "{name} {}{}{}",
-                copy::MODEL_CLI_MISSING,
-                copy::MODEL_SEPARATOR,
-                copy::MODEL_INSTALL_GUIDANCE
-            ),
+            copy::model_cli_missing(name),
             vec![action(
                 copy::MODEL_ACTION_COPY_INSTALL,
                 ManagedCommand::CopyText(tile.install.to_owned()),
@@ -500,12 +493,7 @@ fn model_status(
     if !account.enabled {
         return Ok(match account.running {
             0 => copy::EFFECT_DISABLED.to_owned(),
-            running => format!(
-                "{}{}{}",
-                copy::EFFECT_DISABLED,
-                copy::MODEL_SEPARATOR,
-                copy::model_count(running, copy::MODEL_RUNNING)
-            ),
+            running => copy::model_disabled_running(running),
         });
     }
     let missing_cli = matches!(account.lane, ModelProviderLane::Subscription)
@@ -653,12 +641,12 @@ fn account_row(
         lane_label(account.lane).to_owned(),
         copy::tool_name(account.tool).to_owned(),
         model_status(snapshot, account, login.is_some())?,
-        format!("{} {}", account.concurrency_cap, copy::MODEL_PARALLEL),
+        copy::model_count(account.concurrency_cap, copy::MODEL_PARALLEL),
     ];
     if let (Some(login), Some(command)) = (login, &account.login_command)
         && login.terminal_fallback
     {
-        fields.push(format!("{}: {command}", copy::MODEL_TERMINAL_COMMAND));
+        fields.push(copy::labelled(copy::MODEL_TERMINAL_COMMAND, command));
     }
     Ok(ManagedRow {
         menu: login.is_none(),
@@ -795,7 +783,7 @@ pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> 
         .iter()
         .map(|(name, label)| {
             let layer = layers.iter().find(|layer| layer.name == *name).ok_or_else(|| {
-                Error::Validation { reason: format!("{}: {name}", copy::GUEST_LAYER_MISSING) }
+                Error::Validation { reason: copy::labelled(copy::GUEST_LAYER_MISSING, name) }
             })?;
             Ok(guest_layer_row(label, layer))
         })
@@ -819,13 +807,17 @@ pub struct CliGate {
     pub status: Option<&'static str>,
 }
 
-pub fn cli_gate(key: &str, option: &str, status: Option<&AgentSettingsStatus>) -> CliGate {
-    if !AGENT_CLI_KEYS.contains(&key) {
+pub fn cli_gate(
+    id: Option<SettingId>,
+    option: SettingChoice,
+    status: Option<&AgentSettingsStatus>,
+) -> CliGate {
+    if !id.is_some_and(|id| AGENT_CLI_KEYS.contains(&id)) {
         return CliGate { enabled: true, status: None };
     }
     let installed = status.and_then(|status| match option {
-        CODEX_CLI_OPTION => status.codex_installed,
-        CLAUDE_CODE_CLI_OPTION => status.claude_code_installed,
+        SettingChoice::Codex => status.codex_installed,
+        SettingChoice::ClaudeCode => status.claude_code_installed,
         _ => None,
     });
     let guest =

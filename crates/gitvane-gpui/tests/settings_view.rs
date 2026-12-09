@@ -11,16 +11,16 @@ use std::rc::Rc;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    APPEARANCE_PREVIEW_SELECTOR, KEY_ENTER, KEY_ESCAPE, SETTINGS_CLOSE_ID,
+    APPEARANCE_PREVIEW_SELECTOR, KEY_ENTER, KEY_ESCAPE, SETTING_CONTROL_TEXT, SETTINGS_CLOSE_ID,
     SETTINGS_UNAVAILABLE_SELECTOR, setting_control_id, setting_row_selector,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
 use gitvane_gpui::model::{
-    ACCENT_KEY, AccountAction, AccountMenu, EffectInputs, FONT_SIZE_KEY, ManagedPage, ManagedState,
-    RepositoryTarget, SCALE_PERCENT_KEY, SettingsDestination, SettingsModel, SettingsState,
-    ShellNavigation, ShellPage, live_effect,
+    AccountAction, AccountMenu, EffectInputs, ManagedPage, ManagedState, RepositoryTarget,
+    SettingsDestination, SettingsModel, SettingsState, ShellNavigation, ShellPage,
+    appearance_draft, live_effect,
 };
 use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowHost, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
@@ -32,8 +32,9 @@ use gpui::{Context, TestAppContext, VisualTestContext, Window};
 use shared_errors::Error;
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
+use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{
-    SETTING_DESCRIPTORS, SettingCategory, SettingKind, SettingOption, SettingScope, option_label,
+    SETTING_DESCRIPTORS, SettingCategory, SettingKind, SettingScope,
 };
 use shared_types::{
     AppSettings, EffectiveSigningValues, RepositorySettings, SigningFormat, SigningSettings,
@@ -51,7 +52,9 @@ const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
 const OS_SANDBOX_KEY: &str = "osSandboxAgentsEnabled";
 const FETCH_PRUNE_KEY: &str = "git.fetch.prune";
 const DENSITY_KEY: &str = "appearance.density";
-const RESTORE_SESSION_KEY: &str = "general.restoreSessionOnLaunch";
+const RESTORE_SESSION_KEY: &str = SettingId::RestoreSessionOnLaunch.key();
+const FONT_SIZE_KEY: &str = SettingId::FontSizePx.key();
+const SCALE_PERCENT_KEY: &str = SettingId::ScalePercent.key();
 const PREVIEWED_FONT_SIZE: u8 = 17;
 
 const CLEAR_FIELD: &str = "backspace backspace backspace backspace backspace backspace";
@@ -124,7 +127,7 @@ fn every_descriptor_renders_exactly_one_row() {
         let rows = visit_every_category(&mut model);
         assert!(!rows.is_empty());
         assert!(rows.iter().all(|row| row.descriptor.scope == scope));
-        keys.extend(rows.iter().map(|row| row.descriptor.key));
+        keys.extend(rows.iter().map(|row| row.descriptor.id.key()));
     }
     let rendered = keys.len();
     keys.sort_unstable();
@@ -150,11 +153,11 @@ fn search_narrows_categories_and_rows_over_label_key_and_description() {
         let descriptor = row.descriptor;
         assert!(
             [
-                descriptor.label,
-                descriptor.key,
-                descriptor.description,
-                descriptor.keywords,
-                descriptor.section,
+                copy::setting_copy(descriptor.id).label,
+                descriptor.id.key(),
+                copy::setting_copy(descriptor.id).description,
+                copy::setting_copy(descriptor.id).keywords,
+                copy::setting_copy(descriptor.id).section,
                 copy::category_label(descriptor.category),
             ]
             .iter()
@@ -213,7 +216,7 @@ fn global_reset_restores_the_default_and_clears_modified() {
     assert_eq!(app.appearance.density, AppSettings::default().appearance.density);
     let row = document
         .rows(SettingScope::Global)
-        .find(|row| row.descriptor.key == DENSITY_KEY)
+        .find(|row| row.descriptor.id.key() == DENSITY_KEY)
         .expect("density row");
     assert!(!row.modified);
 }
@@ -270,7 +273,7 @@ fn every_display_kind_renders_its_row(cx: &mut TestAppContext) {
     let rows = one_row_per_display_kind(&document(None));
     assert_eq!(rows.len(), DISPLAY_KIND_COUNT);
     let selectors: Vec<String> =
-        rows.iter().map(|row| setting_row_selector(row.descriptor.key)).collect();
+        rows.iter().map(|row| setting_row_selector(row.descriptor.id.key())).collect();
     let (_, window_cx) =
         cx.add_window_view(move |_, _| RowHost { rows, scope: SettingScope::Global });
     support::redraw(window_cx);
@@ -381,7 +384,7 @@ fn load_error_reaches_the_message_centre_and_page_shows_only_copy(cx: &mut TestA
     assert!(window_cx.debug_bounds(SETTINGS_UNAVAILABLE_SELECTOR).is_some());
     for descriptor in SETTING_DESCRIPTORS {
         let selector: &'static str =
-            Box::leak(setting_row_selector(descriptor.key).into_boxed_str());
+            Box::leak(setting_row_selector(descriptor.id.key()).into_boxed_str());
         assert!(window_cx.debug_bounds(selector).is_none());
     }
     view.update(window_cx, |view, cx| view.set_target(RepositoryTarget::None, cx));
@@ -473,11 +476,11 @@ fn cached_matches_follow_scope_and_query_changes() {
             .filter(|descriptor| {
                 descriptor.scope == scope
                     && [
-                        descriptor.label,
-                        descriptor.key,
-                        descriptor.description,
-                        descriptor.keywords,
-                        descriptor.section,
+                        copy::setting_copy(descriptor.id).label,
+                        descriptor.id.key(),
+                        copy::setting_copy(descriptor.id).description,
+                        copy::setting_copy(descriptor.id).keywords,
+                        copy::setting_copy(descriptor.id).section,
                         copy::category_label(descriptor.category),
                     ]
                     .iter()
@@ -823,7 +826,9 @@ fn signing_rows_join_the_git_category_and_follow_the_query() {
     model.set_query(SIGNING_QUERY.to_owned());
     let page = model.page();
     assert_eq!(page.selected, Some(SettingCategory::Git));
-    assert!(page.rows.iter().all(|row| SigningKey::from_config_key(row.descriptor.key).is_none()));
+    assert!(
+        page.rows.iter().all(|row| SigningKey::from_config_key(row.descriptor.id.key()).is_none())
+    );
     assert_eq!(page.signing.len(), 1);
     assert_eq!(
         model.display(SigningKey::Key.config_key()),
@@ -888,11 +893,15 @@ fn live_effect_names_the_current_density() {
     let cards = live_effect(&effect_inputs(&model, Some(SettingCategory::Appearance), None, None))
         .expect("cards");
     let density = model.row(DENSITY_KEY).expect("density row");
-    let SettingDisplay::Choice { options, current } = &density.display else {
+    let SettingDisplay::Choice { current, .. } = &density.display else {
         panic!("density is a choice")
     };
-    let label = option_label(options, current).expect("density label");
-    assert!(cards[0].lines.contains(&copy::effect_line(density.descriptor.label, label)));
+    let label = copy::choice_label(*current);
+    assert!(
+        cards[0]
+            .lines
+            .contains(&copy::labelled(copy::setting_copy(density.descriptor.id).label, label))
+    );
 }
 
 #[test]
@@ -959,7 +968,7 @@ fn live_effect_sandboxing_reports_the_backend_and_forced_network_off() {
             .expect("cards");
     assert_eq!(with[0].lines.len(), without[0].lines.len() + 2);
     assert!(
-        with[0].lines.contains(&copy::effect_line(copy::EFFECT_NETWORK, copy::EFFECT_NETWORK_OFF))
+        with[0].lines.contains(&copy::labelled(copy::EFFECT_NETWORK, copy::EFFECT_NETWORK_OFF))
     );
 }
 
@@ -990,10 +999,7 @@ fn font_edit_session(view: &gpui::Entity<SettingsView>, cx: &mut VisualTestConte
         view.open_at(SettingsDestination::Category(SettingCategory::Appearance), cx)
     });
     support::redraw(cx);
-    click_support::click(
-        cx,
-        setting_control_id(FONT_SIZE_KEY, copy::SETTINGS_TEXT_PLACEHOLDER).to_string(),
-    );
+    click_support::click(cx, setting_control_id(FONT_SIZE_KEY, SETTING_CONTROL_TEXT).to_string());
     cx.update(|window, cx| view.update(cx, |view, cx| view.focus(window, cx)));
     support::redraw(cx);
 }
@@ -1076,10 +1082,10 @@ fn number_bounds(model: &SettingsModel, key: &str) -> NumberBounds {
     }
 }
 
-fn accent_options() -> &'static [SettingOption] {
+fn accent_options() -> &'static [SettingChoice] {
     SETTING_DESCRIPTORS
         .iter()
-        .find_map(|descriptor| match (descriptor.key == ACCENT_KEY, &descriptor.kind) {
+        .find_map(|descriptor| match (descriptor.id == SettingId::Accent, &descriptor.kind) {
             (true, SettingKind::Choice { options }) => Some(*options),
             _ => None,
         })
@@ -1095,8 +1101,8 @@ fn appearance_drafts_cover_font_and_scale_only_and_only_in_range() {
     for bounds in [font, scale] {
         assert!(bounds.max > bounds.min);
     }
-    let draft = |key: &'static str, bounds: NumberBounds, value: u64| {
-        model.appearance_draft(key, &bounds.unit.format(value))
+    let draft = |key: &str, bounds: NumberBounds, value: u64| {
+        appearance_draft(model.row(key).expect("number row"), &bounds.unit.format(value))
     };
     assert_eq!(
         draft(FONT_SIZE_KEY, font, PREVIEWED_FONT_SIZE.into()).expect("font draft"),
@@ -1109,7 +1115,11 @@ fn appearance_drafts_cover_font_and_scale_only_and_only_in_range() {
         u16::try_from(scale.max).ok().map(AppearanceDraft::ScalePercent)
     );
     assert!(draft(SCALE_PERCENT_KEY, scale, scale.max + 1).is_err());
-    assert_eq!(model.appearance_draft(DENSITY_KEY, "compact").expect("choice row"), None);
+    let density = model.row(DENSITY_KEY).expect("density row");
+    assert_eq!(
+        appearance_draft(density, SettingChoice::Compact.value()).expect("choice row"),
+        None
+    );
 }
 
 #[test]
@@ -1117,8 +1127,10 @@ fn appearance_drafts_cover_font_and_scale_only_and_only_in_range() {
 fn every_accent_option_has_a_distinct_swatch() {
     let options = accent_options();
     assert!(options.len() > 1);
-    let swatches: Vec<u32> =
-        options.iter().map(|option| theme::accent_swatch(option.value).expect("swatch")).collect();
+    let swatches: Vec<u32> = options
+        .iter()
+        .map(|option| theme::accent_swatch(option.value()).expect("swatch"))
+        .collect();
     assert_eq!(swatches.len(), options.len());
     let mut distinct = swatches.clone();
     distinct.sort_unstable();

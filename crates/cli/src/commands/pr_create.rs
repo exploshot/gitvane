@@ -2,34 +2,28 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Args;
-use gitvane_core::cli_provider::PullRequestCreation;
-use gitvane_core::repository_provider_links::{
-    RemoteBranchReviewSnapshotOutcome, require_remote_url_linked, snapshot_remote_branch_review_at,
-    start_refused,
-};
+use gitvane_core::guarded_pull_request::{PreparedPullRequest, PullRequestProposal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, ErrorClass, PullRequestStartRejection};
-use shared_types::RemoteBranchReviewUnavailableReason;
+use shared_errors::{Error, ErrorClass};
+use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::reads::ReadOperation;
 
 use crate::commands::git::read_text_file;
 use crate::commands::pr::linked_account;
-use crate::commands::pr_action::{CONFIRM_HELP, DEFAULT_REMOTE_NAME};
+use crate::commands::pr_action::CONFIRM_HELP;
 use crate::commands::review_provider::{
-    ProviderWritePreview, confirmation_token, confirmed_provider_write, linked_repository_link,
-    require_confirmation,
+    ProviderWritePreview, confirmation_token, require_confirmation,
 };
-use crate::commands::stack::{blocking, stack_parent_branch};
+use crate::commands::stack::stack_parent_branch;
 use crate::commands::transport::TokenArgs;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
 use crate::views;
 
+const LOCAL_REF_PREFIX: &str = "refs/heads";
 const CREATE_COMMAND: &str = "pr.create";
 const PREVIEW_COMMAND: &str = "pr.create-preview";
-const REMOTE_REF_PREFIX: &str = "refs/remotes";
-const LOCAL_REF_PREFIX: &str = "refs/heads";
 const BODY_FILE_MAX_BYTES: usize = 262_144;
 const DETACHED_HEAD: &str = "the head is detached; pass --head with a branch name";
 const UNBORN_HEAD: &str = "the repository has no commits; pass --head with a branch name";
@@ -50,34 +44,41 @@ struct PullRequestCreateBinding {
     base_branch: String,
     head_oid: String,
     draft: bool,
+    repository: String,
     content_digest: String,
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]
-pub struct PullRequestCreateArgs {
-    #[arg(long, value_parser = crate::parse_text, help = HEAD_HELP)]
-    pub head: Option<String>,
+pub struct PullRequestCreateWriteArgs {
     #[arg(long, value_parser = crate::parse_text, help = BASE_HELP)]
     pub base: Option<String>,
-    #[arg(long, value_parser = crate::parse_text, help = TITLE_HELP)]
-    pub title: String,
-    #[arg(long, default_value = "", conflicts_with = "body_file", help = BODY_HELP)]
+    #[arg(long, default_value = "", help = BODY_HELP)]
     pub body: String,
-    #[arg(long, value_parser = crate::parse_path, help = BODY_FILE_HELP)]
-    pub body_file: Option<PathBuf>,
     #[arg(long, help = DRAFT_HELP)]
     pub draft: bool,
-    #[arg(long, value_parser = crate::parse_text, default_value = DEFAULT_REMOTE_NAME, help = REMOTE_HELP)]
-    pub remote_name: String,
+    #[arg(long, value_parser = crate::parse_text, help = REMOTE_HELP)]
+    pub remote_name: Option<String>,
     #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
     pub confirm: Option<String>,
     #[command(flatten)]
     pub token: TokenArgs,
 }
 
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct PullRequestCreateArgs {
+    #[arg(long, value_parser = crate::parse_text, help = HEAD_HELP)]
+    pub head: Option<String>,
+    #[arg(long, value_parser = crate::parse_text, help = TITLE_HELP)]
+    pub title: String,
+    #[arg(long, value_parser = crate::parse_path, conflicts_with = "body", help = BODY_FILE_HELP)]
+    pub body_file: Option<PathBuf>,
+    #[command(flatten)]
+    pub write: PullRequestCreateWriteArgs,
+}
+
 fn body_text(args: &PullRequestCreateArgs) -> Result<String, Failure> {
     let Some(path) = &args.body_file else {
-        return Ok(args.body.clone());
+        return Ok(args.write.body.clone());
     };
     read_text_file(path, BODY_FILE_MAX_BYTES, BODY_FILE_UNREADABLE)
 }
@@ -118,77 +119,60 @@ pub async fn run(
         .await?
         .into_resolve_revision()?;
     let linked = linked_account(sql, local).await?;
-    let connection = linked.connect(args.token.provider_token(&linked.profile)?)?;
-    let base_branch = match args.base.clone() {
-        Some(base) => base,
-        None => match stack_parent_branch(local, sql, &head_branch).await? {
-            Some(parent) => parent,
-            None => linked.default_branch(sql, &connection).await?,
-        },
+    let token = args.write.token.provider_token(&linked.profile)?;
+    let stack_parent = match args.write.base {
+        Some(_) => None,
+        None => stack_parent_branch(local, sql, &head_branch).await?,
     };
-    if head_branch == base_branch {
-        return Err(start_refused(PullRequestStartRejection::DefaultBranch));
-    }
-    let remote_ref = format!("{REMOTE_REF_PREFIX}/{}/{head_branch}", args.remote_name);
-    let remotes = target.read(ReadOperation::Remotes {}).await?.into_list_remotes()?;
-    if !remotes.iter().any(|remote| remote.name == args.remote_name) {
-        return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
-    }
-    let common = local.admission()?.common().to_path_buf();
-    let snapshot = blocking(move || snapshot_remote_branch_review_at(&common, remote_ref)).await?;
-    let snapshot = match snapshot {
-        RemoteBranchReviewSnapshotOutcome::Snapshot(snapshot) => snapshot,
-        RemoteBranchReviewSnapshotOutcome::Unavailable(
-            RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
-        ) => return Err(start_refused(PullRequestStartRejection::StaleRemoteBranch)),
-        RemoteBranchReviewSnapshotOutcome::Unavailable(_) => {
-            return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
-        }
+    let proposal = PullRequestProposal {
+        head_branch,
+        head_oid,
+        base_branch: args.write.base,
+        stack_parent,
+        remote_name: args.write.remote_name,
+        title: args.title,
+        body,
+        draft: args.write.draft,
     };
-    if snapshot.observed_oid != head_oid {
-        return Err(start_refused(PullRequestStartRejection::StaleRemoteBranch));
-    }
-    require_remote_url_linked(
-        &snapshot.remote_url,
-        linked.account.host.as_str(),
-        &linked.account.origin,
-        &linked.full_path,
-    )?;
+    let canonical_git_dir = local.admission()?.common().to_path_buf();
+    let prepared =
+        PreparedPullRequest::prepare(sql, linked, token, canonical_git_dir, None, proposal).await?;
+    preview_or_create(PREVIEW_COMMAND, CREATE_COMMAND, local, sql, prepared, args.write.confirm)
+        .await
+}
+
+pub(crate) async fn preview_or_create(
+    preview_command: &'static str,
+    create_command: &'static str,
+    local: &Local,
+    sql: &Arc<store::SqlStore>,
+    prepared: PreparedPullRequest,
+    confirm: Option<String>,
+) -> Result<Output, Failure> {
+    let creation = prepared.creation();
     let binding = PullRequestCreateBinding {
-        head_branch: head_branch.clone(),
-        base_branch: base_branch.clone(),
-        head_oid: head_oid.clone(),
-        draft: args.draft,
-        content_digest: content_digest(&args.title, &body),
+        head_branch: creation.head_branch.clone(),
+        base_branch: creation.base_branch.clone(),
+        head_oid: creation.head_oid.clone(),
+        draft: creation.draft,
+        repository: prepared.repository().to_owned(),
+        content_digest: content_digest(&creation.title, &creation.body),
     };
-    if let Some(token) = &args.confirm {
-        require_confirmation(token, &binding)?;
-    } else {
+    let Some(token) = confirm else {
         let token = confirmation_token(&binding)?;
         let text = format!(
             "{} -> {}\t{}\nconfirm\t{token}\n",
-            views::sanitize(&head_branch),
-            views::sanitize(&base_branch),
-            views::sanitize(&args.title),
+            views::sanitize(&binding.head_branch),
+            views::sanitize(&binding.base_branch),
+            views::sanitize(&creation.title),
         );
         let preview = ProviderWritePreview { request: binding, confirmation_token: token };
-        return Output::new(PREVIEW_COMMAND, &preview, text);
-    }
-    let request = PullRequestCreation {
-        head_branch,
-        base_branch,
-        head_oid,
-        title: args.title,
-        body,
-        draft: args.draft,
+        return Output::new(preview_command, &preview, text);
     };
-    let cached = linked.cached_repository(sql).await?;
-    let expected_link = linked_repository_link(sql, local, &cached).await?;
-    let created = confirmed_provider_write(Arc::clone(sql), local, expected_link, cached, {
-        let sql = Arc::clone(sql);
-        move || async move { linked.create_pull_request(&sql, &connection, &request).await }
-    })
-    .await?;
+    require_confirmation(&token, &binding)?;
+    let created = prepared
+        .create(sql, |operation| local.stack_mutation(MutationInterruption::Unsupported, operation))
+        .await?;
     let confirmed = created.confirmed;
     let mut text = match (&created.number, &created.web_url) {
         (Some(number), Some(url)) => format!("#{number}\t{}\n", views::sanitize(url)),
@@ -197,6 +181,6 @@ pub async fn run(
     for line in created.detail.iter().chain(created.sync_error.iter()) {
         text.push_str(&format!("{}\n", views::sanitize(line)));
     }
-    let output = Output::new(CREATE_COMMAND, &created, text)?;
+    let output = Output::new(create_command, &created, text)?;
     if confirmed { Ok(output) } else { Ok(output.with_exit_class(ErrorClass::Conflict)) }
 }

@@ -736,6 +736,7 @@ pub struct MultiplanTab {
     pub(super) snapshot: Option<MultiplanSnapshot>,
     pub(super) approval_pr: Option<String>,
     confirmed: bool,
+    open_pr_armed: bool,
     pub(super) busy: bool,
     composing: bool,
     creating: Rc<Cell<bool>>,
@@ -772,6 +773,7 @@ impl Default for MultiplanTab {
             snapshot: None,
             approval_pr: None,
             confirmed: false,
+            open_pr_armed: false,
             busy: false,
             composing: false,
             creating: Rc::default(),
@@ -1192,6 +1194,7 @@ impl MultiplanTab {
     fn show_approval_pr(&mut self, id: Option<String>) -> Result<()> {
         self.approval_pr = id;
         self.confirmed = false;
+        self.open_pr_armed = false;
         self.reset_panel();
         self.rebuild_approval()
     }
@@ -1220,8 +1223,16 @@ impl MultiplanTab {
         self.rebuild_approval()
     }
 
+    pub fn arm_open_pr(&mut self) -> Result<bool> {
+        let armed = self.open_pr_armed;
+        self.open_pr_armed = !armed;
+        self.rebuild_approval()?;
+        Ok(armed)
+    }
+
     pub fn set_busy(&mut self, busy: bool) -> Result<()> {
         self.busy = busy;
+        self.open_pr_armed &= !busy;
         self.rebuild_approval()
     }
 
@@ -1234,6 +1245,7 @@ impl MultiplanTab {
                     snapshot,
                     self.approval_pr.as_deref(),
                     self.confirmed,
+                    self.open_pr_armed,
                     self.busy,
                 )
             })
@@ -1305,6 +1317,7 @@ impl MultiplanTab {
         self.approval = None;
         self.approval_pr = None;
         self.confirmed = false;
+        self.open_pr_armed = false;
         self.nearby.clear();
         self.nearby_selected.clear();
         self.nearby_loaded = false;
@@ -1340,6 +1353,7 @@ impl MultiplanTab {
         self.repository_filter.take_if(|name| !known.iter().any(|(label, _)| &label.name == name));
         let advanced = previous.as_ref().is_none_or(|before| before.multiplan.revision != incoming);
         self.confirmed &= !advanced;
+        self.open_pr_armed &= !advanced;
         self.load = MultiplanLoad::Loaded;
         self.summary_load = MultiplanLoad::Loaded;
         self.prune_nearby();

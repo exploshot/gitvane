@@ -29,7 +29,7 @@ use crate::unix_millis;
 
 const LOCAL_APPROVER: &str = "local";
 const APPROVED_BUILD_INSTRUCTIONS: &str = "Implement the approved multiplan PR described by this JSON. Follow its selected decisions and verification definitions.";
-const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+pub(crate) const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
 const TOP_FIVE: usize = 5;
 const REASON_KEY_LIMIT: usize = 3;

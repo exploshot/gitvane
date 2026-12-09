@@ -62,7 +62,7 @@ pub enum LocalRepositoryIdResolution {
     NotAdmitted,
 }
 
-fn remote_matches_repository(
+pub(crate) fn remote_matches_repository(
     remote: &RemoteRepositoryIdentitySnapshot,
     host: &str,
     port: u16,
@@ -92,7 +92,7 @@ pub(crate) fn ports_match(remote_port: u16, provider_port: u16, is_ssh: bool) ->
         || (is_ssh && remote_port == DEFAULT_SSH_PORT && provider_port == DEFAULT_HTTPS_PORT)
 }
 
-fn provider_origin_port(origin: &str) -> Result<u16, Error> {
+pub(crate) fn provider_origin_port(origin: &str) -> Result<u16, Error> {
     url::Url::parse(origin)
         .map_err(|_| Error::Validation { reason: MALFORMED_PROVIDER_ORIGIN.to_string() })?
         .port_or_known_default()

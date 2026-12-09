@@ -1,3 +1,4 @@
+use gitvane_core::cli_provider::CreatedPullRequest;
 use shared_errors::Result;
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::multiplan::{
@@ -5,6 +6,7 @@ use shared_types::multiplan::{
     MultiplanQuestionState, MultiplanRepositoryState, MultiplanSnapshot,
 };
 use workspace_runtime::multiplan::approval_states;
+use workspace_runtime::multiplan_actions::open_blocker;
 
 use super::{
     PillView, invalid,
@@ -50,6 +52,8 @@ pub struct MultiplanApprovalView {
     pub reason: Option<String>,
     pub can_approve: bool,
     pub can_start: bool,
+    pub can_open_pr: bool,
+    pub open_pr_armed: bool,
     pub can_refresh: bool,
 }
 
@@ -131,6 +135,7 @@ impl MultiplanApprovalView {
         snapshot: &MultiplanSnapshot,
         selected: Option<&str>,
         confirmed: bool,
+        open_pr_armed: bool,
         busy: bool,
     ) -> Result<Self> {
         let states = approval_states(snapshot)?;
@@ -172,10 +177,21 @@ impl MultiplanApprovalView {
                                 | MultiplanPrStatus::ReadyMerge
                         )
                 }),
+            can_open_pr: can_build
+                && selection.is_some_and(|(pr, _)| open_blocker(snapshot, pr).is_none()),
+            open_pr_armed,
             can_refresh: !busy,
             reason,
             target,
         })
+    }
+}
+
+pub fn ensure_pull_request_created(created: &CreatedPullRequest) -> Result<()> {
+    match (created.confirmed, created.detail.as_deref()) {
+        (true, _) => Ok(()),
+        (false, Some(detail)) => Err(invalid(detail)),
+        (false, None) => Err(invalid(copy::MULTIPLAN_OPEN_PR_FAILED)),
     }
 }
 

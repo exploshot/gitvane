@@ -108,6 +108,7 @@ pub fn multiplan_matching(matching: usize, total: usize) -> String {
 }
 
 pub const MULTIPLAN_BUILD_UNAVAILABLE: &str = "Starting builds is unavailable here";
+pub const MULTIPLAN_OPEN_PR_UNAVAILABLE: &str = "Opening pull requests is unavailable here";
 pub const MULTIPLAN_PANEL_CLOSE: &str = "Close";
 pub const MULTIPLAN_PANEL_PREVIOUS: &str = "Previous";
 pub const MULTIPLAN_PANEL_NEXT: &str = "Next";
@@ -115,6 +116,8 @@ pub const MULTIPLAN_APPROVAL_CONFIRM: &str =
     "I approve this plan, verification checks, and the decisions shown above.";
 pub const MULTIPLAN_APPROVE_ACTION: &str = "Approve PR";
 pub const MULTIPLAN_START_ACTION: &str = "Start approved build";
+pub const MULTIPLAN_OPEN_PR_ACTION: &str = "Open pull request";
+pub const MULTIPLAN_OPEN_PR_CONFIRM_ACTION: &str = "Confirm: create pull request on the provider";
 pub const MULTIPLAN_RERUN_ACTION: &str = "Re-run";
 pub const MULTIPLAN_REFRESH_ACTION: &str = "Refresh queued builds";
 pub const MULTIPLAN_REVISION: &str = "Multiplan revision";
@@ -136,8 +139,10 @@ pub const MULTIPLAN_APPROVE_UNAVAILABLE: &str = "The repository is unavailable";
 pub const MULTIPLAN_APPROVE_NEEDS_CONFIRMATION: &str = "Tick the confirmation to approve";
 pub const JOB_APPROVING_MULTIPLAN: &str = "Approving multiplan PR";
 pub const JOB_STARTING_MULTIPLAN_BUILD: &str = "Starting multiplan build";
+pub const JOB_OPENING_MULTIPLAN_PR: &str = "Opening multiplan pull request";
 pub const JOB_REFRESHING_MULTIPLAN_BUILDS: &str = "Refreshing queued builds";
 pub const MULTIPLAN_APPROVE_FAILED: &str = "Could not approve the PR";
+pub const MULTIPLAN_OPEN_PR_FAILED: &str = "Could not open the pull request";
 pub const MULTIPLAN_START_FAILED: &str = "Could not start the build";
 pub const MULTIPLAN_REFRESH_FAILED: &str = "Could not refresh queued builds";
 pub const MULTIPLAN_BUILD_FAILED: &str = "Multiplan build failed";

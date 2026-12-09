@@ -11,6 +11,7 @@ use crate::instrumentation::{
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
 use git_engine::GitEnvironmentPolicy;
+use gitvane_core::cli_provider::CreatedPullRequest;
 use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use gitvane_core::dependency_config::{self, ConfigPreview};
@@ -28,6 +29,9 @@ use gitvane_core::issue_intake::{
 };
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
+use gitvane_core::multiplan_pull_request::{
+    MultiplanPullRequestRequest, prepare_multiplan_pull_request,
+};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
@@ -978,6 +982,36 @@ impl RepositoryRuntime {
                 Some(&target_branch),
             )
             .await
+        })
+    }
+
+    pub fn open_multiplan_pull_request(
+        &self,
+        multiplan_id: String,
+        pr_key: String,
+        revision: i64,
+        content_hash: String,
+    ) -> RuntimeFuture<CreatedPullRequest> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let store = session.store();
+            let request = MultiplanPullRequestRequest {
+                multiplan_id,
+                pr_key,
+                revision,
+                content_hash,
+                remote_name: None,
+                base_branch: None,
+                body: String::new(),
+                draft: false,
+            };
+            let (path, prepared) =
+                prepare_multiplan_pull_request(&store, request, |_| Ok::<_, Error>(None)).await?;
+            prepared
+                .create(&store, |operation| {
+                    session.stack_mutation(path, MutationInterruption::Unsupported, operation)
+                })
+                .await
         })
     }
 

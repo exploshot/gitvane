@@ -900,6 +900,7 @@ impl Render for PullRequestPanel {
                         on_confirm: on_panel(Self::toggle_multiplan_confirm),
                         on_approve: on_panel(Self::approve_multiplan_pr),
                         on_start: on_panel(Self::start_multiplan_pr_build),
+                        on_open_pr: on_panel(Self::open_multiplan_pull_request),
                         on_copy_hash: on_tab(MultiplanTab::mark_hash_copied),
                     },
                 },

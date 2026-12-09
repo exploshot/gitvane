@@ -368,6 +368,12 @@ pub enum Error {
         #[source]
         source: Box<Error>,
     },
+    #[error("pull request was created ({created}) but linking it to the plan failed: {source}")]
+    PullRequestCreatedLinkFailed {
+        created: String,
+        #[source]
+        source: Box<Error>,
+    },
     #[error("review draft cleanup incomplete: {detail}: {source}")]
     ReviewDraftCleanupIncomplete {
         #[source]

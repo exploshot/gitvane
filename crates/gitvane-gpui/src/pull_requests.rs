@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use gitvane_core::cli_provider::CreatedPullRequest;
 use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequests, load_dashboard_pull_requests, poll_dashboard_pull_requests,
     restore_dashboard_accounts, sweep_dashboard_pull_requests,
@@ -322,6 +323,23 @@ impl PullRequestRuntime {
             }
             None => Box::pin(async {
                 Err(Error::Validation { reason: copy::MULTIPLAN_BUILD_UNAVAILABLE.to_owned() })
+            }),
+        }
+    }
+
+    pub fn open_multiplan_pull_request(
+        &self,
+        id: String,
+        pr_key: String,
+        revision: i64,
+        content_hash: String,
+    ) -> RuntimeFuture<CreatedPullRequest> {
+        match &self.repositories {
+            Some(repositories) => {
+                repositories.open_multiplan_pull_request(id, pr_key, revision, content_hash)
+            }
+            None => Box::pin(async {
+                Err(Error::Validation { reason: copy::MULTIPLAN_OPEN_PR_UNAVAILABLE.to_owned() })
             }),
         }
     }

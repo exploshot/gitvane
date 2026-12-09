@@ -1,6 +1,11 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
+use std::sync::Arc;
+
+use gitvane_core::multiplan_pull_request::{
+    MultiplanPullRequestRequest, prepare_multiplan_pull_request,
+};
 use shared_errors::{Error, MultiplanRejection};
 use shared_types::multiplan::{
     MultiplanAgentQuestionsRequest, MultiplanAnswerRequest, MultiplanAskRequest,
@@ -12,11 +17,16 @@ use workspace_runtime::multiplan;
 use workspace_runtime::multiplan_actions;
 use workspace_runtime::multiplan_questions::{self, LOCAL_DECISION_ACTOR};
 
+use crate::commands::pr_create::{PullRequestCreateWriteArgs, preview_or_create};
 use crate::data_dir;
 use crate::reply::{Failure, Output};
+use crate::target::Local;
 
 const APPROVE_COMMAND: &str = "multiplan.approve";
 const APPROVE_HELP: &str = "Approve one multiplan PR for its current content";
+const OPEN_PR_COMMAND: &str = "multiplan.open-pr";
+const OPEN_PR_PREVIEW_COMMAND: &str = "multiplan.open-pr-preview";
+const OPEN_PR_ABOUT: &str = "Open a provider pull request from a planned local branch";
 const READ_COMMAND: &str = "multiplan.read";
 const READ_HELP: &str = "Mark one multiplan PR read for its current content";
 const READ_SUCCESS_LABEL: &str = "Read";
@@ -141,6 +151,19 @@ pub enum MultiplanCommand {
         revision: i64,
         #[arg(long, help = PR_CONTENT_HASH_HELP)]
         content_hash: String,
+    },
+    #[command(name = "open-pr", about = OPEN_PR_ABOUT)]
+    OpenPr {
+        #[arg(help = MULTIPLAN_ID_HELP)]
+        multiplan_id: String,
+        #[arg(help = PR_KEY_HELP)]
+        pr_key: String,
+        #[arg(long, help = REVISION_HELP)]
+        revision: i64,
+        #[arg(long, help = PR_CONTENT_HASH_HELP)]
+        content_hash: String,
+        #[command(flatten)]
+        write: PullRequestCreateWriteArgs,
     },
     #[command(about = GOAL_ABOUT)]
     Goal {
@@ -298,7 +321,7 @@ fn scope_id(
 }
 
 pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Result<Output, Failure> {
-    let store = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
+    let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     match command {
         MultiplanCommand::Create { title, stack } => {
             let analysis = match stack {
@@ -432,6 +455,32 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                     analysis.snapshot.multiplan.revision
                 ),
             )
+        }
+        MultiplanCommand::OpenPr { multiplan_id, pr_key, revision, content_hash, write } => {
+            let request = MultiplanPullRequestRequest {
+                multiplan_id,
+                pr_key,
+                revision,
+                content_hash,
+                remote_name: write.remote_name,
+                base_branch: write.base,
+                body: write.body,
+                draft: write.draft,
+            };
+            let (path, prepared) = prepare_multiplan_pull_request(&store, request, |profile| {
+                write.token.provider_token(profile)
+            })
+            .await?;
+            let local = Local::open(path.clone(), path.clone(), path, false, false, None)?;
+            preview_or_create(
+                OPEN_PR_PREVIEW_COMMAND,
+                OPEN_PR_COMMAND,
+                &local,
+                &store,
+                prepared,
+                write.confirm,
+            )
+            .await
         }
         MultiplanCommand::Goal { multiplan_id, text, revision } => {
             let Some(text) = text else {

@@ -159,8 +159,17 @@ fn valid_program(value: &str) -> bool {
         && (!value.contains(std::path::MAIN_SEPARATOR) || path.is_absolute())
 }
 
+fn defining_level(global: &Config, key: &str) -> Result<Config, Error> {
+    let level = match global.get_entry(key) {
+        Ok(entry) => entry.level(),
+        Err(error) if error.code() == ErrorCode::NotFound => ConfigLevel::Global,
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    global.open_level(level).map_err(|error| git_err(OPERATION, error))
+}
+
 pub fn set_global_signing_value(key: &str, value: &str) -> Result<(), Error> {
-    let mut global = global_level()?;
+    let mut global = defining_level(&global_level()?, key)?;
     match key {
         FORMAT_KEY if matches!(value, OPENPGP | SSH | X509) => global.set_str(key, value),
         COMMIT_KEY | TAG_KEY if matches!(value, TRUE | FALSE) => global.set_str(key, value),

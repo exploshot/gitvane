@@ -2370,7 +2370,7 @@ impl RepositoryView {
             DiffEffect::Failed(detail) => {
                 push_note(&self.messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
             }
-            DiffEffect::Stale => {}
+            DiffEffect::Stale | DiffEffect::TooLarge => {}
         }
         cx.notify();
     }
@@ -4945,7 +4945,16 @@ impl RepositoryView {
         let on_toggle: ToggleSidebar = Self::view_action(&entity, Self::toggle_sidebar);
         let filter = div()
             .debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned())
-            .child(self.search_field(SIDEBAR_FILTER_ID));
+            .child(self.search_field(SIDEBAR_FILTER_ID))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == KEY_ESCAPE {
+                    if !this.filter.is_empty() {
+                        this.filter.clear();
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }
+            }));
         let found = self.graph.find_hits(self.find.query());
         let code_scoped = self.code_search.is_scoped();
         let find_counter: SharedString = if self.find.query().is_empty() || code_scoped {

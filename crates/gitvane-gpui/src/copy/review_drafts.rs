@@ -55,6 +55,8 @@ pub const REVIEW_DRAFT_RECONCILED: &str = "Checked the submission with the provi
 pub const REVIEW_DRAFT_RECOVERY_FAILED: &str = "Could not update the pending review comments";
 pub const REVIEW_DRAFT_LOCKED: &str =
     "The pending comments are locked by an earlier submission. Resolve them in the Pending tab";
+pub const REVIEW_DRAFT_NOTHING_TO_SAVE: &str = "There is no pending comment to save";
+pub const REVIEW_DRAFT_COMMENT_MISSING: &str = "The pending comment no longer exists";
 pub const REVIEW_DRAFT_BUSY: &str = "Wait for the pending comment update to finish";
 pub const REVIEW_DRAFT_COMPOSER_OPEN: &str =
     "Save or close the pending comment before updating the pending comments";

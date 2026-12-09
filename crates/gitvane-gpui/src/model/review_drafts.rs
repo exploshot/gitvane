@@ -7,7 +7,7 @@ use shared_types::review_draft_ipc::{
 };
 
 use crate::copy;
-use crate::model::review_actions::MAX_REVIEW_BODY_BYTES;
+use crate::model::review_actions::{MAX_REVIEW_BODY_BYTES, refused};
 use crate::model::{
     CardNote, CommentTarget, ReviewVerdict, ThreadAnchor, ThreadComposeKind, draft_anchor,
     draft_lines, suggestion_block,
@@ -366,6 +366,13 @@ impl ReviewDrafts {
             (Some(composer), _) => composer.body.as_str(),
             (None, edit) => edit.as_ref()?.buffer.as_str(),
         };
+        match self.edit_refusal() {
+            Some(reason) => Some(reason),
+            None => body_refusal(body),
+        }
+    }
+
+    fn edit_refusal(&self) -> Option<&'static str> {
         if self.busy {
             Some(copy::REVIEW_DRAFT_BUSY)
         } else if self.phase != DraftPhase::Ready {
@@ -373,7 +380,7 @@ impl ReviewDrafts {
         } else if !self.can_comment() {
             Some(copy::REVIEW_DRAFT_LOCKED)
         } else {
-            body_refusal(body)
+            None
         }
     }
 
@@ -382,18 +389,19 @@ impl ReviewDrafts {
         action: DraftRecoveryAction,
         repository: ProviderRepository,
         number: u64,
-    ) -> Option<DraftRecoveryRequest> {
-        if self.recovery_refusal().is_some() {
-            return None;
+    ) -> Result<Option<DraftRecoveryRequest>> {
+        if let Some(reason) = self.recovery_refusal() {
+            return Err(refused(reason));
         }
         if action == DraftRecoveryAction::Discard && !self.discard_armed {
             self.discard_armed = true;
-            return None;
+            return Ok(None);
         }
-        let review_draft_id = self.draft.as_ref()?.id.clone();
-        let binding = self.binding.clone()?;
+        let review_draft_id =
+            self.draft.as_ref().ok_or_else(|| refused(copy::REVIEW_DRAFT_NOT_READY))?.id.clone();
+        let binding = self.binding.clone().ok_or_else(|| refused(copy::REVIEW_DRAFT_NOT_READY))?;
         self.start_mutation();
-        Some(DraftRecoveryRequest { binding, review_draft_id, action, repository, number })
+        Ok(Some(DraftRecoveryRequest { binding, review_draft_id, action, repository, number }))
     }
 
     pub fn compose(&mut self, target: CommentTarget, surface: ComposerSurface) {
@@ -487,15 +495,15 @@ impl ReviewDrafts {
         }
     }
 
-    pub fn begin_save(&mut self, base_oid: Option<String>, head_oid: String) -> Option<DraftSave> {
-        if self.save_refusal().is_some() {
-            return None;
+    pub fn begin_save(&mut self, base_oid: Option<String>, head_oid: String) -> Result<DraftSave> {
+        if let Some(reason) = self.save_refusal() {
+            return Err(refused(reason));
         }
-        let binding = self.binding.clone()?;
+        let binding = self.binding.clone().ok_or_else(|| refused(copy::REVIEW_DRAFT_NOT_READY))?;
         let edit = match (self.composer.as_mut(), self.inline.as_ref()) {
             (Some(composer), _) => {
                 if composer.saving {
-                    return None;
+                    return Err(refused(copy::REVIEW_DRAFT_BUSY));
                 }
                 composer.saving = true;
                 DraftCommentEdit::Add(composer.target.clone(), composer.body.clone())
@@ -503,10 +511,10 @@ impl ReviewDrafts {
             (None, Some(edit)) => {
                 DraftCommentEdit::Replace { id: edit.id.clone(), body: edit.buffer.clone() }
             }
-            (None, None) => return None,
+            (None, None) => return Err(refused(copy::REVIEW_DRAFT_NOTHING_TO_SAVE)),
         };
         self.start_mutation();
-        Some(DraftSave { binding, base_oid, head_oid, edit })
+        Ok(DraftSave { binding, base_oid, head_oid, edit })
     }
 
     pub fn finish_save(&mut self, outcome: Result<ReviewDraftDto>) -> Result<()> {
@@ -526,13 +534,22 @@ impl ReviewDrafts {
         Ok(())
     }
 
-    pub fn begin_delete(&mut self, index: usize) -> Option<String> {
-        if !self.can_comment() || self.editing() {
-            return None;
+    pub fn begin_delete(&mut self, index: usize) -> Result<String> {
+        if let Some(reason) = self.edit_refusal() {
+            return Err(refused(reason));
         }
-        let id = self.draft.as_ref()?.comments.get(index)?.id.clone();
+        if self.editing() {
+            return Err(refused(copy::REVIEW_DRAFT_COMPOSER_OPEN));
+        }
+        let id = self
+            .draft
+            .as_ref()
+            .and_then(|draft| draft.comments.get(index))
+            .ok_or_else(|| refused(copy::REVIEW_DRAFT_COMMENT_MISSING))?
+            .id
+            .clone();
         self.start_mutation();
-        Some(id)
+        Ok(id)
     }
 
     pub fn finish_delete(&mut self, id: &str, outcome: Result<bool>) -> Result<()> {

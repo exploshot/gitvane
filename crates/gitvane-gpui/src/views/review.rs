@@ -548,13 +548,9 @@ impl ReviewView {
             return;
         };
         let base = self.model.request().and_then(|request| request.base_oid.clone());
-        if let Some(reason) = self.drafts.save_refusal() {
-            let error = Error::Validation { reason: reason.to_owned() };
-            self.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
-            return;
-        }
-        let Some(save) = self.drafts.begin_save(base, head) else {
-            return;
+        let save = match self.drafts.begin_save(base, head) {
+            Ok(save) => save,
+            Err(error) => return self.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx),
         };
         let saving =
             self.runtime.save_review_draft_comment(self.model.target().workspace_review(), save);
@@ -582,8 +578,9 @@ impl ReviewView {
     }
 
     fn delete_draft_comment(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(id) = self.drafts.begin_delete(index) else {
-            return;
+        let id = match self.drafts.begin_delete(index) {
+            Ok(id) => id,
+            Err(error) => return self.report(copy::REVIEW_DRAFT_DELETE_FAILED, &error, cx),
         };
         let deleting = self.runtime.delete_review_draft_comment(id.clone());
         self.spawn_tracked(
@@ -601,17 +598,14 @@ impl ReviewView {
     }
 
     fn recover_draft(&mut self, action: DraftRecoveryAction, cx: &mut Context<Self>) {
-        if let Some(reason) = self.drafts.recovery_refusal() {
-            let error = Error::Validation { reason: reason.to_owned() };
-            self.report(copy::REVIEW_DRAFT_RECOVERY_FAILED, &error, cx);
-            return;
-        }
         let Some(repository) = self.repository(copy::REVIEW_DRAFT_RECOVERY_FAILED, cx) else {
             return;
         };
         let number = self.model.target().number;
-        let Some(request) = self.drafts.begin_recovery(action, repository, number) else {
-            return;
+        let request = match self.drafts.begin_recovery(action, repository, number) {
+            Ok(Some(request)) => request,
+            Ok(None) => return,
+            Err(error) => return self.report(copy::REVIEW_DRAFT_RECOVERY_FAILED, &error, cx),
         };
         let recovering = self.runtime.recover_review_draft(request);
         self.spawn_tracked(
@@ -1499,14 +1493,19 @@ impl ReviewView {
 
     fn submit(&mut self, cx: &mut Context<Self>) {
         let Some(verdict) = self.model.form().verdict() else {
-            return;
+            return self.report(
+                copy::REVIEW_SUBMIT_FAILED,
+                &refused(copy::REVIEW_VERDICT_REQUIRED),
+                cx,
+            );
         };
         let Some(repository) = self.repository(copy::REVIEW_SUBMIT_FAILED, cx) else {
             return;
         };
         let synced_repository = repository.clone();
-        let Some(request) = self.model.begin_submit(repository) else {
-            return;
+        let request = match self.model.begin_submit(repository) {
+            Ok(request) => request,
+            Err(error) => return self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx),
         };
         let submitting: RuntimeFuture<bool> = match self.drafts.begin_submit(&request, verdict) {
             SubmitRoute::Draft(plan) => self.runtime.submit_review_draft(*plan),

@@ -1,5 +1,5 @@
 use clap::{Parser, error::ErrorKind};
-use gitvane_cli::reply::{EXIT_INTERNAL, EXIT_INVALID_INPUT, Failure, Reply};
+use gitvane_cli::reply::{EXIT_INTERNAL, EXIT_INVALID_INPUT, Failure, Output, Reply};
 use gitvane_cli::{
     Cli, commands,
     output::{CLOSED_OUTPUT_EXIT_CODE, write_error, write_output},
@@ -118,26 +118,12 @@ async fn run() -> Result<ExitCode, Error> {
         .await;
         return match result {
             Ok(output) => {
-                if json {
-                    write_output(
-                        std::io::stdout().lock(),
-                        &json_line(&Reply::from_output(&output))?,
-                    )?;
-                } else {
-                    write_output(
-                        std::io::stdout().lock(),
-                        gitvane_cli::output::terminal_safe(&output.text),
-                    )?;
-                }
+                write_terminal_output(json, &output)?;
                 Ok(ExitCode::from(output.exit_code()))
             }
             Err(Failure::Local(Error::CliOutputClosed)) => Err(Error::CliOutputClosed),
             Err(failure) => {
-                if json {
-                    write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
-                } else {
-                    write_error(std::io::stderr().lock(), views::error(&failure.message()))?;
-                }
+                write_failure(json, &failure)?;
                 Ok(ExitCode::from(failure.exit_code()))
             }
         };
@@ -147,25 +133,14 @@ async fn run() -> Result<ExitCode, Error> {
     } = &cli.command
     {
         let result = commands::preview::run_foreground_start(identity, &cli.global, |output| {
-            if json {
-                write_output(std::io::stdout().lock(), &json_line(&Reply::from_output(&output))?)?;
-            } else {
-                write_output(
-                    std::io::stdout().lock(),
-                    gitvane_cli::output::terminal_safe(&output.text),
-                )?;
-            }
+            write_terminal_output(json, &output)?;
             Ok(())
         })
         .await;
         return match result {
             Ok(code) => Ok(ExitCode::from(code)),
             Err(failure) => {
-                if json {
-                    write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
-                } else {
-                    write_error(std::io::stderr().lock(), views::error(&failure.message()))?;
-                }
+                write_failure(json, &failure)?;
                 Ok(ExitCode::from(failure.exit_code()))
             }
         };
@@ -179,17 +154,7 @@ async fn run() -> Result<ExitCode, Error> {
             pull_request_id,
             *side,
             |output| {
-                if json {
-                    write_output(
-                        std::io::stdout().lock(),
-                        &json_line(&Reply::from_output(&output))?,
-                    )?;
-                } else {
-                    write_output(
-                        std::io::stdout().lock(),
-                        gitvane_cli::output::terminal_safe(&output.text),
-                    )?;
-                }
+                write_terminal_output(json, &output)?;
                 Ok(())
             },
         )
@@ -197,11 +162,7 @@ async fn run() -> Result<ExitCode, Error> {
         return match result {
             Ok(code) => Ok(ExitCode::from(code)),
             Err(failure) => {
-                if json {
-                    write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
-                } else {
-                    write_error(std::io::stderr().lock(), views::error(&failure.message()))?;
-                }
+                write_failure(json, &failure)?;
                 Ok(ExitCode::from(failure.exit_code()))
             }
         };
@@ -235,11 +196,7 @@ async fn run() -> Result<ExitCode, Error> {
             Ok(()) => Ok(ExitCode::SUCCESS),
             Err(Failure::Local(Error::CliOutputClosed)) => Err(Error::CliOutputClosed),
             Err(failure) => {
-                if json {
-                    write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
-                } else {
-                    write_error(std::io::stderr().lock(), views::error(&failure.message()))?;
-                }
+                write_failure(json, &failure)?;
                 Ok(ExitCode::from(failure.exit_code()))
             }
         };
@@ -308,6 +265,22 @@ fn usage(arguments: &[std::ffi::OsString], error: &clap::Error) -> Result<ExitCo
         write_error(std::io::stderr().lock(), error.to_string())?;
     }
     Ok(ExitCode::from(EXIT_INVALID_INPUT))
+}
+
+fn write_failure(json: bool, failure: &Failure) -> Result<(), Error> {
+    if json {
+        write_output(std::io::stdout().lock(), &json_line(&Reply::failure(failure))?)
+    } else {
+        write_error(std::io::stderr().lock(), views::error(&failure.message()))
+    }
+}
+
+fn write_terminal_output(json: bool, output: &Output) -> Result<(), Error> {
+    if json {
+        write_output(std::io::stdout().lock(), &json_line(&Reply::from_output(output))?)
+    } else {
+        write_output(std::io::stdout().lock(), gitvane_cli::output::terminal_safe(&output.text))
+    }
 }
 
 fn json_line(reply: &Reply) -> Result<String, Error> {

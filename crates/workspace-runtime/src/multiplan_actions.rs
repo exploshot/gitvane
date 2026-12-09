@@ -1,15 +1,17 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MultiplanRejection, Result};
 use shared_types::multiplan::{
-    Multiplan, MultiplanAnalysis, MultiplanAnswerRequest, MultiplanBuildWindow, MultiplanPr,
-    MultiplanPrSource, MultiplanPrStatus, MultiplanQuestionTransitionRequest, MultiplanRankedPr,
-    MultiplanReadMark, MultiplanRepositoryState, MultiplanSnapshot, MultiplanSuggestionResolution,
+    Multiplan, MultiplanAnalysis, MultiplanAnswerRequest, MultiplanBuildWindow,
+    MultiplanDependencyKind, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
+    MultiplanQuestionTransitionRequest, MultiplanRankedPr, MultiplanReadMark,
+    MultiplanRepositoryState, MultiplanSnapshot, MultiplanSuggestionResolution,
     MultiplanSuggestionResolutionRequest,
 };
 use shared_types::review_target::valid_branch_name;
 use store::SqlStore;
 
-use crate::multiplan::{load_and_analyse_multiplan, now_ms, repository_path};
+use crate::blocking::run_blocking;
+use crate::multiplan::{LOCAL_BRANCH_PREFIX, load_and_analyse_multiplan, now_ms, repository_path};
 use crate::multiplan_imports::current_analysis;
 use crate::multiplan_questions::{
     LOCAL_DECISION_ACTOR, answer_question, reopen_question, resolve_pr_key, resolve_suggestion,
@@ -25,12 +27,13 @@ pub enum QuestionCommand {
 pub const NEXT_LIMIT: usize = 5;
 const ID_RANDOM_BYTES: usize = 16;
 const INITIAL_REVISION: i64 = 1;
-const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+const HEAD_OPERATION: &str = "multiplan_head_resolution";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenPullRequestTarget {
     pub repository_path: String,
     pub head_branch: String,
+    pub head_oid: String,
     pub stack_parent_branch: Option<String>,
     pub title: String,
 }
@@ -300,34 +303,42 @@ pub async fn open_pull_request_target(
     if pr.repository_state != MultiplanRepositoryState::Available {
         return Err(refused(MultiplanRejection::RepositoryUnavailable));
     }
+    let parent = stack_parent(&snapshot, pr);
+    if parent.is_some_and(|parent| parent.status == MultiplanPrStatus::Merged) {
+        return Err(refused(MultiplanRejection::InvalidState));
+    }
     let stack_parent_branch =
-        stack_parent(&snapshot, pr).map(local_branch_name).transpose()?.map(str::to_owned);
+        parent.map(local_branch).transpose()?.map(|(_, name)| name.to_owned());
+    let (branch_ref, head_branch) = local_branch(pr)?;
+    let repository_path = repository_path(store, &pr.repository_id).await?;
+    let (path, revision) = (repository_path.clone(), branch_ref.to_owned());
+    let head_oid =
+        run_blocking(HEAD_OPERATION, move || git_engine::resolve_revision(&path, &revision))
+            .await?;
     Ok(OpenPullRequestTarget {
-        repository_path: repository_path(store, &pr.repository_id).await?,
-        head_branch: local_branch_name(pr)?.to_owned(),
+        repository_path,
+        head_branch: head_branch.to_owned(),
+        head_oid,
         stack_parent_branch,
         title: pr.title.clone(),
     })
 }
 
-fn local_branch_name(pr: &MultiplanPr) -> Result<&str> {
+fn local_branch(pr: &MultiplanPr) -> Result<(&str, &str)> {
     match &pr.source {
         MultiplanPrSource::Local { branch_ref } => branch_ref
             .strip_prefix(LOCAL_BRANCH_PREFIX)
             .filter(|name| valid_branch_name(name))
+            .map(|name| (branch_ref.as_str(), name))
             .ok_or_else(|| refused(MultiplanRejection::InvalidState)),
         MultiplanPrSource::Provider { .. } => Err(refused(MultiplanRejection::InvalidState)),
     }
 }
 
 fn stack_parent<'a>(snapshot: &'a MultiplanSnapshot, pr: &MultiplanPr) -> Option<&'a MultiplanPr> {
-    let (stack, position) = pr.stack_id.as_ref().zip(pr.stack_position)?;
-    snapshot
-        .prs
+    let edge = snapshot
+        .dependencies
         .iter()
-        .filter(|other| other.stack_id.as_ref() == Some(stack))
-        .filter(|other| {
-            other.stack_position.is_some_and(|other_position| other_position < position)
-        })
-        .max_by_key(|other| other.stack_position)
+        .find(|edge| edge.kind == MultiplanDependencyKind::Stack && edge.to_pr_id == pr.id)?;
+    snapshot.prs.iter().find(|other| other.id == edge.from_pr_id)
 }

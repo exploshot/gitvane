@@ -2,9 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Args;
-use gitvane_core::guarded_pull_request::{
-    LOCAL_REF_PREFIX, PreparedPullRequest, PullRequestProposal,
-};
+use gitvane_core::guarded_pull_request::{PreparedPullRequest, PullRequestProposal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, ErrorClass};
@@ -13,7 +11,7 @@ use workspace_runtime::reads::ReadOperation;
 
 use crate::commands::git::read_text_file;
 use crate::commands::pr::linked_account;
-use crate::commands::pr_action::{CONFIRM_HELP, DEFAULT_REMOTE_NAME};
+use crate::commands::pr_action::CONFIRM_HELP;
 use crate::commands::review_provider::{
     ProviderWritePreview, confirmation_token, require_confirmation,
 };
@@ -23,6 +21,7 @@ use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
 use crate::views;
 
+const LOCAL_REF_PREFIX: &str = "refs/heads";
 const CREATE_COMMAND: &str = "pr.create";
 const PREVIEW_COMMAND: &str = "pr.create-preview";
 const BODY_FILE_MAX_BYTES: usize = 262_144;
@@ -50,30 +49,36 @@ struct PullRequestCreateBinding {
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]
-pub struct PullRequestCreateArgs {
-    #[arg(long, value_parser = crate::parse_text, help = HEAD_HELP)]
-    pub head: Option<String>,
+pub struct PullRequestWriteArgs {
     #[arg(long, value_parser = crate::parse_text, help = BASE_HELP)]
     pub base: Option<String>,
-    #[arg(long, value_parser = crate::parse_text, help = TITLE_HELP)]
-    pub title: String,
-    #[arg(long, default_value = "", conflicts_with = "body_file", help = BODY_HELP)]
+    #[arg(long, default_value = "", help = BODY_HELP)]
     pub body: String,
-    #[arg(long, value_parser = crate::parse_path, help = BODY_FILE_HELP)]
-    pub body_file: Option<PathBuf>,
     #[arg(long, help = DRAFT_HELP)]
     pub draft: bool,
-    #[arg(long, value_parser = crate::parse_text, default_value = DEFAULT_REMOTE_NAME, help = REMOTE_HELP)]
-    pub remote_name: String,
+    #[arg(long, value_parser = crate::parse_text, help = REMOTE_HELP)]
+    pub remote_name: Option<String>,
     #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
     pub confirm: Option<String>,
     #[command(flatten)]
     pub token: TokenArgs,
 }
 
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct PullRequestCreateArgs {
+    #[arg(long, value_parser = crate::parse_text, help = HEAD_HELP)]
+    pub head: Option<String>,
+    #[arg(long, value_parser = crate::parse_text, help = TITLE_HELP)]
+    pub title: String,
+    #[arg(long, value_parser = crate::parse_path, conflicts_with = "body", help = BODY_FILE_HELP)]
+    pub body_file: Option<PathBuf>,
+    #[command(flatten)]
+    pub write: PullRequestWriteArgs,
+}
+
 fn body_text(args: &PullRequestCreateArgs) -> Result<String, Failure> {
     let Some(path) = &args.body_file else {
-        return Ok(args.body.clone());
+        return Ok(args.write.body.clone());
     };
     read_text_file(path, BODY_FILE_MAX_BYTES, BODY_FILE_UNREADABLE)
 }
@@ -114,25 +119,26 @@ pub async fn run(
         .await?
         .into_resolve_revision()?;
     let linked = linked_account(sql, local).await?;
-    let token = args.token.provider_token(&linked.profile)?;
-    let stack_parent = match args.base {
+    let token = args.write.token.provider_token(&linked.profile)?;
+    let stack_parent = match args.write.base {
         Some(_) => None,
         None => stack_parent_branch(local, sql, &head_branch).await?,
     };
     let proposal = PullRequestProposal {
         head_branch,
         head_oid,
-        base_branch: args.base,
+        base_branch: args.write.base,
         stack_parent,
-        remote_name: args.remote_name,
+        remote_name: args.write.remote_name,
         title: args.title,
         body,
-        draft: args.draft,
+        draft: args.write.draft,
     };
     let canonical_git_dir = local.admission()?.common().to_path_buf();
     let prepared =
         PreparedPullRequest::prepare(sql, linked, token, canonical_git_dir, proposal).await?;
-    preview_or_create(PREVIEW_COMMAND, CREATE_COMMAND, local, sql, prepared, args.confirm).await
+    preview_or_create(PREVIEW_COMMAND, CREATE_COMMAND, local, sql, prepared, args.write.confirm)
+        .await
 }
 
 pub(crate) async fn preview_or_create(

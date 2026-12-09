@@ -4,7 +4,7 @@ use clap::Subcommand;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gitvane_core::multiplan_pull_request::PlannedPullRequest;
+use gitvane_core::multiplan_pull_request::prepare_multiplan_pull_request;
 use shared_errors::{Error, MultiplanRejection};
 use shared_types::multiplan::{
     MultiplanAgentQuestionsRequest, MultiplanAnswerRequest, MultiplanAskRequest,
@@ -16,9 +16,7 @@ use workspace_runtime::multiplan;
 use workspace_runtime::multiplan_actions;
 use workspace_runtime::multiplan_questions::{self, LOCAL_DECISION_ACTOR};
 
-use crate::commands::pr_action::CONFIRM_HELP;
-use crate::commands::pr_create::preview_or_create;
-use crate::commands::transport::TokenArgs;
+use crate::commands::pr_create::{PullRequestWriteArgs, preview_or_create};
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Local;
@@ -28,10 +26,6 @@ const APPROVE_HELP: &str = "Approve one multiplan PR for its current content";
 const OPEN_PR_COMMAND: &str = "multiplan.open-pr";
 const OPEN_PR_PREVIEW_COMMAND: &str = "multiplan.open-pr-preview";
 const OPEN_PR_ABOUT: &str = "Open a provider pull request from a planned local branch";
-const OPEN_PR_BASE_HELP: &str = "Branch to merge into; defaults to the provider default branch";
-const OPEN_PR_BODY_HELP: &str = "Pull request description";
-const OPEN_PR_DRAFT_HELP: &str = "Open the pull request as a draft";
-const OPEN_PR_REMOTE_HELP: &str = "Git remote that holds the branch";
 const READ_COMMAND: &str = "multiplan.read";
 const READ_HELP: &str = "Mark one multiplan PR read for its current content";
 const READ_SUCCESS_LABEL: &str = "Read";
@@ -167,18 +161,8 @@ pub enum MultiplanCommand {
         revision: i64,
         #[arg(long, help = PR_CONTENT_HASH_HELP)]
         content_hash: String,
-        #[arg(long, value_parser = crate::parse_text, help = OPEN_PR_BASE_HELP)]
-        base: Option<String>,
-        #[arg(long, default_value = "", help = OPEN_PR_BODY_HELP)]
-        body: String,
-        #[arg(long, help = OPEN_PR_DRAFT_HELP)]
-        draft: bool,
-        #[arg(long, value_parser = crate::parse_text, help = OPEN_PR_REMOTE_HELP)]
-        remote_name: Option<String>,
-        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
-        confirm: Option<String>,
         #[command(flatten)]
-        token: TokenArgs,
+        write: PullRequestWriteArgs,
     },
     #[command(about = GOAL_ABOUT)]
     Goal {
@@ -471,18 +455,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 ),
             )
         }
-        MultiplanCommand::OpenPr {
-            multiplan_id,
-            pr_key,
-            revision,
-            content_hash,
-            base,
-            body,
-            draft,
-            remote_name,
-            confirm,
-            token,
-        } => {
+        MultiplanCommand::OpenPr { multiplan_id, pr_key, revision, content_hash, write } => {
             let target = multiplan_actions::open_pull_request_target(
                 &store,
                 &multiplan_id,
@@ -493,16 +466,23 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             .await?;
             let path = PathBuf::from(&target.repository_path);
             let local = Local::open(path.clone(), path.clone(), path, false, false, None)?;
-            let planned = PlannedPullRequest::resolve(&store, target, remote_name).await?;
-            let token = token.provider_token(planned.profile())?;
-            let prepared = planned.prepare(&store, token, base, body, draft).await?;
+            let prepared = prepare_multiplan_pull_request(
+                &store,
+                target,
+                write.remote_name,
+                |profile| write.token.provider_token(profile),
+                write.base,
+                write.body,
+                write.draft,
+            )
+            .await?;
             preview_or_create(
                 OPEN_PR_PREVIEW_COMMAND,
                 OPEN_PR_COMMAND,
                 &local,
                 &store,
                 prepared,
-                confirm,
+                write.confirm,
             )
             .await
         }

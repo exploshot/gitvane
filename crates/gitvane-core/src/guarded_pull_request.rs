@@ -13,15 +13,16 @@ use crate::cli_provider::{
     CreatedPullRequest, HeadlessConnection, LinkedAccount, PullRequestCreation,
 };
 use crate::repository_provider_links::{
-    RemoteBranchReviewSnapshotOutcome, require_remote_url_linked, snapshot_remote_branch_review_at,
-    start_refused,
+    RemoteBranchReviewSnapshotOutcome, RepositoryLinkDiscovery, provider_origin_port,
+    remote_matches_repository, repository_link_discovery, require_remote_url_linked,
+    snapshot_remote_branch_review_at, start_refused,
 };
 use crate::stack_journal::block_on;
 
-pub const LOCAL_REF_PREFIX: &str = "refs/heads";
 pub const REPOSITORY_MISMATCH: &str =
     "provider review repository does not match the linked checkout";
 const REMOTE_REF_PREFIX: &str = "refs/remotes";
+const DISCOVERY_OPERATION: &str = "pull_request_remote_discovery";
 const SNAPSHOT_OPERATION: &str = "pull_request_remote_branch_snapshot";
 
 pub type GuardedOperation<T> = Box<dyn FnOnce(PathBuf, JobContext) -> Result<T> + Send>;
@@ -31,10 +32,32 @@ pub struct PullRequestProposal {
     pub head_oid: String,
     pub base_branch: Option<String>,
     pub stack_parent: Option<String>,
-    pub remote_name: String,
+    pub remote_name: Option<String>,
     pub title: String,
     pub body: String,
     pub draft: bool,
+}
+
+fn linked_remote_name(
+    discovery: &RepositoryLinkDiscovery,
+    linked: &LinkedAccount,
+    requested: Option<String>,
+) -> Result<String> {
+    let port = provider_origin_port(&linked.account.origin)?;
+    discovery
+        .identities
+        .iter()
+        .find(|identity| match &requested {
+            Some(name) => identity.remote_name == *name,
+            None => remote_matches_repository(
+                identity,
+                linked.account.host.as_str(),
+                port,
+                &linked.full_path,
+            ),
+        })
+        .map(|identity| identity.remote_name.clone())
+        .ok_or_else(|| start_refused(PullRequestStartRejection::RemoteNotLinked))
 }
 
 pub struct PreparedPullRequest {
@@ -110,8 +133,13 @@ impl PreparedPullRequest {
         if proposal.head_branch == base_branch {
             return Err(start_refused(PullRequestStartRejection::DefaultBranch));
         }
-        let remote_ref =
-            format!("{REMOTE_REF_PREFIX}/{}/{}", proposal.remote_name, proposal.head_branch);
+        let discovery_dir = canonical_git_dir.clone();
+        let discovery = run_blocking(DISCOVERY_OPERATION, move || {
+            repository_link_discovery(&discovery_dir, &discovery_dir)
+        })
+        .await?;
+        let remote_name = linked_remote_name(&discovery, &linked, proposal.remote_name)?;
+        let remote_ref = format!("{REMOTE_REF_PREFIX}/{remote_name}/{}", proposal.head_branch);
         let git_dir = canonical_git_dir.clone();
         let snapshot = run_blocking(SNAPSHOT_OPERATION, move || {
             snapshot_remote_branch_review_at(&git_dir, remote_ref)

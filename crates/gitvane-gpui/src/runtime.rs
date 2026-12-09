@@ -29,7 +29,7 @@ use gitvane_core::issue_intake::{
 };
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
-use gitvane_core::multiplan_pull_request::PlannedPullRequest;
+use gitvane_core::multiplan_pull_request::prepare_multiplan_pull_request;
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
@@ -985,8 +985,16 @@ impl RepositoryRuntime {
             )
             .await?;
             let path = std::path::PathBuf::from(&target.repository_path);
-            let planned = PlannedPullRequest::resolve(&store, target, None).await?;
-            let prepared = planned.prepare(&store, None, None, String::new(), false).await?;
+            let prepared = prepare_multiplan_pull_request(
+                &store,
+                target,
+                None,
+                |_| Ok(None),
+                None,
+                String::new(),
+                false,
+            )
+            .await?;
             prepared
                 .create(&store, |operation| {
                     session.stack_mutation(path, MutationInterruption::Unsupported, operation)

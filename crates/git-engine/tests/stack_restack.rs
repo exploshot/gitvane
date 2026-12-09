@@ -9484,7 +9484,6 @@ fn scenario_with_parent_advanced_past_recorded_fork(name: &str) -> (Scenario, Oi
         ADVANCED_PARENT_CONTENT,
     );
     let rebased_b = branch_commit(repo, BRANCH_B, advanced_parent);
-    let rebased_c = branch_commit(repo, BRANCH_C, rebased_b);
     let mut stack = scenario.validated.stack().clone();
     for node in stack.nodes.iter_mut() {
         node.tip_oid = tip(repo, &node.branch_name).to_string();
@@ -9494,7 +9493,7 @@ fn scenario_with_parent_advanced_past_recorded_fork(name: &str) -> (Scenario, Oi
     let originals = vec![
         (BRANCH_A.to_string(), advanced_parent),
         (BRANCH_B.to_string(), rebased_b),
-        (BRANCH_C.to_string(), rebased_c),
+        (BRANCH_C.to_string(), scenario.original(BRANCH_C)),
     ];
     scenario.validated = validated;
     scenario.originals = originals;

@@ -159,14 +159,14 @@ fn agent_digest(
 ) -> Option<AgentReviewDigest> {
     let mut current =
         reports.into_iter().filter(|report| report.source_revision_oid == record.revision_oid);
-    let newest = current.next()?;
-    let (api_audit, dependency_audit) = (newest.api_audit.clone(), newest.dependency_audit.clone());
+    let LocalAgentReviewReport { api_audit, dependency_audit, suggestions: newest, .. } =
+        current.next()?;
     Some(AgentReviewDigest {
         api_audit,
         dependency_audit,
-        suggestions: std::iter::once(newest)
-            .chain(current)
-            .flat_map(|report| report.suggestions)
+        suggestions: newest
+            .into_iter()
+            .chain(current.flat_map(|report| report.suggestions))
             .filter(|suggestion| {
                 matches!(suggestion.state, LocalAgentSuggestionState::Pending)
                     && suggestion.source_revision_oid == record.revision_oid

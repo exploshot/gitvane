@@ -14,7 +14,7 @@ use gitvane_gpui::copy::{
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
 use gitvane_gpui::managed::ManagedBackend;
-use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
+use gitvane_gpui::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use gitvane_gpui::molecules::requested_decorations;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::quit::{self, QuitGate};
@@ -24,12 +24,13 @@ use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::theme::{self, TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
 use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
-use gpui::{App, AppContext, TitlebarOptions, WindowOptions, point, px};
+use gpui::{App, AppContext, AsyncApp, TitlebarOptions, WindowOptions, point, px};
 use gpui_platform::application;
 use providers::transport::SpendCaller;
+use shared_errors::Error;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::open_app_sql_store;
-use workspace_runtime::agent_bus::{BUS_RETENTION_SWEEP_INTERVAL, BusService};
+use workspace_runtime::agent_bus::{BUS_RETENTION_SWEEP_INTERVAL, BusReconcileReport, BusService};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::descriptor_limit::raise_descriptor_limit;
@@ -47,6 +48,7 @@ const STAGE_REMOTE: &str = "remote runtime failed";
 const STAGE_PROVIDERS: &str = "provider environment failed";
 const STAGE_SETTINGS: &str = "application settings failed";
 const STAGE_SESSION: &str = "dashboard session failed";
+const BUS_RETENTION_SWEEP_FAILED: &str = "Agent message retention sweep failed";
 const STAGE_WINDOW: &str = "window creation failed";
 
 fn startup_profile() -> RecentRepositoryProfile {
@@ -128,12 +130,19 @@ fn main() {
     }
     let (retention_stop, retention_stopped) = tokio::sync::watch::channel(false);
     let sweeping = bus.clone();
+    let (sweep_failures, mut sweep_failure_inbox) = tokio::sync::mpsc::unbounded_channel();
+    let sweep_report: BusReconcileReport = Arc::new(move |error: &Error| {
+        if let Err(lost) = sweep_failures.send(error.to_string()) {
+            tracing::warn!(%lost, "bus retention sweep failure could not be reported");
+        }
+    });
     handle.spawn(async move {
         let _retention_stop = retention_stop;
-        if let Err(error) =
-            sweeping.run_retention_sweeps(BUS_RETENTION_SWEEP_INTERVAL, retention_stopped).await
+        if let Err(error) = sweeping
+            .run_retention_sweeps(BUS_RETENTION_SWEEP_INTERVAL, retention_stopped, &sweep_report)
+            .await
         {
-            tracing::warn!(%error, "bus retention sweep stopped");
+            sweep_report(&error);
         }
     });
     let settings_store = Arc::clone(&store);
@@ -206,6 +215,13 @@ fn main() {
         };
         let opened = cx.open_window(options, |window, cx| {
             let messages = cx.new(|_| MessageCentre::new());
+            let sweep_messages = messages.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while let Some(detail) = sweep_failure_inbox.recv().await {
+                    deliver_from_task(&sweep_messages, BUS_RETENTION_SWEEP_FAILED, Some(detail), cx);
+                }
+            })
+            .detach();
             WindowBoundsSaver::new(window_store, messages.clone(), restore).attach(window, cx);
             if let Err(error) = restored_window {
                 let detail = Some(error.to_string());

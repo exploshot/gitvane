@@ -36,7 +36,6 @@ pub const BUS_RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(3_600);
 pub const BUS_STARTUP_EXPIRY_BATCH: u32 = 256;
 pub const BUS_MAX_IDEMPOTENCY_KEY_BYTES: usize = 128;
 pub const BUS_MAX_ID_BYTES: usize = 256;
-pub const OVERLAP_GENERATION_CHANGED_EVENT: &str = "worktree-overlap-generation-changed";
 pub const AGENT_BUS_RECONCILE_FAILED_EVENT: &str = "agent-bus-reconcile-failed";
 pub const BUS_RECONCILE_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(250);
 pub const BUS_RECONCILE_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(8);
@@ -627,6 +626,7 @@ impl BusService {
         &self,
         interval: Duration,
         mut stopped: watch::Receiver<bool>,
+        report: &BusReconcileReport,
     ) -> Result<()> {
         if interval.is_zero() {
             return Err(reject(AgentBusRejection::InvalidReference));
@@ -638,7 +638,11 @@ impl BusService {
                 return Ok(());
             }
             tokio::select! {
-                _ = ticks.tick() => { self.sweep_retention().await?; }
+                _ = ticks.tick() => {
+                    if let Err(error) = self.sweep_retention().await {
+                        report(&error);
+                    }
+                }
                 changed = stopped.changed() => {
                     changed.map_err(|_| storage_error())?;
                 }

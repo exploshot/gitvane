@@ -534,7 +534,7 @@ impl AppShell {
             AgentsView::new(flow_backend, agent_run_backend, agents_messages, agents_jobs, cx)
         });
         cx.observe(&agents, |this, agents, cx| {
-            let active = agents.read(cx).active_run_count();
+            let active = agents.read(cx).active_run_ids();
             if let Some(settings) = this.settings.clone() {
                 settings.update(cx, |settings, cx| settings.agent_runs_changed(active, cx));
             }

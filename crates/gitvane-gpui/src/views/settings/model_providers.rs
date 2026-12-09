@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gitvane_core::model_providers::{ModelProviderLoginPhase, ModelProviderLoginStatus};
@@ -53,7 +54,7 @@ impl LoginEnd {
 pub(super) struct ModelProvidersState {
     form: ModelForm,
     generation: u64,
-    active_runs: usize,
+    active_runs: HashSet<AgentRunId>,
     pub(super) busy: ModelBusy,
     menu: Option<String>,
 }
@@ -322,10 +323,11 @@ impl SettingsView {
         Some(backend.load(ManagedPage::ModelProviders, None, SettingScope::Global))
     }
 
-    pub(crate) fn agent_runs_changed(&mut self, active: usize, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.models.active_runs, active) == active {
+    pub(crate) fn agent_runs_changed(&mut self, active: HashSet<AgentRunId>, cx: &mut Context<Self>) {
+        if self.models.active_runs == active {
             return;
         }
+        self.models.active_runs = active;
         let generation = self.models.generation;
         let Some(loading) = self.model_refresh_load(generation) else {
             return;

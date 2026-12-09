@@ -1078,6 +1078,14 @@ impl AgentRunsModel {
         self.runs.iter().filter(|run| RunGroup::of(run.state) != RunGroup::Finished).count()
     }
 
+    pub fn active_ids(&self) -> HashSet<AgentRunId> {
+        self.runs
+            .iter()
+            .filter(|run| RunGroup::of(run.state) != RunGroup::Finished)
+            .map(|run| run.id)
+            .collect()
+    }
+
     pub fn usage_text(&self) -> Option<String> {
         let Some(RepositoryAgentRunStatsOutcome::Ready(stats)) = &self.stats else {
             return None;

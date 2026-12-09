@@ -22,9 +22,9 @@ use crate::jobs::retry_superseded;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AccountViews, CardMove, CiInsightsBody, ComparisonView, EscapeStep, HighlightStep, PrDensity,
-    PrFacet, PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestCommand, PullRequestKey, PullRequestStateFilter, RepositoryPullRequestsAction,
+    AccountViews, CardMove, ComparisonView, EscapeStep, HighlightStep, PrDensity, PrFacet,
+    PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand,
+    PullRequestKey, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
     sync_outcome,
 };
@@ -752,7 +752,7 @@ impl RepositoryView {
             self.messages.clone(),
             loading,
             cx,
-            move |view, outcome, cx| match outcome.and_then(CiInsightsBody::from_insights) {
+            move |view, outcome, cx| match outcome {
                 Ok(body) => view.repository_pull_requests.apply_ci(number, body),
                 Err(error) => {
                     view.repository_pull_requests.fail_ci(number);

@@ -2018,7 +2018,7 @@ impl ReviewView {
                 if view.ci_generation != generation {
                     return;
                 }
-                match outcome.and_then(CiInsightsBody::from_insights) {
+                match outcome {
                     Ok(body) => view.ci = Some(body),
                     Err(error) => {
                         view.ci = None;

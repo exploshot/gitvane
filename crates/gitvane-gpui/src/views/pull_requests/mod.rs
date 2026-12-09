@@ -554,7 +554,7 @@ impl PullRequestPanel {
                 if panel.selected.as_deref() != Some(key.as_str()) {
                     return;
                 }
-                match outcome.and_then(CiInsightsBody::from_insights) {
+                match outcome {
                     Ok(body) => panel.ci = Some(body),
                     Err(error) => {
                         panel.ci = None;

@@ -22,7 +22,6 @@ const REFUSED_DESTINATIONS: [&str; 7] = [
 const ALLOWED_DESTINATION: &str = "refs/heads/*:refs/remotes/bundle/*";
 
 struct Pair {
-    source: String,
     target: String,
     file: String,
 }
@@ -38,7 +37,7 @@ fn pair(name: &str) -> Pair {
     let source = source.to_str().unwrap().to_owned();
     let request = BundleCreateRequest { file: file.clone(), revisions: Vec::new(), all: true };
     bundle_create(&source, &request, LOCAL).unwrap();
-    Pair { source, target: target.to_str().unwrap().to_owned(), file }
+    Pair { target: target.to_str().unwrap().to_owned(), file }
 }
 
 fn fetch(pair: &Pair, refspec: &str) -> Result<(), Error> {

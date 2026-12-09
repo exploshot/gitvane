@@ -35,6 +35,7 @@ const REMOTE_FILE: &str = "library.txt";
 const REMOTE_FIRST: &str = "first\n";
 const REMOTE_SECOND: &str = "second\n";
 const REMOTE_REF: &str = "HEAD";
+const CONFIGURED_REMOTE: &str = "subtree-origin";
 const PUSH_BRANCH: &str = "split-target";
 const PUSH_BRANCH_REF: &str = "refs/heads/split-target";
 const FIRST_COMMIT: &str = "first remote commit";
@@ -487,6 +488,30 @@ fn subtree_push_publishes_the_prefix_history_to_a_file_remote_branch() {
     let tip = destination.find_reference(PUSH_BRANCH_REF).unwrap().peel_to_commit().unwrap();
     assert_eq!(tip.id().to_string(), commit);
     assert!(tip.tree().unwrap().get_name(REMOTE_FILE).is_some());
+}
+
+#[test]
+fn subtree_push_accepts_a_configured_remote_name() {
+    let remote = remote_repository();
+    let parent = common::repository();
+    let mut config = parent.repo.config().unwrap();
+    config.set_str("user.name", common::AUTHOR).unwrap();
+    config.set_str("user.email", common::EMAIL).unwrap();
+    drop(config);
+    let url = remote.path.to_str().unwrap();
+    let (exit, added) = json_in(&parent.path, ["subtree", "add", SUBTREE_PREFIX, url, REMOTE_REF]);
+    assert_eq!(exit, 0, "{added}");
+
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    parent.repo.remote(CONFIGURED_REMOTE, destination_directory.path().to_str().unwrap()).unwrap();
+
+    let (exit, pushed) = json_in(
+        &parent.path,
+        ["subtree", "push", "--prefix", SUBTREE_PREFIX, CONFIGURED_REMOTE, "--branch", PUSH_BRANCH],
+    );
+    assert_eq!(exit, 0, "{pushed}");
+    assert!(destination.find_reference(PUSH_BRANCH_REF).is_ok());
 }
 
 #[test]

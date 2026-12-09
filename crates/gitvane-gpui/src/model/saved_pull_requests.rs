@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gitvane_core::dashboard_pull_requests::{DashboardPullRequestFilter, dashboard_default_filter};
 use serde_json::Value;
@@ -37,7 +37,8 @@ pub struct SavedViewEntry {
 pub struct SavedSnapshot {
     pub filters: Vec<SavedPrInboxFilterDto>,
     pub rejected_filters: Vec<SavedPrInboxFilterRejectionDto>,
-    pub account_id: Option<String>,
+    pub accounts: Vec<String>,
+    pub owners: HashMap<String, String>,
     pub views: Vec<SavedViewEntry>,
     pub rejected_views: Vec<SavedPrViewRejectionDto>,
     pub views_truncated: bool,
@@ -672,7 +673,18 @@ impl SavedPullRequests {
     }
 
     pub fn account_id(&self) -> Option<&str> {
-        self.snapshot.account_id.as_deref()
+        self.snapshot.accounts.first().map(String::as_str)
+    }
+
+    pub fn account_for_view(&self, id: Option<&str>) -> Option<&str> {
+        match id {
+            Some(id) => self.snapshot.owners.get(id).map(String::as_str),
+            None => self.account_id(),
+        }
+    }
+
+    pub fn editing_view_id(&self) -> Option<&str> {
+        self.editor.as_ref().and_then(|editor| editor.id.as_deref())
     }
 
     pub fn focused(&self) -> Option<SavedField> {
@@ -762,30 +774,48 @@ impl SavedPullRequests {
             let row = SavedRow { editable, ..SavedRow::rejected(&rejected.id, &rejected.name) };
             (rejected.sort_order, row)
         });
-        let mut ordered: Vec<(i32, SavedRow)> = evaluable.chain(rejected).collect();
-        ordered.sort_by(|(left_order, left), (right_order, right)| {
-            left_order.cmp(right_order).then_with(|| left.id.cmp(&right.id))
+        let mut ordered: Vec<(usize, i32, SavedRow)> = evaluable
+            .chain(rejected)
+            .map(|(order, row)| (self.owner_rank(&row.id), order, row))
+            .collect();
+        ordered.sort_by(|(left_rank, left_order, left), (right_rank, right_order, right)| {
+            left_rank
+                .cmp(right_rank)
+                .then_with(|| left_order.cmp(right_order))
+                .then_with(|| left.id.cmp(&right.id))
         });
-        let reorderable = self.reorderable(ordered.len());
-        let last = ordered.len().saturating_sub(1);
+        let reorderable = !self.snapshot.views_truncated;
+        let ranks: Vec<usize> = ordered.iter().map(|(rank, ..)| *rank).collect();
         ordered
             .into_iter()
             .enumerate()
-            .map(|(index, (_, row))| SavedRow {
-                can_move_up: reorderable && index > 0,
-                can_move_down: reorderable && index < last,
+            .map(|(index, (rank, _, row))| SavedRow {
+                can_move_up: reorderable
+                    && index.checked_sub(1).is_some_and(|before| ranks.get(before) == Some(&rank)),
+                can_move_down: reorderable && ranks.get(index + 1) == Some(&rank),
                 ..row
             })
             .collect()
     }
 
-    fn reorderable(&self, count: usize) -> bool {
-        self.snapshot.account_id.is_some() && !self.snapshot.views_truncated && count > 1
+    fn owner_rank(&self, view_id: &str) -> usize {
+        self.snapshot
+            .owners
+            .get(view_id)
+            .and_then(|owner| self.snapshot.accounts.iter().position(|account| account == owner))
+            .unwrap_or(self.snapshot.accounts.len())
     }
 
     pub fn moved_order(&self, id: &str, direction: ViewMove) -> Result<Vec<String>> {
-        let mut ids: Vec<String> = self.view_rows().into_iter().map(|row| row.id).collect();
-        if !self.reorderable(ids.len()) {
+        let owner =
+            self.snapshot.owners.get(id).ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?;
+        let mut ids: Vec<String> = self
+            .view_rows()
+            .into_iter()
+            .map(|row| row.id)
+            .filter(|candidate| self.snapshot.owners.get(candidate) == Some(owner))
+            .collect();
+        if self.snapshot.views_truncated || ids.len() < 2 {
             return Err(invalid(copy::SAVED_NOT_REORDERABLE));
         }
         let from = ids

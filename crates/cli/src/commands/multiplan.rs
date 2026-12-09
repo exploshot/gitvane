@@ -1,7 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use gitvane_core::multiplan_pull_request::{

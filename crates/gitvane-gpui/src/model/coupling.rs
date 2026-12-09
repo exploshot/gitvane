@@ -21,18 +21,18 @@ fn warning(summary: String, detail: Vec<String>) -> Notice {
 }
 
 fn unavailable() -> Vec<Notice> {
-    vec![warning(copy::COUPLING_UNAVAILABLE.to_owned(), Vec::new())]
+    vec![Notice::line(MessageSeverity::Warning, copy::COUPLING_UNAVAILABLE)]
 }
 
 fn selection_limit(selected: usize, limit: usize) -> Vec<Notice> {
-    vec![warning(
-        format!(
+    vec![Notice::line(
+        MessageSeverity::Warning,
+        &format!(
             "{}{selected}{}{limit}{}",
             copy::COUPLING_SELECTION_LEAD,
             copy::COUPLING_SELECTION_MID,
             copy::COUPLING_SELECTION_TAIL
         ),
-        Vec::new(),
     )]
 }
 
@@ -57,15 +57,15 @@ pub fn coupling_notices(paths: &[String], report: &CouplingReport) -> Vec<Notice
             missing
                 .iter()
                 .map(|relation| {
-                    warning(
-                        format!(
+                    Notice::line(
+                        MessageSeverity::Warning,
+                        &format!(
                             "{}{}{}{}",
                             relation.path,
                             copy::COUPLING_COMPANION_MID,
                             relation.companion,
                             copy::COUPLING_COMMIT_TAIL
                         ),
-                        Vec::new(),
                     )
                 })
                 .chain((!unobserved_paths.is_empty()).then(|| unobserved(unobserved_paths)))

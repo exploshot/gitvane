@@ -589,24 +589,24 @@ impl ProviderReviewModel {
         self.threads.get(index).ok_or_else(thread_write_unavailable)
     }
 
-    pub fn write_key(&self, write: &ThreadWrite) -> Result<WriteKey> {
+    pub fn write_key(&self, write: &ThreadWrite) -> Result<Option<WriteKey>> {
         let thread_key = |index: usize| {
             self.thread_at(index)?
                 .id
                 .clone()
-                .map(WriteKey::Thread)
+                .map(|id| Some(WriteKey::Thread(id)))
                 .ok_or_else(thread_write_unavailable)
         };
         match write {
-            ThreadWrite::Reply { thread_id, .. } => Ok(WriteKey::Thread(thread_id.clone())),
+            ThreadWrite::Reply { thread_id, .. } => Ok(Some(WriteKey::Thread(thread_id.clone()))),
             ThreadWrite::Resolve { thread } => thread_key(*thread),
             ThreadWrite::Delete(at) | ThreadWrite::React(at, _) | ThreadWrite::Minimize(at, _) => {
                 thread_key(at.thread)
             }
             ThreadWrite::SubmitPending(_)
             | ThreadWrite::DeletePending
-            | ThreadWrite::EditPending { .. } => Ok(WriteKey::Pending),
-            _ => Ok(WriteKey::Other),
+            | ThreadWrite::EditPending { .. } => Ok(Some(WriteKey::Pending)),
+            _ => Ok(None),
         }
     }
 

@@ -7,9 +7,10 @@ use shared_errors::Error;
 use shared_types::provider::{ProviderAccountListing, ProviderKind};
 use shared_types::pull_request_inbox::{
     PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxFilter, PrInboxListRequest,
-    PrInboxPage, PrInboxPollOutcome, PrInboxRow, PrInboxStaleReason, PrInboxSyncSummary,
+    PrInboxPage, PrInboxPollOutcome, PrInboxRow, PrInboxStaleReason, PrInboxStateCounts,
+    PrInboxSyncSummary,
 };
-use shared_types::{PR_INBOX_LIST_LIMIT, PrTeamMembershipStatus};
+use shared_types::{PR_INBOX_LIST_LIMIT, PrQueryState, PrTeamMembershipStatus};
 
 use crate::pr_fact_refresh::FactRefreshEmitter;
 use crate::provider_commands::{change_request_browser_url, repository_browser_url};
@@ -158,6 +159,7 @@ impl DashboardPullRequestCounts {
 #[derive(Debug, Clone)]
 pub struct DashboardPullRequests {
     pub counts: DashboardPullRequestCounts,
+    pub state_counts: PrInboxStateCounts,
     pub groups: Vec<DashboardPullRequestGroup>,
     pub account_identities: HashMap<String, DashboardAccountIdentity>,
     pub shows_account_login: bool,
@@ -179,6 +181,7 @@ impl DashboardPullRequests {
             review_requested: review_requested.review_requested_count,
             authored: review_requested.authored_count,
         };
+        let state_counts = review_requested.state_counts;
         let pages = [review_requested, authored];
         let needs_initial_sweep = needs_initial_sweep(&pages);
         let groups = DASHBOARD_PULL_REQUEST_BUCKETS
@@ -198,6 +201,7 @@ impl DashboardPullRequests {
             .collect();
         Ok(Self {
             counts,
+            state_counts,
             groups,
             account_identities,
             shows_account_login: listing.accounts.len() >= DASHBOARD_ACCOUNT_LOGIN_MIN_ACCOUNTS,
@@ -221,10 +225,12 @@ pub fn dashboard_default_filter() -> PrInboxFilter {
 
 pub fn dashboard_inbox_request(
     bucket: PrInboxBucket,
+    state: &PrQueryState,
     filter: &PrInboxFilter,
 ) -> PrInboxListRequest {
     PrInboxListRequest {
         bucket,
+        state: state.clone(),
         filter: filter.clone(),
         limit: DASHBOARD_PULL_REQUEST_FETCH_LIMIT,
         provider_account_id: None,
@@ -257,6 +263,7 @@ pub fn status_notice(
 
 pub async fn load_dashboard_pull_requests(
     environment: &ProviderEnvironment,
+    state: &PrQueryState,
     filter: &PrInboxFilter,
 ) -> Result<DashboardPullRequests, Error> {
     let provider = environment.provider().as_ref();
@@ -265,7 +272,7 @@ pub async fn load_dashboard_pull_requests(
         list_pull_request_inbox_service(
             provider,
             store,
-            dashboard_inbox_request(bucket, filter),
+            dashboard_inbox_request(bucket, state, filter),
             &SystemClock,
         )
     };

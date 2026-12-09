@@ -12,9 +12,10 @@ use review_analysis::{
 };
 use shared_errors::Error;
 use shared_types::{
-    DiffFile, InboxRanking, PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxRow, ReviewAnalysisManifest,
-    ReviewAnalysisPage, ReviewAnalysisScope, ReviewFile, ReviewFileLineCoverage, ReviewNodeId,
-    ReviewOrderRules, ReviewRepositoryProgress, WorkspaceReview,
+    DiffFile, InboxRanking, PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxRow, PrQueryState,
+    ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewFile,
+    ReviewFileLineCoverage, ReviewNodeId, ReviewOrderRules, ReviewRepositoryProgress,
+    WorkspaceReview,
 };
 use workspace_runtime::pull_request_inbox_sweep::PR_INBOX_BUCKETS;
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
@@ -752,6 +753,7 @@ pub async fn rank_pull_request_inbox(
             .list_pull_request_inbox(
                 ids.clone(),
                 bucket.into(),
+                PrQueryState::Open,
                 every_bucket_filter(),
                 PR_INBOX_LIST_LIMIT,
             )

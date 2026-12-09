@@ -4,7 +4,10 @@ use std::pin::Pin;
 use std::sync::{Arc, Weak};
 
 use shared_errors::Error;
-use shared_types::{MAX_PR_INBOX_PAGES_PER_BUCKET, PrInboxBucket, PrTeamMembershipStatus};
+use shared_types::{
+    DASHBOARD_RECENT_PR_MAX_PAGES, MAX_PR_INBOX_PAGES_PER_BUCKET, PR_INBOX_STATE_SCOPES,
+    PrInboxBucket, PrInboxStateScope, PrTeamMembershipStatus,
+};
 use store::{
     PullRequestInboxObservation, PullRequestInboxState, PullRequestInboxSweepOutcome,
     PullRequestSyncFailure, RecordId, SqlStore,
@@ -50,7 +53,7 @@ pub enum InboxFetch<C> {
 pub trait InboxPageSource: Send + Sync {
     type Cursor: Send;
 
-    fn first_cursor(&self, bucket: PrInboxBucket) -> Self::Cursor;
+    fn first_cursor(&self, bucket: PrInboxBucket, scope: PrInboxStateScope) -> Self::Cursor;
 
     fn fetch_page(
         &self,
@@ -58,7 +61,12 @@ pub trait InboxPageSource: Send + Sync {
         cursor: Self::Cursor,
     ) -> InboxFetchFuture<'_, Self::Cursor>;
 
-    fn verify_next(&self, next: &Self::Cursor, bucket: PrInboxBucket) -> Result<(), Error>;
+    fn verify_next(
+        &self,
+        next: &Self::Cursor,
+        bucket: PrInboxBucket,
+        scope: PrInboxStateScope,
+    ) -> Result<(), Error>;
 
     fn classify_failure(&self, error: &Error) -> PullRequestSyncFailure;
 
@@ -208,8 +216,8 @@ async fn walk_bucket<S: InboxPageSource>(
     applied: &mut usize,
     changed_remote_ids: &mut Vec<String>,
 ) -> Result<PullRequestInboxSweepOutcome, Error> {
-    let mut cursor = source.first_cursor(bucket);
-    for _ in 0..MAX_PR_INBOX_PAGES_PER_BUCKET {
+    let mut cursor = source.first_cursor(bucket, sweep.scope);
+    for _ in 0..page_bound(sweep.scope) {
         let fetched = match source.fetch_page(bucket, cursor).await {
             Ok(fetched) => fetched,
             Err(error) => {
@@ -235,7 +243,7 @@ async fn walk_bucket<S: InboxPageSource>(
         let Some(next) = page.next else {
             return Ok(PullRequestInboxSweepOutcome::Complete);
         };
-        if let Err(error) = source.verify_next(&next, bucket) {
+        if let Err(error) = source.verify_next(&next, bucket, sweep.scope) {
             return Ok(PullRequestInboxSweepOutcome::Failed(source.classify_failure(&error)));
         }
         cursor = next;
@@ -243,15 +251,23 @@ async fn walk_bucket<S: InboxPageSource>(
     Ok(PullRequestInboxSweepOutcome::Truncated)
 }
 
+fn page_bound(scope: PrInboxStateScope) -> u32 {
+    match scope {
+        PrInboxStateScope::Open => MAX_PR_INBOX_PAGES_PER_BUCKET,
+        PrInboxStateScope::Recent => DASHBOARD_RECENT_PR_MAX_PAGES,
+    }
+}
+
 async fn sweep_bucket<S: InboxPageSource>(
     store: &SqlStore,
     account: &RecordId,
     source: &S,
     bucket: PrInboxBucket,
+    scope: PrInboxStateScope,
     now: &(dyn Fn() -> Result<i64, Error> + Send + Sync),
 ) -> Result<BucketSweep, Error> {
     let sweep =
-        store.begin_pull_request_inbox_sweep(account.clone(), bucket.into(), now()?).await?;
+        store.begin_pull_request_inbox_sweep(account.clone(), bucket.into(), scope, now()?).await?;
     let previous_status = sweep.previous_status;
     let previous_failure = sweep.previous_failure.clone();
     let mut applied = 0;
@@ -276,9 +292,11 @@ pub async fn sweep_account<S: InboxPageSource>(
     source: &S,
     now: &(dyn Fn() -> Result<i64, Error> + Send + Sync),
 ) -> Result<Vec<BucketSweep>, Error> {
-    let mut sweeps = Vec::with_capacity(PR_INBOX_BUCKETS.len());
-    for bucket in PR_INBOX_BUCKETS {
-        sweeps.push(sweep_bucket(store, account, source, bucket, now).await?);
+    let mut sweeps = Vec::with_capacity(PR_INBOX_BUCKETS.len() * PR_INBOX_STATE_SCOPES.len());
+    for scope in PR_INBOX_STATE_SCOPES {
+        for bucket in PR_INBOX_BUCKETS {
+            sweeps.push(sweep_bucket(store, account, source, bucket, scope, now).await?);
+        }
     }
     Ok(sweeps)
 }
@@ -290,8 +308,14 @@ pub async fn record_account_failure(
     now: &(dyn Fn() -> Result<i64, Error> + Send + Sync),
 ) -> Result<(), Error> {
     for bucket in PR_INBOX_BUCKETS {
-        let sweep =
-            store.begin_pull_request_inbox_sweep(account.clone(), bucket.into(), now()?).await?;
+        let sweep = store
+            .begin_pull_request_inbox_sweep(
+                account.clone(),
+                bucket.into(),
+                PrInboxStateScope::Open,
+                now()?,
+            )
+            .await?;
         store
             .finish_pull_request_inbox_sweep(
                 sweep,

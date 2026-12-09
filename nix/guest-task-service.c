@@ -2755,6 +2755,14 @@ static int execute(int channel, const struct task *task, int input_channel)
         }
         if (protected_bundle < 0
             || (task->agent_overlay && drop_agent_capabilities(diagnostic) != 0)) {
+            report_step_to(diagnostic, "agent mount isolation failed");
+            if (task->agent_overlay) {
+                send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
+                    ack_started_ms + ack_timeout_ms(task));
+                close(channel);
+            }
+            _exit(126);
+        }
         if (task->preview && prepare_preview_workspace() != 0) { _exit(126); }
         if (task->setup && prepare_setup_workspace(task) != 0) { _exit(126); }
         if (task->preview || task->setup) {

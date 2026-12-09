@@ -270,8 +270,6 @@ pub fn commit_row(
     let focus = handlers.focus;
     let moved = handlers.moved;
     let drag_label = SharedString::from(drag_line(reorder));
-    let armed = Rc::new(Cell::new(false));
-    let arm = Rc::clone(&armed);
     let reorder_drop = handlers.reorder;
     let name = copy::commit_row_name(&view.short, &view.summary, &view.author);
     graph_row_states(
@@ -293,19 +291,22 @@ pub fn commit_row(
     .h_full()
     .on_hover(move |hovered, window, cx| focus(hovered, window, cx))
     .on_mouse_move(move |event, window, cx| moved(event, window, cx))
-    .on_mouse_down(MouseButton::Left, move |event, _, _| {
-        arm.set(event.modifiers.control || event.modifiers.platform);
-    })
-    .on_drag(CommitDrag { sha: view.sha.clone(), armed }, move |_, _, _, cx| {
-        cx.new(|_| DragPreview { label: drag_label.clone() })
+    .on_drag(CommitDrag { sha: view.sha.clone() }, move |_, _, window, cx| {
+        let label =
+            if window.modifiers().platform { drag_label.clone() } else { SharedString::default() };
+        cx.new(|_| DragPreview { label })
     })
     .when(reorder.is_none(), |element| {
-        element.drag_over::<CommitDrag>(|style, drag, _, _| {
-            if drag.armed.get() { style.bg(theme::palette().accent_bg.rgba()) } else { style }
+        element.drag_over::<CommitDrag>(|style, _, window, _| {
+            if window.modifiers().platform {
+                style.bg(theme::palette().accent_bg.rgba())
+            } else {
+                style
+            }
         })
     })
     .on_drop::<CommitDrag>(move |drag, window, cx| {
-        if drag.armed.get() {
+        if window.modifiers().platform {
             reorder_drop(drag, window, cx)
         }
     })

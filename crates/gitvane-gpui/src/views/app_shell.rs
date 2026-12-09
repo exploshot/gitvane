@@ -837,6 +837,9 @@ impl AppShell {
     fn select_page(&mut self, page: ShellPage, cx: &mut Context<Self>) {
         if page != ShellPage::Settings {
             self.history.record(page);
+            if let Some(settings) = &self.settings {
+                settings.update(cx, |settings, cx| settings.leave(cx));
+            }
         }
         self.navigation.select(page);
         self.show_page(cx);

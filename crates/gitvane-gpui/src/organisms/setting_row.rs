@@ -36,7 +36,7 @@ pub struct SettingRowHost<'a> {
 
 pub type BeginEditHandler = Rc<dyn Fn(&'static str, &mut App)>;
 pub type TypedEditHandler = Rc<dyn Fn(&'static str, String, &mut App)>;
-pub type HoverPreviewHandler = Rc<dyn Fn(&'static str, Option<String>, &mut App)>;
+pub type HoverPreviewHandler = Rc<dyn Fn(&'static str, &'static str, bool, &mut App)>;
 
 #[derive(Clone)]
 pub struct SettingRowHandlers {
@@ -87,7 +87,7 @@ fn hover_preview(
     value: &'static str,
 ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
     let handler = Rc::clone(handler);
-    move |hovered, _, cx| handler(key, hovered.then(|| value.to_owned()), cx)
+    move |hovered, _, cx| handler(key, value, *hovered, cx)
 }
 
 fn accent_color(id: Option<SettingId>, option: SettingChoice) -> Option<u32> {

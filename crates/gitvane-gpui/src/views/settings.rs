@@ -123,6 +123,7 @@ pub struct SettingsView {
     focus: FocusHandle,
     editing: Option<(&'static str, String)>,
     previewing: bool,
+    hover_owner: Option<&'static str>,
     danger_confirming: bool,
     recording: Option<&'static str>,
     focus_out: Option<Subscription>,
@@ -166,6 +167,7 @@ impl SettingsView {
             focus: cx.focus_handle(),
             editing: None,
             previewing: false,
+            hover_owner: None,
             danger_confirming: false,
             recording: None,
             focus_out: None,
@@ -273,8 +275,12 @@ impl SettingsView {
         }
     }
 
-    pub fn close(&mut self, cx: &mut Context<Self>) {
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.commit_editing(cx);
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.leave(cx);
         cx.emit(SettingsClosed);
     }
 
@@ -927,9 +933,21 @@ impl SettingsView {
         self.preview_draft(pending, cx);
     }
 
-    fn hover_preview(&mut self, key: &'static str, value: Option<String>, cx: &mut Context<Self>) {
-        if self.editing.is_none() {
-            self.preview_draft(value.map(|value| (key, value)), cx);
+    fn hover_preview(
+        &mut self,
+        key: &'static str,
+        value: &'static str,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editing.is_some() {
+            return;
+        }
+        if hovered {
+            self.preview_draft(Some((key, value.to_owned())), cx);
+            self.hover_owner = Some(value);
+        } else if self.hover_owner == Some(value) {
+            self.revert_preview(cx);
         }
     }
 
@@ -950,18 +968,23 @@ impl SettingsView {
             Ok(None) => self.revert_preview(cx),
             Err(error) => {
                 self.revert_preview(cx);
-                self.report(
-                    MessageKind::SettingsFailed,
-                    Some(key.to_owned()),
-                    copy::SETTINGS_NUMBER_REJECTED,
-                    copy::labelled(error, text),
-                    cx,
-                );
+                if let Error::SettingsEdit { reason, .. } = &error
+                    && !copy::is_incomplete_number(*reason)
+                {
+                    self.report(
+                        MessageKind::SettingsFailed,
+                        Some(key.to_owned()),
+                        copy::settings_rejection_summary(*reason),
+                        copy::labelled(error, text),
+                        cx,
+                    );
+                }
             }
         }
     }
 
     fn revert_preview(&mut self, cx: &mut Context<Self>) {
+        self.hover_owner = None;
         if std::mem::take(&mut self.previewing) {
             theme::revert_preview(cx);
         }
@@ -1031,7 +1054,7 @@ impl SettingsView {
                     self.report(
                         MessageKind::SettingsFailed,
                         Some(key.to_owned()),
-                        copy::SETTINGS_NUMBER_REJECTED,
+                        copy::settings_rejection_summary(reason),
                         copy::labelled(Error::SettingsEdit { key, reason }, text),
                         cx,
                     )
@@ -1223,8 +1246,8 @@ impl SettingsView {
             typer.update(cx, |view, cx| view.type_edit(key, text, cx))
         });
         let hoverer = view.clone();
-        let hover: HoverPreviewHandler = Rc::new(move |key, value, cx| {
-            hoverer.update(cx, |view, cx| view.hover_preview(key, value, cx))
+        let hover: HoverPreviewHandler = Rc::new(move |key, value, hovered, cx| {
+            hoverer.update(cx, |view, cx| view.hover_preview(key, value, hovered, cx))
         });
         let committer = view.clone();
         let commit: ActionHandler<()> =

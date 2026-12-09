@@ -43,6 +43,10 @@ pub const SETTINGS_RULE_EXAMPLE: &str = "A rule pairs files that belong together
 pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
 pub const SETTINGS_RULE_NONE: &str = "No rules yet. A rule tells the review which files belong together so they are read in sequence.";
 pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
+pub const SETTINGS_NUMBER_OUT_OF_RANGE: &str = "The number is outside the allowed range";
+pub const SETTINGS_NUMBER_NOT_PARSABLE: &str = "The value is not a number";
+pub const SETTINGS_ACCENT_INVALID: &str = "The accent is not one of the available colors";
+pub const SETTINGS_VALUE_MISSING: &str = "The setting has no stored value";
 pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Empty";
 pub const SETTINGS_NO_MATCHES: &str = "No settings match your search.";
 pub const SETTINGS_NO_REPOSITORY: &str = "Open a repository to edit its settings.";
@@ -387,6 +391,31 @@ fn without_suffix<'a>(text: &'a str, suffix: &str) -> Option<&'a str> {
     let split = text.len().checked_sub(suffix.len())?;
     let tail = text.get(split..)?;
     text.get(..split).filter(|_| tail.eq_ignore_ascii_case(suffix))
+}
+
+pub fn settings_rejection_summary(reason: SettingsEditRejection) -> &'static str {
+    match reason {
+        SettingsEditRejection::NumberOutOfRange | SettingsEditRejection::StoredNumberInvalid => {
+            SETTINGS_NUMBER_OUT_OF_RANGE
+        }
+        SettingsEditRejection::NumberNotParsable
+        | SettingsEditRejection::NumberNotWhole
+        | SettingsEditRejection::NumberUnitMismatch => SETTINGS_NUMBER_NOT_PARSABLE,
+        SettingsEditRejection::ValueKindMismatch => SETTINGS_ACCENT_INVALID,
+        SettingsEditRejection::StoredValueMissing => SETTINGS_VALUE_MISSING,
+        _ => SETTINGS_NUMBER_REJECTED,
+    }
+}
+
+pub fn is_incomplete_number(reason: SettingsEditRejection) -> bool {
+    matches!(
+        reason,
+        SettingsEditRejection::NumberOutOfRange
+            | SettingsEditRejection::StoredNumberInvalid
+            | SettingsEditRejection::NumberNotParsable
+            | SettingsEditRejection::NumberNotWhole
+            | SettingsEditRejection::NumberUnitMismatch
+    )
 }
 
 pub fn parse_number(bounds: NumberBounds, text: &str) -> Result<u64, SettingsEditRejection> {

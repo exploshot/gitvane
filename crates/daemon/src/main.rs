@@ -405,7 +405,10 @@ async fn serve_claimed(
     };
     runtime.work_started();
     let mut connections = JoinSet::new();
-    let outcome = serve_listener(runtime, &binding, &mut connections, stop).await;
+    let outcome = tokio::select! {
+        outcome = serve_listener(runtime, &binding, &mut connections, stop) => outcome,
+        never = build_window_tick::run(&binding) => match never {},
+    };
     run_host_task.abort();
     let connections_drained = owned_runtime::abort_and_join_connections(&mut connections).await;
     let drained = binding.shutdown_and_drain().await.map_err(owned_runtime::lifecycle);
@@ -456,12 +459,9 @@ async fn recover_agent_run_host(
         eprintln!("agent run host unavailable: {error}");
         return;
     }
-    let reconciler = async {
-        if let Err(error) = reconcile_peer_commits(&host).await {
-            eprintln!("{BUS_RECONCILER_UNAVAILABLE}: {error}");
-        }
-    };
-    tokio::join!(reconciler, build_window_tick::run(&host, &scope));
+    if let Err(error) = reconcile_peer_commits(&host).await {
+        eprintln!("{BUS_RECONCILER_UNAVAILABLE}: {error}");
+    }
 }
 
 async fn reconcile_peer_commits(host: &AgentRunHost) -> Result<()> {

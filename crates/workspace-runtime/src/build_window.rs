@@ -1,18 +1,18 @@
-use std::path::Path;
+use std::fmt;
 use std::sync::Arc;
 
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, Zoned};
 use shared_errors::{Error, MultiplanRejection, Result};
-use shared_types::flow::FlowExecution;
+use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::multiplan::{MultiplanBuildState, MultiplanBuildWindow, MultiplanPrStatus};
 
 use crate::flow_execution::FlowNodeRunner;
 use crate::multiplan;
 use crate::repository_scope::RepositoryScope;
 
-pub const BUILD_WINDOW_CONCURRENCY: usize = 1;
+const BUILD_WINDOW_CONCURRENCY: usize = 1;
 const CLOCK_SEPARATOR: char = ':';
 const CANDIDATE_START_DAYS_BACK: [i64; 2] = [0, 1];
 
@@ -21,6 +21,15 @@ pub struct DueBuildFailure {
     pub multiplan_id: String,
     pub pr_id: Option<String>,
     pub error: Error,
+}
+
+impl fmt::Display for DueBuildFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.pr_id {
+            Some(pr_id) => write!(formatter, "{} {}: {}", self.multiplan_id, pr_id, self.error),
+            None => write!(formatter, "{}: {}", self.multiplan_id, self.error),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -78,13 +87,16 @@ pub fn window_open_at_ms(window: &MultiplanBuildWindow, now_ms: i64) -> Result<b
     window_open(window, now)
 }
 
-pub async fn run_due_builds(
+pub async fn run_due_builds<F>(
     store: Arc<store::SqlStore>,
-    runner: Arc<dyn FlowNodeRunner>,
+    runner_for: &F,
     scope: &RepositoryScope,
     multiplan_id: &str,
     now: Timestamp,
-) -> Result<DueBuildReport> {
+) -> Result<DueBuildReport>
+where
+    F: Fn(&str) -> Result<Arc<dyn FlowNodeRunner>>,
+{
     let mut report = DueBuildReport::default();
     let snapshot = store::load_multiplan(&store, multiplan_id)?
         .ok_or(Error::Multiplan { reason: MultiplanRejection::NotFound })?;
@@ -102,7 +114,7 @@ pub async fn run_due_builds(
         if slots == 0 {
             break;
         }
-        let started = start_when_unbuilt(&store, &runner, scope, &snapshot, &build.pr_id).await;
+        let started = start_when_unbuilt(&store, runner_for, scope, &snapshot, &build.pr_id).await;
         match started {
             Ok(Some(execution)) => {
                 slots -= 1;
@@ -119,13 +131,20 @@ pub async fn run_due_builds(
     Ok(report)
 }
 
-async fn start_when_unbuilt(
+fn blocks_new_start(state: FlowExecutionState) -> bool {
+    !matches!(state, FlowExecutionState::Interrupted | FlowExecutionState::Unavailable)
+}
+
+async fn start_when_unbuilt<F>(
     store: &Arc<store::SqlStore>,
-    runner: &Arc<dyn FlowNodeRunner>,
+    runner_for: &F,
     scope: &RepositoryScope,
     snapshot: &shared_types::multiplan::MultiplanSnapshot,
     pr_id: &str,
-) -> Result<Option<FlowExecution>> {
+) -> Result<Option<FlowExecution>>
+where
+    F: Fn(&str) -> Result<Arc<dyn FlowNodeRunner>>,
+{
     let multiplan_id = &snapshot.multiplan.id;
     let pr = snapshot
         .prs
@@ -135,40 +154,41 @@ async fn start_when_unbuilt(
     let executions =
         store.list_multiplan_flow_executions(multiplan_id.clone(), pr.id.clone()).await?;
     let already_built = executions.iter().any(|execution| {
-        execution
-            .package
-            .multiplan_approval
-            .as_ref()
-            .is_some_and(|gate| gate.approved_content_hash == pr.content_hash)
+        blocks_new_start(execution.state)
+            && execution
+                .package
+                .multiplan_approval
+                .as_ref()
+                .is_some_and(|gate| gate.approved_content_hash == pr.content_hash)
     });
     if already_built {
         return Ok(None);
     }
-    let path = multiplan::repository_path(store, &pr.repository_id).await?;
-    scope.require_granted_repository_path(Path::new(&path))?;
-    let gate = multiplan::ready_build_gate(store, multiplan_id, &pr.key)?;
-    let package = multiplan::ready_build_package(store, &gate, path.clone()).await?;
-    let execution = multiplan::start_ready_build(
+    let execution = multiplan::start_approved_build(
         Arc::clone(store),
-        Arc::clone(runner),
-        gate,
-        path,
-        package.target_branch,
+        scope,
+        runner_for,
+        multiplan_id,
+        &pr.key,
+        &pr.repository_id,
         None,
     )
     .await?;
     Ok(Some(execution))
 }
 
-pub async fn run_all_due_builds(
+pub async fn run_all_due_builds<F>(
     store: Arc<store::SqlStore>,
-    runner: Arc<dyn FlowNodeRunner>,
+    runner_for: &F,
     scope: &RepositoryScope,
     now: Timestamp,
-) -> Result<DueBuildReport> {
+) -> Result<DueBuildReport>
+where
+    F: Fn(&str) -> Result<Arc<dyn FlowNodeRunner>>,
+{
     let mut report = DueBuildReport::default();
     for plan in store::list_multiplans(&store)? {
-        match run_due_builds(Arc::clone(&store), Arc::clone(&runner), scope, &plan.id, now).await {
+        match run_due_builds(Arc::clone(&store), runner_for, scope, &plan.id, now).await {
             Ok(mut outcome) => {
                 report.started.append(&mut outcome.started);
                 report.failures.append(&mut outcome.failures);

@@ -1498,6 +1498,7 @@ dependencies = [
  "git-engine",
  "git2",
  "gitvane-core",
+ "jiff",
  "providers-remote",
  "rustix",
  "serde",

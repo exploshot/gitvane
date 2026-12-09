@@ -202,9 +202,14 @@ impl Fixture {
 
     async fn tick(&self, runner: &Arc<Runner>, instant: &str) -> usize {
         let runner: Arc<dyn FlowNodeRunner> = Arc::clone(runner) as Arc<dyn FlowNodeRunner>;
-        let report = run_all_due_builds(Arc::clone(&self.store), runner, &self.scope, at(instant))
-            .await
-            .expect("tick");
+        let report = run_all_due_builds(
+            Arc::clone(&self.store),
+            &|_: &str| Ok(Arc::clone(&runner)),
+            &self.scope,
+            at(instant),
+        )
+        .await
+        .expect("tick");
         assert!(report.failures.is_empty());
         report.started.len()
     }

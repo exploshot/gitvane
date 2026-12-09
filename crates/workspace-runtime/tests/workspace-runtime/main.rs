@@ -28,6 +28,8 @@ mod author_round_trip;
 mod branch_hygiene;
 #[path = "../branch_integration_protocol.rs"]
 mod branch_integration_protocol;
+#[path = "../build_window.rs"]
+mod build_window;
 #[path = "../changelog.rs"]
 mod changelog;
 #[path = "../cherry_pick.rs"]

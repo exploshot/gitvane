@@ -29,7 +29,7 @@ use gpui_platform::application;
 use providers::transport::SpendCaller;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::open_app_sql_store;
-use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_bus::{BUS_RETENTION_SWEEP_INTERVAL, BusService};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::descriptor_limit::raise_descriptor_limit;
@@ -126,6 +126,16 @@ fn main() {
     if let Err(error) = tokio_runtime.block_on(bus.register_gui_human()) {
         fail(STAGE_BUS, error);
     }
+    let (retention_stop, retention_stopped) = tokio::sync::watch::channel(false);
+    let sweeping = bus.clone();
+    handle.spawn(async move {
+        let _retention_stop = retention_stop;
+        if let Err(error) =
+            sweeping.run_retention_sweeps(BUS_RETENTION_SWEEP_INTERVAL, retention_stopped).await
+        {
+            tracing::warn!(%error, "bus retention sweep stopped");
+        }
+    });
     let settings_store = Arc::clone(&store);
     let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session))
         .with_bus(bus)

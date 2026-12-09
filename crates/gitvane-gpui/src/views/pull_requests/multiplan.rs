@@ -6,7 +6,7 @@ use shared_types::multiplan::MultiplanAnalysis;
 
 use super::{PullRequestPanel, RepositoryActionRequested};
 use crate::copy;
-use crate::jobs::spawn_tracked;
+use crate::jobs::tracked_view;
 use crate::messages::{MessageKey, MessageKind};
 use crate::model::{
     AskAction, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover,
@@ -18,6 +18,8 @@ use crate::pull_requests::{
 };
 
 const PROGRAMME_SUMMARIES_GROUP: &str = "programme-summaries";
+
+tracked_view!(PullRequestPanel);
 
 impl PullRequestPanel {
     pub(super) fn multiplan_action(&mut self, action: MultiplanAction, cx: &mut Context<Self>) {
@@ -608,16 +610,6 @@ impl PullRequestPanel {
         self.messages.update(cx, |messages, cx| {
             messages.push_keyed(key, copy::MULTIPLAN_LIST_FAILED, Some(error.to_string()), cx)
         });
-    }
-
-    pub(super) fn spawn_tracked<T: 'static>(
-        &self,
-        label: &'static str,
-        work: impl Future<Output = Result<T>> + 'static,
-        cx: &mut Context<Self>,
-        settle: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
-    ) {
-        spawn_tracked(self.jobs.clone(), self.messages.clone(), Some(label), work, cx, settle);
     }
 
     fn spawn_multiplan<T: 'static>(

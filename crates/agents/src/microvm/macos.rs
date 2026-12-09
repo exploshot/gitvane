@@ -1333,6 +1333,18 @@ struct SaveRestoreConfig {
     identity_observer: Option<Arc<Mutex<Option<Vec<u8>>>>>,
 }
 
+impl SaveRestoreConfig {
+    fn unsupported() -> Self {
+        Self {
+            machine_identifier: None,
+            identity_lock: None,
+            supported: false,
+            #[cfg(feature = "test-support")]
+            identity_observer: None,
+        }
+    }
+}
+
 impl VzActor {
     pub fn start(plan: &DevicePlan, started: Instant) -> Result<BackendHandle> {
         Self::start_with_mode(plan, started, SessionStartMode::Normal)
@@ -1379,13 +1391,7 @@ impl VzActor {
             artifacts,
             scratch,
             devices,
-            SaveRestoreConfig {
-                machine_identifier: None,
-                identity_lock: None,
-                supported: false,
-                #[cfg(feature = "test-support")]
-                identity_observer: None,
-            },
+            SaveRestoreConfig::unsupported(),
             trace,
             BootPhase::Session,
         )?;
@@ -1411,13 +1417,7 @@ impl VzActor {
             artifacts,
             scratch,
             devices,
-            SaveRestoreConfig {
-                machine_identifier: None,
-                identity_lock: None,
-                supported: false,
-                #[cfg(feature = "test-support")]
-                identity_observer: None,
-            },
+            SaveRestoreConfig::unsupported(),
             trace,
             BootPhase::Session,
         )?;
@@ -1532,13 +1532,7 @@ impl VzActor {
                                 artifacts,
                                 scratch,
                                 devices,
-                                SaveRestoreConfig {
-                                    machine_identifier: None,
-                                    identity_lock: None,
-                                    supported: false,
-                                    #[cfg(feature = "test-support")]
-                                    identity_observer: None,
-                                },
+                                SaveRestoreConfig::unsupported(),
                                 Arc::clone(&actor.boot_trace),
                                 BootPhase::Session,
                             )?;
@@ -2224,17 +2218,17 @@ fn snapshot_file_valid(path: &Path) -> Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(_) => return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)),
     };
-    Ok(metadata.is_file()
+    Ok(snapshot_metadata_trusted(&metadata) && metadata.len() > 0)
+}
+
+fn snapshot_metadata_trusted(metadata: &std::fs::Metadata) -> bool {
+    metadata.is_file()
         && metadata.uid() == unsafe { libc::geteuid() }
         && metadata.mode() & 0o777 == SNAPSHOT_FILE_MODE
         && metadata.nlink() == SNAPSHOT_FILE_LINKS
-        && metadata.len() > 0)
 }
 
-fn machine_identifier_file_valid(path: &Path) -> Result<bool> {
-    if !snapshot_file_valid(path)? {
-        return Ok(false);
-    }
+fn open_snapshot_file(path: &Path) -> Result<(File, std::fs::Metadata)> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
@@ -2243,10 +2237,15 @@ fn machine_identifier_file_valid(path: &Path) -> Result<bool> {
     let metadata = file
         .metadata()
         .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
-    if !metadata.is_file()
-        || metadata.uid() != unsafe { libc::geteuid() }
-        || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
-        || metadata.nlink() != SNAPSHOT_FILE_LINKS
+    Ok((file, metadata))
+}
+
+fn machine_identifier_file_valid(path: &Path) -> Result<bool> {
+    if !snapshot_file_valid(path)? {
+        return Ok(false);
+    }
+    let (file, metadata) = open_snapshot_file(path)?;
+    if !snapshot_metadata_trusted(&metadata)
         || metadata.len() == 0
         || metadata.len() > MACHINE_ID_MAX_BYTES
     {
@@ -2363,18 +2362,8 @@ pub(crate) fn session_identity_for_test(
 }
 
 fn read_machine_identifier(path: &Path, session_id: &MicroVmSessionId) -> Result<Vec<u8>> {
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
-    let metadata = file
-        .metadata()
-        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
-    if !metadata.is_file()
-        || metadata.uid() != unsafe { libc::geteuid() }
-        || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
-        || metadata.nlink() != SNAPSHOT_FILE_LINKS
+    let (mut file, metadata) = open_snapshot_file(path)?;
+    if !snapshot_metadata_trusted(&metadata)
         || metadata.len() == 0
         || metadata.len() > MACHINE_ID_MAX_BYTES
     {

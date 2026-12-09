@@ -1499,45 +1499,11 @@ impl LinuxDriver {
         let mut state = self.lock()?;
         let child =
             state.vm.as_mut().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
-        if let Some(mut output) = child.stdout.take() {
-            let tail = Arc::clone(&self.console_tail);
-            let session_id = self.session_id.clone();
-            let reader = std::thread::spawn(move || -> Result<()> {
-                let mut buffer = [0_u8; HASH_BUFFER_BYTES];
-                loop {
-                    let count = output
-                        .read(&mut buffer)
-                        .map_err(|_| failed(MicroVmStage::Stream, &session_id))?;
-                    if count == 0 {
-                        return Ok(());
-                    }
-                    tail.record(&buffer[..count])?;
-                }
-            });
-            self.output_readers
-                .lock()
-                .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?
-                .push(reader);
+        if let Some(output) = child.stdout.take() {
+            self.spawn_console_reader(output)?;
         }
-        if let Some(mut output) = child.stderr.take() {
-            let tail = Arc::clone(&self.console_tail);
-            let session_id = self.session_id.clone();
-            let reader = std::thread::spawn(move || -> Result<()> {
-                let mut buffer = [0_u8; HASH_BUFFER_BYTES];
-                loop {
-                    let count = output
-                        .read(&mut buffer)
-                        .map_err(|_| failed(MicroVmStage::Stream, &session_id))?;
-                    if count == 0 {
-                        return Ok(());
-                    }
-                    tail.record(&buffer[..count])?;
-                }
-            });
-            self.output_readers
-                .lock()
-                .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?
-                .push(reader);
+        if let Some(output) = child.stderr.take() {
+            self.spawn_console_reader(output)?;
         }
         drop(state);
         self.await_socket(&self.paths.api, true)?;
@@ -1601,6 +1567,28 @@ impl LinuxDriver {
             }
             return Err(error);
         }
+        Ok(())
+    }
+
+    fn spawn_console_reader<R: std::io::Read + Send + 'static>(&self, mut output: R) -> Result<()> {
+        let tail = Arc::clone(&self.console_tail);
+        let session_id = self.session_id.clone();
+        let reader = std::thread::spawn(move || -> Result<()> {
+            let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+            loop {
+                let count = output
+                    .read(&mut buffer)
+                    .map_err(|_| failed(MicroVmStage::Stream, &session_id))?;
+                if count == 0 {
+                    return Ok(());
+                }
+                tail.record(&buffer[..count])?;
+            }
+        });
+        self.output_readers
+            .lock()
+            .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?
+            .push(reader);
         Ok(())
     }
 

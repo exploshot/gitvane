@@ -126,6 +126,10 @@ impl AgentsView {
         }
     }
 
+    pub fn active_run_count(&self) -> usize {
+        self.runs.active_count()
+    }
+
     pub fn run_rows(&self) -> SourceState<Vec<RunRow>> {
         if !self.runs.loaded() {
             if self.runs.unavailable() { SourceState::Failed } else { SourceState::Idle }

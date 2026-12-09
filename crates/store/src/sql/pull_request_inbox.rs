@@ -195,11 +195,15 @@ pub(crate) fn find_state(
         .map(|record| record.value))
 }
 
+const SEVERITY_SETTLED: u8 = 0;
+const SEVERITY_PARTIAL: u8 = 1;
+const SEVERITY_FAILED: u8 = 2;
+
 fn status_severity(status: PullRequestInboxStatus) -> u8 {
     match status {
-        PullRequestInboxStatus::Complete | PullRequestInboxStatus::Truncated => 0,
-        PullRequestInboxStatus::Partial => 1,
-        PullRequestInboxStatus::Failed => 2,
+        PullRequestInboxStatus::Complete | PullRequestInboxStatus::Truncated => SEVERITY_SETTLED,
+        PullRequestInboxStatus::Partial => SEVERITY_PARTIAL,
+        PullRequestInboxStatus::Failed => SEVERITY_FAILED,
     }
 }
 
@@ -215,6 +219,7 @@ fn worse_state(
         None => PullRequestInboxState {
             status: PullRequestInboxStatus::Partial,
             failure: None,
+            last_complete_at: None,
             ..open.clone()
         },
     };

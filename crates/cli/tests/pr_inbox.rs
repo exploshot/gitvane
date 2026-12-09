@@ -711,6 +711,20 @@ impl ScriptedInboxSource {
         .expect("inbox page")
     }
 
+    fn script_recent_pages(&self) {
+        for bucket in [PrInboxBucket::Authored, PrInboxBucket::ReviewRequested] {
+            self.script(
+                bucket,
+                providers::contract::inbox::PullRequestInboxPage::new(
+                    Vec::new(),
+                    None,
+                    providers::transport::pagination::RateLimit::default(),
+                )
+                .expect("recent page"),
+            );
+        }
+    }
+
     fn script(
         &self,
         bucket: PrInboxBucket,
@@ -813,6 +827,7 @@ async fn poll_schedule_survives_a_new_store_and_gate() {
             .expect("empty page"),
         );
     }
+    source.script_recent_pages();
     let accounts = [gitvane_core::pull_request_inbox::InboxAccount {
         id: gitvane_core::provider_service::InboxAccountId {
             connection_id: ACCOUNT_ONE.to_owned(),
@@ -898,6 +913,7 @@ async fn peer_poll_cannot_reclaim_an_account_during_a_long_gui_poll() {
             .expect("empty page"),
         );
     }
+    gui_source.script_recent_pages();
     let peer_source = ScriptedInboxSource::new(
         ACCOUNT_ONE,
         providers::contract::inbox::InboxSignal::Changed { poll_interval: None },
@@ -1005,6 +1021,8 @@ async fn two_account_paged_sweep_and_poll_keep_validators_isolated() {
         )
         .expect("poll review page"),
     );
+    first_source.script_recent_pages();
+    second_source.script_recent_pages();
     let first_scope = first_source.scope.clone();
     let second_scope = second_source.scope.clone();
     let accounts = vec![
@@ -1126,6 +1144,7 @@ async fn stale_inbox_cursor_does_not_commit_or_persist_signal_validator() {
         )
         .expect("review page"),
     );
+    source.script_recent_pages();
     let scope_id = source.scope.id();
     let accounts = vec![gitvane_core::pull_request_inbox::InboxAccount {
         id: gitvane_core::provider_service::InboxAccountId {

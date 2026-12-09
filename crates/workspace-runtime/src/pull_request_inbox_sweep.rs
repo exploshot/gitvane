@@ -300,9 +300,7 @@ async fn scope_sweep_due(
     let state = store.pull_request_inbox_scope_state(account.clone(), bucket.into(), scope).await?;
     let now = now()?;
     Ok(state.is_none_or(|state| {
-        state
-            .last_complete_at
-            .is_none_or(|completed| now.saturating_sub(completed) >= PR_INBOX_RECENT_SWEEP_SECONDS)
+        !(0..PR_INBOX_RECENT_SWEEP_SECONDS).contains(&now.saturating_sub(state.last_attempt_at))
     }))
 }
 

@@ -36,9 +36,9 @@ use workspace_runtime::reads::ReadOperation;
 use crate::model::{RunBusSnapshot, RunToolingSnapshot, TaskSubmission};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
-#[derive(Clone)]
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
+#[derive(Clone)]
 pub struct AgentRunBackend {
     handle: Handle,
     store: Arc<store::SqlStore>,

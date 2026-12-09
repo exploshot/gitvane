@@ -18,6 +18,7 @@ use crate::stack_graph::{
 };
 use crate::stack_merge_detection::{STACK_MERGE_DETECTION_MAX_COMMITS, StackMergeDetector};
 use crate::stack_navigation::stack_navigation_view;
+use crate::stack_restack::advanced_fork;
 use crate::validation::{canonical_oid, validated_oid};
 
 pub const STACK_ANCESTRY_MAX_COMMITS: usize = 200_000;
@@ -430,7 +431,29 @@ impl StackRepository {
                 Err(error) => return Err(error),
             }
         }
-        reconcile_stack(validated, &observed, self)
+        let advanced = self.with_advanced_forks(validated)?;
+        reconcile_stack(&advanced, &observed, self)
+    }
+
+    fn with_advanced_forks(&self, validated: &ValidatedStack) -> Result<ValidatedStack, Error> {
+        let mut edges = validated.stack().edges.clone();
+        for edge in edges.iter_mut().filter(|edge| edge.primary) {
+            let (parent_tip, child_tip) = match (
+                self.branch_tip_oid(&edge.parent_branch),
+                self.branch_tip_oid(&edge.child_branch),
+            ) {
+                (Ok(parent_tip), Ok(child_tip)) => (parent_tip, child_tip),
+                (Err(Error::GitRefNotFound { .. }), _) | (_, Err(Error::GitRefNotFound { .. })) => {
+                    continue;
+                }
+                (Err(error), _) | (_, Err(error)) => return Err(error),
+            };
+            let recorded_fork =
+                Oid::from_str(&edge.fork_oid).map_err(|err| git_err(OPERATION, err))?;
+            edge.fork_oid =
+                advanced_fork(&self.repository, parent_tip, recorded_fork, child_tip)?.to_string();
+        }
+        Ok(validated.clone().with_edges(edges))
     }
 
     pub fn navigation_view(

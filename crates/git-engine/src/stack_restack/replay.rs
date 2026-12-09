@@ -1,12 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use git2::{
-    BranchType, Commit, ErrorCode, Index, IndexConflict, IndexEntry, Oid, Repository, Sort,
-};
+use git2::{Commit, ErrorCode, Index, IndexConflict, IndexEntry, Oid, Repository, Sort};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackEdge, StackPauseReason, StackResolutionTier};
 
 use super::StackRestackCancellation;
+use super::refs::branch_tip;
 use super::synthetic_anchor::{Anchors, Transport};
 use crate::repository::git_err;
 use crate::stack_graph::{ValidatedStack, rejected};
@@ -247,7 +246,11 @@ pub(super) fn restack_lines(
             original_tips.get(&node.branch_name).copied().ok_or_else(missing_line)?;
         let recorded_fork =
             Oid::from_str(&primary.fork_oid).map_err(|err| git_err(OPERATION, err))?;
-        let fork = advanced_fork(repository, &parent_branch, recorded_fork, original_tip)?;
+        let parent_tip = match original_tips.get(&parent_branch) {
+            Some(tip) => *tip,
+            None => branch_tip(repository, &parent_branch)?,
+        };
+        let fork = advanced_fork(repository, parent_tip, recorded_fork, original_tip)?;
         let secondary_parent = match secondary_edges.first() {
             Some(edge) => Some(SecondaryParent::StackNode {
                 parent_branch: edge.parent_branch.clone(),
@@ -274,19 +277,12 @@ pub(super) fn restack_lines(
     Ok(lines)
 }
 
-fn advanced_fork(
+pub(crate) fn advanced_fork(
     repository: &Repository,
-    parent_branch: &str,
+    parent_tip: Oid,
     recorded_fork: Oid,
     original_tip: Oid,
 ) -> Result<Oid, Error> {
-    let parent_tip = repository
-        .find_branch(parent_branch, BranchType::Local)
-        .map_err(|err| git_err(OPERATION, err))?
-        .get()
-        .peel_to_commit()
-        .map_err(|err| git_err(OPERATION, err))?
-        .id();
     let base = match repository.merge_base(parent_tip, original_tip) {
         Ok(base) => base,
         Err(err) if err.code() == ErrorCode::NotFound => return Ok(recorded_fork),

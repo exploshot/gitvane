@@ -28,7 +28,7 @@ use crate::element_ids::{
     verdict_id,
 };
 use crate::model::{
-    BranchSide, DraftPhase, DraftRecoveryAction, FileStats, LineCounts, PillView,
+    BranchSide, DraftPhase, DraftRecoveryAction, FileStats, IssueMenuEntry, LineCounts, PillView,
     ReviewAvailability, ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewVerdict,
     TooltipCard,
 };
@@ -58,6 +58,8 @@ pub enum ReviewAction {
     CancelInstallPreviewRuntime,
     DownloadPatch,
     SetOverflow(bool),
+    SetIssueMenu(bool),
+    ToggleIssue { key: String, link: bool },
     SelectFile(usize),
     ToggleReviewed,
     ToggleDirectory(String),
@@ -150,6 +152,8 @@ pub struct ReviewWorkspace<'a> {
     pub patch_block: Option<&'static str>,
     pub credential_pending: bool,
     pub issues: &'a [SharedString],
+    pub issue_menu_open: bool,
+    pub issue_entries: &'a [IssueMenuEntry],
     pub link_available: bool,
     pub analysis_busy: bool,
     pub verdicts: &'a [VerdictControl],
@@ -292,13 +296,28 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         )
         .into_any_element()
     };
+    let issue_handler = Rc::clone(on_action);
+    let on_issue: ActionHandler<ReviewIssueEvent> = Rc::new(move |event, cx| {
+        issue_handler(
+            match event {
+                ReviewIssueEvent::SetOpen(open) => ReviewAction::SetIssueMenu(open),
+                ReviewIssueEvent::Toggle { key, link } => ReviewAction::ToggleIssue { key, link },
+            },
+            cx,
+        )
+    });
     let controls = review_header_controls(
         &ReviewHeaderControls {
             preview: gated_tooltip(props, copy::REVIEW_PREVIEW, props.preview_block),
             patch: gated_tooltip(props, copy::REVIEW_PATCH_DOWNLOAD, props.patch_block),
             credential_pending: props.credential_pending,
             issues: props.issues,
+            issue_menu: ReviewIssueMenu {
+                open: props.issue_menu_open,
+                entries: props.issue_entries,
+            },
         },
+        &on_issue,
         action_click(on_action, ReviewAction::Preview),
         props.preview_hover.map(|hover| keyed_hover(hover, REVIEW_PREVIEW_CARD_KEY)),
         action_click(on_action, ReviewAction::DownloadPatch),

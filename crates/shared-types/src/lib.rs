@@ -110,6 +110,7 @@ pub mod repository_unavailable;
 pub use repository_insights::{
     MessageAvailability, MessageInsights, MessageUnavailableReason, MessageWarning, TicketPosition,
 };
+pub mod pull_request_issue_links;
 pub mod review_marks;
 
 pub use endpoint::{RepositoryEndpoint, parse_repository_endpoint, repository_endpoint_uri};

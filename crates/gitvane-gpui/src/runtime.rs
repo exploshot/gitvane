@@ -39,6 +39,9 @@ use gitvane_core::provider_commands::{
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
+use gitvane_core::pull_request_issue_links::{
+    link_pull_request_issue_impl, list_pull_request_issues_impl, unlink_pull_request_issue_impl,
+};
 use gitvane_core::pull_request_sync::SyncProgressSender;
 use gitvane_core::pull_request_teams::{ConnectionViewerTeams, load_stored_viewer_teams};
 use gitvane_core::remote_worktrees::remote_worktree_listing;
@@ -87,6 +90,7 @@ use shared_types::provider::{
     ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
+use shared_types::pull_request_issue_links::PullRequestIssueScope;
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
@@ -1322,6 +1326,32 @@ impl RepositoryRuntime {
                 .await?;
             }
             Ok(manifest)
+        })
+    }
+
+    pub fn pull_request_issues(&self, scope: PullRequestIssueScope) -> RuntimeFuture<Vec<String>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            list_pull_request_issues_impl(environment.store(), scope).await
+        })
+    }
+
+    pub fn set_pull_request_issue(
+        &self,
+        scope: PullRequestIssueScope,
+        issue_key: String,
+        linked: bool,
+    ) -> RuntimeFuture<Vec<String>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let store = environment.store();
+            if linked {
+                link_pull_request_issue_impl(store, scope, &issue_key).await
+            } else {
+                unlink_pull_request_issue_impl(store, scope, &issue_key).await
+            }
         })
     }
 

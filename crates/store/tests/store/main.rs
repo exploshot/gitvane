@@ -92,6 +92,8 @@ mod provider_refresh_lock;
 mod pull_request_conflict_attempts_migration;
 #[path = "../pull_request_inbox_lock.rs"]
 mod pull_request_inbox_lock;
+#[path = "../pull_request_issue_links.rs"]
+mod pull_request_issue_links;
 #[path = "../recovery_retention.rs"]
 mod recovery_retention;
 #[path = "../remote_deployment_consent.rs"]

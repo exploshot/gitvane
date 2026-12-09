@@ -126,6 +126,11 @@ pub enum PrCommand {
         #[command(subcommand)]
         command: LinkCommand,
     },
+    #[command(about = "Link issues to a pull request locally")]
+    Issue {
+        #[command(subcommand)]
+        command: crate::commands::pr_issue::PrIssueCommand,
+    },
     #[command(about = "Create a pull request after a preview and confirmation")]
     Create {
         #[command(flatten)]
@@ -386,6 +391,7 @@ impl PrCommand {
         matches!(
             self,
             Self::Browse { .. }
+                | Self::Issue { .. }
                 | Self::Inbox { .. }
                 | Self::View { .. }
                 | Self::Link { command: LinkCommand::Bind { .. } | LinkCommand::ReviewTab { .. } }
@@ -629,6 +635,7 @@ pub async fn run_global(
             browse_command_with_source(browse, &service, open_browser_url).await
         }
         PrCommand::Inbox { command } => run_inbox(command, &sql).await,
+        PrCommand::Issue { command } => crate::commands::pr_issue::run(command, &sql).await,
         PrCommand::View { command } => run_view(command, &sql).await,
         PrCommand::Link {
             command: LinkCommand::Local { remote_url: Some(remote_url), local_repository_id: None },
@@ -984,7 +991,10 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             };
             start_command_with_source(start, local.path(), &source, open_browser_url).await
         }
-        PrCommand::Browse { .. } | PrCommand::Inbox { .. } | PrCommand::View { .. } => {
+        PrCommand::Browse { .. }
+        | PrCommand::Issue { .. }
+        | PrCommand::Inbox { .. }
+        | PrCommand::View { .. } => {
             Err(Error::Validation { reason: ACCOUNT_REQUIRED.to_owned() }.into())
         }
     }

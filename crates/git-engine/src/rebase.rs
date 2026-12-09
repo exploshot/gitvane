@@ -109,7 +109,6 @@ const SEQUENCER_RANDOM_BYTES: usize = 16;
 #[cfg(unix)]
 const SEQUENCER_TOKEN_FILE: &str = ".ngg-creation-token";
 #[cfg(unix)]
-const SEQUENCER_TOKEN_DIRECTORY: &str = ".git";
 #[cfg(unix)]
 const SEQUENCER_TOKEN_BYTES: usize = SEQUENCER_RANDOM_BYTES * 2;
 #[cfg(unix)]
@@ -192,69 +191,11 @@ fn sequencer_identity(directory: &fs::File) -> Result<String, Error> {
 
 #[cfg(unix)]
 fn read_sequencer_token(directory: &fs::File) -> Result<String, Error> {
-    let git_directory = rustix::fs::openat(
-        directory,
-        SEQUENCER_TOKEN_DIRECTORY,
-        rustix::fs::OFlags::RDONLY
-            | rustix::fs::OFlags::DIRECTORY
-            | rustix::fs::OFlags::NOFOLLOW
-            | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
-    )
-    .map_err(|_| invalid_recovery())?;
-    let descriptor = rustix::fs::openat(
-        &git_directory,
-        SEQUENCER_TOKEN_FILE,
-        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
-    )
-    .map_err(|_| invalid_recovery())?;
-    let file = fs::File::from(descriptor);
-    let metadata = file.metadata().map_err(|_| invalid_recovery())?;
-    if !metadata.is_file() || metadata.len() != SEQUENCER_TOKEN_BYTES as u64 {
+    let bytes = read_sequencer_file(directory, SEQUENCER_TOKEN_FILE, SEQUENCER_TOKEN_BYTES as u64)?;
+    if bytes.len() != SEQUENCER_TOKEN_BYTES || !bytes.iter().all(u8::is_ascii_hexdigit) {
         return Err(invalid_recovery());
     }
-    let mut token = String::new();
-    file.take((SEQUENCER_TOKEN_BYTES + 1) as u64)
-        .read_to_string(&mut token)
-        .map_err(|_| invalid_recovery())?;
-    if token.len() != SEQUENCER_TOKEN_BYTES || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(invalid_recovery());
-    }
-    Ok(token)
-}
-
-#[cfg(unix)]
-fn write_sequencer_token(directory: &fs::File, token: &str) -> Result<(), Error> {
-    let git_directory = rustix::fs::openat(
-        directory,
-        SEQUENCER_TOKEN_DIRECTORY,
-        rustix::fs::OFlags::RDONLY
-            | rustix::fs::OFlags::DIRECTORY
-            | rustix::fs::OFlags::NOFOLLOW
-            | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
-    )
-    .map_err(|_| invalid_sequencer_path())?;
-    let descriptor = rustix::fs::openat(
-        &git_directory,
-        SEQUENCER_TOKEN_FILE,
-        rustix::fs::OFlags::WRONLY
-            | rustix::fs::OFlags::CREATE
-            | rustix::fs::OFlags::EXCL
-            | rustix::fs::OFlags::NOFOLLOW
-            | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-    )
-    .map_err(|_| invalid_sequencer_path())?;
-    let mut file = fs::File::from(descriptor);
-    file.write_all(token.as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
-    fs::File::from(git_directory)
-        .sync_all()
-        .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
-    Ok(())
+    String::from_utf8(bytes).map_err(|_| invalid_recovery())
 }
 
 #[cfg(unix)]
@@ -1954,7 +1895,7 @@ fn populate_sequencer(
     let repository = Repository::clone(source_path, directory)
         .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
     #[cfg(unix)]
-    write_sequencer_token(directory_descriptor, token)?;
+    write_initial_sequencer_file(directory_descriptor, SEQUENCER_TOKEN_FILE, token.as_bytes())?;
     repository
         .set_head_detached(upstream)
         .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;

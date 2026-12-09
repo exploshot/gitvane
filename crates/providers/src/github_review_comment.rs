@@ -281,7 +281,7 @@ impl RawComment {
             comment: ReviewComment {
                 id,
                 author,
-                body: wire::outgoing_prose(&self.body, "body")?,
+                body: wire::prose_str(&self.body, "body")?,
                 created_at: Timestamp::parse(&self.created_at, "createdAt")?,
                 anchor,
             },

@@ -56,6 +56,8 @@ const ACTION_COMMENT: &str = "comment";
 const ACTION_APPROVE: &str = "approve";
 const ACTION_REQUEST_CHANGES: &str = "request-changes";
 const DEFAULT_KIND: &str = "review-thread-comment";
+const KIND_REVIEW_SUMMARY: &str = "review-summary";
+const KIND_ISSUE_COMMENT: &str = "issue-comment";
 const REPLY_NAMES: ActionNames =
     ActionNames { command: "review.provider.reply", preview: "review.provider.reply-preview" };
 const RESOLVE_NAMES: ActionNames =
@@ -196,13 +198,13 @@ pub enum CommentWriteCommand {
         expected_head: String,
         #[arg(long, value_parser = crate::parse_text, help = PATH_HELP)]
         path: String,
-        #[arg(long, help = FILE_HELP)]
+        #[arg(long, help = FILE_HELP, conflicts_with_all = ["line", "start_line", "side"])]
         file: bool,
-        #[arg(long, help = LINE_HELP)]
+        #[arg(long, help = LINE_HELP, required_unless_present = "file", requires = "side")]
         line: Option<u64>,
-        #[arg(long, help = START_LINE_HELP)]
+        #[arg(long, help = START_LINE_HELP, requires = "line")]
         start_line: Option<u64>,
-        #[arg(long, value_enum, help = SIDE_HELP)]
+        #[arg(long, value_enum, help = SIDE_HELP, requires = "line")]
         side: Option<SideArg>,
         #[command(flatten)]
         body: CommentBodyArgs,
@@ -420,6 +422,14 @@ fn review_action_label(action: ProviderReviewAction) -> &'static str {
     }
 }
 
+fn comment_kind_label(kind: ProviderCommentKind) -> &'static str {
+    match kind {
+        ProviderCommentKind::ReviewThreadComment => DEFAULT_KIND,
+        ProviderCommentKind::ReviewSummary => KIND_REVIEW_SUMMARY,
+        ProviderCommentKind::IssueComment => KIND_ISSUE_COMMENT,
+    }
+}
+
 fn preview_text(write: &ProviderCommentWrite, token: &str) -> String {
     let mut text = format!("{}\t#{}", action_names(write).command, write.number());
     let target = match write {
@@ -445,6 +455,12 @@ fn preview_text(write: &ProviderCommentWrite, token: &str) -> String {
             views::sanitize(&request.expected_head),
             review_action_label(request.action)
         )),
+        ProviderCommentWrite::Edit(request) => {
+            text.push_str(&format!("kind\t{}\n", comment_kind_label(request.kind)));
+        }
+        ProviderCommentWrite::Delete(request) => {
+            text.push_str(&format!("kind\t{}\n", comment_kind_label(request.kind)));
+        }
         _ => {}
     }
     if let Some(body) = write_body(write) {
@@ -545,9 +561,9 @@ impl CommentWriteCommand {
                 body,
                 confirm,
             } => {
-                let anchor = match (file, line, side, start_line) {
-                    (true, None, None, None) => ProviderThreadAnchor::File,
-                    (false, Some(line), Some(side), start_line) => {
+                let anchor = match (file, line, side) {
+                    (true, _, _) => ProviderThreadAnchor::File,
+                    (false, Some(line), Some(side)) => {
                         let side: shared_types::DiffSide = side.into();
                         ProviderThreadAnchor::Line {
                             side,

@@ -66,7 +66,7 @@ const GITHUB_PENDING_REVIEW_UNIDENTIFIED: &str = "GitHub pending review has no n
 const GITHUB_PENDING_REVIEW_UNPINNED: &str = "GitHub pending review has no commit";
 const GITHUB_REVIEW_SUMMARY_UNIDENTIFIED: &str = "GitHub review has no node id";
 const PENDING_REVIEW_HEAD_MISMATCH: &str =
-    "The pending review was started on another head. Refresh before submitting.";
+    "The pending review was started on another head. Delete it and start a new review.";
 const REVIEW_SUMMARY_THREAD_PREFIX: &str = "review-summary:";
 const ISSUE_COMMENT_THREAD_PREFIX: &str = "issue-comment:";
 const GITHUB_REVIEW_SCOPE: &str = "repo";

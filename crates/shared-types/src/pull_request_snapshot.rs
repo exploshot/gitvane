@@ -43,14 +43,14 @@ impl SnapshotResource {
 pub struct SnapshotResourceState {
     pub resource: SnapshotResource,
     pub cursor: Option<String>,
-    pub etag: Option<String>,
+    pub validator: Option<String>,
     pub fetched_at: Option<i64>,
     pub complete: bool,
 }
 
 impl SnapshotResourceState {
     pub const fn pending(resource: SnapshotResource) -> Self {
-        Self { resource, cursor: None, etag: None, fetched_at: None, complete: false }
+        Self { resource, cursor: None, validator: None, fetched_at: None, complete: false }
     }
 }
 

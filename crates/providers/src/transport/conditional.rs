@@ -30,7 +30,7 @@ const FOREIGN_VALIDATOR_RECORD: &str =
     "a conditional validator record belongs to another provider account";
 const MALFORMED_SEEDED_VALIDATOR: &str = "a seeded conditional validator is malformed";
 const MALFORMED_CALLER_VALIDATOR: &str = "a caller conditional validator is malformed";
-const MALFORMED_RESPONSE_VALIDATOR: &str = "the provider returned a malformed entity tag";
+const SUPPLIED_VALIDATOR_STORED_AT: i64 = 0;
 const UNENCODABLE_VALIDATOR: &str = "a cached conditional validator cannot be sent as a header";
 const FINGERPRINT_QUOTE: char = '"';
 
@@ -89,7 +89,11 @@ impl CachedValidator {
         if !is_valid_etag(etag.as_bytes()) {
             return Err(invalid(MALFORMED_CALLER_VALIDATOR));
         }
-        Ok(Self { etag: Some(etag.to_owned()), last_modified: None, stored_at: 0 })
+        Ok(Self {
+            etag: Some(etag.to_owned()),
+            last_modified: None,
+            stored_at: SUPPLIED_VALIDATOR_STORED_AT,
+        })
     }
 
     pub fn etag(&self) -> Option<&str> {
@@ -202,14 +206,6 @@ impl<T> ConditionalFetch<T> {
                 Ok(ConditionalFetch::Fresh { value: convert(value)?, validator })
             }
         }
-    }
-}
-
-pub fn response_etag(headers: &HeaderMap) -> Result<Option<String>> {
-    match read_etag(headers) {
-        ValidatorReading::Valid(etag) => Ok(Some(etag)),
-        ValidatorReading::Absent => Ok(None),
-        ValidatorReading::Malformed => Err(invalid(MALFORMED_RESPONSE_VALIDATOR)),
     }
 }
 

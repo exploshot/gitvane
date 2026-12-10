@@ -23,7 +23,6 @@ use crate::contract::{
 use crate::github::{
     borrow_path, map_page, map_write, page_query, positive_number, settle_retarget,
 };
-use crate::gitlab_inbox::UPDATED_AFTER_KEY;
 use crate::token_scope::TokenWriteAccess;
 use crate::transport::{
     ApiClient,
@@ -45,6 +44,9 @@ pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
     Capability::NativeStacks,
 ];
 
+const NOTE_CREATED_AT_FIELD: &str = "created_at";
+const NOTE_UPDATED_AT_FIELD: &str = "updated_at";
+const NOTE_RESOLVED_AT_FIELD: &str = "resolved_at";
 const GITLAB_DRAFT_PREFIX: &str = "Draft: ";
 const MINIMUM_VERSION_SEPARATOR: &str = ".";
 
@@ -1076,8 +1078,11 @@ impl GitlabAdapter {
         number: u64,
         cursor: PageCursor,
     ) -> Result<Page<ReviewThread>> {
-        let (path, query) = self.discussions_request(repository, number, None)?;
-        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, parse_discussion)
+        let path = self.discussions_path(repository, number)?;
+        map_page(
+            self.client.page(&borrow_path(&path), &page_query(), cursor).await?,
+            parse_discussion,
+        )
     }
 
     pub async fn discussions_if_changed(
@@ -1088,26 +1093,26 @@ impl GitlabAdapter {
         since: Option<&Timestamp>,
         validator: Option<&str>,
     ) -> Result<ConditionalFetch<Page<ReviewThread>>> {
-        let (path, query) = self.discussions_request(repository, number, since)?;
+        let path = self.discussions_path(repository, number)?;
         self.client
-            .conditional_page(&borrow_path(&path), &query, cursor, validator)
+            .conditional_page(&borrow_path(&path), &page_query(), cursor, validator)
             .await?
-            .try_map(|page| map_page(page, parse_discussion))
+            .try_map(|mut page| {
+                if let Some(since) = since {
+                    page.items = changed_discussions(page.items, since)?;
+                }
+                map_page(page, parse_discussion)
+            })
     }
 
-    fn discussions_request(
+    fn discussions_path(
         &self,
         repository: &RepositoryIdentity,
         number: u64,
-        since: Option<&Timestamp>,
-    ) -> Result<(Vec<String>, Vec<(&'static str, String)>)> {
+    ) -> Result<Vec<String>> {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?, "discussions".into()]);
-        let mut query = page_query();
-        if let Some(since) = since {
-            query.push((UPDATED_AFTER_KEY, since.as_str().to_owned()));
-        }
-        Ok((path, query))
+        Ok(path)
     }
     pub async fn pipelines(
         &self,
@@ -2108,4 +2113,27 @@ pub(crate) fn gitlab_merge_requests_query(state: &'static str) -> Vec<(&'static 
     query.push((GITLAB_SORT_KEY, GITLAB_SORT_ASCENDING.to_owned()));
     query.push((GITLAB_LABEL_DETAILS_KEY, GITLAB_LABEL_DETAILS_ENABLED.to_owned()));
     query
+}
+
+fn changed_discussions(discussions: Vec<Value>, since: &Timestamp) -> Result<Vec<Value>> {
+    let mut changed = Vec::new();
+    for discussion in discussions {
+        if discussion_changed_since(&discussion, since)? {
+            changed.push(discussion);
+        }
+    }
+    Ok(changed)
+}
+
+fn discussion_changed_since(discussion: &Value, since: &Timestamp) -> Result<bool> {
+    for note in wire::list(discussion, "notes")? {
+        let resolved_at = Timestamp::optional_from_field(note, NOTE_RESOLVED_AT_FIELD)?;
+        if Timestamp::from_field(note, NOTE_CREATED_AT_FIELD)? > *since
+            || Timestamp::from_field(note, NOTE_UPDATED_AT_FIELD)? > *since
+            || resolved_at.is_some_and(|resolved| resolved > *since)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

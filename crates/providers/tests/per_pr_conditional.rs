@@ -16,6 +16,7 @@ use providers::transport::{
     conditional::ConditionalFetch, jitter::Jitter, origin::InstanceOrigin, pagination::PageCursor,
     rate_limit::RateLimitLedger,
 };
+use reqwest::Url;
 use reqwest::{
     Request, StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -30,7 +31,6 @@ const IF_NONE_MATCH: &str = "if-none-match";
 const MERGE_REQUEST_NUMBER: u64 = 7;
 const SINCE: &str = "2026-12-05T00:00:00Z";
 const FULL: &str = include_str!("fixtures/gitlab/discussions_full.json");
-const SINCE_ONLY: &str = include_str!("fixtures/gitlab/discussions_since.json");
 const MALFORMED: &str = include_str!("fixtures/gitlab/discussions_malformed.json");
 
 struct ScriptedTransport {
@@ -165,7 +165,7 @@ async fn a_second_fetch_with_the_validator_is_not_modified() {
         panic!("expected a fresh page");
     };
     assert_eq!(validator.as_deref(), Some(ETAG));
-    assert_eq!(value.items.len(), 2);
+    assert_eq!(value.items.len(), 3);
 
     let second = adapter
         .discussions_if_changed(
@@ -184,9 +184,9 @@ async fn a_second_fetch_with_the_validator_is_not_modified() {
 }
 
 #[tokio::test]
-async fn a_since_filter_is_sent_and_returns_only_changed_threads() {
+async fn a_since_filter_keeps_edited_resolved_and_new_threads_client_side() {
     let scope = scope();
-    let transport = ScriptedTransport::new(vec![reply(StatusCode::OK, SINCE_ONLY, &[])]);
+    let transport = ScriptedTransport::new(vec![reply(StatusCode::OK, FULL, &[])]);
     let adapter = adapter(&scope, transport.clone());
     let since = Timestamp::parse(SINCE, "since").unwrap();
 
@@ -201,8 +201,8 @@ async fn a_since_filter_is_sent_and_returns_only_changed_threads() {
         .await
         .unwrap();
 
-    assert!(transport.request_query(0).contains("updated_after=2026-12-05T00%3A00%3A00Z"));
-    assert_eq!(thread_ids(fetched), vec!["bbbb2222".to_owned()]);
+    assert!(!transport.request_query(0).contains("updated_after"));
+    assert_eq!(thread_ids(fetched), vec!["bbbb2222".to_owned(), "cccc3333".to_owned()]);
 }
 
 #[tokio::test]
@@ -246,11 +246,54 @@ async fn a_malformed_caller_validator_is_refused_before_any_request() {
     assert!(transport.requests.lock().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn a_validator_on_a_continued_page_is_refused_before_any_request() {
+    let scope = scope();
+    let transport = ScriptedTransport::new(Vec::new());
+    let adapter = adapter(&scope, transport.clone());
+    let next = PageCursor::Next(
+        Url::parse("https://gitlab.com/api/v4/projects/42/merge_requests/7/discussions?page=2")
+            .unwrap(),
+    );
+
+    let error = adapter
+        .discussions_if_changed(&repository(&scope), MERGE_REQUEST_NUMBER, next, None, Some(ETAG))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, Error::Validation { .. }));
+    assert!(transport.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_malformed_response_etag_is_ignored_on_an_unconditional_fetch() {
+    let scope = scope();
+    let transport =
+        ScriptedTransport::new(vec![reply(StatusCode::OK, FULL, &[("etag", "not an etag")])]);
+    let adapter = adapter(&scope, transport);
+
+    let fetched = adapter
+        .discussions_if_changed(
+            &repository(&scope),
+            MERGE_REQUEST_NUMBER,
+            PageCursor::First,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+    let ConditionalFetch::Fresh { validator, .. } = fetched else {
+        panic!("expected a fresh page");
+    };
+    assert_eq!(validator, None);
+}
+
 #[test]
 fn the_recorded_fixtures_are_populated_json_lists() {
-    let populations: Vec<usize> = [FULL, SINCE_ONLY, MALFORMED]
+    let populations: Vec<usize> = [FULL, MALFORMED]
         .iter()
         .map(|body| serde_json::from_str::<Value>(body).unwrap().as_array().unwrap().len())
         .collect();
-    assert_eq!(populations, vec![2, 1, 1]);
+    assert_eq!(populations, vec![3, 1]);
 }

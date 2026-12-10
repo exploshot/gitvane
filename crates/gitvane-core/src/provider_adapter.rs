@@ -62,7 +62,6 @@ use crate::review_drafts::ConnectedAccountIdentity;
 const THREADS_SINCE_FIELD: &str = "threads since";
 const GITHUB_CONVERSATION_UNVALIDATED: &str =
     "GitHub review threads carry no conditional validator";
-const UNEXPECTED_NOT_MODIFIED: &str = "provider answered not modified to an unconditional fetch";
 const GITHUB_CONVERSATION_SINGLE_PAGE: &str =
     "GitHub conversations load as one page; no further page exists";
 const GITHUB_REVIEW_SUMMARY_UNDATED: &str = "GitHub review summary has no submission time";
@@ -524,7 +523,10 @@ impl Adapter {
         repository: &identity::RepositoryIdentity,
         number: u64,
     ) -> Result<domain::ChangeRequest, Error> {
-        refreshed(self.request_if_changed(repository, number, None).await?)
+        match self {
+            Self::GitHub(adapter) => adapter.change_request(repository, number).await,
+            Self::GitLab(adapter) => adapter.change_request(repository, number).await,
+        }
     }
 
     pub async fn request_if_changed(
@@ -590,7 +592,14 @@ impl Adapter {
         number: u64,
         cursor: PageCursor,
     ) -> Result<ProviderFilePage, Error> {
-        refreshed(self.files_if_changed(repository, number, cursor, None).await?)
+        let page = match self {
+            Self::GitHub(adapter) => adapter.changed_files(repository, number, cursor).await?,
+            Self::GitLab(adapter) => adapter.changed_files(repository, number, cursor).await?,
+        };
+        Ok(ProviderFilePage {
+            items: page.items.into_iter().map(file_dto).collect(),
+            next_cursor: page.next.map(|url| url.to_string()),
+        })
     }
 
     pub async fn files_if_changed(
@@ -622,7 +631,12 @@ impl Adapter {
         number: u64,
         cursor: PageCursor,
     ) -> Result<ProviderCommentPage, Error> {
-        refreshed(self.comments_if_changed(repository, number, cursor, None, None).await?)
+        match self {
+            Self::GitHub(adapter) => github_comment_page(adapter, repository, number, cursor).await,
+            Self::GitLab(adapter) => {
+                gitlab_comment_page(adapter.discussions(repository, number, cursor).await?)
+            }
+        }
     }
 
     pub async fn comments_if_changed(
@@ -636,48 +650,18 @@ impl Adapter {
         let since = since.map(|raw| Timestamp::parse(raw, THREADS_SINCE_FIELD)).transpose()?;
         match self {
             Self::GitHub(adapter) => {
-                if cursor != PageCursor::First {
-                    return Err(Error::Validation {
-                        reason: GITHUB_CONVERSATION_SINGLE_PAGE.to_owned(),
-                    });
-                }
                 if validator.is_some() {
                     return Err(Error::Validation {
                         reason: GITHUB_CONVERSATION_UNVALIDATED.to_owned(),
                     });
                 }
-                let mut conversation =
-                    adapter.conversation(repository, number, since.as_ref()).await?;
-                let pending_review = conversation.pending_review.take().map(pending_review_dto);
-                Ok(ConditionalFetch::Fresh {
-                    value: ProviderCommentPage {
-                        items: conversation_dtos(conversation)?,
-                        pending_review: pending_review.transpose()?,
-                        next_cursor: None,
-                    },
-                    validator: None,
-                })
+                let value = github_comment_page(adapter, repository, number, cursor).await?;
+                Ok(ConditionalFetch::Fresh { value, validator: None })
             }
             Self::GitLab(adapter) => adapter
                 .discussions_if_changed(repository, number, cursor, since.as_ref(), validator)
                 .await?
-                .try_map(|page| {
-                    let mut items = Vec::new();
-                    for thread in page.items {
-                        for comment in thread.comments {
-                            items.push(comment_dto(
-                                comment,
-                                Some(thread.id.clone()),
-                                Some(thread.resolved),
-                            ));
-                        }
-                    }
-                    Ok(ProviderCommentPage {
-                        items,
-                        pending_review: None,
-                        next_cursor: page.next.map(|url| url.to_string()),
-                    })
-                }),
+                .try_map(gitlab_comment_page),
         }
     }
 
@@ -1364,7 +1348,7 @@ pub async fn write_review_comment(
         }
     }
     if let Some(target) = write.target() {
-        let conversation = github.conversation(&repository, write.number(), None).await?;
+        let conversation = github.conversation(&repository, write.number()).await?;
         if !conversation_contains(&conversation, target, write.target_scope()) {
             return Err(invalid(COMMENT_NOT_IN_PULL_REQUEST));
         }
@@ -2513,11 +2497,34 @@ pub async fn sync_pull_requests_for_adapter_with_progress(
         .await
 }
 
-fn refreshed<T>(fetched: ConditionalFetch<T>) -> Result<T, Error> {
-    match fetched {
-        ConditionalFetch::Fresh { value, .. } => Ok(value),
-        ConditionalFetch::NotModified => {
-            Err(Error::Validation { reason: UNEXPECTED_NOT_MODIFIED.to_owned() })
+async fn github_comment_page(
+    adapter: &GithubAdapter,
+    repository: &identity::RepositoryIdentity,
+    number: u64,
+    cursor: PageCursor,
+) -> Result<ProviderCommentPage, Error> {
+    if cursor != PageCursor::First {
+        return Err(Error::Validation { reason: GITHUB_CONVERSATION_SINGLE_PAGE.to_owned() });
+    }
+    let mut conversation = adapter.conversation(repository, number).await?;
+    let pending_review = conversation.pending_review.take().map(pending_review_dto);
+    Ok(ProviderCommentPage {
+        items: conversation_dtos(conversation)?,
+        pending_review: pending_review.transpose()?,
+        next_cursor: None,
+    })
+}
+
+fn gitlab_comment_page(page: Page<domain::ReviewThread>) -> Result<ProviderCommentPage, Error> {
+    let mut items = Vec::new();
+    for thread in page.items {
+        for comment in thread.comments {
+            items.push(comment_dto(comment, Some(thread.id.clone()), Some(thread.resolved)));
         }
     }
+    Ok(ProviderCommentPage {
+        items,
+        pending_review: None,
+        next_cursor: page.next.map(|url| url.to_string()),
+    })
 }

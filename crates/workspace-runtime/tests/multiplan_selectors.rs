@@ -109,6 +109,69 @@ async fn ingest_second_match(store: &SqlStore, provider: &store::ProviderReposit
         .expect("complete refresh");
 }
 
+async fn mirror_for_second_account(store: &SqlStore, provider: &store::ProviderRepositoryRecord) {
+    let account = store::RecordId::generate().expect("second account");
+    store
+        .upsert_provider_account(store::ProviderAccountRecord {
+            id: account.clone(),
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").expect("host"),
+            origin: "https://github.com:443".to_owned(),
+            remote_account_id: "second-account".to_owned(),
+            credential_reference: store::CredentialReference::parse("keychain:second-account")
+                .expect("credential"),
+            login: None,
+        })
+        .await
+        .expect("second account upsert");
+    let mirror = store::ProviderRepositoryRecord {
+        id: store::RecordId::generate().expect("mirror repository"),
+        provider_account_id: account,
+        ..provider.clone()
+    };
+    store.upsert_provider_repository(mirror.clone()).await.expect("mirror repository upsert");
+    let scope = store::PullRequestSyncScope {
+        provider_account_id: mirror.provider_account_id.clone(),
+        provider_repository_id: mirror.id.clone(),
+    };
+    let sync = store.begin_pull_request_refresh(scope.clone(), 3).await.expect("mirror refresh");
+    let mut items = Vec::new();
+    for number in [1, 2] {
+        let record = store
+            .find_pull_request_by_provider_repository_and_number(provider.id.clone(), number)
+            .await
+            .expect("mirror lookup")
+            .expect("mirror source");
+        items.push(store::PullRequestObservation {
+            remote_pull_request_id: record.remote_pull_request_id,
+            number: record.number,
+            title: record.title,
+            state: record.state,
+            head_oid: record.head_oid,
+            base_oid: record.base_oid,
+            author: record.author,
+            labels: record.labels,
+            review_decision: record.review_decision,
+            provider_updated_at: record.provider_updated_at,
+            reviewers: None,
+            facts: record.facts,
+            display: record.display,
+        });
+    }
+    store
+        .ingest_pull_request_page(store::PullRequestPage {
+            scope,
+            generation: sync.generation,
+            expected_revision: sync.revision,
+            items,
+            next_cursor: None,
+            observed_at: 4,
+        })
+        .await
+        .expect("mirror complete refresh");
+}
+
 fn revision(store: &SqlStore, multiplan_id: &str) -> i64 {
     load_multiplan(store, multiplan_id).expect("load").expect("multiplan").multiplan.revision
 }
@@ -130,6 +193,7 @@ async fn single_match_attaches_and_unchanged_refresh_writes_no_revision() {
 async fn two_matches_create_one_proposal_and_no_attachment() {
     let (_directory, store, _repository, provider) = cached_provider_fixture(None, true).await;
     ingest_second_match(&store, &provider).await;
+    mirror_for_second_account(&store, &provider).await;
     let snapshot = selector_snapshot(&store);
     let id = snapshot.multiplan.id.clone();
     refresh(&store, &id, 5).await.expect("refresh");

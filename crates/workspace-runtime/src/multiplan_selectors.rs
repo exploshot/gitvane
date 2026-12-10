@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::{Error, MultiplanRejection, Result};
 use shared_types::multiplan::{
@@ -85,19 +85,35 @@ fn matching_candidates(
     open: &[(ProviderRepositoryRecord, PullRequestRecord)],
 ) -> Vec<Candidate> {
     let selectors = selectors(pr);
-    let mut found = BTreeMap::new();
+    let mut found: BTreeMap<(String, String, String), Candidate> = BTreeMap::new();
+    let mut attached = BTreeSet::new();
     for (repository, record) in open {
         let matched =
             selectors.iter().any(|selector| selector_matches(selector, repository, record));
         let entry = candidate(repository, record);
-        if matched
-            && text_valid(&entry.key, MAX_OPTION_BYTES)
-            && !included(snapshot, &entry.identity)
-        {
-            found.insert(entry.key.clone(), entry);
+        if !matched || !text_valid(&entry.key, MAX_OPTION_BYTES) {
+            continue;
+        }
+        let pull_request = (
+            entry.label.clone(),
+            entry.identity.repository_remote_id.clone(),
+            entry.identity.remote_pull_request_id.clone(),
+        );
+        if included(snapshot, &entry.identity) {
+            attached.insert(pull_request);
+        } else if found.get(&pull_request).is_none_or(|kept| entry.key < kept.key) {
+            found.insert(pull_request, entry);
         }
     }
-    found.into_values().collect()
+    found.retain(|pull_request, _| !attached.contains(pull_request));
+    let mut candidates: Vec<Candidate> = found.into_values().collect();
+    let labels: Vec<String> = candidates.iter().map(|entry| entry.label.clone()).collect();
+    for entry in &mut candidates {
+        if labels.iter().filter(|label| **label == entry.label).count() > 1 {
+            entry.label = format!("{} ({})", entry.label, entry.identity.provider_account_id);
+        }
+    }
+    candidates
 }
 
 fn attach(snapshot: &mut MultiplanSnapshot, pr_index: usize, identity: ProviderPrIdentity) {

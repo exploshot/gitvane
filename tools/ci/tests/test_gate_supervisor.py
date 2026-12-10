@@ -1487,6 +1487,15 @@ class GateSupervisorTests(unittest.TestCase):
         self.assertIn('Dagger engine unreachable', failure)
         self.assertIn('docker info', failure)
 
+    def test_networkless_container_engine_is_refused(self):
+        for inspected in (b'true none 1', b'true bridge 0'):
+            with self.subTest(inspected=inspected):
+                with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
+                    with mock.patch.object(gate, 'probe_command', return_value=mock.Mock(
+                            returncode=0, stdout=inspected)):
+                        failure = gate.engine_check('docker-container://engine', '')
+                self.assertIn('has no network', failure)
+
     def test_timed_out_engine_is_named(self):
         with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
             with mock.patch.object(gate, 'probe_command',

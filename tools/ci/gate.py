@@ -28,6 +28,8 @@ from urllib.parse import urlparse
 
 NIX_SOCKET = Path('/nix/var/nix/daemon-socket/socket')
 PROBE_DEFAULT_SECONDS = 120
+CONTAINER_INSPECT_FORMAT = '{{.State.Running}} {{.HostConfig.NetworkMode}} {{len .NetworkSettings.Networks}}'
+NO_NETWORK_MODE = 'none'
 SILENCE_DEADLINE = contextvars.ContextVar('gate_silence_deadline', default=None)
 SILENCE_LOG = contextvars.ContextVar('gate_silence_log', default=None)
 SIGNAL_WAKEUP_FD = contextvars.ContextVar('gate_signal_wakeup_fd', default=None)
@@ -332,13 +334,16 @@ def engine_check(engine, docker_host, environment=None):
             name = parsed.netloc or parsed.path.lstrip('/')
             try:
                 result = probe_command(
-                    ['docker', 'inspect', '--format', '{{.State.Running}}', name], environment)
+                    ['docker', 'inspect', '--format', CONTAINER_INSPECT_FORMAT, name], environment)
             except (OSError, subprocess.SubprocessError) as error:
                 return f'Dagger engine unreachable at {engine} ({error}); recover: docker ps -a'
             if result.returncode:
                 return f'Dagger engine unreachable at {engine}; recover: docker ps -a'
-            if result.stdout.strip() != b'true':
+            running, network_mode, network_count = result.stdout.decode().split()
+            if running != 'true':
                 return f'Dagger engine unreachable at {engine}; recover: docker start {name}'
+            if network_mode == NO_NETWORK_MODE or network_count == '0':
+                return f'Dagger engine container {name} has no network at {engine}; recover: docker network connect bridge {name}'
         return None
     if parsed.scheme in {'tcp', 'http', 'https'}:
         try:

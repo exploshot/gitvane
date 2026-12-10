@@ -50,6 +50,8 @@ mod oauth_sign_in;
 mod oauth_units;
 #[path = "../os_keychain.rs"]
 mod os_keychain;
+#[path = "../per_pr_conditional.rs"]
+mod per_pr_conditional;
 #[path = "../preview_route.rs"]
 mod preview_route;
 #[path = "../provider_connectivity.rs"]

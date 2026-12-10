@@ -53,8 +53,8 @@ use backoff::{
 };
 use bounded::BoundedFifoMap;
 use conditional::{
-    CachedValidator, ConditionalOutcome, ProbeFingerprint, RequestKey, ValidatorCache,
-    ValidatorCapture, quoted_fingerprint,
+    CachedValidator, ConditionalFetch, ConditionalOutcome, ProbeFingerprint, RequestKey,
+    ValidatorCache, ValidatorCapture, quoted_fingerprint,
 };
 use diagnostics::{
     BodyExpectation, ConnectionFailure, CredentialSource, ErrorSignature, WriteDelivery,
@@ -96,6 +96,10 @@ const MAX_CACHED_GITHUB_FILE_PAGE_BYTES: usize = 2 * 1024 * 1024;
 const POISONED_FILE_PAGE_CACHE: &str = "provider file page cache is unavailable";
 const GITHUB_PERMIT_CLOSED: &str = "provider request concurrency limiter is closed";
 const POISONED_GITHUB_LIMITERS: &str = "provider request concurrency limiters are unavailable";
+const VALIDATOR_ON_CONTINUED_PAGE: &str =
+    "a conditional validator applies only to the first provider page";
+const UNAVAILABLE_CONDITIONAL_ENDPOINT: &str =
+    "the provider endpoint answered a conditional request as unavailable";
 const STALE_FILE_PAGE: &str = "provider returned an unchanged file page without a cached response";
 const INVALID_API_ROUTE: &str = "provider request is outside the configured API origin";
 const PATH_PLACEHOLDER: &str = "{value}";
@@ -984,22 +988,14 @@ impl ApiClient {
         let url = self.credential.origin().resolve(segments, query)?;
         let key = RequestKey::for_url(&url)?;
         let sent = self.validators.lookup(&key)?;
-        let conditional_headers = match &sent {
-            Some(validator) => validator.request_headers()?,
-            None => HeaderMap::new(),
-        };
-        let Some(response) =
-            self.probe_response(&url, &conditional_headers, sent.is_some()).await?
-        else {
-            return Ok(ConditionalOutcome::Unavailable);
-        };
-        let poll_interval = read_poll_interval(&response.headers)?;
-        if let (StatusCode::NOT_MODIFIED, Some(validator)) = (response.status, &sent) {
-            if !self.validators.holds(&key, validator)? {
-                return Err(invalid(STALE_NOT_MODIFIED));
+        let exchange = self.conditional_exchange(&url, &key, sent.as_ref(), true).await?;
+        let (response, poll_interval) = match exchange {
+            ConditionalExchange::Unavailable(_) => return Ok(ConditionalOutcome::Unavailable),
+            ConditionalExchange::NotModified { poll_interval } => {
+                return Ok(ConditionalOutcome::NotModified { poll_interval });
             }
-            return Ok(ConditionalOutcome::NotModified { poll_interval });
-        }
+            ConditionalExchange::Modified { response, poll_interval } => (response, poll_interval),
+        };
         let rate_limit = RateLimit::from_headers(&response.headers)?;
         let value = self.decode_response(&response, &url, Method::GET.as_str())?;
         let validator = ValidatorCache::capture(
@@ -1011,6 +1007,93 @@ impl ApiClient {
         Ok(ConditionalOutcome::Modified { value, poll_interval, rate_limit, validator })
     }
 
+    pub async fn conditional_fetch(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<Value>> {
+        let url = self.credential.origin().resolve(segments, query)?;
+        self.supplied_exchange(&url, validator)
+            .await?
+            .try_map(|response| self.decode_response(&response, &url, Method::GET.as_str()))
+    }
+
+    pub async fn conditional_page(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        cursor: PageCursor,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<Page<Value>>> {
+        if validator.is_some() && cursor != PageCursor::First {
+            return Err(invalid(VALIDATOR_ON_CONTINUED_PAGE));
+        }
+        let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
+        if validator.is_none() && self.is_github_file_route(segments) {
+            let page = self.github_file_page(&endpoint, &url, visited_pages).await?;
+            return Ok(ConditionalFetch::Fresh { value: page, validator: None });
+        }
+        self.supplied_exchange(&url, validator).await?.try_map(|response| {
+            self.page_from_response(&endpoint, &url, &response, None, visited_pages)
+        })
+    }
+
+    async fn supplied_exchange(
+        &self,
+        url: &Url,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<HttpResponse>> {
+        let key = RequestKey::for_url(url)?;
+        let sent = validator.map(CachedValidator::from_etag).transpose()?;
+        match self.conditional_exchange(url, &key, sent.as_ref(), false).await? {
+            ConditionalExchange::NotModified { .. } => Ok(ConditionalFetch::NotModified),
+            ConditionalExchange::Unavailable(response) => {
+                self.check_status(url, &response)?;
+                Err(invalid(UNAVAILABLE_CONDITIONAL_ENDPOINT))
+            }
+            ConditionalExchange::Modified { response, .. } => {
+                self.check_status(url, &response)?;
+                let captured = ValidatorCache::capture(
+                    &self.scope().id(),
+                    &key,
+                    &response.headers,
+                    self.clock.unix_seconds()?,
+                )?;
+                let validator =
+                    captured.stored().and_then(|record| record.etag()).map(str::to_owned);
+                Ok(ConditionalFetch::Fresh { value: response, validator })
+            }
+        }
+    }
+
+    async fn conditional_exchange(
+        &self,
+        url: &Url,
+        key: &RequestKey,
+        sent: Option<&CachedValidator>,
+        cached: bool,
+    ) -> Result<ConditionalExchange> {
+        let conditional_headers = match sent {
+            Some(validator) => validator.request_headers()?,
+            None => HeaderMap::new(),
+        };
+        let response = match self.probe_response(url, &conditional_headers, sent.is_some()).await? {
+            Probe::Unavailable(response) => {
+                return Ok(ConditionalExchange::Unavailable(response));
+            }
+            Probe::Answered(response) => response,
+        };
+        let poll_interval = read_poll_interval(&response.headers)?;
+        if let (StatusCode::NOT_MODIFIED, Some(validator)) = (response.status, sent) {
+            if cached && !self.validators.holds(key, validator)? {
+                return Err(invalid(STALE_NOT_MODIFIED));
+            }
+            return Ok(ConditionalExchange::NotModified { poll_interval });
+        }
+        Ok(ConditionalExchange::Modified { response, poll_interval })
+    }
+
     // see NGG-336: an unconditional probe compared by a caller fingerprint.
     pub async fn fingerprint_get(
         &self,
@@ -1020,7 +1103,8 @@ impl ApiClient {
     ) -> Result<ConditionalOutcome> {
         let url = self.credential.origin().resolve(segments, query)?;
         let key = RequestKey::for_url(&url)?;
-        let Some(response) = self.probe_response(&url, &HeaderMap::new(), false).await? else {
+        let Probe::Answered(response) = self.probe_response(&url, &HeaderMap::new(), false).await?
+        else {
             return Ok(ConditionalOutcome::Unavailable);
         };
         let poll_interval = read_poll_interval(&response.headers)?;
@@ -1046,7 +1130,7 @@ impl ApiClient {
         url: &Url,
         conditional_headers: &HeaderMap,
         validator_sent: bool,
-    ) -> Result<Option<HttpResponse>> {
+    ) -> Result<Probe> {
         let response = self
             .attempt_response(
                 Method::GET,
@@ -1063,9 +1147,9 @@ impl ApiClient {
             validator_sent,
             BodyExpectation::Json,
         ) {
-            None => Ok(Some(response)),
-            Some(ConnectionFailure::Authorization) => Ok(None),
-            Some(_) if endpoint_absent(response.status) => Ok(None),
+            None => Ok(Probe::Answered(response)),
+            Some(ConnectionFailure::Authorization) => Ok(Probe::Unavailable(response)),
+            Some(_) if endpoint_absent(response.status) => Ok(Probe::Unavailable(response)),
             Some(failure) => Err(self.failure_error(self.call(None), url, &response, failure)),
         }
     }
@@ -1299,16 +1383,19 @@ impl ApiClient {
         cursor: PageCursor,
     ) -> Result<Page<Value>> {
         let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
-        if self.scope().instance().kind() == ProviderKind::GitHub
-            && matches!(
-                segments,
-                ["repos", _, _, "pulls", _, "files"] | ["repositories", _, "pulls", _, "files"]
-            )
-        {
+        if self.is_github_file_route(segments) {
             return self.github_file_page(&endpoint, &url, visited_pages).await;
         }
         let response = self.request(Method::GET, url.clone(), None).await?;
         self.page_from_response(&endpoint, &url, &response, None, visited_pages)
+    }
+
+    fn is_github_file_route(&self, segments: &[&str]) -> bool {
+        self.scope().instance().kind() == ProviderKind::GitHub
+            && matches!(
+                segments,
+                ["repos", _, _, "pulls", _, "files"] | ["repositories", _, "pulls", _, "files"]
+            )
     }
 
     async fn github_file_page(
@@ -2770,4 +2857,15 @@ fn graphql_error_path(operation: &'static str, error: &Value) -> &'static str {
         return GRAPHQL_ERROR_UNKNOWN;
     }
     GRAPHQL_ERROR_UNKNOWN
+}
+
+enum Probe {
+    Answered(HttpResponse),
+    Unavailable(HttpResponse),
+}
+
+enum ConditionalExchange {
+    NotModified { poll_interval: Option<Duration> },
+    Modified { response: HttpResponse, poll_interval: Option<Duration> },
+    Unavailable(HttpResponse),
 }

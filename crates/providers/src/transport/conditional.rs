@@ -29,6 +29,8 @@ const INVALID_REQUEST_KEY: &str = "conditional request key is outside its bound"
 const FOREIGN_VALIDATOR_RECORD: &str =
     "a conditional validator record belongs to another provider account";
 const MALFORMED_SEEDED_VALIDATOR: &str = "a seeded conditional validator is malformed";
+const MALFORMED_CALLER_VALIDATOR: &str = "a caller conditional validator is malformed";
+const SUPPLIED_VALIDATOR_STORED_AT: i64 = 0;
 const UNENCODABLE_VALIDATOR: &str = "a cached conditional validator cannot be sent as a header";
 const FINGERPRINT_QUOTE: char = '"';
 
@@ -81,6 +83,17 @@ impl CachedValidator {
             return None;
         }
         Some(Self { etag, last_modified, stored_at })
+    }
+
+    pub fn from_etag(etag: &str) -> Result<Self> {
+        if !is_valid_etag(etag.as_bytes()) {
+            return Err(invalid(MALFORMED_CALLER_VALIDATOR));
+        }
+        Ok(Self {
+            etag: Some(etag.to_owned()),
+            last_modified: None,
+            stored_at: SUPPLIED_VALIDATOR_STORED_AT,
+        })
     }
 
     pub fn etag(&self) -> Option<&str> {
@@ -177,6 +190,23 @@ pub enum ConditionalOutcome {
         validator: ValidatorCapture,
     },
     Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConditionalFetch<T> {
+    NotModified,
+    Fresh { value: T, validator: Option<String> },
+}
+
+impl<T> ConditionalFetch<T> {
+    pub fn try_map<U>(self, convert: impl FnOnce(T) -> Result<U>) -> Result<ConditionalFetch<U>> {
+        match self {
+            Self::NotModified => Ok(ConditionalFetch::NotModified),
+            Self::Fresh { value, validator } => {
+                Ok(ConditionalFetch::Fresh { value: convert(value)?, validator })
+            }
+        }
+    }
 }
 
 // see NGG-336: commit `pending` only after the triggered sweep completes.

@@ -1,0 +1,5 @@
+[
+  {"id": "aaaa1111", "notes": [{"id": 1, "author": {"username": "ada"}, "body": "first thread", "created_at": "2026-12-01T10:00:00Z", "updated_at": "2026-12-01T10:00:00Z", "resolvable": true, "resolved": false}]},
+  {"id": "bbbb2222", "notes": [{"id": 2, "author": {"username": "grace"}, "body": "second thread", "created_at": "2026-12-09T10:00:00Z", "updated_at": "2026-12-09T10:00:00Z", "resolvable": true, "resolved": true}]},
+  {"id": "cccc3333", "notes": [{"id": 3, "author": {"username": "linus"}, "body": "resolved later", "created_at": "2026-12-01T11:00:00Z", "updated_at": "2026-12-01T11:00:00Z", "resolved_at": "2026-12-06T09:00:00Z", "resolvable": true, "resolved": true}]}
+]

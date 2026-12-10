@@ -861,11 +861,16 @@ impl AppShell {
         let loads: Vec<_> = self
             .repository_tabs()
             .filter(|(open, _)| open.view().is_some())
-            .filter(|(_, path)| match runtime.common_directory(path) {
-                Ok(common) => seen.insert(common),
-                Err(error) => {
-                    failures.push(error);
-                    false
+            .filter(|(_, path)| {
+                if path.to_str().is_some_and(is_remote_endpoint) {
+                    return seen.insert(path.to_path_buf());
+                }
+                match runtime.common_directory(path) {
+                    Ok(common) => seen.insert(common),
+                    Err(error) => {
+                        failures.push(error);
+                        false
+                    }
                 }
             })
             .map(|(open, path)| {

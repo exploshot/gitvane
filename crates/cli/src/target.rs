@@ -166,6 +166,7 @@ pub struct Remote {
     recovery_failed: AtomicBool,
     grant: RemoteGrantId,
     repository_path: String,
+    endpoint: String,
 }
 
 pub struct TransportResponse {
@@ -352,6 +353,13 @@ impl Target {
         match self {
             Self::Local(local) => Ok(local),
             Self::Remote(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
+        }
+    }
+
+    pub fn binding_key_path(&self) -> Result<&str, Failure> {
+        match self {
+            Self::Local(_) => self.repository_path(),
+            Self::Remote(remote) => Ok(&remote.endpoint),
         }
     }
 
@@ -1901,6 +1909,12 @@ impl Remote {
         grant: RemoteGrantId,
         repository_path: String,
     ) -> Result<Self, Failure> {
+        let grants = client.repository_grants();
+        let endpoint = shared_types::remote_connect::repository_endpoint(
+            &grants.session_id,
+            &grants.incarnation,
+            &grant,
+        );
         let invalidations = client
             .take_invalidations()
             .ok_or_else(|| Error::Ipc { detail: REMOTE_INVALIDATION_STATE.to_owned() })?;
@@ -1910,6 +1924,7 @@ impl Remote {
             recovery_failed: AtomicBool::new(false),
             grant,
             repository_path,
+            endpoint,
         })
     }
 

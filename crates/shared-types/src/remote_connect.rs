@@ -187,6 +187,13 @@ pub struct RemoteConnectionCatalog {
 fn endpoint_key(session_id: &RemoteSessionId, incarnation: &RemoteIncarnationId) -> String {
     format!("{}-{}-{}", session_id.as_str().len(), session_id.as_str(), incarnation.as_str())
 }
+pub fn repository_endpoint(
+    session_id: &RemoteSessionId,
+    incarnation: &RemoteIncarnationId,
+    grant_id: &RemoteGrantId,
+) -> String {
+    format!("remote://{}/{}", endpoint_key(session_id, incarnation), grant_id.as_str())
+}
 impl RemoteConnectionCatalog {
     pub fn from_authenticated(
         welcome: &ServerWelcome,
@@ -244,7 +251,7 @@ impl RemoteConnectionCatalog {
             return Err(Error::InvalidCatalog);
         }
         let key = endpoint_key(&self.session_id, &self.incarnation);
-        let endpoint = format!("remote://{key}/{}", grant_id.as_str());
+        let endpoint = repository_endpoint(&self.session_id, &self.incarnation, &grant_id);
         match parse_repository_endpoint(&endpoint)? {
             RepositoryEndpoint::Remote { host, port: None, path }
                 if host == key && path == format!("/{}", grant_id.as_str()) => {}

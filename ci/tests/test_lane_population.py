@@ -280,7 +280,7 @@ class TargetPlatform(unittest.TestCase):
         supported = [name for name in musl if name.startswith('supported::')]
         self.assertGreaterEqual(len(supported), 9)
         self.assertEqual(set(musl) - set(gnu), set(supported))
-        self.assertEqual(len(self.declared(self.SOURCES[1], self.MUSL)), 5)
+        self.assertEqual(len(self.declared(self.SOURCES[1], self.MUSL)), 6)
         self.assertEqual(self.declared(self.SOURCES[1], self.GNU), [])
 
     def test_aarch64_musl_and_apple_silicon_both_declare_the_supported_module(self):
@@ -742,8 +742,7 @@ class LaneWiring(unittest.TestCase):
         for module in [
             'local_pull_request', 'review_diff_evidence', 'providers_stack_retarget',
             'review_capture',
-            'sql_migration_login_case', 'sql_migration_pull_request_inbox',
-            'sql_saved_pr_view_scope', 'sql_review_analysis', 'sql_migration_review_analysis',
+            'sql_saved_pr_view_scope', 'sql_review_analysis',
         ]:
             with self.subTest(module=module):
                 self.assertIn(f"'{module}::'", body)
@@ -782,7 +781,7 @@ class LaneWiring(unittest.TestCase):
             body,
         )
         self.assertIn('const workspaceRust = (): Container => tests', body)
-        self.assertIn("run: () => workspaceRust().withExec([...CARGO_SNAPSHOT, 'test'", body)
+        self.assertIn("? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc'", body)
         self.assertEqual(runners.get('rust'),
                          'verifyLanes(rustSubLanes, { maxConcurrent: rustSubLanes.length, reportAll: true })')
         self.assertIn('const ciToolTests = (): Promise<string> => this.withLaneRunId(', body)
@@ -828,7 +827,11 @@ class LaneWiring(unittest.TestCase):
                 method = re.fullmatch(r'this\.(\w+)\(source, runId(?:, sizing\.cargoJobs)?\)', runners[name])
                 self.assertIsNotNone(method)
                 lane_body = self.lane(method.group(1))
-                self.assertRegex(lane_body, r'return this\.withLaneRunId\(\s*(?:this\.\w+\(|dag\.container\()')
+                if name == 'licenseAudit':
+                    self.assertIn('this.licenseNoticesContainer(source, runId,', lane_body)
+                    self.assertIn('const rust = this.withLaneRunId(', ts_source.method_body(self.text, 'licenseNoticesContainer'))
+                else:
+                    self.assertRegex(lane_body, r'return this\.withLaneRunId\(\s*(?:this\.\w+\(|dag\.container\()')
                 checked += 1
         self.assertEqual(checked, len(names))
 

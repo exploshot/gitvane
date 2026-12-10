@@ -2,8 +2,8 @@ import ast
 import re
 
 VERIFY_SIGNATURE = (
-    "async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, "
-    "tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory): Promise<string> {"
+    "private async verifyBody(source: Directory, "
+    "tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory, lane?: LaneGate): Promise<string> {"
 )
 
 LANE_NAMES_PATH = 'ci/src/verify-lane-names.ts'

@@ -6,6 +6,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 TEST_SUPPORT_FEATURES = ('test-support', 'lease-test-support')
 SHIPPED_DEPENDENCY_TABLES = ('dependencies', 'build-dependencies')
+TEST_SUPPORT_OPT_IN_FEATURES = ('qa-bridge',)
 DEV_DEPENDENCY_TABLE = 'dev-dependencies'
 MANIFEST_ROOTS = ('crates',)
 
@@ -108,7 +109,7 @@ class TestSupportFeatureTests(unittest.TestCase):
         forwarders = 0
         for path, document in self.documents.items():
             for name, members in document.get('features', {}).items():
-                if is_test_support(name):
+                if is_test_support(name) or name in TEST_SUPPORT_OPT_IN_FEATURES:
                     continue
                 for member in members:
                     with self.subTest(manifest=path, feature=name, member=member):

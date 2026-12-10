@@ -22,8 +22,8 @@ class PackageTestsLane(unittest.TestCase):
                             re.DOTALL)
         self.assertEqual(len(bodies), 1)
         body = bodies[0]
-        self.assertIn("ROOT_ONLY_TESTS.filter(test => test.package === packageName && test.target === testTarget)", body)
-        self.assertIn("SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'package', packageName, testTarget, JSON.stringify(rootTests)", body)
+        self.assertIn("ROOT_ONLY_TESTS.filter(test => test.package === packageName && test.target === testTarget)", source)
+        self.assertIn("SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'package', packageName, testTarget, JSON.stringify(invocation.rootTests)", body)
         self.assertNotIn("SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace'", body)
         self.assertIn("SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST", body)
 
@@ -36,22 +36,16 @@ class PackageTestsLane(unittest.TestCase):
         )
         self.assertEqual(len(bodies), 1)
         body = bodies[0]
-        helper_build = (
-            ".withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', "
-            "'git-engine', '--bin', STRUCTURAL_HELPER])"
-        )
-        helper_present = (
-            ".withExec(['test', '-x', "
-            "`target/debug/${STRUCTURAL_HELPER}`])"
-        )
-        package_test_call = ".withExec(packageTestCommand)"
-        self.assertIn(helper_build, body)
-        self.assertIn("['python3', PACKAGE_TEST_RUNNER, packageName, testTarget, ...rootSkips]", body)
-        self.assertIn("[...CARGO_SNAPSHOT, 'test', '--locked', '-p', packageName, '--test', testTarget, ...filterArgs]", body)
-        self.assertIn(package_test_call, body)
-        self.assertIn(helper_present, body)
-        self.assertLess(body.index(helper_build), body.index(helper_present))
-        self.assertLess(body.index(helper_present), body.index(package_test_call))
+        helper = re.search(r'private withStructuralHelper\(container: Container\): Container \{.*?\n  \}', source, re.DOTALL)
+        self.assertIsNotNone(helper)
+        helper_build = ".withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', STRUCTURAL_HELPER])"
+        helper_present = ".withExec(['test', '-x', `target/debug/${STRUCTURAL_HELPER}`])"
+        self.assertLess(helper.group().index(helper_build), helper.group().index(helper_present))
+        invocation = re.search(r'private packageTestInvocation\(.*?\n  \}', source, re.DOTALL)
+        self.assertIsNotNone(invocation)
+        self.assertIn("['python3', PACKAGE_TEST_RUNNER, packageName, testTarget, ...rootSkips]", invocation.group())
+        self.assertIn("[...CARGO_SNAPSHOT, 'test', '--locked', '-p', packageName, '--test', testTarget, ...filterArgs]", invocation.group())
+        self.assertLess(body.index('this.withStructuralHelper('), body.index('.withExec(invocation.command)'))
 
     def test_package_runner_isolates_budget_tests_and_preserves_failures(self):
         key = 'agents/agents_integration'
@@ -60,8 +54,8 @@ class PackageTestsLane(unittest.TestCase):
         listing = ('ordinary::case: test\n' + ''.join(f'{name}: test\n' for name in pinned)
                    + '\n3 tests, 0 benchmarks\n')
         completed = [mock.Mock(returncode=0, stdout=listing),
-                     mock.Mock(returncode=0), mock.Mock(returncode=1),
-                     mock.Mock(returncode=0)]
+                     mock.Mock(returncode=0, stdout=''),
+                     mock.Mock(returncode=1, stdout='')]
         with mock.patch.dict(package_test.lane_population.SERIAL_BUDGET_TESTS,
                              {key: pinned}, clear=True), \
                 mock.patch.object(package_test.subprocess, 'run', side_effect=completed) as run:
@@ -70,8 +64,7 @@ class PackageTestsLane(unittest.TestCase):
         self.assertEqual([call.args[0] for call in run.call_args_list], [
             [*command, '--', '--list'],
             [*command, '--', '--skip', pinned[0], '--skip', pinned[1]],
-            [*command, '--', pinned[0], '--exact'],
-            [*command, '--', pinned[1], '--exact'],
+            [*command, '--', '--test-threads=1', '--exact', *pinned],
         ])
 
     def test_package_runner_rejects_missing_budget_test(self):

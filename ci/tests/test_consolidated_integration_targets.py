@@ -145,20 +145,22 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         for crate, (directory, expected) in EXPECTED_MODULES.items():
             with self.subTest(crate=crate):
                 tests = ROOT / crate / 'tests'
+                manifest = (ROOT / crate / 'Cargo.toml').read_text()
+                gated = {Path(target['path']).stem for target in tomllib.loads(manifest).get('test', []) if 'required-features' in target}
                 sources = {path.stem for path in tests.glob('*.rs')}
                 self.assertGreater(len(sources), 0)
                 self.assertEqual(len(sources), expected)
-                manifest = (ROOT / crate / 'Cargo.toml').read_text()
                 self.assertRegex(manifest, r'(?m)^autotests = false$')
                 self.assertIn(f'path = "tests/{directory}/main.rs"', manifest)
-                self.assertEqual(len(re.findall(r'(?m)^\[\[test\]\]$', manifest)), 1)
+                ungated = [target for target in tomllib.loads(manifest).get('test', []) if 'required-features' not in target]
+                self.assertEqual(len(ungated), 1)
                 visited = set()
                 names = repin.source_tests(tests / directory / 'main.rs', visited=visited)
                 self.assertGreater(len(names), 0)
                 modules = [path.stem for path, _ in visited if path.parent == tests.resolve()]
-                self.assertEqual(len(modules), expected)
+                self.assertEqual(len(modules) + len(gated), expected)
                 self.assertEqual(len(set(modules)), len(modules))
-                self.assertEqual(set(modules), sources)
+                self.assertEqual(set(modules) | gated, sources)
 
     def test_account_pool_acceptance_is_in_the_agents_lane(self):
         manifest = tomllib.loads((ROOT / 'crates/agents/Cargo.toml').read_text())

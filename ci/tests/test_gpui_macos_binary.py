@@ -38,7 +38,7 @@ class GpuiMacosBinaryTests(unittest.TestCase):
 
     def test_function_builds_release_binary_with_runtime_shaders(self):
         body = method(self.module, 'gpuiMacosReleaseBinaryBody')
-        self.assertIn("'cargo', 'zigbuild', '--locked', '--release', '-p', GPUI_PACKAGE, '--target', target, '--features', features", body)
+        self.assertIn("'cargo', 'zigbuild', '--locked', `--${GPUI_PROFILE}`, '-p', GPUI_PACKAGE, '--target', target, '--features', features", body)
         self.assertEqual(re.search(r"GPUI_FEATURES = \[([^\]]*)\]", self.module).group(1), f"'{FEATURE}'")
         for field in ('sourceRevision', 'target', 'features', 'toolchain'):
             self.assertIn(field, body)

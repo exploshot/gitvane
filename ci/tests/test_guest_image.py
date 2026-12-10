@@ -275,8 +275,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
             if definition in scanned:
                 continue
             scanned.add(definition)
-            for reference in re.findall(r'\./([a-zA-Z0-9_./-]+)', definition.read_text()):
-                path = (definition.parent / reference).resolve()
+            for prefix, reference in re.findall(r'(?<![.\w])((?:\.\./)+|\./)([a-zA-Z0-9_][a-zA-Z0-9_./-]*)', definition.read_text()):
+                path = (definition.parent / prefix / reference).resolve()
                 self.assertTrue(path.is_file(), path)
                 required.add(path.relative_to(ROOT).as_posix())
                 if path.suffix == '.nix':

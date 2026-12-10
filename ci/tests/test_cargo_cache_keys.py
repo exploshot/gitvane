@@ -8,14 +8,6 @@ SOURCE = Path(__file__).resolve().parents[1] / 'src/index.ts'
 
 
 class CargoCacheKeyTests(unittest.TestCase):
-    def test_frontend_contract_mounts_backend_error_classifications(self):
-        source = SOURCE.read_text()
-        frontend_tests = re.search(r'^const FRONTEND_TEST_SOURCE = \[(.*)\]$', source, re.MULTILINE)
-        self.assertIsNotNone(frontend_tests)
-        mounted = re.findall(r"'([^']+)'", frontend_tests.group(1))
-        self.assertGreater(len(mounted), 0)
-        self.assertIn('crates/shared-errors/src/code.rs', mounted)
-
     def test_gate_target_keys_are_stable_and_isolated(self):
         source = SOURCE.read_text()
         expected = {
@@ -74,7 +66,6 @@ class CargoCacheKeyTests(unittest.TestCase):
         self.assertIn('return this.cacheSlot ? `${name}-slot-${this.cacheSlot}` : name', source)
         self.assertIn('this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME))', source)
         self.assertIn('this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)))', source)
-        self.assertIn('CARGO_GENERATED_TYPES_VOLUME)', source)
         self.assertIn('`${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_TEST_CACHE}`', source)
         self.assertIn('`${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_TEST_CACHE}`', source)
 

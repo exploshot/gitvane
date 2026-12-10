@@ -18,6 +18,7 @@ from tools.ci import install_cli
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / 'tools/ci/install_cli.py'
 HELPER = 'gitvane-structural-helper'
+UNLEASED_SCHEMA = '14\n'
 UNLEASED_PROCESS_SECONDS = 30
 
 
@@ -47,6 +48,7 @@ class CliInstallTests(unittest.TestCase):
                               'os.execv(binary, [str(binary), *sys.argv[2:]])\n'
                               'PY\n'
                               'fi\n'
+                              'if [ "$1" = "--version" ]; then echo "gv test schema 14"; exit 0; fi\n'
                               'if [ -n "$GV_READY_DIR" ]; then touch "$GV_READY_DIR/$$"; fi\n'
                               'if [ -n "$GV_READY_FILE" ]; then\n'
                               '  touch "$GV_READY_FILE"\n'
@@ -247,6 +249,7 @@ class CliInstallTests(unittest.TestCase):
         return {path.name for path in releases.iterdir() if path.is_dir() and not path.is_symlink()}
 
     def set_unleased_gv(self, executable):
+        (executable.parent / install_cli.SCHEMA_FILE).write_text(UNLEASED_SCHEMA)
         if sys.platform == 'darwin':
             executable.write_text(f'#!{sys.executable}\n'
                                   'import os\n'

@@ -25,7 +25,7 @@ class GnuGateLinkerTests(unittest.TestCase):
 
         for name in ('clippy', 'test', 'verify', 'gitCredentialAttributes', 'repositoryLeaseTests'):
             with self.subTest(name=name):
-                body = ts_source.method_body(source, name)
+                body = ts_source.method_body(source, 'verifyBody' if name == 'verify' else name)
                 self.assertIn('this.withGnuGateLinker(this.rustToolchainContainer(', body)
 
         targets = source.split('const GNU_RUST_TARGETS = [', 1)[1].split(']', 1)[0]

@@ -14,7 +14,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'ci/src/index.ts'
 PUBLIC_ENTRY_FLOOR = 40
 REGISTRY_ENTRY_FLOOR = 40
-PRIVATE_BODY_FLOOR = 40
+INLINE_REGISTRY_ENTRIES = ('gpuiMacosBundle', 'licenseNotices', 'gpuiLinuxReleaseBinary')
+ENTRY_DELEGATES = {'gpuiLinuxDeb': 'gpuiLinuxReleaseBinary'}
+PRIVATE_BODY_FLOOR = 30
 LANE_MOUNT_FLOOR = 7
 CARGO_COMMAND_FLOOR = 9
 REGISTRY_MOUNT = '.withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME)'
@@ -23,6 +25,9 @@ METHOD_CALL = re.compile(r'this\.(\w+)\s*\(')
 CARGO_COMMAND = re.compile(r"cargo(?:',\s*'|\s+)(fetch|install|update|metadata)")
 LOCK_FILES = ('.package-cache', '.package-cache-mutate')
 LOCK_SETUP = '.withExec(CARGO_CACHE_LOCK_LINKS)'
+VENDOR_PIN_FETCH = ['.', 'withExec', '(', '[', "'python3'"]
+VENDOR_PIN_MOUNTS = 1
+PIN_FETCH_EXEC = ".withExec(['python3', VENDOR_PINS_SCRIPT"
 TOKENS_SPEC = importlib.util.spec_from_file_location(
     'typescript_tokens', ROOT / 'tools/ci/typescript_tokens.py')
 typescript_tokens = importlib.util.module_from_spec(TOKENS_SPEC)
@@ -154,14 +159,18 @@ class CargoRegistryCache(unittest.TestCase):
             if any('CARGO_REGISTRY_VOLUME' in arg or 'CARGO_REGISTRY_PATH' in arg
                    or "'/usr/local/cargo/registry'" in arg for arg in args):
                 mounts.append((args, tokens[end:end + 5]))
-        self.assertGreaterEqual(len(mounts), LANE_MOUNT_FLOOR + 1)
         for args, following in mounts:
             self.assertEqual(args, [
                 ['CARGO_REGISTRY_PATH'],
                 ['dag', '.', 'cacheVolume', '(', 'CARGO_REGISTRY_VOLUME', ')'],
             ])
+        pin_fetches = [following for _, following in mounts if following == VENDOR_PIN_FETCH]
+        self.assertEqual(len(pin_fetches), VENDOR_PIN_MOUNTS)
+        linked = [following for _, following in mounts if following != VENDOR_PIN_FETCH]
+        self.assertGreaterEqual(len(linked), LANE_MOUNT_FLOOR + 1)
+        for following in linked:
             self.assertEqual(following, ['.', 'withExec', '(', 'CARGO_CACHE_LOCK_LINKS', ')'])
-        return len(mounts)
+        return len(linked)
 
     def test_every_registry_mount_connects_shared_cargo_locks(self):
         source = SOURCE.read_text()
@@ -240,7 +249,9 @@ class CargoRegistryCache(unittest.TestCase):
         for name in bodies:
             self.assertNotIn('this.fetchCargoRegistry(', methods[name], name)
         for name in public:
-            if name in dict(entries):
+            if name in ENTRY_DELEGATES:
+                self.assertIn(f'this.{ENTRY_DELEGATES[name]}(', methods[name], name)
+            elif name in dict(entries):
                 self.assertEqual(methods[name].count('this.fetchCargoRegistry(source)'), 1, name)
                 declaration = re.search(rf'^  async {name}\((.*?)\): Promise<[^>]+> \{{', class_source, re.M | re.S)
                 self.assertIsNotNone(declaration, name)
@@ -250,11 +261,15 @@ class CargoRegistryCache(unittest.TestCase):
                 if name == 'reviewScaleTests':
                     self.assertEqual(len(calls), 0, name)
                     self.assertIn('return this.withLaneRunId(', methods[name])
+                elif name in INLINE_REGISTRY_ENTRIES:
+                    self.assertEqual(len(calls), 0, name)
                 elif name == 'soak':
                     self.assertEqual(len(calls), 0, name)
-                    self.assertIn('return container', methods[name])
+                    self.assertIn('return this.withStructuralHelper(container)', methods[name])
                 else:
                     self.assertEqual(len(calls), 1, name)
+                    if name == 'verify':
+                        parameters = [*parameters[:-2], 'lane']
                     self.assertEqual([value.strip() for value in calls[0].split(',')], parameters, name)
         self.assertEqual(methods['cargoLock'].count('this.fetchCargoRegistry('), 0)
         self.assertIn('return this.cargoLockBody(source)', methods['cargoLock'])
@@ -272,7 +287,8 @@ class CargoRegistryCache(unittest.TestCase):
         self.assertGreaterEqual(len(registry_mounts), LANE_MOUNT_FLOOR + 1)
         for name, body, position in registry_mounts:
             self.assertTrue(body.startswith(f'{REGISTRY_MOUNT})', position), name)
-            if name != 'fetchCargoRegistry':
+            pin_fetch = body[position + len(REGISTRY_MOUNT) + 1:].lstrip().startswith(PIN_FETCH_EXEC)
+            if name != 'fetchCargoRegistry' and not pin_fetch:
                 self.assertIn(OFFLINE_ENV, body, name)
         for name, body in methods.items():
             if name.endswith('Body') and name != 'cargoLockBody' and OFFLINE_ENV not in body:

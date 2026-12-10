@@ -13,7 +13,7 @@ local_patch = "search_match and search_match_active editor colours paint search 
 "rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
 "src/input/base/element.rs" = "bf0c00a9f0b95ce93ed68bdf3ce8939bb7a75af00d2fa9d0141df71c3e264d77"
 "src/input/editor/highlighting.rs" = "f20e41738b704487de3f8e695bddf2e3a16bf17f262f35b86c7b90b3050a36c4"
-"src/scroll_bounce.rs" = "93922b9253cd6a205c413eb9453d17ab6a7d730ee542ccf1577795ff094ed203"
+"src/scroll_bounce.rs" = "03ad8bbf788818550036591c0f2ae2d6dc2e3bbafea1e5edc6e1c99672080ed5"
 
 [[crate]]
 name = "gpui-component"

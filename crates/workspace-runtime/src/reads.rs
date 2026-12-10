@@ -66,6 +66,10 @@ pub struct IssuePrefixSources {
     pub summaries: Vec<String>,
 }
 
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 pub fn issue_prefix_sources(path: &str) -> Result<IssuePrefixSources, Error> {
     let branches = git_engine::list_branch_refs_bounded(path, MAX_ISSUE_PREFIX_REFS)?;
     let snapshot = git_engine::capture_commit_graph_refs_bounded(path, MAX_ISSUE_PREFIX_REFS)?;
@@ -320,13 +324,13 @@ pub enum ReadOperation {
     },
     DiffFiles {
         target: DiffTarget,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "is_false")]
         tracked_only: bool,
     },
     DiffStats {
         target: DiffTarget,
         paths: Vec<String>,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "is_false")]
         tracked_only: bool,
     },
     DiffFile {
@@ -349,7 +353,7 @@ pub enum ReadOperation {
     DiffPath {
         target: DiffTarget,
         path: String,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "is_false")]
         ignore_whitespace: bool,
     },
     DiffContext {

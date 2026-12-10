@@ -8,4 +8,12 @@ pub enum TeamDocumentRejection {
     Mutation,
     #[error("team document identifier is not allowed")]
     InvalidIdentifier,
+    #[error("team document update depends on a version this replica no longer holds")]
+    OutdatedUpdate,
+    #[error("team document edge key is malformed")]
+    MalformedEdge,
+    #[error("team document edge endpoint is not a node")]
+    MissingEndpoint,
+    #[error("team document edge connects a node to itself")]
+    SelfEdge,
 }

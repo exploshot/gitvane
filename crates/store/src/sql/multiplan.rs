@@ -11,8 +11,9 @@ use shared_types::multiplan::{
     MultiplanBuildWindow, MultiplanCiStatus, MultiplanDecision, MultiplanDependency,
     MultiplanDependencyKind, MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
     MultiplanQuestion, MultiplanQuestionOption, MultiplanQuestionSource, MultiplanQuestionState,
-    MultiplanReadMark, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
-    MultiplanSnapshot, MultiplanStep, MultiplanVerifyCheck, ProviderPrIdentity,
+    MultiplanReadMark, MultiplanRepository, MultiplanRepositoryState, MultiplanSelector,
+    MultiplanSelectorMatch, MultiplanSize, MultiplanSnapshot, MultiplanStep, MultiplanVerifyCheck,
+    ProviderPrIdentity,
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 
@@ -255,6 +256,14 @@ fn goal_ok(goal: Option<&str>) -> bool {
             && goal.chars().count() <= MULTIPLAN_GOAL_MAX_CHARS
             && text_ok(goal, MAX_TEXT_BYTES)
     })
+}
+
+fn selector_ok(selector: &MultiplanSelector) -> bool {
+    let matcher_text = match &selector.matcher {
+        MultiplanSelectorMatch::HeadRef { pattern } => pattern,
+        MultiplanSelectorMatch::TitleToken { token } => token,
+    };
+    text_ok(&selector.repository, MAX_ID_BYTES) && text_ok(matcher_text, MAX_ID_BYTES)
 }
 
 fn id_ok(value: &str) -> bool {
@@ -716,6 +725,7 @@ fn validate_snapshot(snapshot: &MultiplanSnapshot) -> Result<()> {
                 || !step_ids.insert(step.id.as_str())
                 || !text_ok(&step.label, MAX_TEXT_BYTES)
                 || !optional_text_ok(step.evidence.as_deref())
+                || !step.selector.as_ref().is_none_or(selector_ok)
             {
                 return Err(invalid());
             }

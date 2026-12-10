@@ -15,9 +15,10 @@ use store::{
 };
 
 const MAX_PROMPT_BYTES: usize = 4_096;
-const MAX_OPTION_BYTES: usize = 1_024;
+pub(crate) const MAX_OPTION_BYTES: usize = 1_024;
 const MAX_NOTE_BYTES: usize = 4_096;
 const MAX_OPTIONS: usize = 16;
+pub(crate) const MAX_PROPOSAL_CANDIDATES: usize = MAX_OPTIONS - 1;
 const MIN_OPTIONS: usize = 2;
 const QUESTION_ID_RANDOM_BYTES: usize = 16;
 pub const LOCAL_DECISION_ACTOR: &str = "local-user";
@@ -34,6 +35,10 @@ const RULE_REVIEW_THREAD_PROMPT: &str = "How should the unresolved review thread
 const RULE_FAILED_CHECK_PROMPT: &str = "How should the failed prerequisite check be handled?";
 const RULE_MERGE_CONFLICT_PROMPT: &str = "How should the upstream merge conflict be handled?";
 const RULE_TRACKER_PROMPT: &str = "Which tracker issue should this pull request use?";
+const SELECTOR_RULE_ID: &str = "selector-match";
+const SELECTOR_PROMPT: &str = "Which pull request matches this plan step?";
+const SELECTOR_DECLINE_OPTION: &str = "None of these";
+const SELECTOR_EVIDENCE_SEPARATOR: &str = "\n";
 const RULE_REVIEWER_PROMPT: &str = "Who should review this pull request?";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,7 +100,7 @@ fn refused(reason: MultiplanRejection) -> Error {
     Error::Multiplan { reason }
 }
 
-fn text_valid(value: &str, maximum: usize) -> bool {
+pub(crate) fn text_valid(value: &str, maximum: usize) -> bool {
     !value.trim().is_empty() && value.len() <= maximum && !value.chars().any(char::is_control)
 }
 
@@ -435,25 +440,32 @@ pub fn ask_question(
     )
 }
 
-pub(crate) fn add_scope_question(snapshot: &mut MultiplanSnapshot, pr_id: &str) -> Result<()> {
-    let rule = MultiplanQuestionRule::ScopeOnAdd;
-    let rule_id = rule.id().to_owned();
-    let id = format!("rule-{}", digest(&(&rule_id, pr_id, pr_id))?);
+fn rule_question(
+    snapshot: &mut MultiplanSnapshot,
+    rule_id: &str,
+    evidence_id: &str,
+    pr_id: &str,
+    prompt: &str,
+    labels: &[&str],
+) -> Result<String> {
+    if labels.len() > MAX_OPTIONS {
+        return Err(refused(MultiplanRejection::InvalidQuestion));
+    }
+    let id = format!("rule-{}", digest(&(rule_id, pr_id, evidence_id))?);
     if snapshot.questions.iter().any(|question| question.id == id) {
         return Err(refused(MultiplanRejection::DuplicateQuestion));
     }
     snapshot.questions.push(MultiplanQuestion {
-        id,
+        id: id.clone(),
         multiplan_id: snapshot.multiplan.id.clone(),
         pr_id: Some(pr_id.to_owned()),
-        prompt: rule.prompt().to_owned(),
-        options: rule
-            .options()
-            .into_iter()
+        prompt: prompt.to_owned(),
+        options: labels
+            .iter()
             .enumerate()
             .map(|(index, label)| MultiplanQuestionOption {
                 id: format!("option-{}", index + 1),
-                label: label.to_owned(),
+                label: (*label).to_owned(),
             })
             .collect(),
         recommended_option_id: None,
@@ -461,10 +473,97 @@ pub(crate) fn add_scope_question(snapshot: &mut MultiplanSnapshot, pr_id: &str) 
         required: true,
         content_hash: String::new(),
         source: MultiplanQuestionSource::Rule,
-        rule_id: Some(rule_id),
+        rule_id: Some(rule_id.to_owned()),
         state: MultiplanQuestionState::Open,
     });
+    Ok(id)
+}
+
+pub(crate) fn add_scope_question(snapshot: &mut MultiplanSnapshot, pr_id: &str) -> Result<()> {
+    let rule = MultiplanQuestionRule::ScopeOnAdd;
+    rule_question(snapshot, rule.id(), pr_id, pr_id, rule.prompt(), &rule.options())?;
     Ok(())
+}
+
+fn selector_evidence(candidate_keys: &[String]) -> String {
+    candidate_keys.join(SELECTOR_EVIDENCE_SEPARATOR)
+}
+
+fn selector_proposal_id(pr_id: &str, candidate_keys: &[String]) -> Result<String> {
+    Ok(format!("rule-{}", digest(&(SELECTOR_RULE_ID, pr_id, selector_evidence(candidate_keys)))?))
+}
+
+pub(crate) fn add_selector_proposal(
+    snapshot: &mut MultiplanSnapshot,
+    pr_id: &str,
+    candidate_keys: &[String],
+    candidate_labels: &[String],
+) -> Result<()> {
+    let id = selector_proposal_id(pr_id, candidate_keys)?;
+    withdraw_other_selector_proposals(snapshot, pr_id, Some(&id));
+    if let Some(existing) = snapshot.questions.iter_mut().find(|question| question.id == id) {
+        if existing.state == MultiplanQuestionState::Withdrawn {
+            existing.state = MultiplanQuestionState::Open;
+        }
+        return Ok(());
+    }
+    let mut labels: Vec<&str> = candidate_labels.iter().map(String::as_str).collect();
+    labels.push(SELECTOR_DECLINE_OPTION);
+    rule_question(
+        snapshot,
+        SELECTOR_RULE_ID,
+        &selector_evidence(candidate_keys),
+        pr_id,
+        SELECTOR_PROMPT,
+        &labels,
+    )?;
+    Ok(())
+}
+
+pub(crate) fn withdraw_selector_proposals(snapshot: &mut MultiplanSnapshot, pr_id: &str) {
+    withdraw_other_selector_proposals(snapshot, pr_id, None);
+}
+
+fn withdraw_other_selector_proposals(
+    snapshot: &mut MultiplanSnapshot,
+    pr_id: &str,
+    keep_id: Option<&str>,
+) {
+    let mut withdrawn = Vec::new();
+    for question in &mut snapshot.questions {
+        if question.rule_id.as_deref() == Some(SELECTOR_RULE_ID)
+            && question.pr_id.as_deref() == Some(pr_id)
+            && Some(question.id.as_str()) != keep_id
+            && matches!(
+                question.state,
+                MultiplanQuestionState::Open | MultiplanQuestionState::Answered
+            )
+        {
+            question.state = MultiplanQuestionState::Withdrawn;
+            withdrawn.push(question.id.clone());
+        }
+    }
+    snapshot.decisions.retain(|decision| !withdrawn.contains(&decision.question_id));
+}
+
+pub(crate) fn answered_selector_choice(
+    snapshot: &MultiplanSnapshot,
+    pr_id: &str,
+    candidate_keys: &[String],
+) -> Result<Option<usize>> {
+    let id = selector_proposal_id(pr_id, candidate_keys)?;
+    let Some(question) = snapshot
+        .questions
+        .iter()
+        .find(|question| question.id == id && question.state == MultiplanQuestionState::Answered)
+    else {
+        return Ok(None);
+    };
+    let Some(decision) = snapshot.decisions.iter().find(|decision| decision.question_id == id)
+    else {
+        return Ok(None);
+    };
+    Ok(question.options.iter().position(|option| option.id == decision.option_id))
 }
 
 pub fn propose_agent_question(

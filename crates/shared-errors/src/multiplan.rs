@@ -50,6 +50,8 @@ pub enum MultiplanRejection {
     StaleQuestionHash,
     #[error("question input is invalid")]
     InvalidQuestion,
+    #[error("selector matches more pull requests than a question can offer")]
+    SelectorTooBroad,
     #[error("selected option is invalid")]
     InvalidOption,
     #[error("question state does not permit this action")]

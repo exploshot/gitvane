@@ -146,6 +146,8 @@ mod multiplan_imports;
 mod multiplan_live_state;
 #[path = "../multiplan_questions.rs"]
 mod multiplan_questions;
+#[path = "../multiplan_selectors.rs"]
+mod multiplan_selectors;
 #[path = "../mutations.rs"]
 mod mutations;
 #[path = "../native_mutation_protocol.rs"]

@@ -418,7 +418,7 @@ async fn link_repository(
     store.persist_repository_provider_link(repository, provider_repository, 1).await.expect("link");
 }
 
-async fn cached_provider_fixture(
+pub(crate) async fn cached_provider_fixture(
     ci_status: Option<&str>,
     linked: bool,
 ) -> (tempfile::TempDir, store::SqlStore, RepositoryRecord, store::ProviderRepositoryRecord) {

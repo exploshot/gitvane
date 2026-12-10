@@ -204,6 +204,7 @@ define_error_codes! {
     Error::Multiplan { reason: MultiplanRejection::QuestionNotFound } => "multiplan_question_not_found", NotFound,
     Error::Multiplan { reason: MultiplanRejection::StaleQuestionHash } => "multiplan_stale_question_hash", Conflict,
     Error::Multiplan { reason: MultiplanRejection::InvalidQuestion } => "multiplan_invalid_question", InvalidInput,
+    Error::Multiplan { reason: MultiplanRejection::SelectorTooBroad } => "multiplan_selector_too_broad", InvalidInput,
     Error::Multiplan { reason: MultiplanRejection::InvalidOption } => "multiplan_invalid_option", InvalidInput,
     Error::Multiplan { reason: MultiplanRejection::InvalidState } => "multiplan_invalid_state", Conflict,
     Error::Multiplan { reason: MultiplanRejection::AgentSuggestionsDisabled } => "multiplan_agent_suggestions_disabled", Refused,

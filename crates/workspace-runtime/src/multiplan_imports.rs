@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -10,8 +10,8 @@ use shared_types::multiplan::{
     ProviderPrIdentity,
 };
 use store::{
-    LocalDirectoryPath, PullRequestState, PullRequestSyncScope, PullRequestSyncStatus, RecordId,
-    SqlStore,
+    LocalDirectoryPath, PullRequestRecord, PullRequestState, PullRequestSyncScope,
+    PullRequestSyncStatus, RecordId, SqlStore,
 };
 
 use crate::multiplan_actions::{checked_analysis, commit, new_snapshot, save_new};
@@ -72,7 +72,7 @@ fn ensure_group(snapshot: &mut MultiplanSnapshot) {
     }
 }
 
-fn included(snapshot: &MultiplanSnapshot, identity: &ProviderPrIdentity) -> bool {
+pub(crate) fn included(snapshot: &MultiplanSnapshot, identity: &ProviderPrIdentity) -> bool {
     snapshot.prs.iter().any(|pr| matches!(&pr.source, MultiplanPrSource::Provider { identity: existing } if existing == identity))
 }
 
@@ -131,11 +131,7 @@ async fn provider_candidate(
         Some(link) => link.local_repository_id,
         None => repository.id.clone(),
     };
-    let identity = ProviderPrIdentity {
-        provider_account_id: repository.provider_account_id.as_str().to_owned(),
-        repository_remote_id: repository.remote_repository_id.clone(),
-        remote_pull_request_id: pr.remote_pull_request_id.clone(),
-    };
+    let identity = provider_identity(repository, pr);
     let (multiplan_repository, repository_state) =
         repository_binding(store, &repository_id, Some(&repository.full_path)).await?;
     Ok(MultiplanPr {
@@ -202,7 +198,10 @@ fn live_state(record: &store::PullRequestRecord) -> MultiplanPrLiveState {
     }
 }
 
-async fn refresh_provider_facts(store: &SqlStore, snapshot: &mut MultiplanSnapshot) -> Result<()> {
+pub(crate) async fn refresh_provider_facts(
+    store: &SqlStore,
+    snapshot: &mut MultiplanSnapshot,
+) -> Result<()> {
     let mut released = Vec::new();
     for pr in &mut snapshot.prs {
         let MultiplanPrSource::Provider { identity } = &pr.source else {
@@ -272,10 +271,28 @@ pub async fn current_analysis(
     crate::multiplan::analyse_multiplan(&snapshot, current_pr_id)
 }
 
-pub async fn nearby(store: &SqlStore, multiplan_id: &str) -> Result<Vec<MultiplanPr>> {
-    let snapshot =
-        crate::multiplan::load_and_analyse_multiplan(store, multiplan_id, None)?.snapshot;
-    let mut candidates = Vec::new();
+pub(crate) fn provider_identity(
+    repository: &store::ProviderRepositoryRecord,
+    record: &PullRequestRecord,
+) -> ProviderPrIdentity {
+    ProviderPrIdentity {
+        provider_account_id: repository.provider_account_id.as_str().to_owned(),
+        repository_remote_id: repository.remote_repository_id.clone(),
+        remote_pull_request_id: record.remote_pull_request_id.clone(),
+    }
+}
+
+pub(crate) struct OpenPullRequestScan {
+    pub open: Vec<(store::ProviderRepositoryRecord, PullRequestRecord)>,
+    pub unusable: BTreeSet<String>,
+}
+
+pub(crate) async fn open_provider_pull_requests(
+    store: &SqlStore,
+    snapshot: &MultiplanSnapshot,
+) -> Result<OpenPullRequestScan> {
+    let mut open = Vec::new();
+    let mut unusable = BTreeSet::new();
     for account in store.list_provider_accounts().await? {
         let repositories = store.list_provider_repositories(account.id).await?;
         if repositories.has_more {
@@ -300,18 +317,16 @@ pub async fn nearby(store: &SqlStore, multiplan_id: &str) -> Result<Vec<Multipla
                         && state.last_complete_at.is_some()
                 });
                 if !complete || cache.needs_fact_refresh {
+                    unusable.insert(repository.full_path.clone());
                     break;
                 }
                 for pr in cache.items {
-                    let candidate = provider_candidate(store, &snapshot, &repository, &pr).await?;
-                    let MultiplanPrSource::Provider { identity } = &candidate.source else {
+                    if included(snapshot, &provider_identity(&repository, &pr)) {
+                        continue;
+                    }
+                    open.push((repository.clone(), pr));
+                    if open.len() > MAX_CANDIDATES {
                         return Err(refused(MultiplanRejection::InvalidState));
-                    };
-                    if !included(&snapshot, identity) {
-                        candidates.push(candidate);
-                        if candidates.len() > MAX_CANDIDATES {
-                            return Err(refused(MultiplanRejection::InvalidState));
-                        }
                     }
                 }
                 match cache.next_cursor {
@@ -320,6 +335,16 @@ pub async fn nearby(store: &SqlStore, multiplan_id: &str) -> Result<Vec<Multipla
                 }
             }
         }
+    }
+    Ok(OpenPullRequestScan { open, unusable })
+}
+
+pub async fn nearby(store: &SqlStore, multiplan_id: &str) -> Result<Vec<MultiplanPr>> {
+    let snapshot =
+        crate::multiplan::load_and_analyse_multiplan(store, multiplan_id, None)?.snapshot;
+    let mut candidates = Vec::new();
+    for (repository, pr) in open_provider_pull_requests(store, &snapshot).await?.open {
+        candidates.push(provider_candidate(store, &snapshot, &repository, &pr).await?);
     }
     candidates.sort_by(|left, right| left.key.cmp(&right.key).then_with(|| left.id.cmp(&right.id)));
     Ok(candidates)

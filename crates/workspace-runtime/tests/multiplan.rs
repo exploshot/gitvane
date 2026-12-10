@@ -346,6 +346,7 @@ fn flow_gate_rechecks_current_approval_after_content_change() {
         label: "Changed implementation".to_owned(),
         done: false,
         evidence: None,
+        selector: None,
     });
     refresh_hashes(&mut snapshot);
     assert!(matches!(

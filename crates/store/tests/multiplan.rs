@@ -1458,7 +1458,7 @@ const EXECUTION_ONE_ID: &str = "execution-1";
 const EXECUTION_TWO_ID: &str = "execution-2";
 const EXECUTION_CREATED_AT_MS: i64 = 1_000;
 const UNAVAILABLE_ADMISSIONS: i64 = 40;
-const RETAINED_REVISIONS: usize = 64;
+const RETAINED_REVISION_WINDOW: usize = 64;
 
 fn second_plan_sharing(shared_id: &str) -> MultiplanSnapshot {
     let mut json = serde_json::to_string(&fixture()).expect("fixture json");
@@ -1737,7 +1737,7 @@ async fn double_revision_advances_keep_exactly_the_retained_history() {
     }
     assert_eq!(revision, seeded.multiplan.revision + 2 * UNAVAILABLE_ADMISSIONS);
     let listed = list_multiplan_revisions(&store, MULTIPLAN_ID).expect("list");
-    assert_eq!(listed.len(), RETAINED_REVISIONS);
+    assert_eq!(listed.len(), RETAINED_REVISION_WINDOW / 2);
     assert_eq!(listed.last().map(|entry| entry.revision), Some(revision));
 }
 

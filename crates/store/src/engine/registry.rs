@@ -1,6 +1,7 @@
 use shared_types::{
     DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
-    agent_tooling::ToolApprovalScope, repository_insights::HistorySizeReport,
+    agent_tooling::ToolApprovalScope, pull_request_snapshot::PullRequestSnapshotManifest,
+    repository_insights::HistorySizeReport,
 };
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix};
@@ -897,6 +898,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     REVIEW_MARK_HEADS.prefix(),
     REVIEW_MARKS.prefix(),
     PULL_REQUEST_ISSUE_LINKS.prefix(),
+    PULL_REQUEST_SNAPSHOT_MANIFESTS.prefix(),
     STACK_RECORDED_RESOLUTIONS.prefix(),
     PREVIEW_SETTINGS.prefix(),
     PREVIEW_SESSIONS.prefix(),

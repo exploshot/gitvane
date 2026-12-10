@@ -97,6 +97,7 @@ pub use settings_file::{
     repository_path as repository_settings_path,
 };
 mod pull_request_issue_links;
+mod pull_request_snapshot;
 mod review_marks;
 mod stack_resolution;
 pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};

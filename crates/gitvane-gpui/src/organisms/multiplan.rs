@@ -120,7 +120,7 @@ fn do_next(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div {
             .gap_2()
             .child(
                 inline_row()
-                    .child(badge(next.row.repository.name.clone(), BadgeTone::Neutral))
+                    .child(meta_text(next.row.repository.name.clone()))
                     .child(meta_text(next.row.meta.clone())),
             )
             .child(SharedString::from(next.row.title.clone()))
@@ -616,7 +616,7 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>
                             .truncate()
                             .child(SharedString::from(pr.title.clone())),
                     )
-                    .child(badge(repository.name.clone(), BadgeTone::Neutral).flex_none())
+                    .child(meta_text(repository.name.clone()).flex_none())
                     .when_some(repository.path.clone(), |row, path| row.hint(path))
             }))
             .child(button(

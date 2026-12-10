@@ -5,9 +5,9 @@ use std::rc::Rc;
 use shared_errors::{Error, Result};
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanBucket, MultiplanBuildWindow, MultiplanCiStatus,
-    MultiplanGraphSnapshot, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
-    MultiplanQuestionState, MultiplanRankedPr, MultiplanReadMark, MultiplanSize, MultiplanSnapshot,
-    ProviderPrIdentity,
+    MultiplanCriticalPath, MultiplanDependency, MultiplanGraphSnapshot, MultiplanPr,
+    MultiplanPrSource, MultiplanPrStatus, MultiplanQuestionState, MultiplanRankedPr,
+    MultiplanReadMark, MultiplanSize, MultiplanSnapshot, ProviderPrIdentity,
 };
 use shared_types::stack::{Stack, StackDiscoveryState, StackListing};
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
@@ -204,7 +204,7 @@ pub(super) fn column_rect(column: usize, top: f32, rows: usize) -> Rect {
     )
 }
 
-fn cell_rect((column, row): GraphCell) -> Rect {
+pub(super) fn cell_rect((column, row): GraphCell) -> Rect {
     let frame = column_rect(column, 0.0, row);
     Rect::new(
         frame.x,
@@ -261,7 +261,7 @@ struct ProgrammeSummary {
     steps_total: usize,
 }
 
-fn needs_you_bucket(bucket: MultiplanBucket) -> bool {
+pub(super) fn needs_you_bucket(bucket: MultiplanBucket) -> bool {
     matches!(bucket, MultiplanBucket::NeedsAnswer | MultiplanBucket::NeedsApproval)
 }
 
@@ -368,7 +368,7 @@ fn open_questions_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> Option
     (count > 0).then(|| PillView::new(copy::multiplan_open_questions(count), BadgeTone::Accent))
 }
 
-fn repository_label(pr: &MultiplanPr) -> MultiplanRepositoryLabel {
+pub(super) fn repository_label(pr: &MultiplanPr) -> MultiplanRepositoryLabel {
     let name = if pr.repository.owner.is_empty() {
         pr.repository.name.clone()
     } else {
@@ -479,7 +479,19 @@ fn any_field_contains<'a>(
     fields.into_iter().chain(path).any(|field| field.to_lowercase().contains(needle))
 }
 
-fn build_steps(graph: &MultiplanGraphSnapshot) -> Vec<usize> {
+pub(super) fn on_critical_edge(
+    critical: Option<&MultiplanCriticalPath>,
+    edge: &MultiplanDependency,
+) -> bool {
+    critical.is_some_and(|path| {
+        path.pr_ids
+            .iter()
+            .zip(path.pr_ids.iter().skip(1))
+            .any(|(first, next)| *first == edge.from_pr_id && *next == edge.to_pr_id)
+    })
+}
+
+pub(super) fn build_steps(graph: &MultiplanGraphSnapshot) -> Vec<usize> {
     let count = graph.nodes.len();
     let position = |id: &str| graph.nodes.iter().position(|pr| pr.id == id);
     let edges: Vec<(usize, usize)> = graph
@@ -632,12 +644,7 @@ impl MultiplanGraphView {
                 from: cell(&edge.from_pr_id)?,
                 to: cell(&edge.to_pr_id)?,
                 relates,
-                lit: !relates
-                    && critical.is_some_and(|path| {
-                        path.pr_ids.iter().zip(path.pr_ids.iter().skip(1)).any(|(first, next)| {
-                            *first == edge.from_pr_id && *next == edge.to_pr_id
-                        })
-                    }),
+                lit: !relates && on_critical_edge(critical, edge),
             });
         }
         let rects: Vec<Rect> = columns

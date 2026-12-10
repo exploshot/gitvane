@@ -80,6 +80,7 @@ mod model_form;
 mod multiplan;
 mod multiplan_approval;
 mod multiplan_panel;
+mod multiplan_scene;
 mod node_canvas;
 mod operations;
 mod ownership_gaps;
@@ -371,6 +372,7 @@ pub use multiplan_panel::{
     MultiplanPanelView, MultiplanQuestionView, MultiplanRepositoryNotice, MultiplanVerifyCheckView,
     QuestionAction, RepositoryAction,
 };
+pub use multiplan_scene::{MultiplanLens, MultiplanScene, MultiplanSceneCard};
 pub use node_canvas::{
     Anchor, CULL_MARGIN_PX, CanvasBounds, CardEdge, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom,
     Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, canvas_centre, dashed, hit_test,

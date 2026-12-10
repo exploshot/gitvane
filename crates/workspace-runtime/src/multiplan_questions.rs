@@ -546,8 +546,8 @@ fn withdraw_other_selector_proposals(
     snapshot.decisions.retain(|decision| !withdrawn.contains(&decision.question_id));
 }
 
-pub(crate) fn answered_selector_choice<'a>(
-    snapshot: &'a MultiplanSnapshot,
+pub(crate) fn answered_selector_choice(
+    snapshot: &MultiplanSnapshot,
     pr_id: &str,
     candidate_keys: &[String],
 ) -> Result<Option<usize>> {

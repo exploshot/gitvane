@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use gitvane_core::issue_trackers::{
     JiraIssueAction, PROJECT_LIST_CACHE_CAPACITY, ProjectListCache, ProjectListVersion,
-    TrackerService, branch_issue_short_name, connect_impl, detected_prefixes, get_bindings_impl,
-    jira_action_admitted, limit_verified_bindings, matched_projects, resolve_bindings,
+    TrackerService, bindings_from_sources, branch_issue_short_name, connect_impl,
+    detected_prefixes, jira_action_admitted, limit_verified_bindings, matched_projects,
+    resolve_bindings,
 };
 use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
 use keyring::mock::MockCredential;
@@ -184,7 +185,7 @@ fn detects_project_keys_in_branch_refs_without_tag_refs() {
         },
     )
     .unwrap();
-    let bindings = get_bindings_impl(&store, root.path().to_str().unwrap()).unwrap();
+    let bindings = bindings_of(&store, root.path().to_str().unwrap());
     assert_eq!(bindings.len(), 1);
     assert_eq!(bindings[0].prefixes, vec!["NGG".to_owned()]);
 }
@@ -221,7 +222,7 @@ fn issue_prefix_discovery_stops_at_the_bounded_branch_ref_window() {
         },
     )
     .unwrap();
-    let bindings = get_bindings_impl(&store, root.path().to_str().unwrap()).unwrap();
+    let bindings = bindings_of(&store, root.path().to_str().unwrap());
     assert_eq!(bindings.len(), 1);
     assert_eq!(bindings[0].prefixes, vec!["HOT".to_owned()]);
     assert!(!bindings.iter().any(|binding| binding.prefixes.iter().any(|prefix| prefix == "NGG")));
@@ -357,7 +358,7 @@ fn detects_project_only_in_the_four_thousandth_commit() {
         source: Default::default(),
     };
     store::put_tracker_connection(&store, &connection).unwrap();
-    let bindings = get_bindings_impl(&store, root.path().to_str().unwrap()).unwrap();
+    let bindings = bindings_of(&store, root.path().to_str().unwrap());
     assert_eq!(HISTORY_LENGTH, 4_100);
     assert_eq!(bindings.len(), 1);
     assert_eq!(bindings[0].prefixes, vec!["NGG".to_owned()]);
@@ -853,4 +854,13 @@ async fn locked_tracker_credential_error_is_propagated() {
         result,
         Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Locked })
     ));
+}
+
+fn bindings_of(store: &store::SqlStore, path: &str) -> Vec<shared_types::RepositoryTrackerBinding> {
+    bindings_from_sources(
+        store,
+        path,
+        &workspace_runtime::reads::issue_prefix_sources(path).unwrap(),
+    )
+    .unwrap()
 }

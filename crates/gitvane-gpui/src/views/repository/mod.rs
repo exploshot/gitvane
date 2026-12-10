@@ -107,17 +107,17 @@ use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchReveal,
     CommandPanelState, CommitAction, CommitComposer, CommitDetail, CommitFocus, CommitGraph,
     CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens,
-    DetailActions, DetailIntent, DiffTools, DiffViewer, FileAction, FileText, FocusAction,
-    FocusTrap, GraphInsightsProps, GraphIssueCard, HunkAction, HunkStepAction, InsightsClear,
-    LayoutAction, LineAction, MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct,
-    SelectRef, SidebarActions, SidebarFrame, SidebarNavigation, SourceActions, SourceEditor,
-    StashPage, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
-    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
-    commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
-    modal_frame, repository_loading_body, repository_recovery, repository_sidebar,
-    repository_toolbar_actions, revert_hunk_action, source_editor, stash_page, step_hunk,
-    working_tree,
+    DetailActions, DetailIntent, DiffTools, DiffViewer, FileAction, FileContent, FileText,
+    FocusAction, FocusTrap, GraphInsightsProps, GraphIssueCard, HunkAction, HunkStepAction,
+    InsightsClear, LayoutAction, LineAction, MenuHandler, ModeAction, RecoveryHandlers,
+    RecoveryNotice, RefAct, SelectRef, SidebarActions, SidebarFrame, SidebarNavigation,
+    SourceActions, SourceEditor, StashPage, ToggleSidebar, ToolbarHandler, ToolbarHandlers,
+    ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
+    WorkingRowContext, WorkingRowHover, WorkingTree, WorktreeOpen, code_search_panel,
+    commit_composer, commit_detail, commit_graph, commit_rows_scope, compare_form_panel,
+    consequence_confirmation, diff_viewer, inspector_panel, modal_frame, repository_loading_body,
+    repository_recovery, repository_sidebar, repository_toolbar_actions, revert_hunk_action,
+    source_editor, stash_page, step_hunk, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{DeferredListings, RepositoryRuntime, RuntimeFuture};
@@ -324,7 +324,7 @@ pub struct RepositoryView {
     composer: ComposerModel,
     source: SourceEditModel,
     file_gate: LoadGate,
-    file_text: String,
+    file_content: FileContent,
     source_editor: Option<CodeEditor>,
     drafts: Rc<RefCell<CommitDrafts>>,
     discard_focus: FocusHandle,
@@ -523,7 +523,7 @@ impl RepositoryView {
             composer,
             source: SourceEditModel::default(),
             file_gate: LoadGate::default(),
-            file_text: String::new(),
+            file_content: FileContent::default(),
             source_editor: None,
             drafts,
             discard_focus: cx.focus_handle(),
@@ -2346,18 +2346,21 @@ impl RepositoryView {
 
     fn load_file_view(&mut self, path: String, revision: String, cx: &mut Context<Self>) {
         let generation = self.file_gate.begin();
-        self.file_text.clear();
+        self.file_content = FileContent::default();
         let loading = self.runtime.file_at_revision(self.path.clone(), path, revision);
         self.spawn_tracked(copy::JOB_LOADING_FILE_VIEW, loading, cx, move |view, outcome, cx| {
             if view.file_gate.admits(generation) {
-                let decoded = outcome
-                    .map_err(|error| error.to_string())
-                    .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()));
-                match decoded {
-                    Ok(text) => view.file_text = text,
-                    Err(detail) => {
-                        push_note(&view.messages, copy::FILE_VIEW_FAILED, Some(detail), cx)
+                match outcome.map(String::from_utf8) {
+                    Ok(Ok(text)) => view.file_content = FileContent::Text(text),
+                    Ok(Err(_)) | Err(Error::FileInspectionRefused { .. }) => {
+                        view.file_content = FileContent::Unavailable
                     }
+                    Err(error) => push_note(
+                        &view.messages,
+                        copy::FILE_VIEW_FAILED,
+                        Some(error.to_string()),
+                        cx,
+                    ),
                 }
             }
             cx.notify();
@@ -2372,7 +2375,7 @@ impl RepositoryView {
             (DiffMode::File, Some((path, revision))) => self.load_file_view(path, revision, cx),
             _ => {
                 self.file_gate.begin();
-                self.file_text.clear();
+                self.file_content = FileContent::default();
             }
         }
         cx.notify();
@@ -4572,11 +4575,10 @@ impl RepositoryView {
         }
     }
 
-    fn edit_action(&self, cx: &mut Context<Self>) -> Option<FocusAction> {
-        let editable = (self.revision_file().is_some()
-            || self.working_side.is_some_and(WorkingGroup::edits_source))
-            && self.source_file().is_some()
-            && self.diff.status() == DiffStatus::Ready;
+    fn edit_action(&self, in_revision: bool, cx: &mut Context<Self>) -> Option<FocusAction> {
+        let working_source = self.working_side.is_some_and(WorkingGroup::edits_source)
+            && self.pending_file.is_some();
+        let editable = (in_revision || working_source) && self.diff.status() == DiffStatus::Ready;
         editable.then(|| Self::view_action(&cx.entity(), Self::open_source))
     }
 
@@ -4632,14 +4634,14 @@ impl RepositoryView {
         let history = self.shown_slot() == DiffSlot::History;
         let hunk_action = history.then(|| self.hunk_action(cx)).flatten();
         let line_action = history.then(|| self.line_action(cx)).flatten();
-        let on_edit = history.then(|| self.edit_action(cx)).flatten();
+        let revision_file = self.revision_file();
+        let on_edit = history.then(|| self.edit_action(revision_file.is_some(), cx)).flatten();
         let on_context: GapAction = {
             let entity = entity.clone();
             Rc::new(move |file: usize, gap: usize, intent: ContextIntent, cx: &mut App| {
                 entity.update(cx, |view, cx| view.context_intent(file, gap, intent, cx));
             })
         };
-        let revision_file = self.revision_file();
         let revision_tools = history && !self.comparing() && revision_file.is_some();
         let (file_path, revision) = revision_file.unzip();
         let on_mode: ModeAction = Self::bind(&entity, Self::set_diff_mode);
@@ -4671,7 +4673,7 @@ impl RepositoryView {
             on_edit: on_edit.as_ref(),
             tools: file_path.as_deref().zip(revision.as_deref()).filter(|_| revision_tools).map(
                 |(path, revision)| DiffTools {
-                    file: FileText { path, content: &self.file_text },
+                    file: FileText { path, content: &self.file_content },
                     on_mode: &on_mode,
                     revision,
                     on_history: &on_history,

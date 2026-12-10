@@ -143,13 +143,19 @@ async fn list_local(path: PathBuf) -> Result<git_engine::ListLocalPullRequestsOu
         .await
 }
 
-async fn list_local_records(path: PathBuf) -> Result<Vec<git_engine::LocalPullRequest>> {
-    match list_local(path).await? {
+pub fn local_pull_request_records(path: &str) -> Result<Vec<git_engine::LocalPullRequest>> {
+    match git_engine::list_local_pull_requests(path)? {
         git_engine::ListLocalPullRequestsOutcome::Listed(records) => Ok(records),
         git_engine::ListLocalPullRequestsOutcome::Refused(refusal) => {
-            Err(Error::Validation { reason: local_list_refusal_reason(&refusal).to_owned() })
+            Err(Error::LocalReviewRefused {
+                reason: local_list_refusal_reason(&refusal).to_owned(),
+            })
         }
     }
+}
+
+async fn list_local_records(path: PathBuf) -> Result<Vec<git_engine::LocalPullRequest>> {
+    run_blocking(LOCAL_LIST_OPERATION, move || local_pull_request_records(utf8(&path)?)).await
 }
 
 async fn list_local_beside_linked(path: PathBuf) -> Result<LocalListing> {

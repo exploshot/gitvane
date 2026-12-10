@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use clap::{Subcommand, ValueEnum};
@@ -15,7 +16,9 @@ use shared_types::{
     TrackerIssuePreview, TrackerSource,
 };
 
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::issue_previews::{TrackerPreviewOperation, TrackerPreviewResult};
+use workspace_runtime::reads::{IssuePrefixSources, ReadOperation};
 
 use crate::GlobalArgs;
 use crate::commands::account::token;
@@ -23,8 +26,8 @@ use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 
-const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const TRACKER_TOKEN_ENV_MISSING: &str = "issue tracker token environment variable is unavailable";
+const BINDINGS_OPERATION: &str = "issue tracker bindings";
 const MAX_INLINE_TRACKER_ASSETS: usize = 8;
 const MAX_INLINE_TRACKER_BYTES: usize = 32 * 1024;
 const INLINE_ASSET_LIMIT_REACHED: &str = "inline asset limit reached";
@@ -497,32 +500,36 @@ fn tracker_service() -> Result<TrackerService, Failure> {
     Ok(TrackerService::new(store))
 }
 
-fn repository_path(target: &Target) -> Result<String, Failure> {
-    target
-        .local()?
-        .path()
-        .to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }.into())
+async fn prefix_sources(target: &Target) -> Result<Arc<IssuePrefixSources>, Failure> {
+    Ok(Arc::new(
+        target.read(ReadOperation::IssuePrefixSources {}).await?.into_issue_prefix_sources()?,
+    ))
+}
+
+type BindingsFuture =
+    Pin<Box<dyn Future<Output = Result<Vec<RepositoryTrackerBinding>, Error>> + Send>>;
+
+fn bindings(
+    sources: Arc<IssuePrefixSources>,
+) -> impl Fn(Arc<store::SqlStore>, String) -> BindingsFuture {
+    move |store, repo_path| {
+        let sources = Arc::clone(&sources);
+        Box::pin(run_blocking(BINDINGS_OPERATION, move || {
+            issue_trackers::bindings_from_sources(&store, &repo_path, &sources)
+        }))
+    }
 }
 
 async fn execute_preview(
     service: &TrackerService,
+    bindings: impl Fn(Arc<store::SqlStore>, String) -> BindingsFuture,
     operation: TrackerPreviewOperation,
 ) -> Result<TrackerPreviewResult, Failure> {
-    gitvane_core::issue_previews::execute(service, operation, |store, repo_path| async move {
-        bindings(store, repo_path).await.map_err(Failure::from)
+    gitvane_core::issue_previews::execute(service, operation, |store, repo_path| {
+        let resolved = bindings(store, repo_path);
+        async move { resolved.await.map_err(Failure::from) }
     })
     .await
-}
-
-async fn bindings(
-    store: Arc<store::SqlStore>,
-    repo_path: String,
-) -> Result<Vec<RepositoryTrackerBinding>, Error> {
-    tokio::task::spawn_blocking(move || issue_trackers::get_bindings_impl(&store, &repo_path))
-        .await
-        .map_err(|error| Error::Validation { reason: error.to_string() })?
 }
 
 fn issue_line(issue: &TrackerIssuePreview) -> String {
@@ -686,24 +693,8 @@ async fn run_repository_tracker(
     service: &TrackerService,
     target: &Target,
 ) -> Result<Output, Failure> {
-    let repo_path = repository_path(target)?;
+    let repo_path = target.local()?.repository_path()?.to_owned();
     match command {
-        TrackerCommand::Bindings { refresh } => {
-            let candidates = bindings(service.store(), repo_path.clone()).await?;
-            if refresh {
-                service.refresh_project_lists(&candidates).await?;
-            }
-            let result = service.verify_detected_bindings(&repo_path, candidates, !refresh).await?;
-            let text = result
-                .bindings
-                .iter()
-                .map(|binding| {
-                    format!("{}  {}\n", binding.connection_id, binding.prefixes.join(", "))
-                })
-                .collect::<Vec<_>>()
-                .join("");
-            Output::new("issue.tracker.bindings", &result, text)
-        }
         TrackerCommand::Bind { connection_id, prefix } => {
             let binding = RepositoryTrackerBinding {
                 repository_path: repo_path,
@@ -721,7 +712,7 @@ async fn run_repository_tracker(
         TrackerCommand::Unbind { connection_id } => {
             issue_trackers::remove_binding_admitted(
                 service,
-                repo_path.clone(),
+                repo_path,
                 connection_id.clone(),
                 |store, repo_path, connection_id| async move {
                     issue_trackers::remove_binding_impl(&store, &repo_path, &connection_id)
@@ -734,9 +725,38 @@ async fn run_repository_tracker(
                 "Issue tracker binding removed\n".to_owned(),
             )
         }
+        other => run_sourced_tracker(other, service, target, repo_path).await,
+    }
+}
+
+async fn run_sourced_tracker(
+    command: TrackerCommand,
+    service: &TrackerService,
+    target: &Target,
+    repo_path: String,
+) -> Result<Output, Failure> {
+    let bindings = bindings(prefix_sources(target).await?);
+    match command {
+        TrackerCommand::Bindings { refresh } => {
+            let candidates = bindings(service.store(), repo_path.clone()).await?;
+            if refresh {
+                service.refresh_project_lists(&candidates).await?;
+            }
+            let result = service.verify_detected_bindings(&repo_path, candidates, !refresh).await?;
+            let text = result
+                .bindings
+                .iter()
+                .map(|binding| {
+                    format!("{}  {}\n", binding.connection_id, binding.prefixes.join(", "))
+                })
+                .collect::<Vec<_>>()
+                .join("");
+            Output::new("issue.tracker.bindings", &result, text)
+        }
         TrackerCommand::Preview { connection_id, issue_id } => {
             let result = execute_preview(
                 service,
+                &bindings,
                 TrackerPreviewOperation::Lookup {
                     repo_path: repo_path.clone(),
                     connection_id: connection_id.clone(),
@@ -746,6 +766,7 @@ async fn run_repository_tracker(
             )
             .await?
             .into_preview()?;
+            let bindings = &bindings;
             let result = inline_preview_assets(result, |asset_id| {
                 let repo_path = repo_path.clone();
                 let connection_id = connection_id.clone();
@@ -769,6 +790,7 @@ async fn run_repository_tracker(
         TrackerCommand::Previews { connection_id, issue_id } => {
             let result = execute_preview(
                 service,
+                &bindings,
                 TrackerPreviewOperation::Warm {
                     repo_path,
                     connection_id,
@@ -782,16 +804,20 @@ async fn run_repository_tracker(
             Output::new("issue.tracker.previews", &result, text)
         }
         TrackerCommand::Sources { issue_id } => {
-            let result =
-                execute_preview(service, TrackerPreviewOperation::Sources { repo_path, issue_id })
-                    .await?
-                    .into_sourced()?;
+            let result = execute_preview(
+                service,
+                &bindings,
+                TrackerPreviewOperation::Sources { repo_path, issue_id },
+            )
+            .await?
+            .into_sourced()?;
             let text = result.iter().map(source_text).collect::<String>();
             Output::new("issue.tracker.sources", &result, text)
         }
         TrackerCommand::Asset { connection_id, issue_id, asset_id } => {
             let preview = execute_preview(
                 service,
+                &bindings,
                 TrackerPreviewOperation::Lookup {
                     repo_path: repo_path.clone(),
                     connection_id: connection_id.clone(),
@@ -808,7 +834,7 @@ async fn run_repository_tracker(
                     connection_id,
                     issue_id,
                     asset_id,
-                    bindings,
+                    &bindings,
                 )
                 .await
             })
@@ -821,7 +847,7 @@ async fn run_repository_tracker(
                 connection_id,
                 project_key,
                 offset,
-                bindings,
+                &bindings,
             )
             .await?;
             Output::new("issue.tracker.assigned", &result, issue_list_text(&result))
@@ -833,7 +859,7 @@ async fn run_repository_tracker(
                 connection_id,
                 project_key,
                 offset,
-                bindings,
+                &bindings,
             )
             .await?;
             Output::new("issue.tracker.open", &result, issue_list_text(&result))
@@ -844,12 +870,14 @@ async fn run_repository_tracker(
                 repo_path,
                 connection_id,
                 issue_id,
-                bindings,
+                &bindings,
                 open_issue_url,
             )
             .await
         }
-        TrackerCommand::Connections
+        TrackerCommand::Bind { .. }
+        | TrackerCommand::Unbind { .. }
+        | TrackerCommand::Connections
         | TrackerCommand::Connect { .. }
         | TrackerCommand::Add { .. }
         | TrackerCommand::Disconnect { .. } => Err(Error::Validation {
@@ -883,7 +911,8 @@ async fn run_jira(command: JiraIssueCommand, global: &GlobalArgs) -> Result<Outp
     };
     let target = Target::open(global).await?;
     let output = async {
-        let repo_path = repository_path(&target)?;
+        let repo_path = target.local()?.repository_path()?.to_owned();
+        let bindings = bindings(prefix_sources(&target).await?);
         let service = tracker_service()?;
         jira_action_output(command_name, action, |action| async {
             issue_trackers::jira_action_admitted(
@@ -892,7 +921,7 @@ async fn run_jira(command: JiraIssueCommand, global: &GlobalArgs) -> Result<Outp
                 connection_id,
                 issue_id,
                 action,
-                bindings,
+                &bindings,
             )
             .await
         })

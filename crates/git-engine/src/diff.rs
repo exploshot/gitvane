@@ -934,6 +934,10 @@ pub fn get_diff_file_with_checkpoint(
     checkpoint()?;
     validated_diff_path(path)?;
     let files = get_diff_path_validated(repo_path, target, path, false, checkpoint)?;
+    select_diff_file(files, path)
+}
+
+pub fn select_diff_file(files: Vec<DiffFile>, path: &str) -> Result<DiffFile, Error> {
     files
         .into_iter()
         .find(|file| {

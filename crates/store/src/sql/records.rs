@@ -5,9 +5,9 @@ use crate::sql::limits::{
     MAX_SERIALIZED_LABELS_JSON_BYTES,
 };
 use crate::sql::types::{
-    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
-    PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState, PullRequestState,
-    RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict, StoredDeployment,
+    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, OutboxState,
+    ProviderHost, PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState,
+    PullRequestState, RecordId, RepoRelativePath, ReviewDraftVerdict, StoredDeployment,
     StoredProviderKind, WorktreePresence,
 };
 
@@ -397,7 +397,8 @@ pub struct ReviewDraftRecord {
     pub worktree_id: Option<RecordId>,
     pub base_oid: CommitOid,
     pub head_oid: CommitOid,
-    pub state: ReviewDraftState,
+    #[serde(with = "crate::sql::types::outbox_label")]
+    pub state: OutboxState,
     pub verdict: ReviewDraftVerdict,
     pub body: String,
     pub updated_at: i64,

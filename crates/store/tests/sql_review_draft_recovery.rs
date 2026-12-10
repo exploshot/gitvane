@@ -1,6 +1,6 @@
 use shared_errors::{AgentBusRejection, Error};
 use std::time::Duration;
-use store::ReviewDraftState;
+use store::OutboxState;
 
 use crate::sql_support::{BASE_TIMESTAMP, review_draft, seed_chain, seeded_id, seeded_oid};
 
@@ -18,13 +18,13 @@ async fn a_draft_found_submitting_at_store_open_is_swept_to_unconfirmed() {
 
     let sql_store = store::open_app_sql_store(&app_data_dir).expect("sql store opened");
     seed_chain(&sql_store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     sql_store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     sql_store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             SUBMITTING_AT,
         )
         .await
@@ -37,7 +37,7 @@ async fn a_draft_found_submitting_at_store_open_is_swept_to_unconfirmed() {
         .await
         .expect("draft lookup")
         .expect("draft present after reopen");
-    assert_eq!(recovered.state, ReviewDraftState::Unconfirmed);
+    assert_eq!(recovered.state, OutboxState::Uncertain);
 
     let confirm_attempt =
         reopened.confirm_review_draft_submission(draft.id, SUBMITTING_AT + 1).await;
@@ -51,7 +51,7 @@ async fn gui_startup_waits_for_peer_submission_receipt() {
     let head = seeded_oid(HEAD_SEED);
     let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
     seed_chain(&owner, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     owner.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     owner.close().await.expect("owner closed");
 
@@ -72,12 +72,12 @@ async fn gui_startup_waits_for_peer_submission_receipt() {
         .await
         .expect("submitting draft lookup")
         .expect("submitting draft present");
-    assert_eq!(submitting.state, ReviewDraftState::Submitting);
+    assert_eq!(submitting.state, OutboxState::Sending);
 
     peer.transition_review_draft_state(
         draft.id.clone(),
-        ReviewDraftState::Submitting,
-        ReviewDraftState::Submitted,
+        OutboxState::Sending,
+        OutboxState::Sent,
         SUBMITTING_AT + 1,
     )
     .await
@@ -88,7 +88,7 @@ async fn gui_startup_waits_for_peer_submission_receipt() {
         .await
         .expect("submitted draft lookup")
         .expect("submitted draft present");
-    assert_eq!(submitted.state, ReviewDraftState::Submitted);
+    assert_eq!(submitted.state, OutboxState::Sent);
 
     peer.close().await.expect("peer closed");
     reopened.close().await.expect("owner closed");
@@ -102,16 +102,16 @@ async fn peer_recovery_targets_one_interrupted_draft_only_when_the_gui_owner_is_
 
     let sql_store = store::open_app_sql_store(&app_data_dir).expect("sql store opened");
     seed_chain(&sql_store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
-    let mut other = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
+    let mut other = review_draft(&head, OutboxState::Queued);
     other.id = seeded_id("f7");
     sql_store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     sql_store.save_review_draft(other.clone(), Vec::new()).await.expect("other draft written");
     sql_store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             SUBMITTING_AT,
         )
         .await
@@ -119,8 +119,8 @@ async fn peer_recovery_targets_one_interrupted_draft_only_when_the_gui_owner_is_
     sql_store
         .transition_review_draft_state(
             other.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             SUBMITTING_AT,
         )
         .await
@@ -132,7 +132,7 @@ async fn peer_recovery_targets_one_interrupted_draft_only_when_the_gui_owner_is_
         .await
         .expect("draft lookup")
         .expect("draft present for the peer");
-    assert_eq!(observed.state, ReviewDraftState::Submitting);
+    assert_eq!(observed.state, OutboxState::Sending);
     let busy =
         peer.recover_interrupted_review_draft_submission(draft.id.clone(), SUBMITTING_AT + 1).await;
     assert!(matches!(busy, Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })));
@@ -145,13 +145,13 @@ async fn peer_recovery_targets_one_interrupted_draft_only_when_the_gui_owner_is_
         .await
         .expect("recovered draft lookup")
         .expect("recovered draft present");
-    assert_eq!(recovered.state, ReviewDraftState::Unconfirmed);
+    assert_eq!(recovered.state, OutboxState::Uncertain);
     let untouched = peer
         .find_review_draft(other.id)
         .await
         .expect("other draft lookup")
         .expect("other draft present");
-    assert_eq!(untouched.state, ReviewDraftState::Submitting);
+    assert_eq!(untouched.state, OutboxState::Sending);
     peer.close().await.expect("peer closed");
 }
 
@@ -162,8 +162,8 @@ async fn gui_owner_recovers_selected_interrupted_draft_while_peer_remains_blocke
     let head = seeded_oid(HEAD_SEED);
     let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
     seed_chain(&owner, &head).await;
-    let selected = review_draft(&head, ReviewDraftState::Drafting);
-    let mut other = review_draft(&head, ReviewDraftState::Drafting);
+    let selected = review_draft(&head, OutboxState::Queued);
+    let mut other = review_draft(&head, OutboxState::Queued);
     other.id = seeded_id("f7");
     owner.save_review_draft(selected.clone(), Vec::new()).await.expect("selected draft written");
     owner.save_review_draft(other.clone(), Vec::new()).await.expect("other draft written");
@@ -171,8 +171,8 @@ async fn gui_owner_recovers_selected_interrupted_draft_while_peer_remains_blocke
         owner
             .transition_review_draft_state(
                 id,
-                ReviewDraftState::Drafting,
-                ReviewDraftState::Submitting,
+                OutboxState::Queued,
+                OutboxState::Sending,
                 SUBMITTING_AT,
             )
             .await
@@ -185,9 +185,9 @@ async fn gui_owner_recovers_selected_interrupted_draft_while_peer_remains_blocke
         .await
         .expect("owner recovered selected draft");
     let selected_state = owner.find_review_draft(selected.id).await.expect("selected lookup");
-    assert_eq!(selected_state.expect("selected exists").state, ReviewDraftState::Unconfirmed);
+    assert_eq!(selected_state.expect("selected exists").state, OutboxState::Uncertain);
     let other_state = owner.find_review_draft(other.id.clone()).await.expect("other lookup");
-    assert_eq!(other_state.expect("other exists").state, ReviewDraftState::Submitting);
+    assert_eq!(other_state.expect("other exists").state, OutboxState::Sending);
     let peer_attempt =
         peer.recover_interrupted_review_draft_submission(other.id, SUBMITTING_AT + 2).await;
     assert!(matches!(
@@ -205,7 +205,7 @@ async fn gui_recovery_waits_for_peer_submission_receipt() {
     let head = seeded_oid(HEAD_SEED);
     let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
     seed_chain(&owner, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     owner.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     let peer = store::open_peer_sql_store(&app_data_dir).expect("peer store opened");
 
@@ -225,8 +225,8 @@ async fn gui_recovery_waits_for_peer_submission_receipt() {
 
     peer.transition_review_draft_state(
         draft.id.clone(),
-        ReviewDraftState::Submitting,
-        ReviewDraftState::Submitted,
+        OutboxState::Sending,
+        OutboxState::Sent,
         SUBMITTING_AT + 2,
     )
     .await
@@ -237,7 +237,7 @@ async fn gui_recovery_waits_for_peer_submission_receipt() {
         .await
         .expect("confirmed draft lookup")
         .expect("confirmed draft present");
-    assert_eq!(recorded.state, ReviewDraftState::Submitted);
+    assert_eq!(recorded.state, OutboxState::Sent);
     peer.close().await.expect("peer closed");
     owner.close().await.expect("owner closed");
 }
@@ -249,7 +249,7 @@ async fn cancelled_submission_releases_its_lock_for_recovery() {
     let head = seeded_oid(HEAD_SEED);
     let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
     seed_chain(&owner, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     owner.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     let (_, _, submission_guard) = owner
         .begin_review_draft_submission(
@@ -280,7 +280,7 @@ async fn cancelled_submission_releases_its_lock_for_recovery() {
         .expect("cancelled submission recovered");
     let recovered =
         owner.find_review_draft(draft.id).await.expect("draft lookup").expect("draft present");
-    assert_eq!(recovered.state, ReviewDraftState::Unconfirmed);
+    assert_eq!(recovered.state, OutboxState::Uncertain);
     owner.close().await.expect("owner closed");
 }
 
@@ -291,16 +291,16 @@ async fn gui_startup_recovers_abandoned_draft_after_unrelated_peer_submission_fi
     let head = seeded_oid(HEAD_SEED);
     let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
     seed_chain(&owner, &head).await;
-    let abandoned = review_draft(&head, ReviewDraftState::Drafting);
-    let mut active = review_draft(&head, ReviewDraftState::Drafting);
+    let abandoned = review_draft(&head, OutboxState::Queued);
+    let mut active = review_draft(&head, OutboxState::Queued);
     active.id = seeded_id(OTHER_DRAFT_SEED);
     owner.save_review_draft(abandoned.clone(), Vec::new()).await.expect("abandoned draft written");
     owner.save_review_draft(active.clone(), Vec::new()).await.expect("active draft written");
     owner
         .transition_review_draft_state(
             abandoned.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             SUBMITTING_AT,
         )
         .await
@@ -323,11 +323,11 @@ async fn gui_startup_recovers_abandoned_draft_after_unrelated_peer_submission_fi
         .await
         .expect("abandoned draft lookup")
         .expect("abandoned draft present");
-    assert_eq!(before.state, ReviewDraftState::Submitting);
+    assert_eq!(before.state, OutboxState::Sending);
     peer.transition_review_draft_state(
         active.id.clone(),
-        ReviewDraftState::Submitting,
-        ReviewDraftState::Submitted,
+        OutboxState::Sending,
+        OutboxState::Sent,
         SUBMITTING_AT + 1,
     )
     .await
@@ -340,7 +340,7 @@ async fn gui_startup_recovers_abandoned_draft_after_unrelated_peer_submission_fi
                 .await
                 .expect("abandoned draft lookup")
                 .expect("abandoned draft present");
-            if draft.state == ReviewDraftState::Unconfirmed {
+            if draft.state == OutboxState::Uncertain {
                 break;
             }
             tokio::time::sleep(RECOVERY_POLL).await;
@@ -353,7 +353,7 @@ async fn gui_startup_recovers_abandoned_draft_after_unrelated_peer_submission_fi
         .await
         .expect("active draft lookup")
         .expect("active draft present");
-    assert_eq!(submitted.state, ReviewDraftState::Submitted);
+    assert_eq!(submitted.state, OutboxState::Sent);
     peer.close().await.expect("peer closed");
     reopened.close().await.expect("owner closed");
 }

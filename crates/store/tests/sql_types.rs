@@ -1,8 +1,8 @@
 use shared_errors::Error;
 use store::{
     AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, MAX_PATH_BYTES,
-    MAX_PROVIDER_HOST_BYTES, ProviderHost, PullRequestState, RECORD_ID_LENGTH, RecordId,
-    RepoRelativePath, ReviewDraftState, ReviewDraftVerdict, SAVED_VIEW_FILTER_MAX_TEXT_BYTES,
+    MAX_PROVIDER_HOST_BYTES, OutboxState, ProviderHost, PullRequestState, RECORD_ID_LENGTH,
+    RecordId, RepoRelativePath, ReviewDraftVerdict, SAVED_VIEW_FILTER_MAX_TEXT_BYTES,
     SHORT_OID_LENGTH, SavedViewFilter, StoredDeployment, StoredProviderKind, WorktreePresence,
 };
 
@@ -129,7 +129,7 @@ fn every_labelled_column_type_rejects_an_unknown_label() {
     refused += 1;
     assert_validation(PullRequestState::parse(UNKNOWN_LABEL), "pull request state");
     refused += 1;
-    assert_validation(ReviewDraftState::parse(UNKNOWN_LABEL), "review draft state");
+    assert_validation(OutboxState::parse(UNKNOWN_LABEL), "review draft state");
     refused += 1;
     assert_validation(ReviewDraftVerdict::parse(UNKNOWN_LABEL), "review draft verdict");
     refused += 1;
@@ -150,7 +150,7 @@ fn every_labelled_column_type_round_trips_its_own_label() {
         StoredProviderKind::GitHub.as_str(),
         StoredDeployment::SelfHosted.as_str(),
         PullRequestState::Merged.as_str(),
-        ReviewDraftState::Submitted.as_str(),
+        OutboxState::Sent.as_str(),
         ReviewDraftVerdict::ChangesRequested.as_str(),
         DiffSide::Original.as_str(),
         AnchorState::Stale.as_str(),
@@ -169,10 +169,7 @@ fn every_labelled_column_type_round_trips_its_own_label() {
         PullRequestState::parse(labels[2]).expect("pull request state"),
         PullRequestState::Merged
     );
-    assert_eq!(
-        ReviewDraftState::parse(labels[3]).expect("review draft state"),
-        ReviewDraftState::Submitted
-    );
+    assert_eq!(OutboxState::parse(labels[3]).expect("review draft state"), OutboxState::Sent);
     assert_eq!(
         ReviewDraftVerdict::parse(labels[4]).expect("review draft verdict"),
         ReviewDraftVerdict::ChangesRequested

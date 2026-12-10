@@ -1,7 +1,7 @@
 use shared_types::{
     DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
-    agent_tooling::ToolApprovalScope, pull_request_snapshot::PullRequestSnapshotManifest,
-    repository_insights::HistorySizeReport,
+    agent_tooling::ToolApprovalScope, outbox::OutboxEntry,
+    pull_request_snapshot::PullRequestSnapshotManifest, repository_insights::HistorySizeReport,
 };
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix};
@@ -683,6 +683,16 @@ pub const SAVED_PR_VIEW_PRESET_SEEDS: Keyspace<i64> =
 pub const PULL_REQUEST_REFRESH_FACTS: Keyspace<PullRequestRefreshFacts> =
     Keyspace::new("durable.pull_request_refresh_facts", &[0x70, 0x27], 1, DurabilityClass::Synced);
 
+pub const OUTBOX_OPERATIONS: Keyspace<OutboxEntry> =
+    Keyspace::new("durable.outbox_operations", &[0x70, 0x2d], 1, DurabilityClass::Synced);
+
+pub const OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY: Keyspace<u64> = Keyspace::new(
+    "durable.outbox_sequences_by_idempotency_key",
+    &[0x70, 0x2e],
+    1,
+    DurabilityClass::Synced,
+);
+
 pub struct IndexSpec {
     pub source: KeyspacePrefix,
     pub index: KeyspacePrefix,
@@ -844,6 +854,8 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         PULL_REQUESTS_BY_REMOTE_ID.descriptor(),
         PULL_REQUESTS_BY_REPOSITORY.descriptor(),
         PULL_REQUEST_REFRESH_FACTS.descriptor(),
+        OUTBOX_OPERATIONS.descriptor(),
+        OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY.descriptor(),
         PULL_REQUEST_REVIEWERS.descriptor(),
         PULL_REQUEST_CACHE_REVISIONS.descriptor(),
         PULL_REQUEST_SYNC_STATES.descriptor(),
@@ -1036,6 +1048,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     PULL_REQUESTS_BY_REMOTE_ID.prefix(),
     PULL_REQUESTS_BY_REPOSITORY.prefix(),
     PULL_REQUEST_REFRESH_FACTS.prefix(),
+    OUTBOX_OPERATIONS.prefix(),
+    OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY.prefix(),
     PULL_REQUEST_REVIEWERS.prefix(),
     PULL_REQUEST_CACHE_REVISIONS.prefix(),
     PULL_REQUEST_SYNC_STATES.prefix(),

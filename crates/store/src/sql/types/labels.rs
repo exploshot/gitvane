@@ -53,14 +53,6 @@ labelled_enum!(PullRequestState {
     Locked => "locked",
 });
 
-labelled_enum!(ReviewDraftState {
-    Drafting => "drafting",
-    Submitting => "submitting",
-    Submitted => "submitted",
-    Discarded => "discarded",
-    Unconfirmed => "unconfirmed",
-});
-
 labelled_enum!(ReviewDraftVerdict {
     Approved => "approved",
     ChangesRequested => "changes_requested",

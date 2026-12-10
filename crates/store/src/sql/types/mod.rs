@@ -3,6 +3,7 @@ mod host;
 mod ids;
 mod labels;
 mod oid;
+pub(crate) mod outbox_label;
 mod paths;
 
 pub use credential::{
@@ -16,13 +17,14 @@ pub use labels::{
     MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES, PullRequestInboxBucket, PullRequestInboxStatus,
     PullRequestProviderFailure, PullRequestReviewDecision, PullRequestReviewerKind,
     PullRequestReviewerState, PullRequestState, PullRequestSyncFailure, PullRequestSyncStatus,
-    ReviewDraftState, ReviewDraftVerdict, StoredDeployment, StoredForeignStackTool,
-    StoredProviderKind, StoredProviderRequestState, StoredStackOperationKind,
-    StoredStackOperationStateTag, StoredStackProvenanceTag, StoredStackResolutionProvenance,
-    StoredStackResolutionTier, StoredStackStepState, WorktreePresence,
+    ReviewDraftVerdict, StoredDeployment, StoredForeignStackTool, StoredProviderKind,
+    StoredProviderRequestState, StoredStackOperationKind, StoredStackOperationStateTag,
+    StoredStackProvenanceTag, StoredStackResolutionProvenance, StoredStackResolutionTier,
+    StoredStackStepState, WorktreePresence,
 };
 pub use oid::{CommitOid, LONG_OID_LENGTH, SHORT_OID_LENGTH};
 pub use paths::{LocalDirectoryPath, MAX_PATH_BYTES, RepoRelativePath};
+pub use shared_types::outbox::{OutboxConflictReason, OutboxState};
 
 macro_rules! sql_text_column {
     ($name:ident) => {

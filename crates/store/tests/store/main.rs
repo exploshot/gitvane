@@ -71,6 +71,8 @@ mod migration_seam;
 mod multiplan;
 #[path = "../multiplan_goal_migration.rs"]
 mod multiplan_goal_migration;
+#[path = "../outbox.rs"]
+mod outbox;
 #[cfg(unix)]
 #[path = "../owned_remote_data.rs"]
 mod owned_remote_data;

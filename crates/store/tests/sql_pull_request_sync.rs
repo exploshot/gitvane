@@ -7,9 +7,9 @@ use shared_types::pull_request_change_size::ChangeSizeStatus;
 use store::{
     AnchorState, CommitOid, DraftCommentRecord, MAX_LABEL_BYTES, MAX_PULL_REQUEST_LABELS,
     MAX_PULL_REQUEST_PAGE_SIZE, MAX_SERIALIZED_LABELS_JSON_BYTES, MAX_TEXT_FIELD_BYTES,
-    PullRequestObservation, PullRequestPage, PullRequestReviewDecision, PullRequestState,
-    PullRequestSyncFailure, PullRequestSyncScope, PullRequestSyncStatus, RecordId,
-    ReviewDraftRecord, ReviewDraftState, SqlStore, StoredProviderKind,
+    OutboxState, PullRequestObservation, PullRequestPage, PullRequestReviewDecision,
+    PullRequestState, PullRequestSyncFailure, PullRequestSyncScope, PullRequestSyncStatus,
+    RecordId, ReviewDraftRecord, SqlStore, StoredProviderKind,
 };
 
 use crate::sql_support::{
@@ -910,7 +910,7 @@ async fn existing_drafting_submitted_and_comment_reconciliation_under_refresh() 
     let second_head = seeded_oid(SECOND_HEAD_SEED);
     seed_chain(&store, &first_head).await;
 
-    let drafting_draft = review_draft(&first_head, ReviewDraftState::Drafting);
+    let drafting_draft = review_draft(&first_head, OutboxState::Queued);
     let comments = [draft_comment(DRAFT_COMMENT_ID_SEED, &first_head)];
     store
         .save_review_draft(drafting_draft.clone(), comments.to_vec())
@@ -918,14 +918,14 @@ async fn existing_drafting_submitted_and_comment_reconciliation_under_refresh() 
         .expect("drafting review saved");
 
     let submitted_id = seeded_id("55");
-    let mut submitted_draft = review_draft(&first_head, ReviewDraftState::Drafting);
+    let mut submitted_draft = review_draft(&first_head, OutboxState::Queued);
     submitted_draft.id = submitted_id.clone();
     store.save_review_draft(submitted_draft.clone(), vec![]).await.expect("submitted review saved");
     store
         .transition_review_draft_state(
             submitted_id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             BASE_TIMESTAMP + 1,
         )
         .await
@@ -933,8 +933,8 @@ async fn existing_drafting_submitted_and_comment_reconciliation_under_refresh() 
     store
         .transition_review_draft_state(
             submitted_id.clone(),
-            ReviewDraftState::Submitting,
-            ReviewDraftState::Submitted,
+            OutboxState::Sending,
+            OutboxState::Sent,
             BASE_TIMESTAMP + 2,
         )
         .await
@@ -1192,7 +1192,7 @@ async fn all_or_nothing_rollback_on_validation_failure() {
     let head = seeded_oid(FIRST_HEAD_SEED);
     seed_chain(&store, &head).await;
 
-    let initial_draft = review_draft(&head, ReviewDraftState::Drafting);
+    let initial_draft = review_draft(&head, OutboxState::Queued);
     let initial_comments = [draft_comment(DRAFT_COMMENT_ID_SEED, &head)];
     store
         .save_review_draft(initial_draft.clone(), initial_comments.to_vec())
@@ -2184,7 +2184,7 @@ async fn validation_failure_after_existing_rich_metadata_head_draft_comment_edit
         worktree_id: Some(seeded_id(crate::sql_support::WORKTREE_ID_SEED)),
         base_oid: initial_base.clone(),
         head_oid: initial_head.clone(),
-        state: ReviewDraftState::Drafting,
+        state: OutboxState::Queued,
         verdict: store::ReviewDraftVerdict::Pending,
         body: "initial draft body".to_string(),
         updated_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
@@ -2836,7 +2836,7 @@ async fn clearing_pr_base_leaves_draft_base_and_comments_unchanged() {
         worktree_id: Some(seeded_id(crate::sql_support::WORKTREE_ID_SEED)),
         base_oid: base.clone(),
         head_oid: head.clone(),
-        state: ReviewDraftState::Drafting,
+        state: OutboxState::Queued,
         verdict: store::ReviewDraftVerdict::Pending,
         body: "draft with base".to_string(),
         updated_at: BASE_TIMESTAMP + 10,

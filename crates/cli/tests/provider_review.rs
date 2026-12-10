@@ -1427,7 +1427,7 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
                 worktree_id: None,
                 base_oid: oid.clone(),
                 head_oid: oid,
-                state: store::ReviewDraftState::Drafting,
+                state: store::OutboxState::Queued,
                 verdict: store::ReviewDraftVerdict::Commented,
                 body: "review body".to_owned(),
                 updated_at: 1,
@@ -1457,8 +1457,8 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
     runtime
         .block_on(sql.transition_review_draft_state(
             draft_id.clone(),
-            store::ReviewDraftState::Drafting,
-            store::ReviewDraftState::Unconfirmed,
+            store::OutboxState::Queued,
+            store::OutboxState::Uncertain,
             2,
         ))
         .unwrap();
@@ -1475,8 +1475,8 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
     runtime
         .block_on(sql.transition_review_draft_state(
             draft_id.clone(),
-            store::ReviewDraftState::Drafting,
-            store::ReviewDraftState::Unconfirmed,
+            store::OutboxState::Queued,
+            store::OutboxState::Uncertain,
             3,
         ))
         .unwrap();
@@ -1492,8 +1492,8 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
     runtime
         .block_on(sql.transition_review_draft_state(
             draft_id.clone(),
-            store::ReviewDraftState::Drafting,
-            store::ReviewDraftState::Unconfirmed,
+            store::OutboxState::Queued,
+            store::OutboxState::Uncertain,
             4,
         ))
         .unwrap();
@@ -1509,8 +1509,8 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
     runtime
         .block_on(sql.transition_review_draft_state(
             draft_id.clone(),
-            store::ReviewDraftState::Submitted,
-            store::ReviewDraftState::Unconfirmed,
+            store::OutboxState::Sent,
+            store::OutboxState::Uncertain,
             5,
         ))
         .unwrap();
@@ -1524,12 +1524,12 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
     let sql = store::open_peer_sql_store(&data_dir).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let saved = runtime.block_on(sql.find_review_draft(draft_id.clone())).unwrap().unwrap();
-    assert_eq!(saved.state, store::ReviewDraftState::Submitted);
+    assert_eq!(saved.state, store::OutboxState::Sent);
     runtime
         .block_on(sql.transition_review_draft_state(
             draft_id.clone(),
-            store::ReviewDraftState::Submitted,
-            store::ReviewDraftState::Submitting,
+            store::OutboxState::Sent,
+            store::OutboxState::Sending,
             6,
         ))
         .unwrap();
@@ -1545,5 +1545,8 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
     let sql = store::open_peer_sql_store(&data_dir).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let discarded_draft = runtime.block_on(sql.find_review_draft(draft_id)).unwrap().unwrap();
-    assert_eq!(discarded_draft.state, store::ReviewDraftState::Discarded);
+    assert_eq!(
+        discarded_draft.state,
+        store::OutboxState::Conflict(store::OutboxConflictReason::Discarded)
+    );
 }

@@ -1,9 +1,10 @@
 use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::DiffSide;
+use shared_types::outbox::OutboxState;
 use shared_types::provider::{ProviderRepository, ProviderReviewSubmit};
 use shared_types::review_draft_ipc::{
-    AnchorStateDto, DraftCommentDto, ReviewDraftDto, ReviewDraftStateDto, ReviewDraftVerdictDto,
+    AnchorStateDto, DraftCommentDto, ReviewDraftDto, ReviewDraftVerdictDto,
 };
 
 use crate::copy;
@@ -303,7 +304,7 @@ impl ReviewDrafts {
     pub fn can_comment(&self) -> bool {
         self.phase == DraftPhase::Ready
             && !self.busy
-            && self.draft.as_ref().is_none_or(|draft| draft.state == ReviewDraftStateDto::Drafting)
+            && self.draft.as_ref().is_none_or(|draft| draft.state == OutboxState::Queued)
     }
 
     fn start_mutation(&mut self) {
@@ -331,9 +332,9 @@ impl ReviewDrafts {
         }
         let draft = self.draft.as_ref()?;
         match draft.state {
-            ReviewDraftStateDto::Unconfirmed => Some(DraftRecovery::Unconfirmed),
-            ReviewDraftStateDto::Submitting if !self.busy => Some(DraftRecovery::Interrupted),
-            ReviewDraftStateDto::Drafting if head.is_some_and(|head| head != draft.head_oid) => {
+            OutboxState::Uncertain => Some(DraftRecovery::Unconfirmed),
+            OutboxState::Sending if !self.busy => Some(DraftRecovery::Interrupted),
+            OutboxState::Queued if head.is_some_and(|head| head != draft.head_oid) => {
                 Some(DraftRecovery::HeadMoved)
             }
             _ => None,
@@ -587,7 +588,7 @@ impl ReviewDrafts {
         let Some(draft) = self.draft.as_ref() else {
             return SubmitRoute::Plain;
         };
-        if draft.state != ReviewDraftStateDto::Drafting {
+        if draft.state != OutboxState::Queued {
             return SubmitRoute::Refused(copy::REVIEW_DRAFT_LOCKED);
         }
         if draft.comments.is_empty() {

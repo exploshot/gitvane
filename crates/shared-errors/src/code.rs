@@ -516,6 +516,7 @@ define_error_codes! {
     Error::StoreNetworkFilesystem { .. } => "store_network_filesystem", Refused,
     Error::StoreReservedKeyspace { .. } => "store_reserved_keyspace", Refused,
     Error::SnapshotHeadMismatch { .. } => "snapshot_head_mismatch", Conflict,
+    Error::OutboxDuplicateIdempotencyKey { .. } => "outbox_duplicate_idempotency_key", Conflict,
     Error::RecordNotFound { .. } => "record_not_found", NotFound,
     Error::Migration { .. } => "migration", Internal,
     Error::PeerDatabaseNewer { .. } | Error::DaemonDatabaseNewer { .. } => PEER_DATABASE_NEWER_CODE, Refused,

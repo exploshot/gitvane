@@ -8,10 +8,10 @@ use shared_types::{
     PullRequestReviewerDisplay, PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
 use store::{
-    CommitOid, CredentialReference, PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT,
-    ProviderAccountRecord, ProviderRepositoryRecord, PullRequestCacheRegistration,
-    PullRequestRecord, PullRequestState, PullRequestSyncScope, RecordId, ReviewDraftState,
-    SqlStore, StoredDeployment, StoredProviderKind,
+    CommitOid, CredentialReference, OutboxState, PROVIDER_REPOSITORY_LIST_LIMIT,
+    PULL_REQUEST_LIST_LIMIT, ProviderAccountRecord, ProviderRepositoryRecord,
+    PullRequestCacheRegistration, PullRequestRecord, PullRequestState, PullRequestSyncScope,
+    RecordId, SqlStore, StoredDeployment, StoredProviderKind,
 };
 
 use crate::sql_support::{
@@ -306,7 +306,7 @@ async fn test_rebind_explicit_cas_and_retained_chain() {
     let original_account = provider_account();
     let original_repo = provider_repository();
     let original_pr = pull_request(&head);
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     store.save_review_draft(draft.clone(), Vec::new()).await.unwrap();
     let comment = draft_comment(DRAFT_COMMENT_ID_SEED, &head);
     store.append_draft_comment(comment.clone()).await.unwrap();

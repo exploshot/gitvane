@@ -7,7 +7,7 @@ use crate::sql::limits::REVIEW_DRAFT_LIST_LIMIT;
 use crate::sql::records::ReviewDraftRecord;
 use crate::sql::repositories::draft_comment;
 use crate::sql::repositories::pull_request as pull_request_store;
-use crate::sql::types::{AnchorState, CommitOid, RecordId, ReviewDraftState};
+use crate::sql::types::{AnchorState, CommitOid, OutboxState, RecordId};
 
 const LIST_OPERATION: &str = "review_draft_list";
 const HEAD_CONFLICT: &str =
@@ -83,7 +83,7 @@ pub(crate) fn stage_save_metadata(
                     reason: format!("{HEAD_CONFLICT}: {}", record.id),
                 });
             }
-            if current.state != ReviewDraftState::Drafting {
+            if current.state != OutboxState::Queued {
                 return Err(Error::Validation {
                     reason: format!("{CONTENT_SAVE_STATE_CONFLICT}: {}", record.id),
                 });
@@ -113,7 +113,7 @@ pub(crate) fn stage_save_metadata(
         }
         None => {
             let created = StoredReviewDraft {
-                record: ReviewDraftRecord { state: ReviewDraftState::Drafting, ..record.clone() },
+                record: ReviewDraftRecord { state: OutboxState::Queued, ..record.clone() },
                 submission_started_at: None,
             };
             stage_put(writes, &created, true)
@@ -125,8 +125,8 @@ pub(crate) fn stage_transition_state(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
     id: &RecordId,
-    expected: ReviewDraftState,
-    next: ReviewDraftState,
+    expected: OutboxState,
+    next: OutboxState,
     updated_at: i64,
 ) -> Result<()> {
     let stored = match find_stored(snapshot, id)? {
@@ -150,17 +150,13 @@ pub(crate) fn stage_begin_submission(
     server_started_at: Option<i64>,
 ) -> Result<StoredReviewDraft> {
     let stored = match find_stored(snapshot, id)? {
-        Some(stored) if stored.record.state == ReviewDraftState::Drafting => stored,
+        Some(stored) if stored.record.state == OutboxState::Queued => stored,
         Some(_) | None => {
             return Err(Error::Validation { reason: format!("{STATE_CONFLICT}: {id}") });
         }
     };
     let started = StoredReviewDraft {
-        record: ReviewDraftRecord {
-            state: ReviewDraftState::Submitting,
-            updated_at,
-            ..stored.record
-        },
+        record: ReviewDraftRecord { state: OutboxState::Sending, updated_at, ..stored.record },
         submission_started_at: server_started_at,
     };
     stage_put(writes, &started, false)?;
@@ -176,7 +172,7 @@ pub(crate) fn find_submission_started_at(
 
 pub(crate) fn ensure_content_mutable(snapshot: &Snapshot, id: &RecordId) -> Result<()> {
     match find_stored(snapshot, id)? {
-        Some(stored) if stored.record.state != ReviewDraftState::Drafting => {
+        Some(stored) if stored.record.state != OutboxState::Queued => {
             Err(Error::Validation { reason: format!("{CONTENT_SAVE_STATE_CONFLICT}: {id}") })
         }
         Some(_) | None => Ok(()),
@@ -192,9 +188,7 @@ fn all_stored(snapshot: &Snapshot) -> Result<Vec<StoredReviewDraft>> {
 }
 
 pub(crate) fn has_interrupted_submissions(snapshot: &Snapshot) -> Result<bool> {
-    Ok(all_stored(snapshot)?
-        .iter()
-        .any(|stored| stored.record.state == ReviewDraftState::Submitting))
+    Ok(all_stored(snapshot)?.iter().any(|stored| stored.record.state == OutboxState::Sending))
 }
 
 pub(crate) fn stage_sweep_interrupted_submissions(
@@ -204,12 +198,12 @@ pub(crate) fn stage_sweep_interrupted_submissions(
 ) -> Result<usize> {
     let mut swept = 0usize;
     for stored in all_stored(snapshot)? {
-        if stored.record.state != ReviewDraftState::Submitting {
+        if stored.record.state != OutboxState::Sending {
             continue;
         }
         let recovered = StoredReviewDraft {
             record: ReviewDraftRecord {
-                state: ReviewDraftState::Unconfirmed,
+                state: OutboxState::Uncertain,
                 updated_at: swept_at,
                 ..stored.record
             },
@@ -261,7 +255,7 @@ pub(crate) fn list_for_pull_request(
 
 pub(crate) fn list_by_state(
     snapshot: &Snapshot,
-    state: ReviewDraftState,
+    state: OutboxState,
 ) -> Result<Vec<ReviewDraftRecord>> {
     bounded_newest_first(
         all_stored(snapshot)?.into_iter().filter(|stored| stored.record.state == state).collect(),
@@ -306,7 +300,7 @@ pub(crate) fn stage_reconcile_head(
 ) -> Result<DraftReconciliation> {
     let mut reconciliation = DraftReconciliation::default();
     for stored in stored_for_pull_request(snapshot, pull_request_id)? {
-        if stored.record.state != ReviewDraftState::Drafting {
+        if stored.record.state != OutboxState::Queued {
             continue;
         }
         for mut comment in draft_comment::stored_for_draft(snapshot, &stored.record.id)? {

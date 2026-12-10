@@ -620,6 +620,9 @@ pub enum Error {
     #[error("pull request snapshot head changed: expected {expected}, found {found}")]
     SnapshotHeadMismatch { expected: String, found: String },
 
+    #[error("outbox idempotency key already enqueued: {idempotency_key}")]
+    OutboxDuplicateIdempotencyKey { idempotency_key: String },
+
     #[error("revision fence mismatch: current {current}, expected {expected}")]
     PullRequestSyncRevisionFenced { current: i64, expected: i64 },
 

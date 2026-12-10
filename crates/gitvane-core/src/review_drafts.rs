@@ -12,8 +12,8 @@ use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
     ReconcileReviewDraftAnchorsResponse, ReconcileReviewDraftSubmissionOutcome, ReviewDraftDto,
-    ReviewDraftReconciliationStatus, ReviewDraftStateDto, ReviewDraftVerdictDto,
-    SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
+    ReviewDraftReconciliationStatus, ReviewDraftVerdictDto, SaveReviewDraftRequest,
+    SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
 use store::engine::{DRAFT_COMMENTS, REVIEW_DRAFTS};
 use store::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};
@@ -123,16 +123,6 @@ fn provider_side(side: store::DiffSide) -> providers::contract::dto::DiffSide {
     }
 }
 
-fn draft_state(state: store::ReviewDraftState) -> ReviewDraftStateDto {
-    match state {
-        store::ReviewDraftState::Drafting => ReviewDraftStateDto::Drafting,
-        store::ReviewDraftState::Submitting => ReviewDraftStateDto::Submitting,
-        store::ReviewDraftState::Submitted => ReviewDraftStateDto::Submitted,
-        store::ReviewDraftState::Discarded => ReviewDraftStateDto::Discarded,
-        store::ReviewDraftState::Unconfirmed => ReviewDraftStateDto::Unconfirmed,
-    }
-}
-
 fn draft_verdict(verdict: store::ReviewDraftVerdict) -> ReviewDraftVerdictDto {
     match verdict {
         store::ReviewDraftVerdict::Approved => ReviewDraftVerdictDto::Approved,
@@ -197,7 +187,7 @@ fn review_draft_dto(
         worktree_id: draft.worktree_id.map(|id| id.as_str().to_string()),
         base_oid: draft.base_oid.as_str().to_string(),
         head_oid: draft.head_oid.as_str().to_string(),
-        state: draft_state(draft.state),
+        state: draft.state,
         verdict: draft_verdict(draft.verdict),
         body: draft.body,
         updated_at: draft.updated_at,
@@ -234,7 +224,7 @@ pub async fn save_review_draft_impl(
         base_oid: store::CommitOid::parse(&draft.base_oid)?,
         head_oid: store::CommitOid::parse(&draft.head_oid)?,
         // NGG-343: state is lifecycle-owned; save_metadata ignores this.
-        state: store::ReviewDraftState::Drafting,
+        state: store::OutboxState::Queued,
         verdict: store_verdict(draft.verdict),
         body: draft.body,
         updated_at: draft.updated_at,
@@ -278,9 +268,9 @@ pub async fn load_review_draft_impl(
         .filter(|draft| {
             matches!(
                 draft.state,
-                store::ReviewDraftState::Drafting
-                    | store::ReviewDraftState::Submitting
-                    | store::ReviewDraftState::Unconfirmed
+                store::OutboxState::Queued
+                    | store::OutboxState::Sending
+                    | store::OutboxState::Uncertain
             )
         })
         .max_by_key(|draft| draft.updated_at);
@@ -405,7 +395,7 @@ pub async fn submit_review_draft_within(
             format!("review draft {} not found", request.review_draft_id),
         )
     })?;
-    if draft.state != store::ReviewDraftState::Drafting {
+    if draft.state != store::OutboxState::Queued {
         return Err(Error::Validation {
             reason: format!("{SUBMISSION_REQUIRES_DRAFTING}: draft {}", draft.id),
         });
@@ -467,8 +457,8 @@ pub async fn submit_review_draft_within(
             match store
                 .transition_review_draft_state(
                     draft_id,
-                    store::ReviewDraftState::Submitting,
-                    store::ReviewDraftState::Drafting,
+                    store::OutboxState::Sending,
+                    store::OutboxState::Queued,
                     clock.unix_seconds()?,
                 )
                 .await
@@ -539,7 +529,7 @@ pub async fn reconcile_review_draft_submission_impl(
             format!("review draft {} not found", request.review_draft_id),
         )
     })?;
-    if draft.state != store::ReviewDraftState::Unconfirmed {
+    if draft.state != store::OutboxState::Uncertain {
         return Err(Error::Validation {
             reason: format!("{RECONCILE_REQUIRES_UNCONFIRMED}: draft {}", draft.id),
         });
@@ -610,15 +600,12 @@ async fn land_provider_receipt(
     // NGG-343: an unconfirmed write may or may not have landed on
     // the provider, so it lands in a terminal state that autosave
     // cannot revive into a re-submittable Drafting row.
-    let landed = if receipt.confirmed {
-        store::ReviewDraftState::Submitted
-    } else {
-        store::ReviewDraftState::Unconfirmed
-    };
+    let landed =
+        if receipt.confirmed { store::OutboxState::Sent } else { store::OutboxState::Uncertain };
     match store
         .transition_review_draft_state(
             draft_id,
-            store::ReviewDraftState::Submitting,
+            store::OutboxState::Sending,
             landed,
             clock.unix_seconds()?,
         )

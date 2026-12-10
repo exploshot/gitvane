@@ -439,7 +439,7 @@ pub async fn recover_interrupted_submission_for_checkout_impl(
     clock: &dyn Clock,
 ) -> Result<()> {
     let draft = require_draft_for_checkout_impl(sql, common_git_dir, review_draft_id).await?;
-    if draft.state == store::ReviewDraftState::Submitting {
+    if draft.state == store::OutboxState::Sending {
         sql.recover_interrupted_review_draft_submission(draft.id, clock.unix_seconds()?).await?;
     }
     Ok(())

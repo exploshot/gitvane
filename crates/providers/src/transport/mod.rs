@@ -53,8 +53,8 @@ use backoff::{
 };
 use bounded::BoundedFifoMap;
 use conditional::{
-    CachedValidator, ConditionalOutcome, ProbeFingerprint, RequestKey, ValidatorCache,
-    ValidatorCapture, quoted_fingerprint,
+    CachedValidator, ConditionalFetch, ConditionalOutcome, ProbeFingerprint, RequestKey,
+    ValidatorCache, ValidatorCapture, quoted_fingerprint, response_etag,
 };
 use diagnostics::{
     BodyExpectation, ConnectionFailure, CredentialSource, ErrorSignature, WriteDelivery,
@@ -96,6 +96,8 @@ const MAX_CACHED_GITHUB_FILE_PAGE_BYTES: usize = 2 * 1024 * 1024;
 const POISONED_FILE_PAGE_CACHE: &str = "provider file page cache is unavailable";
 const GITHUB_PERMIT_CLOSED: &str = "provider request concurrency limiter is closed";
 const POISONED_GITHUB_LIMITERS: &str = "provider request concurrency limiters are unavailable";
+const VALIDATOR_ON_CONTINUED_PAGE: &str =
+    "a conditional validator applies only to the first provider page";
 const STALE_FILE_PAGE: &str = "provider returned an unchanged file page without a cached response";
 const INVALID_API_ROUTE: &str = "provider request is outside the configured API origin";
 const PATH_PLACEHOLDER: &str = "{value}";
@@ -1009,6 +1011,61 @@ impl ApiClient {
             self.clock.unix_seconds()?,
         )?;
         Ok(ConditionalOutcome::Modified { value, poll_interval, rate_limit, validator })
+    }
+
+    pub async fn conditional_fetch(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<Value>> {
+        let url = self.credential.origin().resolve(segments, query)?;
+        self.conditional_exchange(&url, validator)
+            .await?
+            .try_map(|response| self.decode_response(&response, &url, Method::GET.as_str()))
+    }
+
+    pub async fn conditional_page(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        cursor: PageCursor,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<Page<Value>>> {
+        if validator.is_some() && cursor != PageCursor::First {
+            return Err(invalid(VALIDATOR_ON_CONTINUED_PAGE));
+        }
+        let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
+        self.conditional_exchange(&url, validator).await?.try_map(|response| {
+            self.page_from_response(&endpoint, &url, &response, None, visited_pages)
+        })
+    }
+
+    async fn conditional_exchange(
+        &self,
+        url: &Url,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<HttpResponse>> {
+        let sent = validator.map(CachedValidator::from_etag).transpose()?;
+        let conditional_headers = match &sent {
+            Some(validator) => validator.request_headers()?,
+            None => HeaderMap::new(),
+        };
+        let response = self
+            .attempt_response(
+                Method::GET,
+                url.clone(),
+                None,
+                &conditional_headers,
+                BodyExpectation::Json,
+            )
+            .await?;
+        if response.status == StatusCode::NOT_MODIFIED && sent.is_some() {
+            return Ok(ConditionalFetch::NotModified);
+        }
+        self.check_status(url, &response)?;
+        let validator = response_etag(&response.headers)?;
+        Ok(ConditionalFetch::Fresh { value: response, validator })
     }
 
     // see NGG-336: an unconditional probe compared by a caller fingerprint.

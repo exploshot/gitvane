@@ -11,7 +11,7 @@ use providers::contract::{
     dto as domain, identity,
     inbox::{PullRequestInboxCursor, PullRequestInboxPage},
     sync::{MAX_SYNC_CURSOR_HISTORY, PullRequestSyncCursor, PullRequestSyncPage, SyncPageBudget},
-    time::Clock,
+    time::{Clock, Timestamp},
 };
 use providers::github::GithubAdapter;
 use providers::github_account_emails::EmailLoginsOutcome;
@@ -29,7 +29,7 @@ use providers::review_repository::{ReviewRepositoryCredentialSource, ReviewRepos
 use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
     ApiClient, HttpTransport, ReqwestTransport, SpendCaller, TransportConfig,
-    conditional::{InboxSignalPoll, ValidatorCapture},
+    conditional::{ConditionalFetch, InboxSignalPoll, ValidatorCapture},
     diagnostics::CredentialSource,
     pagination::{Page, PageCursor},
     refresh::{MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS, RefreshLimiter},
@@ -59,6 +59,10 @@ use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use crate::pull_requests::sync_pull_requests_impl;
 use crate::review_drafts::ConnectedAccountIdentity;
 
+const THREADS_SINCE_FIELD: &str = "threads since";
+const GITHUB_CONVERSATION_UNVALIDATED: &str =
+    "GitHub review threads carry no conditional validator";
+const UNEXPECTED_NOT_MODIFIED: &str = "provider answered not modified to an unconditional fetch";
 const GITHUB_CONVERSATION_SINGLE_PAGE: &str =
     "GitHub conversations load as one page; no further page exists";
 const GITHUB_REVIEW_SUMMARY_UNDATED: &str = "GitHub review summary has no submission time";
@@ -520,9 +524,22 @@ impl Adapter {
         repository: &identity::RepositoryIdentity,
         number: u64,
     ) -> Result<domain::ChangeRequest, Error> {
+        refreshed(self.request_if_changed(repository, number, None).await?)
+    }
+
+    pub async fn request_if_changed(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<domain::ChangeRequest>, Error> {
         match self {
-            Self::GitHub(adapter) => adapter.change_request(repository, number).await,
-            Self::GitLab(adapter) => adapter.change_request(repository, number).await,
+            Self::GitHub(adapter) => {
+                adapter.change_request_if_changed(repository, number, validator).await
+            }
+            Self::GitLab(adapter) => {
+                adapter.change_request_if_changed(repository, number, validator).await
+            }
         }
     }
 
@@ -573,13 +590,29 @@ impl Adapter {
         number: u64,
         cursor: PageCursor,
     ) -> Result<ProviderFilePage, Error> {
-        let page = match self {
-            Self::GitHub(adapter) => adapter.changed_files(repository, number, cursor).await?,
-            Self::GitLab(adapter) => adapter.changed_files(repository, number, cursor).await?,
+        refreshed(self.files_if_changed(repository, number, cursor, None).await?)
+    }
+
+    pub async fn files_if_changed(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<ProviderFilePage>, Error> {
+        let fetched = match self {
+            Self::GitHub(adapter) => {
+                adapter.changed_files_if_changed(repository, number, cursor, validator).await?
+            }
+            Self::GitLab(adapter) => {
+                adapter.changed_files_if_changed(repository, number, cursor, validator).await?
+            }
         };
-        Ok(ProviderFilePage {
-            items: page.items.into_iter().map(file_dto).collect(),
-            next_cursor: page.next.map(|url| url.to_string()),
+        fetched.try_map(|page| {
+            Ok(ProviderFilePage {
+                items: page.items.into_iter().map(file_dto).collect(),
+                next_cursor: page.next.map(|url| url.to_string()),
+            })
         })
     }
 
@@ -589,6 +622,18 @@ impl Adapter {
         number: u64,
         cursor: PageCursor,
     ) -> Result<ProviderCommentPage, Error> {
+        refreshed(self.comments_if_changed(repository, number, cursor, None, None).await?)
+    }
+
+    pub async fn comments_if_changed(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+        since: Option<&str>,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<ProviderCommentPage>, Error> {
+        let since = since.map(|raw| Timestamp::parse(raw, THREADS_SINCE_FIELD)).transpose()?;
         match self {
             Self::GitHub(adapter) => {
                 if cursor != PageCursor::First {
@@ -596,32 +641,43 @@ impl Adapter {
                         reason: GITHUB_CONVERSATION_SINGLE_PAGE.to_owned(),
                     });
                 }
-                let mut conversation = adapter.conversation(repository, number).await?;
-                let pending_review = conversation.pending_review.take().map(pending_review_dto);
-                Ok(ProviderCommentPage {
-                    items: conversation_dtos(conversation)?,
-                    pending_review: pending_review.transpose()?,
-                    next_cursor: None,
-                })
-            }
-            Self::GitLab(adapter) => {
-                let page = adapter.discussions(repository, number, cursor).await?;
-                let mut items = Vec::new();
-                for thread in page.items {
-                    for comment in thread.comments {
-                        items.push(comment_dto(
-                            comment,
-                            Some(thread.id.clone()),
-                            Some(thread.resolved),
-                        ));
-                    }
+                if validator.is_some() {
+                    return Err(Error::Validation {
+                        reason: GITHUB_CONVERSATION_UNVALIDATED.to_owned(),
+                    });
                 }
-                Ok(ProviderCommentPage {
-                    items,
-                    pending_review: None,
-                    next_cursor: page.next.map(|url| url.to_string()),
+                let mut conversation =
+                    adapter.conversation(repository, number, since.as_ref()).await?;
+                let pending_review = conversation.pending_review.take().map(pending_review_dto);
+                Ok(ConditionalFetch::Fresh {
+                    value: ProviderCommentPage {
+                        items: conversation_dtos(conversation)?,
+                        pending_review: pending_review.transpose()?,
+                        next_cursor: None,
+                    },
+                    validator: None,
                 })
             }
+            Self::GitLab(adapter) => adapter
+                .discussions_if_changed(repository, number, cursor, since.as_ref(), validator)
+                .await?
+                .try_map(|page| {
+                    let mut items = Vec::new();
+                    for thread in page.items {
+                        for comment in thread.comments {
+                            items.push(comment_dto(
+                                comment,
+                                Some(thread.id.clone()),
+                                Some(thread.resolved),
+                            ));
+                        }
+                    }
+                    Ok(ProviderCommentPage {
+                        items,
+                        pending_review: None,
+                        next_cursor: page.next.map(|url| url.to_string()),
+                    })
+                }),
         }
     }
 
@@ -1308,7 +1364,7 @@ pub async fn write_review_comment(
         }
     }
     if let Some(target) = write.target() {
-        let conversation = github.conversation(&repository, write.number()).await?;
+        let conversation = github.conversation(&repository, write.number(), None).await?;
         if !conversation_contains(&conversation, target, write.target_scope()) {
             return Err(invalid(COMMENT_NOT_IN_PULL_REQUEST));
         }
@@ -2455,4 +2511,13 @@ pub async fn sync_pull_requests_for_adapter_with_progress(
     let source = &source;
     sync_pull_requests_with_progress(store, &scope, source, source, clock, progress, refresh_facts)
         .await
+}
+
+fn refreshed<T>(fetched: ConditionalFetch<T>) -> Result<T, Error> {
+    match fetched {
+        ConditionalFetch::Fresh { value, .. } => Ok(value),
+        ConditionalFetch::NotModified => {
+            Err(Error::Validation { reason: UNEXPECTED_NOT_MODIFIED.to_owned() })
+        }
+    }
 }

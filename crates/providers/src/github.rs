@@ -29,6 +29,7 @@ use crate::contract::{
 use crate::probe_cache::ProbeCache;
 use crate::transport::{
     ApiClient, GuardedPage, MISSING_NATIVE_STACK,
+    conditional::ConditionalFetch,
     diagnostics::ConnectionFailure,
     origin::GHES_REST_SUFFIX,
     pagination::{DEFAULT_PAGE_SIZE, Page, PageCursor},
@@ -578,11 +579,35 @@ impl GithubAdapter {
         let mut path = self.repository_path(repository).await?;
         path.extend(["pulls".to_string(), positive_number(number)?]);
         let value = self.client.get(&borrow_path(&path)).await?;
-        let change = parse_change_request(&value, self.scope().instance(), repository.remote_id())?;
+        let change = self.checked_change_request(&value, repository, number)?;
+        Ok((value, change))
+    }
+
+    pub async fn change_request_if_changed(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<ChangeRequest>> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["pulls".to_string(), positive_number(number)?]);
+        self.client
+            .conditional_fetch(&borrow_path(&path), &[], validator)
+            .await?
+            .try_map(|value| self.checked_change_request(&value, repository, number))
+    }
+
+    fn checked_change_request(
+        &self,
+        value: &Value,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ChangeRequest> {
+        let change = parse_change_request(value, self.scope().instance(), repository.remote_id())?;
         if change.number != number {
             return Err(wire::rejected("pull request number"));
         }
-        Ok((value, change))
+        Ok(change)
     }
 
     pub async fn branch_tip(
@@ -706,6 +731,21 @@ impl GithubAdapter {
             self.client.page(&borrow_path(&path), &page_query(), cursor).await?,
             parse_changed_file,
         )
+    }
+
+    pub async fn changed_files_if_changed(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<Page<ChangedFile>>> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["pulls".into(), positive_number(number)?, "files".into()]);
+        self.client
+            .conditional_page(&borrow_path(&path), &page_query(), cursor, validator)
+            .await?
+            .try_map(|page| map_page(page, parse_changed_file))
     }
 
     pub async fn reviews(

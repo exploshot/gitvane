@@ -23,9 +23,11 @@ use crate::contract::{
 use crate::github::{
     borrow_path, map_page, map_write, page_query, positive_number, settle_retarget,
 };
+use crate::gitlab_inbox::UPDATED_AFTER_KEY;
 use crate::token_scope::TokenWriteAccess;
 use crate::transport::{
     ApiClient,
+    conditional::ConditionalFetch,
     pagination::{Page, PageCursor},
 };
 use crate::wire;
@@ -677,11 +679,34 @@ impl GitlabAdapter {
     ) -> Result<ChangeRequest> {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?]);
-        let change = parse_change_request(
+        self.checked_change_request(
             &self.client.get(&borrow_path(&path)).await?,
-            self.scope().instance(),
             repository,
-        )?;
+            number,
+        )
+    }
+
+    pub async fn change_request_if_changed(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<ChangeRequest>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        self.client
+            .conditional_fetch(&borrow_path(&path), &[], validator)
+            .await?
+            .try_map(|value| self.checked_change_request(&value, repository, number))
+    }
+
+    fn checked_change_request(
+        &self,
+        value: &Value,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ChangeRequest> {
+        let change = parse_change_request(value, self.scope().instance(), repository)?;
         if change.number != number {
             return Err(wire::rejected("merge request number"));
         }
@@ -1011,6 +1036,29 @@ impl GitlabAdapter {
         number: u64,
         cursor: PageCursor,
     ) -> Result<Page<ChangedFile>> {
+        let (path, query) = self.changed_files_request(repository, number)?;
+        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, parse_changed_file)
+    }
+
+    pub async fn changed_files_if_changed(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<Page<ChangedFile>>> {
+        let (path, query) = self.changed_files_request(repository, number)?;
+        self.client
+            .conditional_page(&borrow_path(&path), &query, cursor, validator)
+            .await?
+            .try_map(|page| map_page(page, parse_changed_file))
+    }
+
+    fn changed_files_request(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<(Vec<String>, Vec<(&'static str, String)>)> {
         let mut path = self.repository_path(repository)?;
         let number = positive_number(number)?;
         path.extend(["merge_requests".into(), number.clone(), "diffs".into()]);
@@ -1020,7 +1068,7 @@ impl GitlabAdapter {
             ("merge_request_iid", number),
             ("unidiff", "false".to_owned()),
         ]);
-        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, parse_changed_file)
+        Ok((path, query))
     }
     pub async fn discussions(
         &self,
@@ -1028,12 +1076,38 @@ impl GitlabAdapter {
         number: u64,
         cursor: PageCursor,
     ) -> Result<Page<ReviewThread>> {
+        let (path, query) = self.discussions_request(repository, number, None)?;
+        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, parse_discussion)
+    }
+
+    pub async fn discussions_if_changed(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+        since: Option<&Timestamp>,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<Page<ReviewThread>>> {
+        let (path, query) = self.discussions_request(repository, number, since)?;
+        self.client
+            .conditional_page(&borrow_path(&path), &query, cursor, validator)
+            .await?
+            .try_map(|page| map_page(page, parse_discussion))
+    }
+
+    fn discussions_request(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        since: Option<&Timestamp>,
+    ) -> Result<(Vec<String>, Vec<(&'static str, String)>)> {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?, "discussions".into()]);
-        map_page(
-            self.client.page(&borrow_path(&path), &page_query(), cursor).await?,
-            parse_discussion,
-        )
+        let mut query = page_query();
+        if let Some(since) = since {
+            query.push((UPDATED_AFTER_KEY, since.as_str().to_owned()));
+        }
+        Ok((path, query))
     }
     pub async fn pipelines(
         &self,

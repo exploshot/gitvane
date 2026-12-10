@@ -1,0 +1,256 @@
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use providers::contract::{
+    auth::{ApiToken, AuthScheme, BoundCredential},
+    identity::{
+        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
+        RepositoryIdentity, RepositoryLocator,
+    },
+    time::{Clock, SleepFuture, Sleeper, Timestamp},
+};
+use providers::gitlab::GitlabAdapter;
+use providers::transport::{
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
+    conditional::ConditionalFetch, jitter::Jitter, origin::InstanceOrigin, pagination::PageCursor,
+    rate_limit::RateLimitLedger,
+};
+use reqwest::{
+    Request, StatusCode,
+    header::{HeaderMap, HeaderName, HeaderValue},
+};
+use serde_json::Value;
+use shared_errors::{Error, Result};
+
+const FIXTURE_TOKEN: &str = "fixture-token-never-live";
+const NOW_SECONDS: i64 = 1_700_000_000;
+const ETAG: &str = "\"discussions-v1\"";
+const IF_NONE_MATCH: &str = "if-none-match";
+const MERGE_REQUEST_NUMBER: u64 = 7;
+const SINCE: &str = "2026-12-05T00:00:00Z";
+const FULL: &str = include_str!("fixtures/gitlab/discussions_full.json");
+const SINCE_ONLY: &str = include_str!("fixtures/gitlab/discussions_since.json");
+const MALFORMED: &str = include_str!("fixtures/gitlab/discussions_malformed.json");
+
+struct ScriptedTransport {
+    replies: Mutex<VecDeque<TransportResult>>,
+    requests: Mutex<Vec<Request>>,
+}
+
+impl ScriptedTransport {
+    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
+        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
+    }
+
+    fn request_header(&self, index: usize, name: &str) -> Option<String> {
+        self.requests.lock().unwrap()[index]
+            .headers()
+            .get(name)
+            .map(|value| value.to_str().unwrap().to_owned())
+    }
+
+    fn request_query(&self, index: usize) -> String {
+        self.requests.lock().unwrap()[index].url().query().unwrap_or_default().to_owned()
+    }
+}
+
+impl HttpTransport for ScriptedTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            self.requests.lock().unwrap().push(request);
+            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
+        })
+    }
+}
+
+struct FixedClock;
+
+impl Clock for FixedClock {
+    fn unix_seconds(&self) -> Result<i64> {
+        Ok(NOW_SECONDS)
+    }
+}
+
+struct NoSleep;
+
+impl Sleeper for NoSleep {
+    fn sleep(&self, _duration: Duration) -> SleepFuture<'_> {
+        Box::pin(async {})
+    }
+}
+
+struct NoJitter;
+
+impl Jitter for NoJitter {
+    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
+        Ok(0)
+    }
+}
+
+fn scope() -> AccountScope {
+    let instance = ProviderInstance::new(
+        ProviderKind::GitLab,
+        Deployment::Cloud,
+        InstanceOrigin::parse("https://gitlab.com/api/v4").unwrap(),
+        InstanceOrigin::parse("https://gitlab.com").unwrap(),
+    );
+    AccountScope::new(instance, AccountId::new("1").unwrap())
+}
+
+fn repository(scope: &AccountScope) -> RepositoryIdentity {
+    RepositoryIdentity::new(
+        scope.clone(),
+        RemoteRepositoryId::from_number(42),
+        RepositoryLocator::parse("group/project").unwrap(),
+    )
+}
+
+fn adapter(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> GitlabAdapter {
+    let credential = BoundCredential::new(
+        scope.clone(),
+        scope.instance().origin().clone(),
+        AuthScheme::Bearer,
+        ApiToken::new(FIXTURE_TOKEN).unwrap(),
+    )
+    .unwrap();
+    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
+        .unwrap()
+        .with_retry_environment(
+            Arc::new(RateLimitLedger::new().unwrap()),
+            Arc::new(FixedClock),
+            Arc::new(NoSleep),
+            Arc::new(NoJitter),
+        );
+    GitlabAdapter::new(client).unwrap()
+}
+
+fn reply(status: StatusCode, body: &str, headers: &[(&str, &str)]) -> TransportResult {
+    let mut map = HeaderMap::new();
+    for (name, value) in headers {
+        map.append(
+            HeaderName::from_bytes(name.as_bytes()).unwrap(),
+            HeaderValue::from_str(value).unwrap(),
+        );
+    }
+    Ok(HttpResponse { status, headers: map, body: body.as_bytes().to_vec() })
+}
+
+fn thread_ids(
+    fetched: ConditionalFetch<
+        providers::transport::pagination::Page<providers::contract::dto::ReviewThread>,
+    >,
+) -> Vec<String> {
+    let ConditionalFetch::Fresh { value, .. } = fetched else {
+        panic!("expected a fresh page");
+    };
+    value.items.into_iter().map(|thread| thread.id).collect()
+}
+
+#[tokio::test]
+async fn a_second_fetch_with_the_validator_is_not_modified() {
+    let scope = scope();
+    let transport = ScriptedTransport::new(vec![
+        reply(StatusCode::OK, FULL, &[("etag", ETAG)]),
+        reply(StatusCode::NOT_MODIFIED, "", &[]),
+    ]);
+    let adapter = adapter(&scope, transport.clone());
+    let repository = repository(&scope);
+
+    let first = adapter
+        .discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, PageCursor::First, None, None)
+        .await
+        .unwrap();
+    let ConditionalFetch::Fresh { value, validator } = first else {
+        panic!("expected a fresh page");
+    };
+    assert_eq!(validator.as_deref(), Some(ETAG));
+    assert_eq!(value.items.len(), 2);
+
+    let second = adapter
+        .discussions_if_changed(
+            &repository,
+            MERGE_REQUEST_NUMBER,
+            PageCursor::First,
+            None,
+            validator.as_deref(),
+        )
+        .await
+        .unwrap();
+
+    assert!(matches!(second, ConditionalFetch::NotModified));
+    assert_eq!(transport.request_header(0, IF_NONE_MATCH), None);
+    assert_eq!(transport.request_header(1, IF_NONE_MATCH).as_deref(), Some(ETAG));
+}
+
+#[tokio::test]
+async fn a_since_filter_is_sent_and_returns_only_changed_threads() {
+    let scope = scope();
+    let transport = ScriptedTransport::new(vec![reply(StatusCode::OK, SINCE_ONLY, &[])]);
+    let adapter = adapter(&scope, transport.clone());
+    let since = Timestamp::parse(SINCE, "since").unwrap();
+
+    let fetched = adapter
+        .discussions_if_changed(
+            &repository(&scope),
+            MERGE_REQUEST_NUMBER,
+            PageCursor::First,
+            Some(&since),
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert!(transport.request_query(0).contains("updated_after=2026-12-05T00%3A00%3A00Z"));
+    assert_eq!(thread_ids(fetched), vec!["bbbb2222".to_owned()]);
+}
+
+#[tokio::test]
+async fn a_malformed_thread_body_fails_typed() {
+    let scope = scope();
+    let transport = ScriptedTransport::new(vec![reply(StatusCode::OK, MALFORMED, &[])]);
+    let adapter = adapter(&scope, transport);
+
+    let error = adapter
+        .discussions_if_changed(
+            &repository(&scope),
+            MERGE_REQUEST_NUMBER,
+            PageCursor::First,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, Error::Validation { .. }));
+}
+
+#[tokio::test]
+async fn a_malformed_caller_validator_is_refused_before_any_request() {
+    let scope = scope();
+    let transport = ScriptedTransport::new(Vec::new());
+    let adapter = adapter(&scope, transport.clone());
+
+    let error = adapter
+        .discussions_if_changed(
+            &repository(&scope),
+            MERGE_REQUEST_NUMBER,
+            PageCursor::First,
+            None,
+            Some("not an etag"),
+        )
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, Error::Validation { .. }));
+    assert!(transport.requests.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_recorded_fixtures_are_populated_json_lists() {
+    let populations: Vec<usize> = [FULL, SINCE_ONLY, MALFORMED]
+        .iter()
+        .map(|body| serde_json::from_str::<Value>(body).unwrap().as_array().unwrap().len())
+        .collect();
+    assert_eq!(populations, vec![2, 1, 1]);
+}

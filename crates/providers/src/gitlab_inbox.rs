@@ -35,7 +35,7 @@ pub(crate) const ORDER_BY_KEY: &str = "order_by";
 const ORDER_BY_CREATED_AT: &str = "created_at";
 pub(crate) const ORDER_BY_UPDATED_AT: &str = "updated_at";
 const GITLAB_QUERY_STATE_ALL: &str = "all";
-const UPDATED_AFTER_KEY: &str = "updated_after";
+pub(crate) const UPDATED_AFTER_KEY: &str = "updated_after";
 pub(crate) const SORT_KEY: &str = "sort";
 pub(crate) const SORT_DESCENDING: &str = "desc";
 

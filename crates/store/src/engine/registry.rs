@@ -683,8 +683,8 @@ pub const SAVED_PR_VIEW_PRESET_SEEDS: Keyspace<i64> =
 pub const PULL_REQUEST_REFRESH_FACTS: Keyspace<PullRequestRefreshFacts> =
     Keyspace::new("durable.pull_request_refresh_facts", &[0x70, 0x27], 1, DurabilityClass::Synced);
 
-pub const PULL_REQUEST_SNAPSHOT_THREADS: Keyspace<String> = Keyspace::new(
-    "durable.pull_request_snapshot_threads",
+pub const PULL_REQUEST_SNAPSHOT_COMMENTS: Keyspace<String> = Keyspace::new(
+    "durable.pull_request_snapshot_comments",
     &[0x70, 0x29],
     1,
     DurabilityClass::Synced,
@@ -739,7 +739,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         REVIEW_MARKS.descriptor(),
         PULL_REQUEST_ISSUE_LINKS.descriptor(),
         PULL_REQUEST_SNAPSHOT_MANIFESTS.descriptor(),
-        PULL_REQUEST_SNAPSHOT_THREADS.descriptor(),
+        PULL_REQUEST_SNAPSHOT_COMMENTS.descriptor(),
         PULL_REQUEST_SNAPSHOT_CHECKS.descriptor(),
         PULL_REQUEST_SNAPSHOT_FILES.descriptor(),
         PULL_REQUEST_SNAPSHOT_COMMITS.descriptor(),
@@ -935,7 +935,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     REVIEW_MARKS.prefix(),
     PULL_REQUEST_ISSUE_LINKS.prefix(),
     PULL_REQUEST_SNAPSHOT_MANIFESTS.prefix(),
-    PULL_REQUEST_SNAPSHOT_THREADS.prefix(),
+    PULL_REQUEST_SNAPSHOT_COMMENTS.prefix(),
     PULL_REQUEST_SNAPSHOT_CHECKS.prefix(),
     PULL_REQUEST_SNAPSHOT_FILES.prefix(),
     PULL_REQUEST_SNAPSHOT_COMMITS.prefix(),

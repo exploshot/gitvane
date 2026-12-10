@@ -4,7 +4,9 @@ use shared_types::pull_request_snapshot::{
 };
 
 use crate::SqlStore;
-use crate::engine::{PULL_REQUEST_SNAPSHOT_MANIFESTS, RecordKey, RecordVersion, WriteSet};
+use crate::engine::{
+    PULL_REQUEST_SNAPSHOT_MANIFESTS, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
+};
 use crate::pull_request_snapshot_bodies::stage_snapshot_body_deletion;
 
 pub const PULL_REQUEST_SNAPSHOT_TABLE: &str = "pull_request_snapshot_manifests";
@@ -14,6 +16,27 @@ const EMPTY_REPOSITORY: &str = "provider repository id must not be empty";
 
 fn repository_prefix(provider_repository_id: &str) -> RecordKey {
     RecordKey::new().text(provider_repository_id)
+}
+
+pub(crate) fn pinned_manifest(
+    snapshot: &Snapshot,
+    key: &PullRequestSnapshotKey,
+    expected_head: &str,
+) -> Result<Record<PullRequestSnapshotManifest>> {
+    let existing =
+        snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &manifest_key(key))?.ok_or_else(|| {
+            Error::RecordNotFound {
+                table: PULL_REQUEST_SNAPSHOT_TABLE,
+                detail: NOT_PINNED.to_owned(),
+            }
+        })?;
+    if existing.value.head_oid != expected_head {
+        return Err(Error::SnapshotHeadMismatch {
+            expected: expected_head.to_owned(),
+            found: existing.value.head_oid,
+        });
+    }
+    Ok(existing)
 }
 
 pub(crate) fn manifest_key(key: &PullRequestSnapshotKey) -> RecordKey {
@@ -63,18 +86,7 @@ impl SqlStore {
         require_repository(&key.provider_repository_id)?;
         self.durable().commit_optimistic(|snapshot| {
             let record_key = manifest_key(&key);
-            let existing = snapshot
-                .get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key)?
-                .ok_or_else(|| Error::RecordNotFound {
-                    table: PULL_REQUEST_SNAPSHOT_TABLE,
-                    detail: NOT_PINNED.to_owned(),
-                })?;
-            if existing.value.head_oid != expected_head {
-                return Err(Error::SnapshotHeadMismatch {
-                    expected: expected_head.clone(),
-                    found: existing.value.head_oid,
-                });
-            }
+            let existing = pinned_manifest(snapshot, &key, &expected_head)?;
             let mut manifest = existing.value;
             manifest.resources.retain(|current| current.resource != state.resource);
             manifest.resources.push(state.clone());

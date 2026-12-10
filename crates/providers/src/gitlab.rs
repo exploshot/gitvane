@@ -93,6 +93,7 @@ const GITLAB_PAGE_LIMIT: &str = "GitLab results exceed the page limit";
 const GITLAB_REVIEW_LOCK_OPERATION: &str = "gitlab_review_lock";
 const GITLAB_REVIEW_LOCK_SUBJECT: &str = "gitlab_review_submissions";
 
+type ChangedFilesRequest = (Vec<String>, Vec<(&'static str, String)>);
 type ReviewLockKey = (AccountScope, RemoteRepositoryId, u64);
 type ReviewLockRegistry = tokio::sync::Mutex<HashMap<ReviewLockKey, Weak<tokio::sync::Mutex<()>>>>;
 static REVIEW_LOCKS: OnceLock<ReviewLockRegistry> = OnceLock::new();
@@ -1060,7 +1061,7 @@ impl GitlabAdapter {
         &self,
         repository: &RepositoryIdentity,
         number: u64,
-    ) -> Result<(Vec<String>, Vec<(&'static str, String)>)> {
+    ) -> Result<ChangedFilesRequest> {
         let mut path = self.repository_path(repository)?;
         let number = positive_number(number)?;
         path.extend(["merge_requests".into(), number.clone(), "diffs".into()]);
@@ -2128,9 +2129,11 @@ fn changed_discussions(discussions: Vec<Value>, since: &Timestamp) -> Result<Vec
 fn discussion_changed_since(discussion: &Value, since: &Timestamp) -> Result<bool> {
     for note in wire::list(discussion, "notes")? {
         let resolved_at = Timestamp::optional_from_field(note, NOTE_RESOLVED_AT_FIELD)?;
-        if Timestamp::from_field(note, NOTE_CREATED_AT_FIELD)? > *since
-            || Timestamp::from_field(note, NOTE_UPDATED_AT_FIELD)? > *since
-            || resolved_at.is_some_and(|resolved| resolved > *since)
+        if Timestamp::from_field(note, NOTE_CREATED_AT_FIELD)?.epoch_seconds()
+            >= since.epoch_seconds()
+            || Timestamp::from_field(note, NOTE_UPDATED_AT_FIELD)?.epoch_seconds()
+                >= since.epoch_seconds()
+            || resolved_at.is_some_and(|resolved| resolved.epoch_seconds() >= since.epoch_seconds())
         {
             return Ok(true);
         }

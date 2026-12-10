@@ -176,7 +176,7 @@ SERIAL_BUDGET_TESTS = {
         'engine::synced_writes_commit_without_lingering',
         'engine::relaxed_writes_coalesce_and_a_synced_write_flushes_them',
         'worktree_view_state::large_ref_filter_recovers_within_a_bounded_time',
-        'sql_agent_retention_sweep::one_sweep_batch_over_a_150000_binding_history_is_bounded_and_fast',
+        'sql_agent_retention_sweep::one_sweep_batch_over_a_150000_binding_history_removes_at_most_one_batch',
         'sql_agent_retention_sweep::an_unrelated_store_read_completes_while_sweeps_loop',
     ),
     'workspace-runtime/workspace_runtime_integration': (

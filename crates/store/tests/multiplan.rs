@@ -16,8 +16,9 @@ use shared_types::multiplan::{
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
     LocalDirectoryPath, ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore,
-    delete_multiplan, list_multiplans, load_multiplan, open_app_sql_store, pr_content_hash,
-    refresh_multiplan_content_hashes, save_multiplan_at_revision, with_multiplan_revision_guard,
+    delete_multiplan, list_multiplans, load_multiplan, load_multiplan_at_revision,
+    open_app_sql_store, pr_content_hash, refresh_multiplan_content_hashes,
+    save_multiplan_at_revision, with_multiplan_revision_guard,
 };
 
 use crate::sql_flows::{definition, execution};
@@ -1688,6 +1689,31 @@ async fn reconciling_a_multiplan_execution_moves_the_pr_status_with_the_flow() {
     let after = stored_plan(&store).await;
     assert_eq!(first_pr_status(&after), MultiplanPrStatus::NotStarted);
     assert_eq!(after.multiplan.revision, seeded.multiplan.revision + 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn flow_status_revision_advance_is_readable_at_that_revision() {
+    let directory = scratch();
+    let store = open_flow_store(directory.path()).await;
+    let seeded = seed_plan(&store).await;
+    let approved = seeded.prs[0].content_hash.clone();
+    let created = store
+        .create_multiplan_flow_execution(
+            plan_execution(EXECUTION_ONE_ID, EXECUTION_CREATED_AT_MS, &approved),
+            seeded.multiplan.revision,
+        )
+        .await
+        .expect("execution admitted");
+    store
+        .reconcile_multiplan_flow_status(created, MultiplanPrStatus::NotStarted)
+        .await
+        .expect("reconcile");
+    let current = stored_plan(&store).await;
+    assert!(current.multiplan.revision > seeded.multiplan.revision);
+    let archived = load_multiplan_at_revision(&store, MULTIPLAN_ID, current.multiplan.revision)
+        .expect("load")
+        .expect("revision");
+    assert_eq!(archived, current);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -36,7 +36,7 @@ const INVALID: &str = "multiplan record is invalid";
 const MAX_ID_BYTES: usize = 256;
 const MAX_TEXT_BYTES: usize = 65_536;
 const MAX_MULTIPLAN_ENTRIES: usize = 4_096;
-const MAX_RETAINED_REVISIONS: usize = 64;
+const MAX_RETAINED_REVISIONS: i64 = 64;
 const SHA256_HEX_BYTES: usize = 64;
 const MIN_WEEKDAY: i32 = 0;
 const MAX_WEEKDAY: i32 = 6;
@@ -1232,31 +1232,18 @@ fn multiplan_key(id: &str) -> RecordKey {
     RecordKey::new().text(id)
 }
 
-fn revision_prefix(id: &str) -> RecordKey {
-    RecordKey::new().text(id)
-}
-
 fn revision_key(id: &str, revision: i64) -> RecordKey {
-    revision_prefix(id).i64(revision)
+    multiplan_key(id).i64(revision)
 }
 
-fn stage_revision_history(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    stored: &StoredMultiplan,
-) -> Result<()> {
+fn stage_revision_history(writes: &mut WriteSet, stored: &StoredMultiplan) -> Result<()> {
     let id = &stored.multiplan.id;
-    let retained = snapshot.scan_prefix(&MULTIPLAN_REVISIONS, &revision_prefix(id))?;
-    let evicted = (retained.len() + 1).saturating_sub(MAX_RETAINED_REVISIONS);
-    for (key, _) in retained.iter().take(evicted) {
-        writes.delete(&MULTIPLAN_REVISIONS, key)?;
+    let revision = stored.multiplan.revision;
+    writes.put(&MULTIPLAN_REVISIONS, &revision_key(id, revision), stored)?;
+    if let Some(evicted) = revision.checked_sub(MAX_RETAINED_REVISIONS) {
+        writes.delete(&MULTIPLAN_REVISIONS, &revision_key(id, evicted))?;
     }
-    writes.put_if(
-        &MULTIPLAN_REVISIONS,
-        &revision_key(id, stored.multiplan.revision),
-        RecordVersion::ABSENT,
-        stored,
-    )
+    Ok(())
 }
 
 fn repository_pr_key(repository_id: &str, multiplan_id: &str, pr_id: &str) -> RecordKey {
@@ -1323,6 +1310,7 @@ pub(crate) fn stage_multiplan(
     let key = multiplan_key(&stored.multiplan.id);
     let expected = previous.map_or(RecordVersion::ABSENT, |loaded| loaded.version);
     writes.put_if(&MULTIPLANS, &key, expected, stored)?;
+    stage_revision_history(writes, stored)?;
     let before = previous.map(|loaded| repository_pr_keys(&loaded.stored)).unwrap_or_default();
     let after = repository_pr_keys(stored);
     for (repository_id, multiplan_id, pr_id) in before.difference(&after) {
@@ -1421,7 +1409,6 @@ pub fn save_multiplan_at_revision(
             let mut writes = WriteSet::new();
             stage_entity_owners(engine_snapshot, &mut writes, previous.as_ref(), &stored)?;
             stage_multiplan(&mut writes, previous.as_ref(), &stored)?;
-            stage_revision_history(engine_snapshot, &mut writes, &stored)?;
             Ok((writes, ()))
         })
     })
@@ -1566,7 +1553,7 @@ pub fn list_multiplan_revisions(store: &SqlStore, id: &str) -> Result<Vec<Multip
     store.read_blocking(move || {
         durable
             .snapshot()?
-            .scan_prefix(&MULTIPLAN_REVISIONS, &revision_prefix(&id))?
+            .scan_prefix(&MULTIPLAN_REVISIONS, &multiplan_key(&id))?
             .into_iter()
             .map(|(_, record)| record.value.multiplan.into_multiplan(record.value.goal))
             .collect()
@@ -1624,7 +1611,7 @@ pub fn delete_multiplan(store: &SqlStore, id: &str) -> Result<bool> {
             };
             let mut writes = WriteSet::new();
             writes.delete_if(&MULTIPLANS, &multiplan_key(&id), loaded.version)?;
-            writes.delete_prefix(&MULTIPLAN_REVISIONS, &revision_prefix(&id))?;
+            writes.delete_prefix(&MULTIPLAN_REVISIONS, &multiplan_key(&id))?;
             for (entity, entity_id) in entity_ids(&loaded.stored) {
                 writes.delete(&MULTIPLAN_ENTITY_OWNERS, &entity_owner_key(entity, &entity_id))?;
             }

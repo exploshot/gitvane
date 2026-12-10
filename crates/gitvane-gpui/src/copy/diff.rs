@@ -9,8 +9,6 @@ pub const DIFF_TOO_LARGE: &str = "This diff is too large to display";
 pub const DIFF_NO_CHANGES: &str = "This commit has no file changes";
 pub const DIFF_LAYOUT_UNIFIED: &str = "Inline";
 pub const DIFF_LAYOUT_SPLIT: &str = "Split";
-pub const DIFF_FILE_UNAVAILABLE: &str =
-    "The selected changed file is no longer available. Refresh the file list.";
 pub const DIFF_MODE_FILE: &str = "File";
 pub const DIFF_WRAP: &str = "Wrap";
 pub const DIFF_IGNORE_WHITESPACE: &str = "Ignore whitespace";

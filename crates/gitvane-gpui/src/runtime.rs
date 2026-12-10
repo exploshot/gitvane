@@ -2681,16 +2681,7 @@ impl RepositoryRuntime {
         run_read_on(&self.handle, async move {
             let read = ReadOperation::DiffPath { target, path: file.clone(), ignore_whitespace };
             let files = session.load(path, read).await?.into_diff_path()?;
-            files
-                .into_iter()
-                .find(|candidate| {
-                    candidate.old_path.as_deref() == Some(file.as_str())
-                        || candidate.new_path.as_deref() == Some(file.as_str())
-                })
-                .map(|found| vec![found])
-                .ok_or_else(|| Error::Diff {
-                    detail: crate::copy::DIFF_FILE_UNAVAILABLE.to_owned(),
-                })
+            Ok(vec![git_engine::select_diff_file(files, &file)?])
         })
     }
 

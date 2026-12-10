@@ -17,6 +17,8 @@ pub use flow::FlowRejection;
 pub use insight_unavailability::InsightUnavailability;
 pub use multiplan::MultiplanRejection;
 pub use settings_edit::SettingsEditRejection;
+mod team_document;
+pub use team_document::TeamDocumentRejection;
 pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;
@@ -339,6 +341,8 @@ pub enum Error {
     Flow { reason: FlowRejection },
     #[error("multiplan refused: {reason}")]
     Multiplan { reason: MultiplanRejection },
+    #[error("team document refused: {reason}")]
+    TeamDocument { reason: TeamDocumentRejection },
     #[error("conflict agent refused: {reason}")]
     ConflictAgentRefused { reason: ConflictAgentRefusal },
     #[error("agent history refused: {reason}")]

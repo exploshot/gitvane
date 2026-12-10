@@ -1,7 +1,7 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, CommitCause,
     Error, FlowRejection, HistoryIndexRetry, MultiplanRejection, RateLimitKind, RebaseCause,
-    RemoteCloneRefusal, SettingsEditRejection, TransportCause,
+    RemoteCloneRefusal, SettingsEditRejection, TeamDocumentRejection, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -354,6 +354,14 @@ define_error_codes! {
     Error::Multiplan { reason: MultiplanRejection::RepositoryUnavailable } => MULTIPLAN_REPOSITORY_UNAVAILABLE_CODE, Unavailable,
     Error::Multiplan { reason: MultiplanRejection::BuildUnavailable } => "multiplan_build_unavailable", Unavailable,
     Error::Multiplan { reason: MultiplanRejection::TimestampUnavailable } => "multiplan_timestamp_unavailable", Unavailable,
+    Error::TeamDocument { reason: TeamDocumentRejection::Encode } => "team_document_encode", Internal,
+    Error::TeamDocument { reason: TeamDocumentRejection::Decode } => "team_document_decode", InvalidInput,
+    Error::TeamDocument { reason: TeamDocumentRejection::Mutation } => "team_document_mutation", Internal,
+    Error::TeamDocument { reason: TeamDocumentRejection::InvalidIdentifier } => "team_document_invalid_identifier", InvalidInput,
+    Error::TeamDocument { reason: TeamDocumentRejection::OutdatedUpdate } => "team_document_outdated_update", Conflict,
+    Error::TeamDocument { reason: TeamDocumentRejection::MalformedEdge } => "team_document_malformed_edge", InvalidInput,
+    Error::TeamDocument { reason: TeamDocumentRejection::MissingEndpoint } => "team_document_missing_endpoint", InvalidInput,
+    Error::TeamDocument { reason: TeamDocumentRejection::SelfEdge } => "team_document_self_edge", InvalidInput,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,

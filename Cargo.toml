@@ -8,6 +8,7 @@ members = [
     "crates/gitvane-core",
     "crates/review-analysis",
     "crates/dependency-insights",
+    "crates/team-docs",
     "crates/store",
     "crates/workspace-runtime",
     "crates/agents",
@@ -46,6 +47,8 @@ gitvane-cli = { path = "crates/cli" }
 gitvane-core = { path = "crates/gitvane-core" }
 review-analysis = { path = "crates/review-analysis" }
 dependency-insights = { path = "crates/dependency-insights" }
+team-docs = { path = "crates/team-docs" }
+loro = "=1.20.0"
 store = { path = "crates/store" }
 workspace-runtime = { path = "crates/workspace-runtime" }
 agents = { path = "crates/agents" }

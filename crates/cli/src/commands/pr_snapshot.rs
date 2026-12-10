@@ -1,0 +1,83 @@
+use gitvane_core::cli_provider::LinkedAccount;
+use gitvane_core::pull_request_snapshots::{
+    list_snapshot_manifests_impl, pin_pull_request_impl, read_snapshot_manifest_impl,
+    unpin_pull_request_impl,
+};
+use shared_errors::Error;
+use shared_types::pull_request_snapshot::PullRequestSnapshotManifest;
+
+use crate::reply::{Failure, Output};
+
+const PIN_COMMAND: &str = "pr.pin";
+const UNPIN_COMMAND: &str = "pr.unpin";
+const SNAPSHOT_COMMAND: &str = "pr.snapshot";
+const SNAPSHOT_LIST_COMMAND: &str = "pr.snapshot-list";
+const NOT_PINNED: &str = "pull request is not pinned";
+const NOT_PINNED_TABLE: &str = "pull_request_snapshot_manifests";
+const UNPINNED_TEXT: &str = "pull request unpinned\n";
+const ALREADY_UNPINNED_TEXT: &str = "pull request was not pinned\n";
+const OFFLINE_AVAILABLE: &str = "available offline";
+const OFFLINE_PARTIAL: &str = "partial";
+const MISSING_VALUE: &str = "-";
+
+fn manifest_text(manifest: &PullRequestSnapshotManifest) -> String {
+    let status = if manifest.available_offline() { OFFLINE_AVAILABLE } else { OFFLINE_PARTIAL };
+    let mut text = format!(
+        "#{} head {} pinned {} {status}\n",
+        manifest.key.number, manifest.head_oid, manifest.pinned_at
+    );
+    for state in &manifest.resources {
+        let fetched =
+            state.fetched_at.map_or_else(|| MISSING_VALUE.to_owned(), |at| at.to_string());
+        let cursor = state
+            .cursor
+            .as_deref()
+            .map_or_else(|| MISSING_VALUE.to_owned(), crate::views::sanitize);
+        text.push_str(&format!(
+            "{} complete={} fetched={fetched} cursor={cursor}\n",
+            state.resource.as_str(),
+            state.complete
+        ));
+    }
+    text
+}
+
+pub async fn pin(
+    store: &store::SqlStore,
+    linked: &LinkedAccount,
+    number: u64,
+) -> Result<Output, Failure> {
+    let manifest = pin_pull_request_impl(store, linked, number).await?;
+    Output::new(PIN_COMMAND, &manifest, manifest_text(&manifest))
+}
+
+pub async fn unpin(
+    store: &store::SqlStore,
+    linked: &LinkedAccount,
+    number: u64,
+) -> Result<Output, Failure> {
+    let removed = unpin_pull_request_impl(store, linked, number).await?;
+    let text = if removed { UNPINNED_TEXT } else { ALREADY_UNPINNED_TEXT };
+    Output::new(UNPIN_COMMAND, &removed, text.to_owned())
+}
+
+pub async fn snapshot(
+    store: &store::SqlStore,
+    linked: &LinkedAccount,
+    number: Option<u64>,
+) -> Result<Output, Failure> {
+    match number {
+        Some(number) => {
+            let manifest =
+                read_snapshot_manifest_impl(store, linked, number).await?.ok_or_else(|| {
+                    Error::RecordNotFound { table: NOT_PINNED_TABLE, detail: NOT_PINNED.to_owned() }
+                })?;
+            Output::new(SNAPSHOT_COMMAND, &manifest, manifest_text(&manifest))
+        }
+        None => {
+            let manifests = list_snapshot_manifests_impl(store, linked).await?;
+            let text = manifests.iter().map(manifest_text).collect();
+            Output::new(SNAPSHOT_LIST_COMMAND, &manifests, text)
+        }
+    }
+}

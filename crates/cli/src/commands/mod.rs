@@ -38,6 +38,7 @@ pub mod pr;
 pub mod pr_action;
 pub mod pr_create;
 pub mod pr_issue;
+pub mod pr_snapshot;
 pub mod preview;
 pub mod rebase;
 pub mod refs;

@@ -16,9 +16,9 @@ use shared_types::multiplan::{
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
     LocalDirectoryPath, ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore,
-    delete_multiplan, list_multiplans, load_multiplan, load_multiplan_at_revision,
-    open_app_sql_store, pr_content_hash, refresh_multiplan_content_hashes,
-    save_multiplan_at_revision, with_multiplan_revision_guard,
+    delete_multiplan, list_multiplan_revisions, list_multiplans, load_multiplan,
+    load_multiplan_at_revision, open_app_sql_store, pr_content_hash,
+    refresh_multiplan_content_hashes, save_multiplan_at_revision, with_multiplan_revision_guard,
 };
 
 use crate::sql_flows::{definition, execution};
@@ -1457,6 +1457,8 @@ const RENAME_SUFFIX: &str = "-other";
 const EXECUTION_ONE_ID: &str = "execution-1";
 const EXECUTION_TWO_ID: &str = "execution-2";
 const EXECUTION_CREATED_AT_MS: i64 = 1_000;
+const UNAVAILABLE_ADMISSIONS: i64 = 40;
+const RETAINED_REVISIONS: usize = 64;
 
 fn second_plan_sharing(shared_id: &str) -> MultiplanSnapshot {
     let mut json = serde_json::to_string(&fixture()).expect("fixture json");
@@ -1714,6 +1716,29 @@ async fn flow_status_revision_advance_is_readable_at_that_revision() {
         .expect("load")
         .expect("revision");
     assert_eq!(archived, current);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn double_revision_advances_keep_exactly_the_retained_history() {
+    let directory = scratch();
+    let store = open_flow_store(directory.path()).await;
+    let seeded = seed_plan(&store).await;
+    let approved = seeded.prs[0].content_hash.clone();
+    let mut revision = seeded.multiplan.revision;
+    for admission in 0..UNAVAILABLE_ADMISSIONS {
+        let mut unavailable =
+            plan_execution(&format!("execution-{admission}"), EXECUTION_CREATED_AT_MS, &approved);
+        unavailable.state = FlowExecutionState::Unavailable;
+        store
+            .admit_multiplan_flow_execution(unavailable, revision, false, |_| Ok(()))
+            .await
+            .expect("unavailable admission");
+        revision = stored_plan(&store).await.multiplan.revision;
+    }
+    assert_eq!(revision, seeded.multiplan.revision + 2 * UNAVAILABLE_ADMISSIONS);
+    let listed = list_multiplan_revisions(&store, MULTIPLAN_ID).expect("list");
+    assert_eq!(listed.len(), RETAINED_REVISIONS);
+    assert_eq!(listed.last().map(|entry| entry.revision), Some(revision));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

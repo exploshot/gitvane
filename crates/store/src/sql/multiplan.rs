@@ -1236,12 +1236,20 @@ fn revision_key(id: &str, revision: i64) -> RecordKey {
     multiplan_key(id).i64(revision)
 }
 
-fn stage_revision_history(writes: &mut WriteSet, stored: &StoredMultiplan) -> Result<()> {
+fn stage_revision_history(
+    writes: &mut WriteSet,
+    previous: Option<&LoadedMultiplan>,
+    stored: &StoredMultiplan,
+) -> Result<()> {
     let id = &stored.multiplan.id;
     let revision = stored.multiplan.revision;
     writes.put(&MULTIPLAN_REVISIONS, &revision_key(id, revision), stored)?;
-    if let Some(evicted) = revision.checked_sub(MAX_RETAINED_REVISIONS) {
-        writes.delete(&MULTIPLAN_REVISIONS, &revision_key(id, evicted))?;
+    if let Some(previous) = previous {
+        let first_evicted =
+            previous.stored.multiplan.revision.saturating_sub(MAX_RETAINED_REVISIONS) + 1;
+        for evicted in first_evicted..=revision.saturating_sub(MAX_RETAINED_REVISIONS) {
+            writes.delete(&MULTIPLAN_REVISIONS, &revision_key(id, evicted))?;
+        }
     }
     Ok(())
 }
@@ -1310,7 +1318,7 @@ pub(crate) fn stage_multiplan(
     let key = multiplan_key(&stored.multiplan.id);
     let expected = previous.map_or(RecordVersion::ABSENT, |loaded| loaded.version);
     writes.put_if(&MULTIPLANS, &key, expected, stored)?;
-    stage_revision_history(writes, stored)?;
+    stage_revision_history(writes, previous, stored)?;
     let before = previous.map(|loaded| repository_pr_keys(&loaded.stored)).unwrap_or_default();
     let after = repository_pr_keys(stored);
     for (repository_id, multiplan_id, pr_id) in before.difference(&after) {

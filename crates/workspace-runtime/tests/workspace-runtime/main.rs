@@ -142,6 +142,8 @@ mod multiplan_actions;
 mod multiplan_flow_lifecycle;
 #[path = "../multiplan_imports.rs"]
 mod multiplan_imports;
+#[path = "../multiplan_live_state.rs"]
+mod multiplan_live_state;
 #[path = "../multiplan_questions.rs"]
 mod multiplan_questions;
 #[path = "../mutations.rs"]

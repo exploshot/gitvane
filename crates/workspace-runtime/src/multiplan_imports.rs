@@ -5,8 +5,9 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, MultiplanRejection, Result};
 use shared_types::multiplan::{
     MultiplanAnalysis, MultiplanCiStatus, MultiplanDependency, MultiplanDependencyKind,
-    MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanRepository,
-    MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot, ProviderPrIdentity,
+    MultiplanGroup, MultiplanPr, MultiplanPrLiveState, MultiplanPrSource, MultiplanPrStatus,
+    MultiplanRepository, MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot,
+    ProviderPrIdentity,
 };
 use store::{
     LocalDirectoryPath, PullRequestState, PullRequestSyncScope, PullRequestSyncStatus, RecordId,
@@ -156,6 +157,7 @@ async fn provider_candidate(
         stack_position: None,
         status: MultiplanPrStatus::WaitsYou,
         ci: provider_ci_status(pr.facts.ci_status.as_deref())?,
+        live_state: None,
         content_hash: String::new(),
         steps: Vec::new(),
         verify_checks: Vec::new(),
@@ -190,6 +192,13 @@ async fn rebind_linked_repository(
             pr.repository_state = PROVIDER_PR_UNAVAILABLE;
             Ok(None)
         }
+    }
+}
+
+fn live_state(record: &store::PullRequestRecord) -> MultiplanPrLiveState {
+    MultiplanPrLiveState {
+        review_decision: record.shared_review_decision(),
+        mergeable: record.mergeability(),
     }
 }
 
@@ -232,9 +241,11 @@ async fn refresh_provider_facts(store: &SqlStore, snapshot: &mut MultiplanSnapsh
         match record.state {
             PullRequestState::Open => {
                 pr.ci = provider_ci_status(record.facts.ci_status.as_deref())?;
+                pr.live_state = Some(live_state(&record));
             }
             PullRequestState::Merged => {
                 pr.ci = provider_ci_status(record.facts.ci_status.as_deref())?;
+                pr.live_state = Some(live_state(&record));
                 pr.status = MultiplanPrStatus::Merged;
             }
             PullRequestState::Closed | PullRequestState::Locked => {
@@ -497,6 +508,7 @@ pub async fn create_from_stack_at_identity(
             stack_position: Some(position),
             status,
             ci,
+            live_state: None,
             content_hash: String::new(),
             steps: Vec::new(),
             verify_checks: Vec::new(),

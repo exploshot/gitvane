@@ -73,6 +73,7 @@ pub(crate) fn fixture() -> MultiplanSnapshot {
         stack_position: Some(0),
         status: MultiplanPrStatus::WaitsYou,
         ci: MultiplanCiStatus::Running,
+        live_state: None,
         content_hash: hash('b'),
         steps: vec![MultiplanStep {
             id: "step-1".to_owned(),

@@ -3,8 +3,8 @@ use shared_errors::Error;
 use shared_types::PrTeamMembershipStatus;
 use shared_types::pr_query::PrQueryState;
 use shared_types::pull_request_ipc::{
-    NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
-    PrSyncStatus, PrSyncSummary,
+    NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrStaleReason, PrSyncStatus,
+    PrSyncSummary,
 };
 use store::PULL_REQUEST_SYNC_STATE_TABLE;
 
@@ -65,6 +65,8 @@ pub fn map_sync_status(status: store::PullRequestSyncStatus) -> PrSyncStatus {
 }
 
 pub fn normalize_pull_request(record: store::PullRequestRecord) -> NormalizedPullRequest {
+    let mergeability = record.mergeability();
+    let review_decision = record.shared_review_decision();
     NormalizedPullRequest {
         id: record.id.as_str().to_string(),
         provider_repository_id: record.provider_repository_id.as_str().to_string(),
@@ -77,13 +79,7 @@ pub fn normalize_pull_request(record: store::PullRequestRecord) -> NormalizedPul
         base_oid: record.base_oid.map(|oid| oid.as_str().to_string()),
         author: record.author,
         labels: record.labels,
-        review_decision: record.review_decision.map(|decision| match decision {
-            store::PullRequestReviewDecision::Approved => PrReviewDecision::Approved,
-            store::PullRequestReviewDecision::ChangesRequested => {
-                PrReviewDecision::ChangesRequested
-            }
-            store::PullRequestReviewDecision::ReviewRequired => PrReviewDecision::ReviewRequired,
-        }),
+        review_decision,
         provider_updated_at: record.provider_updated_at,
         display: shared_types::PullRequestDisplay {
             head_branch: record.facts.head_ref_name.or(record.display.head_branch.clone()),
@@ -93,10 +89,7 @@ pub fn normalize_pull_request(record: store::PullRequestRecord) -> NormalizedPul
             deletions: record.facts.deletions.or(record.display.deletions),
             changed_file_count: record.facts.changes_count.or(record.display.changed_file_count),
             created_at: record.facts.created_at.or(record.display.created_at),
-            mergeability: shared_types::PullRequestMergeability::from_conflict(
-                record.facts.has_conflict,
-            )
-            .or(record.display.mergeability),
+            mergeability,
             ..record.display
         },
     }

@@ -33,6 +33,7 @@ fn fixture() -> (tempfile::TempDir, SqlStore, MultiplanSnapshot) {
         stack_position: None,
         status: MultiplanPrStatus::NotStarted,
         ci: MultiplanCiStatus::Green,
+        live_state: None,
         content_hash: String::new(),
         steps: Vec::new(),
         verify_checks: Vec::new(),

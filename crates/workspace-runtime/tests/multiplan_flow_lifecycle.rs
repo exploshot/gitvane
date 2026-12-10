@@ -82,6 +82,7 @@ impl Fixture {
                     stack_position: None,
                     status: MultiplanPrStatus::NotStarted,
                     ci: MultiplanCiStatus::Unknown,
+                    live_state: None,
                     content_hash: INITIAL_HASH.to_owned(),
                     steps: Vec::new(),
                     verify_checks: Vec::new(),

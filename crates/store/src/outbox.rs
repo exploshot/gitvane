@@ -6,7 +6,13 @@ use crate::engine::{
     OUTBOX_OPERATIONS, OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY, RecordKey, RecordVersion, Snapshot,
     WriteSet,
 };
-use crate::sql::{RecordId, store::list_review_drafts_for_pull_request};
+use crate::sql::records::ReviewDraftRecord;
+use crate::sql::{
+    RecordId,
+    store::{
+        find_review_draft, list_review_drafts_for_pull_request, stage_review_draft_transition,
+    },
+};
 
 pub const OUTBOX_TABLE: &str = "outbox_operations";
 pub const OUTBOX_PER_PULL_REQUEST_LIMIT: usize = 1_000;
@@ -14,7 +20,9 @@ const EMPTY_FIELD: &str = "outbox pull request id, idempotency key and expected 
 const LEGACY_KIND_ENQUEUE: &str = "review drafts enter the outbox through the draft store";
 const LIMIT_REACHED: &str = "outbox holds too many operations for this pull request";
 const UNKNOWN_OPERATION: &str = "no outbox operation carries this idempotency key";
-const STATE_MISMATCH: &str = "outbox operation is not in the expected state";
+const HEAD_DISAGREES: &str = "outbox expected head disagrees with the operation's expected head";
+const CODEC_ENCODE: &str = "encode";
+const CODEC_DECODE: &str = "decode";
 
 fn pull_request_prefix(pull_request_id: &str) -> RecordKey {
     RecordKey::new().text(pull_request_id)
@@ -35,31 +43,126 @@ fn require_set(fields: &[&str]) -> Result<()> {
     Ok(())
 }
 
+fn codec_error(operation: &'static str, source: serde_json::Error) -> Error {
+    Error::Store { operation, table: OUTBOX_TABLE.to_owned(), detail: source.to_string() }
+}
+
+fn encode_entry(entry: &OutboxEntry) -> Result<String> {
+    serde_json::to_string(entry).map_err(|source| codec_error(CODEC_ENCODE, source))
+}
+
+fn decode_entry(encoded: &str) -> Result<OutboxEntry> {
+    serde_json::from_str(encoded).map_err(|source| codec_error(CODEC_DECODE, source))
+}
+
 fn stored_entries(snapshot: &Snapshot, pull_request_id: &str) -> Result<Vec<OutboxEntry>> {
-    Ok(snapshot
+    snapshot
         .scan_prefix(&OUTBOX_OPERATIONS, &pull_request_prefix(pull_request_id))?
         .into_iter()
+        .map(|(_, record)| decode_entry(&record.value))
+        .collect()
+}
+
+fn live_count(snapshot: &Snapshot, pull_request_id: &str) -> Result<usize> {
+    Ok(snapshot.scan_prefix(&OUTBOX_OPERATIONS, &pull_request_prefix(pull_request_id))?.len())
+}
+
+fn next_sequence(snapshot: &Snapshot, pull_request_id: &str) -> Result<u64> {
+    let highest = snapshot
+        .scan_prefix(&OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY, &pull_request_prefix(pull_request_id))?
+        .into_iter()
         .map(|(_, record)| record.value)
-        .collect())
+        .max();
+    match highest {
+        Some(sequence) => sequence
+            .checked_add(1)
+            .ok_or_else(|| Error::Validation { reason: LIMIT_REACHED.to_owned() }),
+        None => Ok(0),
+    }
+}
+
+fn unknown_operation() -> Error {
+    Error::RecordNotFound { table: OUTBOX_TABLE, detail: UNKNOWN_OPERATION.to_owned() }
+}
+
+fn require_transition(
+    idempotency_key: &str,
+    found: OutboxState,
+    expected: OutboxState,
+    next: OutboxState,
+) -> Result<()> {
+    if found != expected {
+        return Err(Error::OutboxStateMismatch {
+            idempotency_key: idempotency_key.to_owned(),
+            expected: format!("{expected:?}"),
+            found: format!("{found:?}"),
+        });
+    }
+    if !expected.can_transition_to(next) {
+        return Err(Error::OutboxTransitionRefused {
+            from: format!("{expected:?}"),
+            to: format!("{next:?}"),
+        });
+    }
+    Ok(())
+}
+
+fn require_consistent_head(enqueue: &OutboxEnqueue) -> Result<()> {
+    match enqueue.operation.embedded_expected_head() {
+        Some(embedded) if embedded != enqueue.expected_head => {
+            Err(Error::Validation { reason: HEAD_DISAGREES.to_owned() })
+        }
+        Some(_) | None => Ok(()),
+    }
+}
+
+fn collides_with_draft(
+    snapshot: &Snapshot,
+    pull_request_id: &str,
+    idempotency_key: &str,
+) -> Result<bool> {
+    match RecordId::parse(idempotency_key) {
+        Ok(id) => Ok(find_review_draft(snapshot, &id)?
+            .is_some_and(|draft| draft.pull_request_id.as_str() == pull_request_id)),
+        Err(_) => Ok(false),
+    }
+}
+
+fn legacy_entry(pull_request_id: &str, draft: ReviewDraftRecord) -> OutboxEntry {
+    OutboxEntry {
+        pull_request_id: pull_request_id.to_owned(),
+        idempotency_key: draft.id.as_str().to_owned(),
+        expected_head: draft.head_oid.as_str().to_owned(),
+        operation: OutboxOperation::ReviewDraft { review_draft_id: draft.id.as_str().to_owned() },
+        state: draft.state,
+        enqueued_at: draft.updated_at,
+    }
 }
 
 fn legacy_entries(snapshot: &Snapshot, pull_request_id: &str) -> Result<Vec<OutboxEntry>> {
     let mut drafts =
         list_review_drafts_for_pull_request(snapshot, &RecordId::parse(pull_request_id)?)?;
     drafts.reverse();
-    Ok(drafts
-        .into_iter()
-        .map(|draft| OutboxEntry {
-            pull_request_id: pull_request_id.to_owned(),
-            idempotency_key: draft.id.as_str().to_owned(),
-            expected_head: draft.head_oid.as_str().to_owned(),
-            operation: OutboxOperation::ReviewDraft {
-                review_draft_id: draft.id.as_str().to_owned(),
-            },
-            state: draft.state,
-            enqueued_at: draft.updated_at,
-        })
-        .collect())
+    Ok(drafts.into_iter().map(|draft| legacy_entry(pull_request_id, draft)).collect())
+}
+
+fn transition_legacy_draft(
+    snapshot: &Snapshot,
+    pull_request_id: &str,
+    idempotency_key: &str,
+    expected: OutboxState,
+    next: OutboxState,
+    transitioned_at: i64,
+) -> Result<(WriteSet, OutboxEntry)> {
+    let id = RecordId::parse(idempotency_key).map_err(|_| unknown_operation())?;
+    let draft = find_review_draft(snapshot, &id)?
+        .filter(|draft| draft.pull_request_id.as_str() == pull_request_id)
+        .ok_or_else(unknown_operation)?;
+    require_transition(idempotency_key, draft.state, expected, next)?;
+    let mut writes = WriteSet::new();
+    stage_review_draft_transition(snapshot, &mut writes, &id, expected, next, transitioned_at)?;
+    let transitioned = ReviewDraftRecord { state: next, updated_at: transitioned_at, ..draft };
+    Ok((writes, legacy_entry(pull_request_id, transitioned)))
 }
 
 impl SqlStore {
@@ -73,18 +176,20 @@ impl SqlStore {
         if matches!(enqueue.operation, OutboxOperation::ReviewDraft { .. }) {
             return Err(Error::Validation { reason: LEGACY_KIND_ENQUEUE.to_owned() });
         }
+        require_consistent_head(&enqueue)?;
         self.durable().commit_optimistic(|snapshot| {
             let index_key = sequence_key(&pull_request_id, &enqueue.idempotency_key);
-            if snapshot.get(&OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY, &index_key)?.is_some() {
+            if snapshot.get(&OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY, &index_key)?.is_some()
+                || collides_with_draft(snapshot, &pull_request_id, &enqueue.idempotency_key)?
+            {
                 return Err(Error::OutboxDuplicateIdempotencyKey {
                     idempotency_key: enqueue.idempotency_key.clone(),
                 });
             }
-            let queued = stored_entries(snapshot, &pull_request_id)?.len();
-            if queued >= OUTBOX_PER_PULL_REQUEST_LIMIT {
+            if live_count(snapshot, &pull_request_id)? >= OUTBOX_PER_PULL_REQUEST_LIMIT {
                 return Err(Error::Validation { reason: LIMIT_REACHED.to_owned() });
             }
-            let sequence = queued as u64;
+            let sequence = next_sequence(snapshot, &pull_request_id)?;
             let entry = OutboxEntry {
                 pull_request_id: pull_request_id.clone(),
                 idempotency_key: enqueue.idempotency_key.clone(),
@@ -98,7 +203,7 @@ impl SqlStore {
                 &OUTBOX_OPERATIONS,
                 &operation_key(&pull_request_id, sequence),
                 RecordVersion::ABSENT,
-                &entry,
+                &encode_entry(&entry)?,
             )?;
             writes.put_if(
                 &OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY,
@@ -116,29 +221,35 @@ impl SqlStore {
         idempotency_key: String,
         expected: OutboxState,
         next: OutboxState,
+        transitioned_at: i64,
     ) -> Result<OutboxEntry> {
         require_set(&[&pull_request_id, &idempotency_key])?;
         self.durable().commit_optimistic(|snapshot| {
-            let sequence = snapshot
-                .get(
-                    &OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY,
-                    &sequence_key(&pull_request_id, &idempotency_key),
-                )?
-                .ok_or_else(|| Error::RecordNotFound {
-                    table: OUTBOX_TABLE,
-                    detail: UNKNOWN_OPERATION.to_owned(),
-                })?
-                .value;
-            let key = operation_key(&pull_request_id, sequence);
-            let stored = snapshot.get(&OUTBOX_OPERATIONS, &key)?.ok_or_else(|| {
-                Error::RecordNotFound { table: OUTBOX_TABLE, detail: UNKNOWN_OPERATION.to_owned() }
-            })?;
-            if stored.value.state != expected {
-                return Err(Error::Validation { reason: STATE_MISMATCH.to_owned() });
-            }
-            let entry = OutboxEntry { state: next, ..stored.value };
+            let index = snapshot.get(
+                &OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY,
+                &sequence_key(&pull_request_id, &idempotency_key),
+            )?;
+            let Some(index) = index else {
+                return transition_legacy_draft(
+                    snapshot,
+                    &pull_request_id,
+                    &idempotency_key,
+                    expected,
+                    next,
+                    transitioned_at,
+                );
+            };
+            let key = operation_key(&pull_request_id, index.value);
+            let stored = snapshot.get(&OUTBOX_OPERATIONS, &key)?.ok_or_else(unknown_operation)?;
+            let current = decode_entry(&stored.value)?;
+            require_transition(&idempotency_key, current.state, expected, next)?;
+            let entry = OutboxEntry { state: next, ..current };
             let mut writes = WriteSet::new();
-            writes.put_if(&OUTBOX_OPERATIONS, &key, stored.version, &entry)?;
+            if next.is_finished() {
+                writes.delete_if(&OUTBOX_OPERATIONS, &key, stored.version)?;
+            } else {
+                writes.put_if(&OUTBOX_OPERATIONS, &key, stored.version, &encode_entry(&entry)?)?;
+            }
             Ok((writes, entry))
         })
     }

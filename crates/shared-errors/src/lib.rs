@@ -623,6 +623,12 @@ pub enum Error {
     #[error("outbox idempotency key already enqueued: {idempotency_key}")]
     OutboxDuplicateIdempotencyKey { idempotency_key: String },
 
+    #[error("outbox operation {idempotency_key} is {found}, expected {expected}")]
+    OutboxStateMismatch { idempotency_key: String, expected: String, found: String },
+
+    #[error("outbox operation cannot move from {from} to {to}")]
+    OutboxTransitionRefused { from: String, to: String },
+
     #[error("revision fence mismatch: current {current}, expected {expected}")]
     PullRequestSyncRevisionFenced { current: i64, expected: i64 },
 

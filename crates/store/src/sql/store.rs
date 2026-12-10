@@ -788,6 +788,17 @@ pub fn count_draft_comments(snapshot: &Snapshot, review_draft_id: &RecordId) -> 
     draft_comment::count_for_draft(snapshot, review_draft_id)
 }
 
+pub(crate) fn stage_review_draft_transition(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    id: &RecordId,
+    expected: OutboxState,
+    next: OutboxState,
+    updated_at: i64,
+) -> Result<()> {
+    review_draft::stage_transition_state(snapshot, writes, id, expected, next, updated_at)
+}
+
 pub(crate) fn transition_review_draft_state(
     engine: &DurableEngine,
     id: &RecordId,

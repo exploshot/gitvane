@@ -1,7 +1,7 @@
 use shared_types::{
     DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
-    agent_tooling::ToolApprovalScope, outbox::OutboxEntry,
-    pull_request_snapshot::PullRequestSnapshotManifest, repository_insights::HistorySizeReport,
+    agent_tooling::ToolApprovalScope, pull_request_snapshot::PullRequestSnapshotManifest,
+    repository_insights::HistorySizeReport,
 };
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix};
@@ -683,7 +683,7 @@ pub const SAVED_PR_VIEW_PRESET_SEEDS: Keyspace<i64> =
 pub const PULL_REQUEST_REFRESH_FACTS: Keyspace<PullRequestRefreshFacts> =
     Keyspace::new("durable.pull_request_refresh_facts", &[0x70, 0x27], 1, DurabilityClass::Synced);
 
-pub const OUTBOX_OPERATIONS: Keyspace<OutboxEntry> =
+pub const OUTBOX_OPERATIONS: Keyspace<String> =
     Keyspace::new("durable.outbox_operations", &[0x70, 0x2d], 1, DurabilityClass::Synced);
 
 pub const OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY: Keyspace<u64> = Keyspace::new(

@@ -1,9 +1,9 @@
 use shared_errors::Error;
 use store::{
     AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, MAX_PATH_BYTES,
-    MAX_PROVIDER_HOST_BYTES, OutboxState, ProviderHost, PullRequestState, RECORD_ID_LENGTH,
-    RecordId, RepoRelativePath, ReviewDraftVerdict, SAVED_VIEW_FILTER_MAX_TEXT_BYTES,
-    SHORT_OID_LENGTH, SavedViewFilter, StoredDeployment, StoredProviderKind, WorktreePresence,
+    MAX_PROVIDER_HOST_BYTES, ProviderHost, PullRequestState, RECORD_ID_LENGTH, RecordId,
+    RepoRelativePath, ReviewDraftVerdict, SAVED_VIEW_FILTER_MAX_TEXT_BYTES, SHORT_OID_LENGTH,
+    SavedViewFilter, StoredDeployment, StoredProviderKind, WorktreePresence,
 };
 
 const UNKNOWN_LABEL: &str = "not_a_variant";
@@ -129,8 +129,6 @@ fn every_labelled_column_type_rejects_an_unknown_label() {
     refused += 1;
     assert_validation(PullRequestState::parse(UNKNOWN_LABEL), "pull request state");
     refused += 1;
-    assert_validation(OutboxState::parse(UNKNOWN_LABEL), "review draft state");
-    refused += 1;
     assert_validation(ReviewDraftVerdict::parse(UNKNOWN_LABEL), "review draft verdict");
     refused += 1;
     assert_validation(DiffSide::parse(UNKNOWN_LABEL), "diff side");
@@ -140,7 +138,7 @@ fn every_labelled_column_type_rejects_an_unknown_label() {
     assert_validation(WorktreePresence::parse(UNKNOWN_LABEL), "worktree presence");
     refused += 1;
 
-    const LABELLED_TYPE_COUNT: usize = 8;
+    const LABELLED_TYPE_COUNT: usize = 7;
     assert_eq!(refused, LABELLED_TYPE_COUNT);
 }
 
@@ -150,7 +148,6 @@ fn every_labelled_column_type_round_trips_its_own_label() {
         StoredProviderKind::GitHub.as_str(),
         StoredDeployment::SelfHosted.as_str(),
         PullRequestState::Merged.as_str(),
-        OutboxState::Sent.as_str(),
         ReviewDraftVerdict::ChangesRequested.as_str(),
         DiffSide::Original.as_str(),
         AnchorState::Stale.as_str(),
@@ -169,15 +166,14 @@ fn every_labelled_column_type_round_trips_its_own_label() {
         PullRequestState::parse(labels[2]).expect("pull request state"),
         PullRequestState::Merged
     );
-    assert_eq!(OutboxState::parse(labels[3]).expect("review draft state"), OutboxState::Sent);
     assert_eq!(
-        ReviewDraftVerdict::parse(labels[4]).expect("review draft verdict"),
+        ReviewDraftVerdict::parse(labels[3]).expect("review draft verdict"),
         ReviewDraftVerdict::ChangesRequested
     );
-    assert_eq!(DiffSide::parse(labels[5]).expect("diff side"), DiffSide::Original);
-    assert_eq!(AnchorState::parse(labels[6]).expect("anchor state"), AnchorState::Stale);
+    assert_eq!(DiffSide::parse(labels[4]).expect("diff side"), DiffSide::Original);
+    assert_eq!(AnchorState::parse(labels[5]).expect("anchor state"), AnchorState::Stale);
     assert_eq!(
-        WorktreePresence::parse(labels[7]).expect("worktree presence"),
+        WorktreePresence::parse(labels[6]).expect("worktree presence"),
         WorktreePresence::Missing
     );
 }

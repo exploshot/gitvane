@@ -21,6 +21,28 @@ pub enum OutboxState {
     Sent,
 }
 
+impl OutboxState {
+    pub fn can_transition_to(self, next: Self) -> bool {
+        match self {
+            Self::Queued => matches!(next, Self::Sending | Self::Conflict(_)),
+            Self::Sending => {
+                matches!(next, Self::Sent | Self::Uncertain | Self::Conflict(_))
+            }
+            Self::Uncertain => {
+                matches!(next, Self::Sending | Self::Sent | Self::Queued | Self::Conflict(_))
+            }
+            Self::Conflict(OutboxConflictReason::Discarded) | Self::Sent => false,
+            Self::Conflict(_) => {
+                matches!(next, Self::Queued | Self::Conflict(OutboxConflictReason::Discarded))
+            }
+        }
+    }
+
+    pub fn is_finished(self) -> bool {
+        matches!(self, Self::Sent | Self::Conflict(OutboxConflictReason::Discarded))
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(
     rename_all = "camelCase",
@@ -35,6 +57,17 @@ pub enum OutboxOperation {
     Review(ProviderReviewSubmit),
     PullRequestAction(ProviderPullRequestActionRequest),
     ReviewDraft { review_draft_id: String },
+}
+
+impl OutboxOperation {
+    pub fn embedded_expected_head(&self) -> Option<&str> {
+        match self {
+            Self::Reply(request) => Some(&request.expected_head),
+            Self::Review(request) => Some(&request.expected_head),
+            Self::PullRequestAction(request) => Some(&request.expected_head),
+            Self::Comment(_) | Self::ResolveThread(_) | Self::ReviewDraft { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

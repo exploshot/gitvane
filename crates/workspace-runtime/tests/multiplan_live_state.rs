@@ -11,12 +11,7 @@ fn live_state(
     review_decision: Option<PrReviewDecision>,
     mergeable: Option<PullRequestMergeability>,
 ) -> MultiplanPrLiveState {
-    MultiplanPrLiveState {
-        review_decision,
-        mergeable,
-        conflicts: mergeable.map(|state| state == PullRequestMergeability::Conflicting),
-        fetched_at: 1,
-    }
+    MultiplanPrLiveState { review_decision, mergeable }
 }
 
 fn pr(id: &str, status: MultiplanPrStatus, live: Option<MultiplanPrLiveState>) -> MultiplanPr {
@@ -117,6 +112,7 @@ fn changes_requested_blocks_readiness() {
     let blocked_bucket = bucket_of(&with_blocked, "a");
     let approved_bucket = bucket_of(&with_approved, "a");
     assert_eq!(blocked_bucket, Some(MultiplanBucket::Waiting));
+    assert!(approved_bucket.is_some());
     assert_ne!(approved_bucket, Some(MultiplanBucket::Waiting));
 }
 
@@ -145,6 +141,8 @@ fn merged_dependency_unblocks_dependant() {
         vec![stack_edge()],
     );
     assert_eq!(bucket_of(&open_parent, "child"), Some(MultiplanBucket::Waiting));
-    assert_ne!(bucket_of(&merged_parent, "child"), Some(MultiplanBucket::Waiting));
+    let unblocked = bucket_of(&merged_parent, "child");
+    assert!(unblocked.is_some());
+    assert_ne!(unblocked, Some(MultiplanBucket::Waiting));
     assert_eq!(bucket_of(&merged_parent, "parent"), None);
 }

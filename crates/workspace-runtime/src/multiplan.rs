@@ -202,6 +202,9 @@ fn dependency_satisfied(
         MultiplanDependencyKind::Production => {
             predecessor.status == MultiplanPrStatus::Merged
                 || (predecessor.status == MultiplanPrStatus::ReadyMerge
+                    && !predecessor.live_state.is_some_and(|live| {
+                        live.review_decision == Some(PrReviewDecision::ChangesRequested)
+                    })
                     && approval_state(snapshot, &predecessor.id)?
                         == MultiplanApprovalState::Approved)
         }

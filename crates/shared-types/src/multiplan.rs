@@ -204,8 +204,6 @@ pub struct MultiplanVerifyCheck {
 pub struct MultiplanPrLiveState {
     pub review_decision: Option<PrReviewDecision>,
     pub mergeable: Option<PullRequestMergeability>,
-    pub conflicts: Option<bool>,
-    pub fetched_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

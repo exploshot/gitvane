@@ -291,6 +291,25 @@ pub struct PullRequestFacts {
     pub base_ref_name: Option<String>,
 }
 
+impl PullRequestRecord {
+    pub fn shared_review_decision(&self) -> Option<shared_types::PrReviewDecision> {
+        self.review_decision.map(|decision| match decision {
+            PullRequestReviewDecision::Approved => shared_types::PrReviewDecision::Approved,
+            PullRequestReviewDecision::ChangesRequested => {
+                shared_types::PrReviewDecision::ChangesRequested
+            }
+            PullRequestReviewDecision::ReviewRequired => {
+                shared_types::PrReviewDecision::ReviewRequired
+            }
+        })
+    }
+
+    pub fn mergeability(&self) -> Option<shared_types::PullRequestMergeability> {
+        shared_types::PullRequestMergeability::from_conflict(self.facts.has_conflict)
+            .or(self.display.mergeability)
+    }
+}
+
 impl PullRequestFacts {
     pub fn has_pending_conflict(&self) -> bool {
         self.presence.has_conflict && self.has_conflict.is_none()

@@ -9,7 +9,6 @@ use shared_types::multiplan::{
     MultiplanRepository, MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot,
     ProviderPrIdentity,
 };
-use shared_types::{PrReviewDecision, PullRequestMergeability};
 use store::{
     LocalDirectoryPath, PullRequestState, PullRequestSyncScope, PullRequestSyncStatus, RecordId,
     SqlStore,
@@ -198,16 +197,8 @@ async fn rebind_linked_repository(
 
 fn live_state(record: &store::PullRequestRecord) -> MultiplanPrLiveState {
     MultiplanPrLiveState {
-        review_decision: record.review_decision.map(|decision| match decision {
-            store::PullRequestReviewDecision::Approved => PrReviewDecision::Approved,
-            store::PullRequestReviewDecision::ChangesRequested => {
-                PrReviewDecision::ChangesRequested
-            }
-            store::PullRequestReviewDecision::ReviewRequired => PrReviewDecision::ReviewRequired,
-        }),
-        mergeable: PullRequestMergeability::from_conflict(record.facts.has_conflict),
-        conflicts: record.facts.has_conflict,
-        fetched_at: record.fetched_at,
+        review_decision: record.shared_review_decision(),
+        mergeable: record.mergeability(),
     }
 }
 

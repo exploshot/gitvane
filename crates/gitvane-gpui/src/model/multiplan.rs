@@ -192,7 +192,7 @@ pub struct MultiplanAnalysisView {
     pub title: String,
     pub totals: String,
     pub graph: MultiplanGraphView,
-    source: MultiplanAnalysis,
+    source: Rc<MultiplanAnalysis>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -457,11 +457,12 @@ impl MultiplanGraphView {
                 true => (link.from == index).then_some(link.to),
                 false => (link.to == index).then_some(link.from),
             })
-            .min_by_key(|target| {
-                let step = self.step_of(*target).unwrap_or(here);
-                let ahead = if rightward { step >= here } else { step <= here };
+            .filter_map(|target| Some((target, self.step_of(target)?)))
+            .min_by_key(|(target, step)| {
+                let ahead = if rightward { *step >= here } else { *step <= here };
                 (!ahead, step.abs_diff(here) + target.abs_diff(index))
             })
+            .map(|(target, _)| target)
     }
 
     fn build(analysis: &MultiplanAnalysis, lens: &MultiplanLens) -> Result<Self> {
@@ -537,7 +538,7 @@ impl MultiplanAnalysisView {
                 snapshot.multiplan.repository_ids.len(),
                 approved_count(snapshot),
             ),
-            source: analysis.clone(),
+            source: Rc::new(analysis.clone()),
         })
     }
 
@@ -1116,6 +1117,7 @@ impl MultiplanTab {
     }
 
     fn clear_loaded(&mut self) {
+        self.lens = MultiplanLens::All;
         self.analysis = None;
         self.graph_focus = None;
         self.snapshot = None;

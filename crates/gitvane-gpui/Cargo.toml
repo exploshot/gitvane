@@ -341,6 +341,10 @@ name = "graph_seed_filter"
 path = "tests/graph_seed_filter.rs"
 
 [[test]]
+name = "multiplan_scene"
+path = "tests/multiplan_scene.rs"
+
+[[test]]
 name = "constellation_model"
 path = "tests/constellation_model.rs"
 

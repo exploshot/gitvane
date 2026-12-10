@@ -74,17 +74,37 @@ impl MultiplanScene {
             .map(|(pr, step)| (step, pr))
             .collect();
         visible.sort_by_key(|(step, _)| *step);
-        let mut rects = Vec::with_capacity(visible.len());
-        let (mut column, mut row, mut previous) = (0, 0, None);
-        for (step, _) in &visible {
-            if previous.is_some_and(|last| last != *step) {
+        let mut column = 0;
+        let mut previous_step: Option<usize> = None;
+        let mut bands: BTreeMap<String, BTreeMap<usize, Vec<usize>>> = BTreeMap::new();
+        for (slot, (step, pr)) in visible.iter().enumerate() {
+            if previous_step.is_some_and(|previous| previous != *step) {
                 column += 1;
-                row = 0;
             }
-            rects.push(cell_rect((column, row)));
-            row += 1;
-            previous = Some(*step);
+            previous_step = Some(*step);
+            bands
+                .entry(repository_label(pr).name)
+                .or_default()
+                .entry(column)
+                .or_default()
+                .push(slot);
         }
+        let mut placed: Vec<(usize, Rect)> = Vec::with_capacity(visible.len());
+        let mut band_base = 0;
+        for columns in bands.values() {
+            let rows = columns.values().map(Vec::len).fold(0, usize::max);
+            for (column, slots) in columns {
+                placed.extend(
+                    slots
+                        .iter()
+                        .enumerate()
+                        .map(|(row, slot)| (*slot, cell_rect((*column, band_base + row)))),
+                );
+            }
+            band_base += rows + theme::MULTIPLAN_BAND_GAP_ROWS;
+        }
+        placed.sort_by_key(|(slot, _)| *slot);
+        let rects: Vec<Rect> = placed.into_iter().map(|(_, rect)| rect).collect();
         let slot: HashMap<&str, usize> =
             visible.iter().enumerate().map(|(slot, (_, pr))| (pr.id.as_str(), slot)).collect();
         let tagged = graph
@@ -119,7 +139,10 @@ impl MultiplanScene {
         }
         let frames = hulls
             .into_iter()
-            .map(|(title, hull)| SceneFrame { rect: hull.inflated(theme::SPACE_8_PX), title })
+            .map(|(title, hull)| SceneFrame {
+                rect: hull.inflated(theme::MULTIPLAN_HULL_PADDING_PX),
+                title,
+            })
             .collect();
         let routes = route_edges(&rects, &ends);
         let cards = visible

@@ -17,7 +17,6 @@ pub const MULTIPLAN_EMPTY: &str = "No multiplans";
 pub const MULTIPLAN_NEARBY_SEARCH_PLACEHOLDER: &str =
     "Search pull requests by key, title, or repository";
 pub const MULTIPLAN_NO_MATCH: &str = "No work queue PRs match this search.";
-pub const MULTIPLAN_WHY_PAUSED: &str = "Approved. Builds are paused.";
 pub const MULTIPLAN_EMPTY_DETAIL: &str =
     "A multiplan groups open PRs, orders them by dependency and builds them overnight.";
 
@@ -60,28 +59,6 @@ pub fn multiplan_totals(prs: usize, repositories: usize, approved: usize) -> Str
 
 pub fn multiplan_open_questions(count: usize) -> String {
     format!("{count} open questions")
-}
-
-pub fn multiplan_builds(start: &str) -> String {
-    format!("Builds tonight {start}")
-}
-
-pub fn multiplan_why_answer(dependents: usize) -> String {
-    match dependents {
-        0 => "A planner question holds this build.".to_owned(),
-        _ => format!(
-            "A planner question holds this build and {}.",
-            plural(dependents, "dependent item", "dependent items")
-        ),
-    }
-}
-
-pub fn multiplan_why_approve(revision: i64) -> String {
-    format!("Revision {revision} of the plan waits for your approval.")
-}
-
-pub fn multiplan_why_window(start: &str) -> String {
-    format!("Approved. Builds when the window opens at {start}.")
 }
 
 pub const MULTIPLAN_WANTS_MERGE: &str = "Wants to merge";
@@ -247,7 +224,7 @@ pub fn multiplan_window(start: &str, end: Option<&str>, days: &[i32], enabled: b
     format!("Builds {span} · {names}{state}")
 }
 
-pub const MULTIPLAN_GRAPH_EMPTY: &str = "No dependencies yet";
+pub const MULTIPLAN_GRAPH_EMPTY: &str = "No pull requests match this lens";
 pub const MULTIPLAN_LEGEND_MUST: &str = "Must merge first";
 pub const MULTIPLAN_LEGEND_RELATED: &str = "Related";
 

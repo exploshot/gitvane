@@ -617,6 +617,9 @@ pub enum Error {
     #[error("store write to keyspace '{keyspace}' expected version {expected}, found {found}")]
     StoreWriteConflict { keyspace: &'static str, expected: u64, found: u64 },
 
+    #[error("pull request snapshot head changed: expected {expected}, found {found}")]
+    SnapshotHeadMismatch { expected: String, found: String },
+
     #[error("revision fence mismatch: current {current}, expected {expected}")]
     PullRequestSyncRevisionFenced { current: i64, expected: i64 },
 

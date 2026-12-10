@@ -597,7 +597,7 @@ fn whitespace_toggle(model: &DiffModel, on_whitespace: &FocusAction) -> Stateful
     let pressed = model.ignore_whitespace();
     icon_button(
         DIFF_WHITESPACE_ID,
-        IconName::EyeOff,
+        IconName::Pilcrow,
         copy::DIFF_IGNORE_WHITESPACE,
         IconButtonKind::Toggle { pressed },
         press(move |_, _, cx| toggle(cx)),

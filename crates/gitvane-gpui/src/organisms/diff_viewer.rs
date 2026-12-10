@@ -578,13 +578,7 @@ fn stat_cells(stats: FileStats) -> Div {
 
 fn toggle(id: &'static str, label: &'static str, active: bool, action: &FocusAction) -> Div {
     let action = Rc::clone(action);
-    segmented_control(vec![Segment {
-        id: SharedString::from(id),
-        label: SharedString::from(label),
-        active,
-        focus: None,
-        on_click: press(move |_, _, cx| action(cx)),
-    }])
+    segmented_control(vec![view_segment(id, label, active, move |_, _, cx| action(cx))])
 }
 
 fn wrap_toggle(model: &DiffModel, on_wrap: &FocusAction) -> Div {

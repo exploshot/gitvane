@@ -161,21 +161,6 @@ fn shown_repository(
     Ok(Some((path, label)))
 }
 
-#[derive(PartialEq, Eq, Hash)]
-enum LocalRepositoryKey {
-    Shared(PathBuf),
-    Unresolved(PathBuf),
-}
-
-impl LocalRepositoryKey {
-    fn of(runtime: &RepositoryRuntime, path: &Path) -> Self {
-        match runtime.common_directory(path) {
-            Ok(common) => Self::Shared(common),
-            Err(_) => Self::Unresolved(path.to_path_buf()),
-        }
-    }
-}
-
 impl OpenRepository {
     fn reopen_uri(&self) -> Option<String> {
         self.reconnect.clone().or_else(|| self.path().map(|path| path.display().to_string()))
@@ -872,10 +857,17 @@ impl AppShell {
         self.local_pull_requests_generation += 1;
         let generation = self.local_pull_requests_generation;
         let mut seen = HashSet::new();
+        let mut failures = Vec::new();
         let loads: Vec<_> = self
             .repository_tabs()
             .filter(|(open, _)| open.view().is_some())
-            .filter(|(_, path)| seen.insert(LocalRepositoryKey::of(&runtime, path)))
+            .filter(|(_, path)| match runtime.common_directory(path) {
+                Ok(common) => seen.insert(common),
+                Err(error) => {
+                    failures.push(error);
+                    false
+                }
+            })
             .map(|(open, path)| {
                 let load = runtime.repository_pull_requests(path.to_path_buf(), None);
                 (path.to_path_buf(), open.label.to_string(), load)
@@ -883,7 +875,6 @@ impl AppShell {
             .collect();
         let work = async move {
             let mut groups = Vec::new();
-            let mut failures = Vec::new();
             for (path, label, load) in loads {
                 match load.await {
                     Ok(loaded) => {

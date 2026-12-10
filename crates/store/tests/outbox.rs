@@ -362,12 +362,12 @@ async fn a_listed_legacy_draft_transitions_and_its_id_cannot_be_enqueued() {
             pull_request.clone(),
             draft_key,
             OutboxState::Queued,
-            OutboxState::Sending,
+            OutboxState::Conflict(OutboxConflictReason::Discarded),
             BASE_TIMESTAMP,
         )
         .await
         .expect("legacy transition");
-    assert_eq!(moved.state, OutboxState::Sending);
+    assert_eq!(moved.state, OutboxState::Conflict(OutboxConflictReason::Discarded));
     let listed = store.list_outbox(pull_request).await.expect("listed");
-    assert_eq!(listed[0].state, OutboxState::Sending);
+    assert!(listed.is_empty());
 }

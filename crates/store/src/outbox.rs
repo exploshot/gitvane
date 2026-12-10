@@ -9,8 +9,7 @@ use crate::engine::{
 use crate::sql::{
     RecordId, ReviewDraftRecord,
     store::{
-        find_review_draft, list_review_drafts_for_pull_request,
-        stage_review_draft_begin_submission, stage_review_draft_transition,
+        find_review_draft, list_review_drafts_for_pull_request, stage_review_draft_transition,
     },
 };
 
@@ -18,6 +17,8 @@ pub const OUTBOX_TABLE: &str = "outbox_operations";
 pub const OUTBOX_PER_PULL_REQUEST_LIMIT: usize = 1_000;
 const EMPTY_FIELD: &str = "outbox pull request id, idempotency key and expected head must be set";
 const LEGACY_KIND_ENQUEUE: &str = "review drafts enter the outbox through the draft store";
+const LEGACY_SUBMISSION_START: &str =
+    "review draft submission starts through the draft store, which reads the provider clock";
 const LIMIT_REACHED: &str = "outbox holds too many operations for this pull request";
 const UNKNOWN_OPERATION: &str = "no outbox operation carries this idempotency key";
 const HEAD_DISAGREES: &str = "outbox expected head disagrees with the operation's expected head";
@@ -153,13 +154,15 @@ fn transition_legacy_draft(
     let draft = find_review_draft(snapshot, &id)?
         .filter(|draft| draft.pull_request_id.as_str() == pull_request_id)
         .ok_or_else(unknown_operation)?;
-    require_transition(idempotency_key, draft.state, expected, next)?;
-    let mut writes = WriteSet::new();
-    if (expected, next) == (OutboxState::Queued, OutboxState::Sending) {
-        stage_review_draft_begin_submission(snapshot, &mut writes, &id, transitioned_at)?;
-    } else {
-        stage_review_draft_transition(snapshot, &mut writes, &id, expected, next, transitioned_at)?;
+    if draft.state.is_finished() {
+        return Err(finished_operation(idempotency_key));
     }
+    require_transition(idempotency_key, draft.state, expected, next)?;
+    if (expected, next) == (OutboxState::Queued, OutboxState::Sending) {
+        return Err(Error::Validation { reason: LEGACY_SUBMISSION_START.to_owned() });
+    }
+    let mut writes = WriteSet::new();
+    stage_review_draft_transition(snapshot, &mut writes, &id, expected, next, transitioned_at)?;
     let transitioned = ReviewDraftRecord { state: next, updated_at: transitioned_at, ..draft };
     Ok((writes, legacy_entry(pull_request_id, transitioned)))
 }

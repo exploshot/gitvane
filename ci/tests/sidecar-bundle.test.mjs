@@ -15,7 +15,7 @@ test('sidecar bundle uses the two native Linux architectures', () => {
 })
 
 test('sidecar nix config disables syscall filtering for emulated builds', () => {
-  const config = source.match(/^const NIX_CONFIG = '([^']+)'$/m)
+  const config = source.match(/^export const NIX_CONFIG = '([^']+)'$/m)
   assert.ok(config)
   assert.match(config[1], /(?:^|\\n)filter-syscalls = false(?:\\n|$)/)
   assert.match(source, /\.withEnvVariable\('NIX_CONFIG', NIX_CONFIG\)/)

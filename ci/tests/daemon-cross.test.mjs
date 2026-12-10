@@ -53,7 +53,7 @@ const modules = {
   './guest_image.js': {},
   './nix_package.js': {},
   './sidecar_bundle.js': {},
-  './resource-sizing.js': { sizeReleaseBuild: () => 2 },
+  './resource-sizing.js': { sizeReleaseBuild: () => 2, sizeRustTestThreads: () => 2 },
   './verify-lane-names.js': {},
   './verify-lanes.js': {},
   './sharded_cargo_paths.json': { default: {} },

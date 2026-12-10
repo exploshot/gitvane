@@ -9,12 +9,14 @@ use store::{ProviderRepositoryRecord, PullRequestRecord, SqlStore};
 
 use crate::multiplan::analyse_multiplan;
 use crate::multiplan_actions::commit;
-use crate::multiplan_imports::{included, open_provider_pull_requests, refresh_provider_facts};
+use crate::multiplan_imports::{
+    included, open_provider_pull_requests, provider_identity, refresh_provider_facts,
+};
 use crate::multiplan_questions::{
-    add_selector_proposal, answered_selector_choice, withdraw_selector_proposals,
+    MAX_OPTION_BYTES, MAX_PROPOSAL_CANDIDATES, add_selector_proposal, answered_selector_choice,
+    text_valid, withdraw_selector_proposals,
 };
 
-const MAX_UNTRUSTED_TEXT_BYTES: usize = 1_024;
 const PATTERN_WILDCARD: char = '*';
 
 struct Candidate {
@@ -24,12 +26,6 @@ struct Candidate {
 
 fn refused(reason: MultiplanRejection) -> Error {
     Error::Multiplan { reason }
-}
-
-fn untrusted_text(value: &str) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= MAX_UNTRUSTED_TEXT_BYTES
-        && !value.chars().any(char::is_control)
 }
 
 fn pattern_matches(pattern: &str, head_ref: &str) -> bool {
@@ -50,11 +46,11 @@ fn selector_matches(
     match &selector.matcher {
         MultiplanSelectorMatch::HeadRef { pattern } => {
             record.facts.head_ref_name.as_deref().is_some_and(|head_ref| {
-                untrusted_text(head_ref) && pattern_matches(pattern, head_ref)
+                text_valid(head_ref, MAX_OPTION_BYTES) && pattern_matches(pattern, head_ref)
             })
         }
         MultiplanSelectorMatch::TitleToken { token } => {
-            untrusted_text(&record.title)
+            text_valid(&record.title, MAX_OPTION_BYTES)
                 && record.title.to_lowercase().contains(&token.to_lowercase())
         }
     }
@@ -62,13 +58,18 @@ fn selector_matches(
 
 fn candidate(repository: &ProviderRepositoryRecord, record: &PullRequestRecord) -> Candidate {
     Candidate {
-        key: format!("{}#{}", repository.full_path, record.number),
-        identity: ProviderPrIdentity {
-            provider_account_id: repository.provider_account_id.as_str().to_owned(),
-            repository_remote_id: repository.remote_repository_id.clone(),
-            remote_pull_request_id: record.remote_pull_request_id.clone(),
-        },
+        key: format!(
+            "{}/{}#{}",
+            repository.provider_account_id.as_str(),
+            repository.full_path,
+            record.number
+        ),
+        identity: provider_identity(repository, record),
     }
+}
+
+fn has_selectors(pr: &MultiplanPr) -> bool {
+    matches!(pr.source, MultiplanPrSource::Local { .. }) && !selectors(pr).is_empty()
 }
 
 fn selectors(pr: &MultiplanPr) -> Vec<&MultiplanSelector> {
@@ -86,7 +87,10 @@ fn matching_candidates(
         let matched =
             selectors.iter().any(|selector| selector_matches(selector, repository, record));
         let entry = candidate(repository, record);
-        if matched && !included(snapshot, &entry.identity) {
+        if matched
+            && text_valid(&entry.key, MAX_OPTION_BYTES)
+            && !included(snapshot, &entry.identity)
+        {
             found.insert(entry.key.clone(), entry);
         }
     }
@@ -105,14 +109,18 @@ fn apply_selectors(
 ) -> Result<()> {
     for index in 0..snapshot.prs.len() {
         let pr = &snapshot.prs[index];
-        if !matches!(pr.source, MultiplanPrSource::Local { .. }) || selectors(pr).is_empty() {
+        if !has_selectors(pr) {
             continue;
         }
         let pr_id = pr.id.clone();
         let candidates = matching_candidates(snapshot, pr, open);
-        let keys: Vec<String> = candidates.iter().map(|entry| entry.key.clone()).collect();
+        let keys: Vec<String> = candidates
+            .iter()
+            .take(MAX_PROPOSAL_CANDIDATES)
+            .map(|entry| entry.key.clone())
+            .collect();
         match candidates.len() {
-            0 => {}
+            0 => withdraw_selector_proposals(snapshot, &pr_id),
             1 => {
                 let [only] = <[Candidate; 1]>::try_from(candidates)
                     .map_err(|_| refused(MultiplanRejection::InvalidState))?;
@@ -140,11 +148,8 @@ pub async fn refresh(
     let stored = store::load_multiplan(store, multiplan_id)?
         .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
     let mut snapshot = stored.clone();
-    let has_selector = snapshot.prs.iter().any(|pr| {
-        matches!(pr.source, MultiplanPrSource::Local { .. }) && !selectors(pr).is_empty()
-    });
-    if has_selector {
-        let open = open_provider_pull_requests(store).await?;
+    if snapshot.prs.iter().any(has_selectors) {
+        let open = open_provider_pull_requests(store, &snapshot).await?;
         apply_selectors(&mut snapshot, &open)?;
     }
     refresh_provider_facts(store, &mut snapshot).await?;

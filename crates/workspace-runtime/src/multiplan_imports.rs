@@ -131,11 +131,7 @@ async fn provider_candidate(
         Some(link) => link.local_repository_id,
         None => repository.id.clone(),
     };
-    let identity = ProviderPrIdentity {
-        provider_account_id: repository.provider_account_id.as_str().to_owned(),
-        repository_remote_id: repository.remote_repository_id.clone(),
-        remote_pull_request_id: pr.remote_pull_request_id.clone(),
-    };
+    let identity = provider_identity(repository, pr);
     let (multiplan_repository, repository_state) =
         repository_binding(store, &repository_id, Some(&repository.full_path)).await?;
     Ok(MultiplanPr {
@@ -275,8 +271,20 @@ pub async fn current_analysis(
     crate::multiplan::analyse_multiplan(&snapshot, current_pr_id)
 }
 
+pub(crate) fn provider_identity(
+    repository: &store::ProviderRepositoryRecord,
+    record: &PullRequestRecord,
+) -> ProviderPrIdentity {
+    ProviderPrIdentity {
+        provider_account_id: repository.provider_account_id.as_str().to_owned(),
+        repository_remote_id: repository.remote_repository_id.clone(),
+        remote_pull_request_id: record.remote_pull_request_id.clone(),
+    }
+}
+
 pub(crate) async fn open_provider_pull_requests(
     store: &SqlStore,
+    snapshot: &MultiplanSnapshot,
 ) -> Result<Vec<(store::ProviderRepositoryRecord, PullRequestRecord)>> {
     let mut open = Vec::new();
     for account in store.list_provider_accounts().await? {
@@ -306,6 +314,9 @@ pub(crate) async fn open_provider_pull_requests(
                     break;
                 }
                 for pr in cache.items {
+                    if included(snapshot, &provider_identity(&repository, &pr)) {
+                        continue;
+                    }
                     open.push((repository.clone(), pr));
                     if open.len() > MAX_CANDIDATES {
                         return Err(refused(MultiplanRejection::InvalidState));
@@ -325,14 +336,8 @@ pub async fn nearby(store: &SqlStore, multiplan_id: &str) -> Result<Vec<Multipla
     let snapshot =
         crate::multiplan::load_and_analyse_multiplan(store, multiplan_id, None)?.snapshot;
     let mut candidates = Vec::new();
-    for (repository, pr) in open_provider_pull_requests(store).await? {
-        let candidate = provider_candidate(store, &snapshot, &repository, &pr).await?;
-        let MultiplanPrSource::Provider { identity } = &candidate.source else {
-            return Err(refused(MultiplanRejection::InvalidState));
-        };
-        if !included(&snapshot, identity) {
-            candidates.push(candidate);
-        }
+    for (repository, pr) in open_provider_pull_requests(store, &snapshot).await? {
+        candidates.push(provider_candidate(store, &snapshot, &repository, &pr).await?);
     }
     candidates.sort_by(|left, right| left.key.cmp(&right.key).then_with(|| left.id.cmp(&right.id)));
     Ok(candidates)

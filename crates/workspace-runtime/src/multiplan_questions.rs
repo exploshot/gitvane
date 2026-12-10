@@ -15,9 +15,10 @@ use store::{
 };
 
 const MAX_PROMPT_BYTES: usize = 4_096;
-const MAX_OPTION_BYTES: usize = 1_024;
+pub(crate) const MAX_OPTION_BYTES: usize = 1_024;
 const MAX_NOTE_BYTES: usize = 4_096;
 const MAX_OPTIONS: usize = 16;
+pub(crate) const MAX_PROPOSAL_CANDIDATES: usize = MAX_OPTIONS - 1;
 const MIN_OPTIONS: usize = 2;
 const QUESTION_ID_RANDOM_BYTES: usize = 16;
 pub const LOCAL_DECISION_ACTOR: &str = "local-user";
@@ -99,7 +100,7 @@ fn refused(reason: MultiplanRejection) -> Error {
     Error::Multiplan { reason }
 }
 
-fn text_valid(value: &str, maximum: usize) -> bool {
+pub(crate) fn text_valid(value: &str, maximum: usize) -> bool {
     !value.trim().is_empty() && value.len() <= maximum && !value.chars().any(char::is_control)
 }
 
@@ -447,6 +448,9 @@ fn rule_question(
     prompt: &str,
     labels: &[&str],
 ) -> Result<String> {
+    if labels.len() > MAX_OPTIONS {
+        return Err(refused(MultiplanRejection::InvalidQuestion));
+    }
     let id = format!("rule-{}", digest(&(rule_id, pr_id, evidence_id))?);
     if snapshot.questions.iter().any(|question| question.id == id) {
         return Err(refused(MultiplanRejection::DuplicateQuestion));
@@ -495,10 +499,13 @@ pub(crate) fn add_selector_proposal(
     candidate_keys: &[String],
 ) -> Result<()> {
     let id = selector_proposal_id(pr_id, candidate_keys)?;
-    if snapshot.questions.iter().any(|question| question.id == id) {
+    withdraw_other_selector_proposals(snapshot, pr_id, Some(&id));
+    if let Some(existing) = snapshot.questions.iter_mut().find(|question| question.id == id) {
+        if existing.state == MultiplanQuestionState::Withdrawn {
+            existing.state = MultiplanQuestionState::Open;
+        }
         return Ok(());
     }
-    withdraw_selector_proposals(snapshot, pr_id);
     let mut labels: Vec<&str> = candidate_keys.iter().map(String::as_str).collect();
     labels.push(SELECTOR_DECLINE_OPTION);
     rule_question(
@@ -513,17 +520,29 @@ pub(crate) fn add_selector_proposal(
 }
 
 pub(crate) fn withdraw_selector_proposals(snapshot: &mut MultiplanSnapshot, pr_id: &str) {
+    withdraw_other_selector_proposals(snapshot, pr_id, None);
+}
+
+fn withdraw_other_selector_proposals(
+    snapshot: &mut MultiplanSnapshot,
+    pr_id: &str,
+    keep_id: Option<&str>,
+) {
+    let mut withdrawn = Vec::new();
     for question in &mut snapshot.questions {
         if question.rule_id.as_deref() == Some(SELECTOR_RULE_ID)
             && question.pr_id.as_deref() == Some(pr_id)
+            && Some(question.id.as_str()) != keep_id
             && matches!(
                 question.state,
                 MultiplanQuestionState::Open | MultiplanQuestionState::Answered
             )
         {
             question.state = MultiplanQuestionState::Withdrawn;
+            withdrawn.push(question.id.clone());
         }
     }
+    snapshot.decisions.retain(|decision| !withdrawn.contains(&decision.question_id));
 }
 
 pub(crate) fn answered_selector_choice<'a>(

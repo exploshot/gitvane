@@ -1487,6 +1487,46 @@ class GateSupervisorTests(unittest.TestCase):
         self.assertIn('Dagger engine unreachable', failure)
         self.assertIn('docker info', failure)
 
+    def test_networkless_container_engine_is_refused(self):
+        cases = ((b'true none 1', 'network mode none'), (b'true bridge 0', 'no network attached'),
+                 (b'true bridge', 'unexpected output'))
+        for inspected, expected in cases:
+            with self.subTest(inspected=inspected):
+                with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
+                    with mock.patch.object(gate, 'probe_command', return_value=mock.Mock(
+                            returncode=0, stdout=inspected)):
+                        failure = gate.engine_check('docker-container://engine', '')
+                self.assertIn(expected, failure)
+
+    def test_attached_container_engine_is_accepted(self):
+        for inspected in (b'true bridge 1', b'true host 1', b'true bridge 2', b'true container:abc 0'):
+            with self.subTest(inspected=inspected):
+                results = [mock.Mock(returncode=0), mock.Mock(returncode=0, stdout=inspected),
+                           mock.Mock(returncode=0)]
+                with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
+                    with mock.patch.object(gate, 'probe_command', side_effect=results) as run:
+                        self.assertIsNone(gate.engine_check('docker-container://engine', ''))
+                self.assertEqual(run.call_args.args[0][:3], ['docker', 'exec', 'engine'])
+
+    def test_container_engine_that_cannot_resolve_is_refused(self):
+        results = [mock.Mock(returncode=0), mock.Mock(returncode=0, stdout=b'true bridge 1'),
+                   mock.Mock(returncode=1, stderr=b'server misbehaving\n')]
+        with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
+            with mock.patch.object(gate, 'probe_command', side_effect=results):
+                failure = gate.engine_check('docker-container://engine', '')
+        self.assertIn('cannot resolve', failure)
+        self.assertIn('(server misbehaving)', failure)
+
+    def test_container_engine_without_resolver_is_not_a_dns_fault(self):
+        results = [mock.Mock(returncode=0), mock.Mock(returncode=0, stdout=b'true bridge 1'),
+                   mock.Mock(returncode=126, stderr=b'executable file not found\n')]
+        with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
+            with mock.patch.object(gate, 'probe_command', side_effect=results):
+                failure = gate.engine_check('docker-container://engine', '')
+        self.assertIn(f'cannot run {gate.ENGINE_RESOLVER[0]}', failure)
+        self.assertIn('executable file not found', failure)
+        self.assertNotIn('cannot resolve', failure)
+
     def test_timed_out_engine_is_named(self):
         with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
             with mock.patch.object(gate, 'probe_command',

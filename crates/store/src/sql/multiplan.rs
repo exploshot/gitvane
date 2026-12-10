@@ -18,8 +18,8 @@ use shared_types::repository_unavailable::RepositoryUnavailableReason;
 
 use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
 use crate::engine::{
-    MULTIPLAN_ENTITY_OWNERS, MULTIPLAN_REPOSITORY_PRS, MULTIPLANS, RecordKey, RecordVersion,
-    Snapshot, WriteSet,
+    MULTIPLAN_ENTITY_OWNERS, MULTIPLAN_REPOSITORY_PRS, MULTIPLAN_REVISIONS, MULTIPLANS, RecordKey,
+    RecordVersion, Snapshot, WriteSet,
 };
 use crate::sql::error::sql_failure;
 use crate::sql::repositories::{provider_repository, repository, repository_provider_link};
@@ -36,6 +36,7 @@ const INVALID: &str = "multiplan record is invalid";
 const MAX_ID_BYTES: usize = 256;
 const MAX_TEXT_BYTES: usize = 65_536;
 const MAX_MULTIPLAN_ENTRIES: usize = 4_096;
+const MAX_RETAINED_REVISIONS: i64 = 64;
 const SHA256_HEX_BYTES: usize = 64;
 const MIN_WEEKDAY: i32 = 0;
 const MAX_WEEKDAY: i32 = 6;
@@ -1232,6 +1233,28 @@ fn multiplan_key(id: &str) -> RecordKey {
     RecordKey::new().text(id)
 }
 
+fn revision_key(id: &str, revision: i64) -> RecordKey {
+    multiplan_key(id).i64(revision)
+}
+
+fn stage_revision_history(
+    writes: &mut WriteSet,
+    previous: Option<&LoadedMultiplan>,
+    stored: &StoredMultiplan,
+) -> Result<()> {
+    let id = &stored.multiplan.id;
+    let revision = stored.multiplan.revision;
+    writes.put(&MULTIPLAN_REVISIONS, &revision_key(id, revision), stored)?;
+    if let Some(previous) = previous {
+        let first_evicted =
+            previous.stored.multiplan.revision.saturating_sub(MAX_RETAINED_REVISIONS) + 1;
+        for evicted in first_evicted..=revision.saturating_sub(MAX_RETAINED_REVISIONS) {
+            writes.delete(&MULTIPLAN_REVISIONS, &revision_key(id, evicted))?;
+        }
+    }
+    Ok(())
+}
+
 fn repository_pr_key(repository_id: &str, multiplan_id: &str, pr_id: &str) -> RecordKey {
     RecordKey::new().text(repository_id).text(multiplan_id).text(pr_id)
 }
@@ -1296,6 +1319,7 @@ pub(crate) fn stage_multiplan(
     let key = multiplan_key(&stored.multiplan.id);
     let expected = previous.map_or(RecordVersion::ABSENT, |loaded| loaded.version);
     writes.put_if(&MULTIPLANS, &key, expected, stored)?;
+    stage_revision_history(writes, previous, stored)?;
     let before = previous.map(|loaded| repository_pr_keys(&loaded.stored)).unwrap_or_default();
     let after = repository_pr_keys(stored);
     for (repository_id, multiplan_id, pr_id) in before.difference(&after) {
@@ -1529,6 +1553,41 @@ fn migrate_loaded_hashes(snapshot: &mut MultiplanSnapshot) -> Result<bool> {
         || snapshot.multiplan.content_hash != old_multiplan_hash)
 }
 
+pub fn list_multiplan_revisions(store: &SqlStore, id: &str) -> Result<Vec<Multiplan>> {
+    if !id_ok(id) {
+        return Err(invalid());
+    }
+    let id = id.to_owned();
+    let durable = store.durable_handle();
+    store.read_blocking(move || {
+        durable
+            .snapshot()?
+            .scan_prefix(&MULTIPLAN_REVISIONS, &multiplan_key(&id))?
+            .into_iter()
+            .map(|(_, record)| record.value.multiplan.into_multiplan(record.value.goal))
+            .collect()
+    })
+}
+
+pub fn load_multiplan_at_revision(
+    store: &SqlStore,
+    id: &str,
+    revision: i64,
+) -> Result<Option<MultiplanSnapshot>> {
+    if !id_ok(id) {
+        return Err(invalid());
+    }
+    let id = id.to_owned();
+    let durable = store.durable_handle();
+    store.read_blocking(move || {
+        let snapshot = durable.snapshot()?;
+        snapshot
+            .get(&MULTIPLAN_REVISIONS, &revision_key(&id, revision))?
+            .map(|record| build_snapshot(&snapshot, record.value))
+            .transpose()
+    })
+}
+
 pub fn list_multiplans(store: &SqlStore) -> Result<Vec<Multiplan>> {
     let durable = store.durable_handle();
     store.read_blocking(move || {
@@ -1561,6 +1620,7 @@ pub fn delete_multiplan(store: &SqlStore, id: &str) -> Result<bool> {
             };
             let mut writes = WriteSet::new();
             writes.delete_if(&MULTIPLANS, &multiplan_key(&id), loaded.version)?;
+            writes.delete_prefix(&MULTIPLAN_REVISIONS, &multiplan_key(&id))?;
             for (entity, entity_id) in entity_ids(&loaded.stored) {
                 writes.delete(&MULTIPLAN_ENTITY_OWNERS, &entity_owner_key(entity, &entity_id))?;
             }

@@ -98,6 +98,8 @@ mod pull_request_inbox_lock;
 mod pull_request_issue_links;
 #[path = "../pull_request_snapshot.rs"]
 mod pull_request_snapshot;
+#[path = "../pull_request_snapshot_bodies.rs"]
+mod pull_request_snapshot_bodies;
 #[path = "../recovery_retention.rs"]
 mod recovery_retention;
 #[path = "../remote_deployment_consent.rs"]

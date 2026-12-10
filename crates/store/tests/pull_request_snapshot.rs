@@ -40,12 +40,7 @@ async fn recorded_resources_round_trip_and_gate_offline_availability() {
     store.pin_pull_request_snapshot(manifest()).await.expect("pin");
     for resource in SnapshotResource::ALL {
         store
-            .record_pull_request_snapshot_resource(
-                key(),
-                resource,
-                complete(resource),
-                HEAD.to_owned(),
-            )
+            .record_pull_request_snapshot_resource(key(), complete(resource), HEAD.to_owned())
             .await
             .expect("record");
     }
@@ -64,7 +59,6 @@ async fn head_mismatch_is_typed_and_leaves_the_manifest_unchanged() {
     let refused = store
         .record_pull_request_snapshot_resource(
             key(),
-            SnapshotResource::Metadata,
             complete(SnapshotResource::Metadata),
             OTHER_HEAD.to_owned(),
         )
@@ -85,7 +79,6 @@ async fn recording_without_a_manifest_is_a_typed_not_pinned_error() {
     let refused = store
         .record_pull_request_snapshot_resource(
             key(),
-            SnapshotResource::Metadata,
             complete(SnapshotResource::Metadata),
             HEAD.to_owned(),
         )

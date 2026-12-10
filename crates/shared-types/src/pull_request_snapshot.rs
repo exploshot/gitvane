@@ -10,19 +10,27 @@ pub struct PullRequestSnapshotKey {
 pub enum SnapshotResource {
     Metadata,
     FilesAndDiff,
+    FileContents,
     Threads,
     CiChecks,
     Commits,
 }
 
 impl SnapshotResource {
-    pub const ALL: [Self; 5] =
-        [Self::Metadata, Self::FilesAndDiff, Self::Threads, Self::CiChecks, Self::Commits];
+    pub const ALL: [Self; 6] = [
+        Self::Metadata,
+        Self::FilesAndDiff,
+        Self::FileContents,
+        Self::Threads,
+        Self::CiChecks,
+        Self::Commits,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Metadata => "metadata",
             Self::FilesAndDiff => "files-and-diff",
+            Self::FileContents => "file-contents",
             Self::Threads => "threads",
             Self::CiChecks => "ci-checks",
             Self::Commits => "commits",
@@ -35,13 +43,14 @@ impl SnapshotResource {
 pub struct SnapshotResourceState {
     pub resource: SnapshotResource,
     pub cursor: Option<String>,
+    pub etag: Option<String>,
     pub fetched_at: Option<i64>,
     pub complete: bool,
 }
 
 impl SnapshotResourceState {
     pub const fn pending(resource: SnapshotResource) -> Self {
-        Self { resource, cursor: None, fetched_at: None, complete: false }
+        Self { resource, cursor: None, etag: None, fetched_at: None, complete: false }
     }
 }
 
@@ -57,9 +66,17 @@ pub struct PullRequestSnapshotManifest {
 }
 
 impl PullRequestSnapshotManifest {
-    pub fn available_offline(&self) -> bool {
-        SnapshotResource::ALL.iter().all(|wanted| {
-            self.resources.iter().any(|state| state.resource == *wanted && state.complete)
-        })
+    pub fn available_offline(&self, cached_head_oid: &str) -> bool {
+        self.head_oid == cached_head_oid
+            && SnapshotResource::ALL.iter().all(|wanted| {
+                self.resources.iter().any(|state| state.resource == *wanted && state.complete)
+            })
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullRequestSnapshotStatus {
+    pub manifest: PullRequestSnapshotManifest,
+    pub available_offline: bool,
 }

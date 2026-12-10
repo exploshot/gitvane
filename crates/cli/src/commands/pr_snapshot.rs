@@ -4,7 +4,7 @@ use gitvane_core::pull_request_snapshots::{
     unpin_pull_request_impl,
 };
 use shared_errors::Error;
-use shared_types::pull_request_snapshot::PullRequestSnapshotManifest;
+use shared_types::pull_request_snapshot::PullRequestSnapshotStatus;
 
 use crate::reply::{Failure, Output};
 
@@ -13,15 +13,15 @@ const UNPIN_COMMAND: &str = "pr.unpin";
 const SNAPSHOT_COMMAND: &str = "pr.snapshot";
 const SNAPSHOT_LIST_COMMAND: &str = "pr.snapshot-list";
 const NOT_PINNED: &str = "pull request is not pinned";
-const NOT_PINNED_TABLE: &str = "pull_request_snapshot_manifests";
 const UNPINNED_TEXT: &str = "pull request unpinned\n";
 const ALREADY_UNPINNED_TEXT: &str = "pull request was not pinned\n";
 const OFFLINE_AVAILABLE: &str = "available offline";
 const OFFLINE_PARTIAL: &str = "partial";
 const MISSING_VALUE: &str = "-";
 
-fn manifest_text(manifest: &PullRequestSnapshotManifest) -> String {
-    let status = if manifest.available_offline() { OFFLINE_AVAILABLE } else { OFFLINE_PARTIAL };
+fn manifest_text(status: &PullRequestSnapshotStatus) -> String {
+    let manifest = &status.manifest;
+    let status = if status.available_offline { OFFLINE_AVAILABLE } else { OFFLINE_PARTIAL };
     let mut text = format!(
         "#{} head {} pinned {} {status}\n",
         manifest.key.number, manifest.head_oid, manifest.pinned_at
@@ -70,7 +70,10 @@ pub async fn snapshot(
         Some(number) => {
             let manifest =
                 read_snapshot_manifest_impl(store, linked, number).await?.ok_or_else(|| {
-                    Error::RecordNotFound { table: NOT_PINNED_TABLE, detail: NOT_PINNED.to_owned() }
+                    Error::RecordNotFound {
+                        table: store::PULL_REQUEST_SNAPSHOT_TABLE,
+                        detail: NOT_PINNED.to_owned(),
+                    }
                 })?;
             Output::new(SNAPSHOT_COMMAND, &manifest, manifest_text(&manifest))
         }

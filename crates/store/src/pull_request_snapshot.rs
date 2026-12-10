@@ -4,6 +4,7 @@ use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSna
 use crate::SqlStore;
 use crate::engine::{PULL_REQUEST_SNAPSHOT_MANIFESTS, RecordKey, RecordVersion, WriteSet};
 
+pub const PULL_REQUEST_SNAPSHOT_TABLE: &str = "pull_request_snapshot_manifests";
 const NEGATIVE_PINNED_AT: &str = "pinned_at must not be negative";
 const EMPTY_REPOSITORY: &str = "provider repository id must not be empty";
 
@@ -36,18 +37,15 @@ impl SqlStore {
         self.durable().commit_optimistic(|snapshot| {
             let key = manifest_key(&manifest.key);
             let mut writes = WriteSet::new();
-            let pinned = match snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &key)? {
-                Some(existing) => existing.value,
-                None => {
-                    writes.put_if(
-                        &PULL_REQUEST_SNAPSHOT_MANIFESTS,
-                        &key,
-                        RecordVersion::ABSENT,
-                        &manifest,
-                    )?;
-                    manifest.clone()
+            let version = match snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &key)? {
+                Some(existing) if existing.value.head_oid == manifest.head_oid => {
+                    return Ok((writes, existing.value));
                 }
+                Some(existing) => existing.version,
+                None => RecordVersion::ABSENT,
             };
+            writes.put_if(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &key, version, &manifest)?;
+            let pinned = manifest.clone();
             Ok((writes, pinned))
         })
     }

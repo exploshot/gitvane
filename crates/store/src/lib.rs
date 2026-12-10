@@ -98,6 +98,7 @@ pub use settings_file::{
 };
 mod pull_request_issue_links;
 mod pull_request_snapshot;
+pub use pull_request_snapshot::PULL_REQUEST_SNAPSHOT_TABLE;
 mod review_marks;
 mod stack_resolution;
 pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};

@@ -114,6 +114,13 @@ pub const REVIEW_MARKS: Keyspace<StoredReviewMark> =
 pub const PULL_REQUEST_ISSUE_LINKS: Keyspace<Vec<String>> =
     Keyspace::new("durable.pull_request_issue_links", &[0x34, 0x01], 1, DurabilityClass::Synced);
 
+pub const PULL_REQUEST_SNAPSHOT_MANIFESTS: Keyspace<PullRequestSnapshotManifest> = Keyspace::new(
+    "durable.pull_request_snapshot_manifests",
+    &[0x34, 0x02],
+    1,
+    DurabilityClass::Synced,
+);
+
 pub const STACK_RECORDED_RESOLUTIONS: Keyspace<String> =
     Keyspace::new("durable.stack_recorded_resolutions", &[0x35, 0x01], 1, DurabilityClass::Synced);
 
@@ -707,6 +714,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         REVIEW_MARK_HEADS.descriptor(),
         REVIEW_MARKS.descriptor(),
         PULL_REQUEST_ISSUE_LINKS.descriptor(),
+        PULL_REQUEST_SNAPSHOT_MANIFESTS.descriptor(),
         STACK_RECORDED_RESOLUTIONS.descriptor(),
         PREVIEW_SETTINGS.descriptor(),
         PREVIEW_SESSIONS.descriptor(),

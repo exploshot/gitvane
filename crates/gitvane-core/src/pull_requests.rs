@@ -66,6 +66,7 @@ pub fn map_sync_status(status: store::PullRequestSyncStatus) -> PrSyncStatus {
 
 pub fn normalize_pull_request(record: store::PullRequestRecord) -> NormalizedPullRequest {
     let mergeability = record.mergeability();
+    let review_decision = record.shared_review_decision();
     NormalizedPullRequest {
         id: record.id.as_str().to_string(),
         provider_repository_id: record.provider_repository_id.as_str().to_string(),
@@ -78,7 +79,7 @@ pub fn normalize_pull_request(record: store::PullRequestRecord) -> NormalizedPul
         base_oid: record.base_oid.map(|oid| oid.as_str().to_string()),
         author: record.author,
         labels: record.labels,
-        review_decision: record.shared_review_decision(),
+        review_decision,
         provider_updated_at: record.provider_updated_at,
         display: shared_types::PullRequestDisplay {
             head_branch: record.facts.head_ref_name.or(record.display.head_branch.clone()),

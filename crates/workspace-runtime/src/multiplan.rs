@@ -62,6 +62,19 @@ pub fn list(store: &store::SqlStore) -> Result<Vec<Multiplan>> {
     store::list_multiplans(store)
 }
 
+pub fn list_revisions(store: &store::SqlStore, multiplan_id: &str) -> Result<Vec<Multiplan>> {
+    store::list_multiplan_revisions(store, multiplan_id)
+}
+
+pub fn show_at_revision(
+    store: &store::SqlStore,
+    multiplan_id: &str,
+    revision: i64,
+) -> Result<MultiplanSnapshot> {
+    store::load_multiplan_at_revision(store, multiplan_id, revision)?
+        .ok_or_else(|| rejected(MultiplanRejection::NotFound))
+}
+
 pub fn show(store: &store::SqlStore, multiplan_id: &str) -> Result<MultiplanSnapshot> {
     snapshot(store, multiplan_id)
 }

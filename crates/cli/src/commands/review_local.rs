@@ -162,13 +162,6 @@ fn parse<T: DeserializeOwned>(value: &str) -> Result<T, Error> {
     crate::commands::json_payload::parse(value, INVALID_REQUEST, None)
 }
 
-fn repository(local: &Local) -> Result<&str, Error> {
-    local
-        .path()
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() })
-}
-
 fn check_repository(local: &Local, requested: &str) -> Result<(), Error> {
     let requested = std::path::Path::new(requested)
         .canonicalize()
@@ -506,7 +499,7 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
                         let result =
                         workspace_runtime::local_agent_review::list_admitted_local_agent_reviews(
                             sql.as_ref(),
-                            repository(local)?,
+                            local.repository_path()?,
                             request.local_pull_request_id.as_str(),
                         )
                         .await?;

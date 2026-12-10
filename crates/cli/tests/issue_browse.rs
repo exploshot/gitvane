@@ -500,7 +500,11 @@ async fn tracker_browse_preserves_repository_binding_and_reports_opener_failure(
     )
     .unwrap();
     let admitted = |store: Arc<store::SqlStore>, path: String| async move {
-        issue_trackers::get_bindings_impl(&store, &path)
+        issue_trackers::bindings_from_sources(
+            &store,
+            &path,
+            &workspace_runtime::reads::issue_prefix_sources(&path)?,
+        )
     };
     let output = tracker_browse_with(
         &service,

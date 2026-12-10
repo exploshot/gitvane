@@ -973,7 +973,7 @@ async fn run_with_services_mode(
     services: &RunServices,
     json: bool,
 ) -> Result<Output, Failure> {
-    let repository = repository_path(local)?;
+    let repository = local.repository_path()?.to_owned();
     match command {
         RunCommand::Start { request, model, .. } => {
             let request = parse_run_request(&request, model)?;
@@ -1273,14 +1273,6 @@ fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, F
         Some((MAX_JSON_INPUT_BYTES, INPUT_TOO_LARGE)),
     )
     .map_err(Failure::from)
-}
-
-fn repository_path(local: &Local) -> Result<String, Failure> {
-    local
-        .path()
-        .to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }.into())
 }
 
 fn run_id_value(value: String) -> Result<AgentRunId, Failure> {

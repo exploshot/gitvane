@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use gitvane_core::issue_trackers::{
-    TrackerPersistence, TrackerService, connect_impl, connect_jira_impl, disconnect_impl,
-    get_bindings_impl, jira_email_impl, list_connections_impl, put_binding_admitted,
+    TrackerPersistence, TrackerService, bindings_from_sources, connect_impl, connect_jira_impl,
+    disconnect_impl, jira_email_impl, list_connections_impl, put_binding_admitted,
     put_binding_impl, remove_binding_admitted, remove_binding_impl,
     remove_leftover_credentials_impl, update_connection_impl,
 };
@@ -26,6 +26,7 @@ use shared_types::{
 };
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
+use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::TransportResult;
 use workspace_runtime::{guest_layers, user_layers};
 
@@ -433,17 +434,24 @@ impl ManagedBackend {
     ) -> RuntimeFuture<DetectedTrackerBindings> {
         let store = Arc::clone(&self.store);
         let service = Arc::clone(&self.trackers);
+        let engine = self.engine.clone();
         run_on(&self.handle, async move {
-            crate::runtime::local_path(&repository)?;
+            let session = engine_runtime(engine)?.session;
             let path = crate::runtime::path_text(&repository)?.to_owned();
             let scanned = path.clone();
-            let candidates = blocking(move || {
-                if store::list_tracker_connections(&store)?.is_empty() {
-                    return Ok(Vec::new());
-                }
-                get_bindings_impl(&store, &scanned)
-            })
-            .await?;
+            let sources_store = Arc::clone(&store);
+            let has_connections =
+                blocking(move || Ok(!store::list_tracker_connections(&sources_store)?.is_empty()))
+                    .await?;
+            let candidates = if has_connections {
+                let sources = session
+                    .read(repository, ReadOperation::IssuePrefixSources {})
+                    .await?
+                    .into_issue_prefix_sources()?;
+                blocking(move || bindings_from_sources(&store, &scanned, &sources)).await?
+            } else {
+                Vec::new()
+            };
             if candidates.is_empty() {
                 return Ok(DetectedTrackerBindings::default());
             }

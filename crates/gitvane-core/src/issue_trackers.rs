@@ -1342,17 +1342,6 @@ async fn disconnect_connection(
     Ok(())
 }
 
-pub fn get_bindings_impl(
-    store: &store::SqlStore,
-    repo_path: &str,
-) -> Result<Vec<RepositoryTrackerBinding>, Error> {
-    bindings_from_sources(
-        store,
-        repo_path,
-        &workspace_runtime::reads::issue_prefix_sources(repo_path)?,
-    )
-}
-
 pub fn bindings_from_sources(
     store: &store::SqlStore,
     repo_path: &str,

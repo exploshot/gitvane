@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -856,9 +856,23 @@ impl AppShell {
         };
         self.local_pull_requests_generation += 1;
         let generation = self.local_pull_requests_generation;
+        let mut seen = HashSet::new();
+        let mut failures = Vec::new();
         let loads: Vec<_> = self
             .repository_tabs()
             .filter(|(open, _)| open.view().is_some())
+            .filter(|(_, path)| {
+                if path.to_str().is_some_and(is_remote_endpoint) {
+                    return seen.insert(path.to_path_buf());
+                }
+                match runtime.common_directory(path) {
+                    Ok(common) => seen.insert(common),
+                    Err(error) => {
+                        failures.push(error);
+                        false
+                    }
+                }
+            })
             .map(|(open, path)| {
                 let load = runtime.repository_pull_requests(path.to_path_buf(), None);
                 (path.to_path_buf(), open.label.to_string(), load)
@@ -866,7 +880,6 @@ impl AppShell {
             .collect();
         let work = async move {
             let mut groups = Vec::new();
-            let mut failures = Vec::new();
             for (path, label, load) in loads {
                 match load.await {
                     Ok(loaded) => {

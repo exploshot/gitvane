@@ -304,17 +304,6 @@ pub async fn track<T>(
     track_classified(jobs, messages, label, work, |_| JobOutcome::Finished, cx).await
 }
 
-pub fn spawn_tracked<V: 'static, T: 'static>(
-    jobs: Entity<BackgroundJobs>,
-    messages: Entity<MessageCentre>,
-    label: Option<&'static str>,
-    work: impl Future<Output = Result<T>> + 'static,
-    cx: &mut Context<V>,
-    apply: impl FnOnce(&mut V, Result<T>, &mut Context<V>) + 'static,
-) {
-    spawn_tracked_with(jobs, messages, label, JobTracking::finished(), work, cx, apply);
-}
-
 pub struct JobTracking<T> {
     pub canceller: Option<JobCanceller>,
     pub classify: fn(&T) -> JobOutcome,
@@ -373,7 +362,15 @@ macro_rules! tracked_view {
                 + 'static,
             ) {
                 let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-                $crate::jobs::spawn_tracked(jobs, messages, label.into(), work, cx, apply);
+                $crate::jobs::spawn_tracked_with(
+                    jobs,
+                    messages,
+                    label.into(),
+                    $crate::jobs::JobTracking::finished(),
+                    work,
+                    cx,
+                    apply,
+                );
             }
         }
     };

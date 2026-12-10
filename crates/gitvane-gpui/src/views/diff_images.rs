@@ -2,7 +2,7 @@ use gpui::{Context, Entity};
 use shared_types::ImageBlobRead;
 
 use crate::copy;
-use crate::jobs::{BackgroundJobs, spawn_tracked};
+use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with};
 use crate::messages::{MessageCentre, MessageKey, MessageKind};
 use crate::model::{DiffEffect, DiffModel, ImageDimensions};
 use crate::runtime::RuntimeFuture;
@@ -20,10 +20,11 @@ pub(super) fn load_diff_images<V: 'static>(
     for (oid, loading) in loads {
         let failures = messages.clone();
         let label = Some(copy::JOB_LOADING_IMAGE);
-        spawn_tracked(
+        spawn_tracked_with(
             jobs.clone(),
             messages.clone(),
             label,
+            JobTracking::finished(),
             loading,
             cx,
             move |view, outcome, cx| {

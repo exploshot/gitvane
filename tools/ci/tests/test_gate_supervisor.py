@@ -1519,7 +1519,7 @@ class GateSupervisorTests(unittest.TestCase):
 
     def test_container_engine_without_resolver_is_not_a_dns_fault(self):
         results = [mock.Mock(returncode=0), mock.Mock(returncode=0, stdout=b'true bridge 1'),
-                   mock.Mock(returncode=127, stderr=b'executable file not found\n')]
+                   mock.Mock(returncode=126, stderr=b'executable file not found\n')]
         with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
             with mock.patch.object(gate, 'probe_command', side_effect=results):
                 failure = gate.engine_check('docker-container://engine', '')

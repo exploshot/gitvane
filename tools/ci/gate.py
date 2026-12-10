@@ -360,9 +360,9 @@ def engine_check(engine, docker_host, environment=None):
             except (OSError, subprocess.SubprocessError) as error:
                 return f'Dagger engine container {name} cannot resolve {ENGINE_RESOLVE_NAME} ({error}); recover: check the container DNS'
             if result.returncode in EXEC_UNAVAILABLE_STATUSES:
-                return f'Dagger engine container {name} cannot run {ENGINE_RESOLVER[0]} (exit {result.returncode}: {result.stderr.decode().strip()}); recover: docker exec {name} which {ENGINE_RESOLVER[0]}'
+                return f'Dagger engine container {name} cannot run {ENGINE_RESOLVER[0]} (exit {result.returncode}: {result.stderr.decode(errors="replace").strip()}); recover: docker exec {name} which {ENGINE_RESOLVER[0]}'
             if result.returncode:
-                return f'Dagger engine container {name} cannot resolve {ENGINE_RESOLVE_NAME} ({result.stderr.decode().strip()}); recover: check the container DNS'
+                return f'Dagger engine container {name} cannot resolve {ENGINE_RESOLVE_NAME} ({result.stderr.decode(errors="replace").strip()}); recover: check the container DNS'
         return None
     if parsed.scheme in {'tcp', 'http', 'https'}:
         try:

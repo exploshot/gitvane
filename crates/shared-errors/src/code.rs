@@ -1,7 +1,7 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, CommitCause,
     Error, FlowRejection, HistoryIndexRetry, MultiplanRejection, RateLimitKind, RebaseCause,
-    RemoteCloneRefusal, SettingsEditRejection, TransportCause,
+    RemoteCloneRefusal, SettingsEditRejection, TeamDocumentRejection, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -350,6 +350,10 @@ define_error_codes! {
     Error::Multiplan { reason: MultiplanRejection::QuestionsOpen } => "multiplan_questions_open", Refused,
     Error::Multiplan { reason: MultiplanRejection::ApprovalRequired } => "multiplan_approval_required", Refused,
     Error::Multiplan { reason: MultiplanRejection::BuildBlocked } => "multiplan_build_blocked", Refused,
+    Error::TeamDocument { reason: TeamDocumentRejection::Encode } => "team_document_encode", Internal,
+    Error::TeamDocument { reason: TeamDocumentRejection::Decode } => "team_document_decode", InvalidInput,
+    Error::TeamDocument { reason: TeamDocumentRejection::Mutation } => "team_document_mutation", Internal,
+    Error::TeamDocument { reason: TeamDocumentRejection::InvalidIdentifier } => "team_document_invalid_identifier", InvalidInput,
     Error::Multiplan { reason: MultiplanRejection::AlreadyMerged } => "multiplan_already_merged", Refused,
     Error::Multiplan { reason: MultiplanRejection::RepositoryUnavailable } => MULTIPLAN_REPOSITORY_UNAVAILABLE_CODE, Unavailable,
     Error::Multiplan { reason: MultiplanRejection::BuildUnavailable } => "multiplan_build_unavailable", Unavailable,

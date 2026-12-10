@@ -1,0 +1,13 @@
+[package]
+name = "team-docs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "team_docs"
+path = "src/lib.rs"
+
+[dependencies]
+shared-errors = { workspace = true }
+loro = { workspace = true }

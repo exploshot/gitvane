@@ -683,6 +683,30 @@ pub const SAVED_PR_VIEW_PRESET_SEEDS: Keyspace<i64> =
 pub const PULL_REQUEST_REFRESH_FACTS: Keyspace<PullRequestRefreshFacts> =
     Keyspace::new("durable.pull_request_refresh_facts", &[0x70, 0x27], 1, DurabilityClass::Synced);
 
+pub const PULL_REQUEST_SNAPSHOT_THREADS: Keyspace<String> = Keyspace::new(
+    "durable.pull_request_snapshot_threads",
+    &[0x70, 0x29],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const PULL_REQUEST_SNAPSHOT_CHECKS: Keyspace<String> = Keyspace::new(
+    "durable.pull_request_snapshot_checks",
+    &[0x70, 0x2A],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const PULL_REQUEST_SNAPSHOT_FILES: Keyspace<String> =
+    Keyspace::new("durable.pull_request_snapshot_files", &[0x70, 0x2B], 1, DurabilityClass::Synced);
+
+pub const PULL_REQUEST_SNAPSHOT_COMMITS: Keyspace<String> = Keyspace::new(
+    "durable.pull_request_snapshot_commits",
+    &[0x70, 0x2C],
+    1,
+    DurabilityClass::Synced,
+);
+
 pub struct IndexSpec {
     pub source: KeyspacePrefix,
     pub index: KeyspacePrefix,
@@ -715,6 +739,10 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         REVIEW_MARKS.descriptor(),
         PULL_REQUEST_ISSUE_LINKS.descriptor(),
         PULL_REQUEST_SNAPSHOT_MANIFESTS.descriptor(),
+        PULL_REQUEST_SNAPSHOT_THREADS.descriptor(),
+        PULL_REQUEST_SNAPSHOT_CHECKS.descriptor(),
+        PULL_REQUEST_SNAPSHOT_FILES.descriptor(),
+        PULL_REQUEST_SNAPSHOT_COMMITS.descriptor(),
         STACK_RECORDED_RESOLUTIONS.descriptor(),
         PREVIEW_SETTINGS.descriptor(),
         PREVIEW_SESSIONS.descriptor(),
@@ -907,6 +935,10 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     REVIEW_MARKS.prefix(),
     PULL_REQUEST_ISSUE_LINKS.prefix(),
     PULL_REQUEST_SNAPSHOT_MANIFESTS.prefix(),
+    PULL_REQUEST_SNAPSHOT_THREADS.prefix(),
+    PULL_REQUEST_SNAPSHOT_CHECKS.prefix(),
+    PULL_REQUEST_SNAPSHOT_FILES.prefix(),
+    PULL_REQUEST_SNAPSHOT_COMMITS.prefix(),
     STACK_RECORDED_RESOLUTIONS.prefix(),
     PREVIEW_SETTINGS.prefix(),
     PREVIEW_SESSIONS.prefix(),

@@ -1,14 +1,14 @@
 use shared_errors::{Error, Result};
 use shared_types::pull_request_snapshot::{
-    PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotResource, SnapshotResourceState,
+    PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotResourceState,
 };
 
 use crate::SqlStore;
 use crate::engine::{PULL_REQUEST_SNAPSHOT_MANIFESTS, RecordKey, RecordVersion, WriteSet};
+use crate::pull_request_snapshot_bodies::stage_snapshot_body_deletion;
 
 pub const PULL_REQUEST_SNAPSHOT_TABLE: &str = "pull_request_snapshot_manifests";
 const NEGATIVE_PINNED_AT: &str = "pinned_at must not be negative";
-const RESOURCE_MISMATCH: &str = "state resource must match the recorded resource";
 const NOT_PINNED: &str = "pull request snapshot is not pinned";
 const EMPTY_REPOSITORY: &str = "provider repository id must not be empty";
 
@@ -16,11 +16,11 @@ fn repository_prefix(provider_repository_id: &str) -> RecordKey {
     RecordKey::new().text(provider_repository_id)
 }
 
-fn manifest_key(key: &PullRequestSnapshotKey) -> RecordKey {
+pub(crate) fn manifest_key(key: &PullRequestSnapshotKey) -> RecordKey {
     repository_prefix(&key.provider_repository_id).u64(key.number)
 }
 
-fn require_repository(provider_repository_id: &str) -> Result<()> {
+pub(crate) fn require_repository(provider_repository_id: &str) -> Result<()> {
     if provider_repository_id.is_empty() {
         return Err(Error::Validation { reason: EMPTY_REPOSITORY.to_owned() });
     }
@@ -57,14 +57,10 @@ impl SqlStore {
     pub async fn record_pull_request_snapshot_resource(
         &self,
         key: PullRequestSnapshotKey,
-        resource: SnapshotResource,
         state: SnapshotResourceState,
         expected_head: String,
     ) -> Result<PullRequestSnapshotManifest> {
         require_repository(&key.provider_repository_id)?;
-        if state.resource != resource {
-            return Err(Error::Validation { reason: RESOURCE_MISMATCH.to_owned() });
-        }
         self.durable().commit_optimistic(|snapshot| {
             let record_key = manifest_key(&key);
             let existing = snapshot
@@ -80,7 +76,7 @@ impl SqlStore {
                 });
             }
             let mut manifest = existing.value;
-            manifest.resources.retain(|current| current.resource != resource);
+            manifest.resources.retain(|current| current.resource != state.resource);
             manifest.resources.push(state.clone());
             let mut writes = WriteSet::new();
             writes.put_if(
@@ -101,6 +97,7 @@ impl SqlStore {
             let present = snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key)?.is_some();
             if present {
                 writes.delete(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key)?;
+                stage_snapshot_body_deletion(&mut writes, &key)?;
             }
             Ok((writes, present))
         })

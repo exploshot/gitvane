@@ -21,7 +21,6 @@ use workspace_runtime::pull_request_inbox_sweep::PR_INBOX_BUCKETS;
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 use workspace_runtime::review_precompute::ReviewPrecomputeQueue;
 
-use crate::provider_service::Connection;
 use crate::provider_service::{PROVIDER_ACCOUNT_NOT_CONNECTED, ProviderService};
 use crate::pull_request_inbox::{account_statuses, every_bucket_filter, provider_account_ids};
 use crate::pull_requests::normalize_pull_request;
@@ -50,14 +49,14 @@ const REVIEW_DIFF_TASK_ENDED: &str = "review file diff task ended";
 const REVIEW_REPOSITORY_UNAVAILABLE: &str = "Review repository is unavailable";
 
 pub fn managed_review_identity(
-    connection: &Connection,
+    adapter: &crate::provider_adapter::Adapter,
     account: &store::ProviderAccountRecord,
     repository: &store::ProviderRepositoryRecord,
 ) -> Result<providers::review_repository::ReviewRepositoryIdentity, Error> {
     use providers::review_repository::{CachedReviewRepository, ReviewRepositoryIdentity};
     use shared_errors::ReviewRepositoryRejection;
 
-    let scope = connection.adapter.scope();
+    let scope = adapter.scope();
     if scope.account().as_str() != account.remote_account_id
         || repository.provider_account_id != account.id
     {
@@ -84,13 +83,14 @@ pub fn managed_review_identity(
 
 pub fn managed_review_request(
     identity: &providers::review_repository::ReviewRepositoryIdentity,
-    scope: &ReviewAnalysisScope,
+    base_oid: &str,
+    head_oid: &str,
     number: u64,
 ) -> Result<git_engine::ManagedReviewRequest, Error> {
     use shared_errors::ReviewRepositoryRejection;
 
-    let base = store::CommitOid::parse(&scope.base_oid)?;
-    let head = store::CommitOid::parse(&scope.head_oid)?;
+    let base = store::CommitOid::parse(base_oid)?;
+    let head = store::CommitOid::parse(head_oid)?;
     Ok(git_engine::ManagedReviewRequest {
         key: identity.key().clone(),
         remote: identity.remote().clone(),
@@ -223,10 +223,10 @@ pub async fn resolve_review_file_repository(
         .find(|candidate| candidate.provider_account_id == account_id)
         .ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;
     let connection = provider.review_capture_connection(&registered.connection_id).await?;
-    let identity = managed_review_identity(&connection, &account, repository)?;
+    let identity = managed_review_identity(&connection.adapter, &account, repository)?;
     let number =
         u64::try_from(pull_request.number).map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
-    let request = managed_review_request(&identity, scope, number)?;
+    let request = managed_review_request(&identity, &scope.base_oid, &scope.head_oid, number)?;
     let root = git_engine::ManagedReviewRoot::open(app_data_dir)?;
     Ok(Some(ReviewFileRepository::Managed { root, request }))
 }

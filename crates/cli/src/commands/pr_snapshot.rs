@@ -1,12 +1,16 @@
-use gitvane_core::cli_provider::LinkedAccount;
+use std::sync::Arc;
+
+use gitvane_core::cli_provider::{HeadlessConnection, LinkedAccount};
 use gitvane_core::pull_request_snapshots::{
-    list_snapshot_manifests_impl, pin_pull_request_impl, read_snapshot_manifest_impl,
-    unpin_pull_request_impl,
+    SnapshotSyncTarget, list_snapshot_manifests_impl, pin_pull_request_impl,
+    read_snapshot_manifest_impl, sync_pull_request_impl, unpin_pull_request_impl,
 };
 use shared_errors::Error;
 use shared_types::pull_request_snapshot::PullRequestSnapshotStatus;
 
+use crate::data_dir;
 use crate::reply::{Failure, Output};
+use crate::target::Local;
 
 const PIN_COMMAND: &str = "pr.pin";
 const UNPIN_COMMAND: &str = "pr.unpin";
@@ -43,11 +47,24 @@ fn manifest_text(status: &PullRequestSnapshotStatus) -> String {
 }
 
 pub async fn pin(
-    store: &store::SqlStore,
+    local: &Local,
+    store: &Arc<store::SqlStore>,
     linked: &LinkedAccount,
+    connection: HeadlessConnection,
     number: u64,
 ) -> Result<Output, Failure> {
-    let manifest = pin_pull_request_impl(store, linked, number).await?;
+    pin_pull_request_impl(store, linked, number).await?;
+    let manifest = sync_pull_request_impl(
+        SnapshotSyncTarget {
+            scheduler: local.scheduler().clone(),
+            app_data_dir: data_dir::app_data_dir()?,
+            store: Arc::clone(store),
+            connection: Arc::new(connection),
+        },
+        linked,
+        number,
+    )
+    .await?;
     Output::new(PIN_COMMAND, &manifest, manifest_text(&manifest))
 }
 

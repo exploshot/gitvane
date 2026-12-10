@@ -135,6 +135,8 @@ pub enum PrCommand {
     Pin {
         #[arg(help = "Pull request number")]
         number: u64,
+        #[command(flatten)]
+        token: TokenArgs,
     },
     #[command(about = "Unpin a pull request from offline review")]
     Unpin {
@@ -895,9 +897,10 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             let result = linked.show(&sql, id).await?;
             Output::new(SHOW_COMMAND, &result, crate::views::pull_request_show(&result))
         }
-        PrCommand::Pin { number } => {
+        PrCommand::Pin { number, token } => {
             let linked = linked_account(&sql, local).await?;
-            crate::commands::pr_snapshot::pin(&sql, &linked, number).await
+            let connection = linked.connect(token.provider_token(&linked.profile)?)?;
+            crate::commands::pr_snapshot::pin(local, &sql, &linked, connection, number).await
         }
         PrCommand::Unpin { number } => {
             let linked = linked_account(&sql, local).await?;

@@ -87,10 +87,21 @@ pub struct DependencyLens<'a> {
     pub on_token: &'a TokenHover,
 }
 
+pub enum FileContent {
+    Text(String),
+    Unavailable,
+}
+
+impl Default for FileContent {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct FileText<'a> {
     pub path: &'a str,
-    pub content: &'a str,
+    pub content: &'a FileContent,
 }
 
 #[derive(Clone, Copy)]
@@ -700,9 +711,12 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
 }
 
 fn file_body(file: FileText<'_>) -> AnyElement {
+    let FileContent::Text(content) = file.content else {
+        return notice_body(copy::FILE_VIEW_UNAVAILABLE, None);
+    };
     source_editor(SourceEditor {
         path: file.path,
-        input: text_input(FILE_VIEW_ID, file.content, copy::SOURCE_PLACEHOLDER, |_, _, _| {})
+        input: text_input(FILE_VIEW_ID, content, copy::SOURCE_PLACEHOLDER, |_, _, _| {})
             .multiline(theme::SOURCE_EDITOR_MIN_HEIGHT_PX)
             .readonly(true)
             .into_any_element(),

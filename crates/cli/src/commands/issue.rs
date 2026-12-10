@@ -693,7 +693,14 @@ async fn run_repository_tracker(
     service: &TrackerService,
     target: &Target,
 ) -> Result<Output, Failure> {
-    let repo_path = target.binding_key_path()?.to_owned();
+    let repo_path = match command {
+        TrackerCommand::Bind { .. }
+        | TrackerCommand::Unbind { .. }
+        | TrackerCommand::Bindings { .. }
+        | TrackerCommand::Preview { .. } => target.local()?.repository_path()?,
+        _ => target.repository_path()?,
+    }
+    .to_owned();
     match command {
         TrackerCommand::Bind { connection_id, prefix } => {
             let binding = RepositoryTrackerBinding {
@@ -911,7 +918,7 @@ async fn run_jira(command: JiraIssueCommand, global: &GlobalArgs) -> Result<Outp
     };
     let target = Target::open(global).await?;
     let output = async {
-        let repo_path = target.binding_key_path()?.to_owned();
+        let repo_path = target.repository_path()?.to_owned();
         let bindings = bindings(prefix_sources(&target).await?);
         let service = tracker_service()?;
         jira_action_output(command_name, action, |action| async {

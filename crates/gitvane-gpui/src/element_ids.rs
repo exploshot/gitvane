@@ -330,8 +330,6 @@ pub const MULTIPLAN_NEW_ID: &str = "multiplan-new";
 pub const MULTIPLAN_VIEW_SELECTOR: &str = "multiplan-view";
 pub const MULTIPLAN_EMPTY_SELECTOR: &str = "multiplan-empty";
 pub const MULTIPLAN_TOTALS_SELECTOR: &str = "multiplan-totals";
-pub const MULTIPLAN_BOARD_SELECTOR: &str = "multiplan-board";
-pub const MULTIPLAN_NEXT_SELECTOR: &str = "multiplan-next";
 pub const MULTIPLAN_APPROVAL_SELECTOR: &str = "multiplan-approval";
 pub const MULTIPLAN_SUMMARY_SELECTOR: &str = "multiplan-summary";
 pub const MULTIPLAN_HINT_SELECTOR: &str = "multiplan-approve-hint";
@@ -354,10 +352,8 @@ pub const MULTIPLAN_WINDOW_DAY_PREFIX: &str = "multiplan-window-day-";
 pub const MULTIPLAN_WINDOW_CHIP_ID: &str = "multiplan-window-chip";
 pub const MULTIPLAN_GOAL_OPEN_ID: &str = "multiplan-goal-open";
 pub const MULTIPLAN_GOAL_CANCEL_ID: &str = "multiplan-goal-cancel";
-pub const MULTIPLAN_SHOW_DEPENDENCIES_ID: &str = "multiplan-show-dependencies";
 pub const MULTIPLAN_NEARBY_ROW_PREFIX: &str = "multiplan-nearby-row-";
 pub const MULTIPLAN_RETRY_ID: &str = "multiplan-retry";
-pub const MULTIPLAN_REPOSITORY_FILTER_PREFIX: &str = "multiplan-repository-filter-";
 pub const MULTIPLAN_CREATE_ID: &str = "multiplan-create";
 pub const MULTIPLAN_ADD_PRS_ID: &str = "multiplan-add-prs";
 pub const MULTIPLAN_WINDOW_ENABLED_ID: &str = "multiplan-window-enabled";
@@ -365,17 +361,12 @@ pub const MULTIPLAN_STACK_OPEN_ID: &str = "multiplan-stack-open";
 pub const MULTIPLAN_STACK_CANCEL_ID: &str = "multiplan-stack-cancel";
 pub const MULTIPLAN_WINDOW_APPLY_ID: &str = "multiplan-window-apply";
 pub const MULTIPLAN_GRAPH_SELECTOR: &str = "multiplan-graph";
-pub const MULTIPLAN_SECTION_OVERVIEW_ID: &str = "multiplan-section-overview";
-pub const MULTIPLAN_SECTION_DEPENDENCIES_ID: &str = "multiplan-section-dependencies";
 pub const MULTIPLAN_ADD_PREFIX: &str = "multiplan-add-";
 pub const MULTIPLAN_ADD_SELECTED_ID: &str = "multiplan-add-selected";
 pub const MULTIPLAN_SWITCH_PREFIX: &str = "multiplan-switch-";
 pub const MULTIPLAN_STACK_REPOSITORY_PREFIX: &str = "multiplan-stack-repository-";
 pub const MULTIPLAN_STACK_CHOICE_PREFIX: &str = "multiplan-stack-choice-";
-const MULTIPLAN_ROW_PREFIX: &str = "multiplan-row-";
-pub const MULTIPLAN_ROW_ID_SUFFIX: &str = "-row";
-pub const MULTIPLAN_OPEN_PREFIX: &str = "multiplan-open-";
-pub const MULTIPLAN_NEXT_OPEN_PREFIX: &str = "multiplan-next-open-";
+pub const MULTIPLAN_LENS_PREFIX: &str = "multiplan-lens-";
 pub const MULTIPLAN_NODE_PREFIX: &str = "multiplan-node-";
 pub const MULTIPLAN_DEPENDS_LINK_PREFIX: &str = "multiplan-depends-";
 pub const MULTIPLAN_UNBLOCKS_LINK_PREFIX: &str = "multiplan-unblocks-";
@@ -385,10 +376,6 @@ pub const MULTIPLAN_NEXT_ID: &str = "multiplan-next";
 
 pub fn prefixed_id(prefix: &str, id: &str) -> SharedString {
     SharedString::from(format!("{prefix}{id}"))
-}
-
-pub fn multiplan_row_selector(key: &str) -> String {
-    format!("{MULTIPLAN_ROW_PREFIX}{key}")
 }
 
 const PR_FILTER_PREFIX: &str = "pull-request-filter-";

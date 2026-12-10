@@ -3,9 +3,6 @@ use super::plural;
 pub const MULTIPLAN_TAB: &str = "Multiplan";
 pub const MULTIPLAN_RETRY_ACTION: &str = "Retry";
 pub const MULTIPLAN_GOAL_ADD: &str = "Add a goal";
-pub const MULTIPLAN_REPOSITORIES: &str = "Repositories";
-pub const MULTIPLAN_CRITICAL_PATH: &str = "Critical path";
-pub const MULTIPLAN_SHOW_DEPENDENCIES: &str = "Show in Dependencies";
 pub const MULTIPLAN_ADD_PRS_ACTION: &str = "Add pull requests";
 pub const JOB_LOADING_MULTIPLANS: &str = "Loading multiplans";
 pub const JOB_LOADING_PROGRAMMES: &str = "Loading programme summaries";
@@ -16,18 +13,10 @@ pub const MULTIPLAN_MISSING_PR: &str = "Multiplan PR unavailable";
 pub const MULTIPLAN_MISSING_EDGE: &str = "Multiplan dependency unavailable";
 pub const MULTIPLAN_NO_PR_SELECTED: &str = "No multiplan PR is selected";
 pub const MULTIPLAN_REPOSITORY_ACTION_FAILED: &str = "Could not open the PR repository";
-pub const MULTIPLAN_MISSING_GROUP: &str = "Multiplan group unavailable";
 pub const MULTIPLAN_EMPTY: &str = "No multiplans";
-pub const MULTIPLAN_QUEUE: &str = "Work queue";
-pub const MULTIPLAN_ACTION_APPROVE: &str = "Approve";
-pub const MULTIPLAN_ACTION_VIEW: &str = "View";
 pub const MULTIPLAN_NEARBY_SEARCH_PLACEHOLDER: &str =
     "Search pull requests by key, title, or repository";
-pub const MULTIPLAN_SEARCH_PLACEHOLDER: &str = "Search work queue by key, title, or repository";
 pub const MULTIPLAN_NO_MATCH: &str = "No work queue PRs match this search.";
-pub const MULTIPLAN_NEXT: &str = "Do next";
-pub const MULTIPLAN_NOTHING_NEXT: &str = "Nothing needs you. Queued builds run in the window.";
-pub const MULTIPLAN_THEN: &str = "Then";
 pub const MULTIPLAN_WHY_PAUSED: &str = "Approved. Builds are paused.";
 pub const MULTIPLAN_EMPTY_DETAIL: &str =
     "A multiplan groups open PRs, orders them by dependency and builds them overnight.";
@@ -41,12 +30,6 @@ pub const MULTIPLAN_GUIDE: [(&str, &str); 4] = [
     ("Approve each plan", "Builds start only after you approve."),
     ("Set a build window", "Builds run inside it, outside working hours."),
 ];
-
-pub const MULTIPLAN_BUCKET_NEEDS_ANSWER: &str = "Answer a question";
-pub const MULTIPLAN_BUCKET_NEEDS_APPROVAL: &str = "Approve to build";
-pub const MULTIPLAN_BUCKET_READY: &str = "Ready to build";
-pub const MULTIPLAN_BUCKET_WAITING: &str = "Waits on open PRs";
-pub const MULTIPLAN_BUCKET_IN_PROGRESS: &str = "Running now";
 
 pub const MULTIPLAN_STATUS_NOT_STARTED: &str = "Not started";
 pub const MULTIPLAN_STATUS_WAITS_YOU: &str = "Needs your answer";
@@ -103,10 +86,6 @@ pub fn multiplan_why_window(start: &str) -> String {
 
 pub const MULTIPLAN_WANTS_MERGE: &str = "Wants to merge";
 
-pub fn multiplan_matching(matching: usize, total: usize) -> String {
-    format!("{matching} of {}", plural(total, "PR", "PRs"))
-}
-
 pub const MULTIPLAN_BUILD_UNAVAILABLE: &str = "Starting builds is unavailable here";
 pub const MULTIPLAN_OPEN_PR_UNAVAILABLE: &str = "Opening pull requests is unavailable here";
 pub const MULTIPLAN_PANEL_CLOSE: &str = "Close";
@@ -159,10 +138,6 @@ pub fn multiplan_approve_branch(prefix: &str) -> String {
 
 pub fn multiplan_dotted(head: &str, tail: &str) -> String {
     format!("{head}{MULTIPLAN_META_SEPARATOR}{tail}")
-}
-
-pub fn multiplan_minutes(minutes: i64) -> String {
-    format!("{minutes} min")
 }
 
 pub fn programme_nav_label(title: &str, needs_you: Option<usize>) -> String {
@@ -233,9 +208,6 @@ pub const MULTIPLAN_WINDOW_ENABLED: &str = "Enabled";
 pub const MULTIPLAN_STACK_ACTION: &str = "Create from stack";
 pub const MULTIPLAN_NEW_PROGRAMME: &str = "New programme";
 pub const MULTIPLAN_META_SEPARATOR: &str = " · ";
-pub const MULTIPLAN_SIZE_S: &str = "Size S";
-pub const MULTIPLAN_SIZE_M: &str = "Size M";
-pub const MULTIPLAN_SIZE_L: &str = "Size L";
 pub const MULTIPLAN_STACK_NO_REPOSITORIES: &str = "No recent repositories";
 pub const MULTIPLAN_STACKS_UNAVAILABLE: &str = "Repository is unavailable";
 pub const MULTIPLAN_STACK_NO_STACKS: &str = "No stacks in this repository";
@@ -275,8 +247,6 @@ pub fn multiplan_window(start: &str, end: Option<&str>, days: &[i32], enabled: b
     format!("Builds {span} · {names}{state}")
 }
 
-pub const MULTIPLAN_SECTION_OVERVIEW: &str = "Overview";
-pub const MULTIPLAN_SECTION_DEPENDENCIES: &str = "Dependencies";
 pub const MULTIPLAN_GRAPH_EMPTY: &str = "No dependencies yet";
 pub const MULTIPLAN_LEGEND_MUST: &str = "Must merge first";
 pub const MULTIPLAN_LEGEND_RELATED: &str = "Related";
@@ -289,6 +259,8 @@ pub fn multiplan_cycle(edges: &str) -> String {
     format!("Blocking cycle {edges}")
 }
 
-pub fn multiplan_column_title(step: usize, count: usize) -> String {
-    format!("Build step {step} · {}", plural(count, "item", "items")).to_uppercase()
-}
+pub const MULTIPLAN_LENS_ALL: &str = "All";
+pub const MULTIPLAN_LENS_NEEDS_ME: &str = "Needs me";
+pub const MULTIPLAN_LENS_BLOCKED: &str = "Blocked";
+pub const MULTIPLAN_LENS_FAILING_CI: &str = "Failing CI";
+pub const MULTIPLAN_LENS_CRITICAL_PATH: &str = "Critical path";

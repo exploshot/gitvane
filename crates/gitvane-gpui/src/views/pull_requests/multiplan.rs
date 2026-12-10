@@ -9,9 +9,8 @@ use crate::copy;
 use crate::jobs::tracked_view;
 use crate::messages::{MessageKey, MessageKind};
 use crate::model::{
-    AskAction, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover,
-    MultiplanSection, QuestionAction, available_stacks, ensure_build_started,
-    ensure_pull_request_created,
+    AskAction, GraphKey, MultiplanAction, MultiplanLoad, MultiplanPopover, QuestionAction,
+    available_stacks, ensure_build_started, ensure_pull_request_created,
 };
 use crate::organisms::{CanvasAction, pan_zoom_action};
 use crate::pull_requests::{
@@ -31,14 +30,17 @@ impl PullRequestPanel {
             MultiplanAction::Refresh => return self.refresh_multiplan_builds(cx),
             MultiplanAction::ApplyGoal => return self.change_multiplan_goal(cx),
             MultiplanAction::ApplyWindow => return self.change_multiplan_window(cx),
-            MultiplanAction::Pick(id) => return self.pick_multiplan_pr(&id, cx),
+            MultiplanAction::Lens(lens) => {
+                if let Err(error) = self.multiplan.set_lens(lens) {
+                    self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+                }
+            }
             MultiplanAction::ToggleNearby(id) => self.multiplan.toggle_nearby(id),
             MultiplanAction::AddSelected => return self.add_multiplan_prs(cx),
             MultiplanAction::StackRepository(path) => {
                 return self.choose_multiplan_stack_repository(&path, cx);
             }
             MultiplanAction::StackPick(id) => return self.create_multiplan_from_stack(&id, cx),
-            MultiplanAction::Section(section) => self.multiplan.section = section,
             MultiplanAction::EditTitle(text) => self.multiplan.set_title(text),
             MultiplanAction::StackCancel => self.multiplan.close_stack_pick(),
             MultiplanAction::ToggleGoal => self.multiplan.toggle_goal_editor(),
@@ -50,9 +52,6 @@ impl PullRequestPanel {
             }
             MultiplanAction::WindowDay(day) => self.multiplan.toggle_window_day(day),
             MultiplanAction::WindowEnabled => self.multiplan.toggle_window_enabled(),
-            MultiplanAction::RepositoryFilter(name) => {
-                self.multiplan.toggle_repository_filter(&name)
-            }
         }
         cx.notify();
     }
@@ -361,7 +360,7 @@ impl PullRequestPanel {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.multiplan.selected || self.multiplan.section != MultiplanSection::Dependencies {
+        if !self.multiplan.selected {
             return false;
         }
         let Some(key) = GraphKey::of(&event.keystroke) else {
@@ -386,11 +385,7 @@ impl PullRequestPanel {
                     self.pick_multiplan_pr(&id, cx);
                 }
             }
-            Some(CanvasAction::Step(delta)) => self.multiplan.move_graph_focus(if delta > 0 {
-                GraphMove::Right
-            } else {
-                GraphMove::Left
-            }),
+            Some(CanvasAction::Step(delta)) => self.multiplan.walk_graph(delta),
             Some(
                 CanvasAction::Wheel { .. }
                 | CanvasAction::Pinch { .. }

@@ -148,7 +148,6 @@ pub struct PullRequestPanel {
     multiplan_generation: u64,
     query: String,
     search: Option<SearchInput>,
-    multiplan_search: Option<SearchInput>,
     nearby_search: Option<SearchInput>,
     selected: Option<String>,
     scroll: ScrollHandle,
@@ -161,7 +160,6 @@ pub struct PullRequestPanel {
 
 #[derive(Clone, Copy)]
 enum SearchTarget {
-    Panel,
     Nearby,
     List,
 }
@@ -199,7 +197,6 @@ impl PullRequestPanel {
             multiplan_generation: 0,
             query: String::new(),
             search: None,
-            multiplan_search: None,
             nearby_search: None,
             selected: None,
             scroll: ScrollHandle::new(),
@@ -671,7 +668,6 @@ impl PullRequestPanel {
     ) -> bool {
         let key = event.keystroke.key.as_str();
         let focused = [
-            (SearchTarget::Panel, &self.multiplan_search, self.multiplan.query_is_empty()),
             (SearchTarget::Nearby, &self.nearby_search, self.multiplan.nearby_query_is_empty()),
             (SearchTarget::List, &self.search, self.query.is_empty()),
         ]
@@ -692,7 +688,6 @@ impl PullRequestPanel {
             SearchKey::Clear => {
                 search.set_value("", window, cx);
                 match target {
-                    SearchTarget::Panel => self.multiplan.set_query(String::new()),
                     SearchTarget::Nearby => self.multiplan.set_nearby_query(String::new()),
                     SearchTarget::List => self.query.clear(),
                 }
@@ -824,13 +819,6 @@ impl Render for PullRequestPanel {
             cx,
             |view, query| view.query = query,
         );
-        let multiplan_search = search_state(
-            &mut self.multiplan_search,
-            copy::MULTIPLAN_SEARCH_PLACEHOLDER,
-            window,
-            cx,
-            |view, query| view.multiplan.set_query(query),
-        );
         let nearby_search = search_state(
             &mut self.nearby_search,
             copy::MULTIPLAN_NEARBY_SEARCH_PLACEHOLDER,
@@ -870,7 +858,6 @@ impl Render for PullRequestPanel {
                 &self.multiplan,
                 MultiplanHandlers {
                     on_action: &on_multiplan,
-                    search: &multiplan_search,
                     nearby_search: &nearby_search,
                     canvas_bounds: &self.graph_bounds,
                     canvas_focus: &self.graph_focus,

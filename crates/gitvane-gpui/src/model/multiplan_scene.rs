@@ -4,7 +4,6 @@ use shared_types::multiplan::{
     MultiplanAnalysis, MultiplanCiStatus, MultiplanPr, MultiplanPrStatus,
 };
 
-use super::constellation::DetailLevel;
 use super::edge_router::route_edges;
 use super::multiplan::{
     build_steps, cell_rect, needs_you_bucket, on_critical_edge, repository_label,
@@ -30,16 +29,14 @@ pub struct MultiplanSceneCard {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MultiplanScene {
-    pub lens: MultiplanLens,
-    pub detail: DetailLevel,
     pub cards: Vec<MultiplanSceneCard>,
     pub scene: Scene,
 }
 
 impl MultiplanScene {
-    pub fn build(analysis: &MultiplanAnalysis, lens: MultiplanLens, zoom: f32) -> Self {
+    pub fn build(analysis: &MultiplanAnalysis, lens: &MultiplanLens) -> Self {
         let graph = &analysis.graph;
-        let critical = graph.critical_path.as_ref();
+        let critical = graph.critical_path.as_ref().filter(|path| path.minutes > 0);
         let needs_me: BTreeSet<&str> = analysis
             .board
             .iter()
@@ -58,7 +55,7 @@ impl MultiplanScene {
             .filter(|edge| unmerged.contains(edge.from_pr_id.as_str()))
             .map(|edge| edge.to_pr_id.as_str())
             .collect();
-        let admits = |pr: &MultiplanPr| match &lens {
+        let admits = |pr: &MultiplanPr| match lens {
             MultiplanLens::All => true,
             MultiplanLens::NeedsMe => needs_me.contains(pr.id.as_str()),
             MultiplanLens::Blocked => blocked.contains(pr.id.as_str()),
@@ -131,7 +128,7 @@ impl MultiplanScene {
             .collect();
         let scene =
             Scene::new((0..rects.len()).collect(), rects, edges, frames).with_routes(routes);
-        Self { lens, detail: DetailLevel::from_zoom(zoom), cards, scene }
+        Self { cards, scene }
     }
 
     pub fn walk(&self, current: Option<usize>, delta: isize) -> Option<usize> {

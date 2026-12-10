@@ -6,21 +6,21 @@ use shared_errors::{Error, Result};
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanBucket, MultiplanBuildWindow, MultiplanCiStatus,
     MultiplanCriticalPath, MultiplanDependency, MultiplanGraphSnapshot, MultiplanPr,
-    MultiplanPrSource, MultiplanPrStatus, MultiplanQuestionState, MultiplanRankedPr,
-    MultiplanReadMark, MultiplanSize, MultiplanSnapshot, ProviderPrIdentity,
+    MultiplanPrSource, MultiplanPrStatus, MultiplanQuestionState, MultiplanReadMark,
+    MultiplanSnapshot, ProviderPrIdentity,
 };
 use shared_types::stack::{Stack, StackDiscoveryState, StackListing};
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 
 use gpui::Keystroke;
 
-use super::edge_router::route_edges;
 use super::flow_canvas::flow_card_height;
 use super::multiplan_panel::pr_questions;
-use super::node_canvas::{
-    MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, SceneEdge, SceneFrame, hit_test,
+use super::node_canvas::{MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, hit_test};
+use super::{
+    MultiplanApprovalView, MultiplanLens, MultiplanPanelInput, MultiplanScene, PillView, invalid,
+    stack_label,
 };
-use super::{MultiplanApprovalView, MultiplanPanelInput, PillView, invalid, stack_label};
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_LEFT, KEY_RIGHT, KEY_UP};
@@ -46,25 +46,7 @@ pub struct MultiplanRowView {
     pub key: String,
     pub title: String,
     pub repository: MultiplanRepositoryLabel,
-    pub group: String,
-    pub meta: String,
     pub pills: Vec<PillView>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MultiplanBoardView {
-    pub title: String,
-    pub action: Option<&'static str>,
-    pub tone: BadgeTone,
-    pub needs_you: bool,
-    pub rows: Vec<MultiplanRowView>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MultiplanNextView {
-    pub action: &'static str,
-    pub row: MultiplanRowView,
-    pub why: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,16 +94,9 @@ struct StackPick {
     stacks: Option<Vec<Stack>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MultiplanSection {
-    Overview,
-    Dependencies,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MultiplanAction {
-    Section(MultiplanSection),
-    Pick(String),
+    Lens(MultiplanLens),
     Retry,
     EditTitle(String),
     Create,
@@ -141,7 +116,6 @@ pub enum MultiplanAction {
     WindowDay(i32),
     WindowEnabled,
     ApplyWindow,
-    RepositoryFilter(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,17 +124,7 @@ pub struct MultiplanGraphNodeView {
     pub on_path: bool,
 }
 
-type StepColumn = Vec<MultiplanGraphNodeView>;
-
 type GraphCell = (usize, usize);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MultiplanEdgeView {
-    from: GraphCell,
-    to: GraphCell,
-    relates: bool,
-    lit: bool,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphMove {
@@ -214,21 +178,10 @@ pub(super) fn cell_rect((column, row): GraphCell) -> Rect {
     )
 }
 
-fn flat_index(columns: &[StepColumn], (column, row): GraphCell) -> usize {
-    columns.iter().take(column).map(Vec::len).sum::<usize>() + row
-}
-
-fn cell_of(columns: &[StepColumn], id: &str) -> Option<GraphCell> {
-    columns.iter().enumerate().find_map(|(column, step)| {
-        step.iter().position(|node| node.row.id == id).map(|row| (column, row))
-    })
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct MultiplanGraphView {
-    columns: Vec<StepColumn>,
-    edges: Vec<MultiplanEdgeView>,
-    scene: Scene,
+    nodes: Vec<MultiplanGraphNodeView>,
+    scene: MultiplanScene,
     pub path_line: Option<String>,
     pub cycle_line: Option<String>,
 }
@@ -239,8 +192,7 @@ pub struct MultiplanAnalysisView {
     pub title: String,
     pub totals: String,
     pub graph: MultiplanGraphView,
-    pub board: Vec<MultiplanBoardView>,
-    pub next: Vec<MultiplanNextView>,
+    source: MultiplanAnalysis,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,28 +239,6 @@ pub fn available_stacks(listing: StackListing) -> Result<Vec<Stack>> {
         StackDiscoveryState::Available => Ok(listing.stacks),
         StackDiscoveryState::RepositoryUnavailable => {
             Err(invalid(copy::MULTIPLAN_STACKS_UNAVAILABLE))
-        }
-    }
-}
-
-fn bucket_style(bucket: MultiplanBucket) -> (&'static str, Option<&'static str>, BadgeTone) {
-    match bucket {
-        MultiplanBucket::NeedsAnswer => (
-            copy::MULTIPLAN_BUCKET_NEEDS_ANSWER,
-            Some(copy::MULTIPLAN_ANSWER_ACTION),
-            BadgeTone::Warning,
-        ),
-        MultiplanBucket::NeedsApproval => (
-            copy::MULTIPLAN_BUCKET_NEEDS_APPROVAL,
-            Some(copy::MULTIPLAN_ACTION_APPROVE),
-            BadgeTone::Accent,
-        ),
-        MultiplanBucket::ReadyToBuild => {
-            (copy::MULTIPLAN_BUCKET_READY, Some(copy::MULTIPLAN_ACTION_VIEW), BadgeTone::Success)
-        }
-        MultiplanBucket::Waiting => (copy::MULTIPLAN_BUCKET_WAITING, None, BadgeTone::Neutral),
-        MultiplanBucket::InProgress => {
-            (copy::MULTIPLAN_BUCKET_IN_PROGRESS, Some(copy::MULTIPLAN_ACTION_VIEW), BadgeTone::Info)
         }
     }
 }
@@ -395,58 +325,16 @@ pub(super) fn find_pr<'a>(snapshot: &'a MultiplanSnapshot, id: &str) -> Result<&
 
 fn row_view(snapshot: &MultiplanSnapshot, id: &str) -> Result<MultiplanRowView> {
     let pr = find_pr(snapshot, id)?;
-    let group = snapshot
-        .groups
-        .iter()
-        .find(|group| group.id == pr.group_id)
-        .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_GROUP))?;
     let mut pills = vec![status_pill(pr.status), ci_pill(pr.ci), read_pill(snapshot, pr)];
     pills.extend(open_questions_pill(snapshot, pr));
     let repository = repository_label(pr);
-    let size = match pr.size {
-        MultiplanSize::S => copy::MULTIPLAN_SIZE_S,
-        MultiplanSize::M => copy::MULTIPLAN_SIZE_M,
-        MultiplanSize::L => copy::MULTIPLAN_SIZE_L,
-    };
-    let mut meta: Vec<String> = (pr.key != pr.title).then(|| pr.key.clone()).into_iter().collect();
-    meta.push(size.to_owned());
-    meta.extend(pr.estimated_minutes.map(copy::multiplan_minutes));
     Ok(MultiplanRowView {
         id: pr.id.clone(),
         key: pr.key.clone(),
         title: pr.title.clone(),
         repository,
-        group: group.label.clone(),
-        meta: meta.join(copy::MULTIPLAN_META_SEPARATOR),
         pills,
     })
-}
-
-fn board_title(snapshot: &MultiplanSnapshot, bucket: MultiplanBucket) -> String {
-    match &snapshot.build_window {
-        Some(window) if bucket == MultiplanBucket::ReadyToBuild && window.enabled => {
-            copy::multiplan_builds(&window.local_start)
-        }
-        _ => bucket_style(bucket).0.to_owned(),
-    }
-}
-
-fn next_view(
-    snapshot: &MultiplanSnapshot,
-    ranked: &MultiplanRankedPr,
-    action: &'static str,
-) -> Result<MultiplanNextView> {
-    let why = match ranked.bucket {
-        MultiplanBucket::NeedsAnswer => copy::multiplan_why_answer(ranked.reason.unblocked_count),
-        MultiplanBucket::NeedsApproval => copy::multiplan_why_approve(snapshot.multiplan.revision),
-        MultiplanBucket::ReadyToBuild | MultiplanBucket::Waiting | MultiplanBucket::InProgress => {
-            match snapshot.build_window.as_ref().filter(|window| window.enabled) {
-                Some(window) => copy::multiplan_why_window(&window.local_start),
-                None => copy::MULTIPLAN_WHY_PAUSED.to_owned(),
-            }
-        }
-    };
-    Ok(MultiplanNextView { action, row: row_view(snapshot, &ranked.pr_id)?, why })
 }
 
 fn approved_count(snapshot: &MultiplanSnapshot) -> usize {
@@ -459,16 +347,6 @@ fn approved_count(snapshot: &MultiplanSnapshot) -> usize {
             })
         })
         .count()
-}
-
-impl MultiplanRowView {
-    fn matches(&self, needle: &str) -> bool {
-        any_field_contains(
-            [&self.key, &self.title, &self.repository.name, &self.group],
-            self.repository.path.as_ref(),
-            needle,
-        )
-    }
 }
 
 fn any_field_contains<'a>(
@@ -517,58 +395,77 @@ pub(super) fn build_steps(graph: &MultiplanGraphSnapshot) -> Vec<usize> {
 }
 
 impl MultiplanGraphView {
-    pub fn step_of(&self, id: &str) -> Option<usize> {
-        cell_of(&self.columns, id).map(|(column, _)| column + 1)
-    }
-
     pub fn scene(&self) -> &Scene {
-        &self.scene
+        &self.scene.scene
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = &MultiplanGraphNodeView> {
-        self.columns.iter().flatten()
+        self.nodes.iter()
+    }
+
+    fn index_of(&self, id: &str) -> Option<usize> {
+        self.nodes.iter().position(|node| node.row.id == id)
     }
 
     fn rect_of(&self, id: &str) -> Option<Rect> {
-        let cell = cell_of(&self.columns, id)?;
-        self.scene.nodes.get(flat_index(&self.columns, cell)).copied()
+        self.scene.scene.nodes.get(self.index_of(id)?).copied()
     }
 
     fn first_node(&self) -> Option<String> {
-        self.columns.first()?.first().map(|node| node.row.id.clone())
+        self.nodes.first().map(|node| node.row.id.clone())
     }
 
     fn contains(&self, id: &str) -> bool {
-        cell_of(&self.columns, id).is_some()
+        self.index_of(id).is_some()
+    }
+
+    fn id_at(&self, index: usize) -> Option<String> {
+        self.nodes.get(index).map(|node| node.row.id.clone())
+    }
+
+    fn step_of(&self, index: usize) -> Option<usize> {
+        self.scene.cards.get(index).map(|card| card.step)
+    }
+
+    fn walk(&self, from: &str, delta: isize) -> Option<String> {
+        self.id_at(self.scene.walk(self.index_of(from), delta)?)
     }
 
     fn step(&self, from: &str, movement: GraphMove) -> Option<String> {
-        let cell = cell_of(&self.columns, from)?;
-        let (column, row) = match movement {
-            GraphMove::Left | GraphMove::Right => self.neighbour(cell, movement)?,
-            GraphMove::Up => (cell.0, cell.1.checked_sub(1)?),
-            GraphMove::Down => (cell.0, cell.1 + 1),
+        let index = self.index_of(from)?;
+        let target = match movement {
+            GraphMove::Left | GraphMove::Right => self.neighbour(index, movement)?,
+            GraphMove::Up => index.checked_sub(1)?,
+            GraphMove::Down => index + 1,
         };
-        self.columns.get(column)?.get(row).map(|node| node.row.id.clone())
+        let same_column = self.step_of(target) == self.step_of(index);
+        (matches!(movement, GraphMove::Left | GraphMove::Right) || same_column)
+            .then(|| self.id_at(target))
+            .flatten()
     }
 
-    fn neighbour(&self, cell: GraphCell, movement: GraphMove) -> Option<GraphCell> {
+    fn neighbour(&self, index: usize, movement: GraphMove) -> Option<usize> {
         let rightward = movement == GraphMove::Right;
-        self.edges
+        let here = self.step_of(index)?;
+        self.scene
+            .scene
+            .edges
             .iter()
             .enumerate()
-            .filter(|(index, edge)| !edge.relates && self.scene.route(*index).is_some())
-            .filter_map(|(_, edge)| match rightward {
-                true => (edge.from == cell).then_some(edge.to),
-                false => (edge.to == cell).then_some(edge.from),
+            .filter(|(edge, link)| link.directed && self.scene.scene.route(*edge).is_some())
+            .filter_map(|(_, link)| match rightward {
+                true => (link.from == index).then_some(link.to),
+                false => (link.to == index).then_some(link.from),
             })
             .min_by_key(|target| {
-                let ahead = if rightward { target.0 >= cell.0 } else { target.0 <= cell.0 };
-                (!ahead, target.0.abs_diff(cell.0) + target.1.abs_diff(cell.1))
+                let step = self.step_of(*target).unwrap_or(here);
+                let ahead = if rightward { step >= here } else { step <= here };
+                (!ahead, step.abs_diff(here) + target.abs_diff(index))
             })
     }
 
-    fn build(snapshot: &MultiplanSnapshot, graph: &MultiplanGraphSnapshot) -> Result<Self> {
+    fn build(analysis: &MultiplanAnalysis, lens: &MultiplanLens) -> Result<Self> {
+        let graph = &analysis.graph;
         let critical = graph.critical_path.as_ref().filter(|path| path.minutes > 0);
         let key_of = |id: &str| {
             graph
@@ -578,15 +475,17 @@ impl MultiplanGraphView {
                 .map(|pr| pr.key.clone())
                 .ok_or_else(|| missing_pr_for(id))
         };
-        let steps = build_steps(graph);
-        let nodes = graph
-            .nodes
+        let scene = MultiplanScene::build(analysis, lens);
+        let nodes = scene
+            .cards
             .iter()
-            .zip(&steps)
-            .map(|(pr, step)| {
+            .map(|card| {
                 let on_path =
-                    critical.is_some_and(|path| path.pr_ids.iter().any(|id| id == &pr.id));
-                Ok((*step, MultiplanGraphNodeView { row: row_view(snapshot, &pr.id)?, on_path }))
+                    critical.is_some_and(|path| path.pr_ids.iter().any(|id| id == &card.pr_id));
+                Ok(MultiplanGraphNodeView {
+                    row: row_view(&analysis.snapshot, &card.pr_id)?,
+                    on_path,
+                })
             })
             .collect::<Result<Vec<_>>>()?;
         let path_line = critical
@@ -622,110 +521,29 @@ impl MultiplanGraphView {
                 Ok::<_, Error>(copy::multiplan_cycle(&edges.join(", ")))
             })
             .transpose()?;
-        let columns: Vec<StepColumn> = (0..steps.len())
-            .map(|step| {
-                nodes
-                    .iter()
-                    .filter(|(node_step, _)| *node_step == step)
-                    .map(|(_, node)| node.clone())
-                    .collect::<Vec<_>>()
-            })
-            .filter(|members| !members.is_empty())
-            .collect();
-        let tagged = graph
-            .blocking_edges
-            .iter()
-            .map(|edge| (edge, false))
-            .chain(graph.relates_edges.iter().map(|edge| (edge, true)));
-        let mut edges = Vec::new();
-        for (edge, relates) in tagged {
-            let cell = |id: &str| cell_of(&columns, id).ok_or_else(|| missing_pr_for(id));
-            edges.push(MultiplanEdgeView {
-                from: cell(&edge.from_pr_id)?,
-                to: cell(&edge.to_pr_id)?,
-                relates,
-                lit: !relates && on_critical_edge(critical, edge),
-            });
-        }
-        let rects: Vec<Rect> = columns
-            .iter()
-            .enumerate()
-            .flat_map(|(column, step)| (0..step.len()).map(move |row| cell_rect((column, row))))
-            .collect();
-        let ends: Vec<(usize, usize)> = edges
-            .iter()
-            .map(|edge| (flat_index(&columns, edge.from), flat_index(&columns, edge.to)))
-            .collect();
-        let routes = route_edges(&rects, &ends);
-        let scene_edges = edges
-            .iter()
-            .zip(&ends)
-            .map(|(edge, (from, to))| SceneEdge {
-                from: *from,
-                to: *to,
-                dash: edge.relates.then_some(theme::MULTIPLAN_RELATES_DASH_PX),
-                label: None,
-                pinned: None,
-                lit: edge.lit,
-                directed: !edge.relates,
-            })
-            .collect();
-        let frames = columns
-            .iter()
-            .enumerate()
-            .map(|(column, step)| SceneFrame {
-                rect: column_rect(column, 0.0, step.len()),
-                title: copy::multiplan_column_title(column + 1, step.len()),
-            })
-            .collect();
-        let scene =
-            Scene::new((0..rects.len()).collect(), rects, scene_edges, frames).with_routes(routes);
-        Ok(Self { columns, edges, scene, path_line, cycle_line })
+        Ok(Self { nodes, scene, path_line, cycle_line })
     }
 }
 
 impl MultiplanAnalysisView {
-    pub fn build(analysis: &MultiplanAnalysis) -> Result<Self> {
+    pub fn build(analysis: &MultiplanAnalysis, lens: &MultiplanLens) -> Result<Self> {
         let snapshot = &analysis.snapshot;
-        let board = analysis
-            .board
-            .iter()
-            .filter(|group| !group.pr_ids.is_empty())
-            .map(|group| {
-                let rows = group
-                    .pr_ids
-                    .iter()
-                    .map(|id| row_view(snapshot, id))
-                    .collect::<Result<Vec<_>>>()?;
-                let (_, action, tone) = bucket_style(group.bucket);
-                Ok(MultiplanBoardView {
-                    title: board_title(snapshot, group.bucket),
-                    action,
-                    tone,
-                    needs_you: needs_you_bucket(group.bucket),
-                    rows,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let next = analysis
-            .next
-            .iter()
-            .filter_map(|ranked| {
-                bucket_style(ranked.bucket).1.map(|action| next_view(snapshot, ranked, action))
-            })
-            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             id: snapshot.multiplan.id.clone(),
             title: snapshot.multiplan.title.clone(),
-            graph: MultiplanGraphView::build(snapshot, &analysis.graph)?,
+            graph: MultiplanGraphView::build(analysis, lens)?,
             totals: copy::multiplan_totals(
                 snapshot.prs.len(),
                 snapshot.multiplan.repository_ids.len(),
                 approved_count(snapshot),
             ),
-            board,
-            next,
+            source: analysis.clone(),
         })
+    }
+
+    fn with_lens(&mut self, lens: &MultiplanLens) -> Result<()> {
+        self.graph = MultiplanGraphView::build(&self.source, lens)?;
+        Ok(())
     }
 }
 
@@ -736,7 +554,7 @@ pub struct MultiplanTab {
     pub summary_load: MultiplanLoad,
     pub summary_retries: usize,
     summaries: BTreeMap<String, ProgrammeSummary>,
-    pub section: MultiplanSection,
+    pub lens: MultiplanLens,
     multiplans: Vec<Multiplan>,
     current: Option<String>,
     analysis: Option<MultiplanAnalysisView>,
@@ -755,12 +573,10 @@ pub struct MultiplanTab {
     nearby_query: String,
     pub(crate) popover: Option<MultiplanPopover>,
     pub(crate) goal_editing: bool,
-    repository_filter: Option<String>,
     window: WindowDraft,
     goal: String,
     stack_pick: StackPick,
     pub(crate) title: String,
-    query: String,
     graph_focus: Option<String>,
     pub canvas: PanZoom,
 }
@@ -773,7 +589,7 @@ impl Default for MultiplanTab {
             summary_load: MultiplanLoad::Idle,
             summary_retries: 0,
             summaries: BTreeMap::new(),
-            section: MultiplanSection::Overview,
+            lens: MultiplanLens::All,
             multiplans: Vec::new(),
             current: None,
             analysis: None,
@@ -792,12 +608,10 @@ impl Default for MultiplanTab {
             nearby_query: String::new(),
             popover: None,
             goal_editing: false,
-            repository_filter: None,
             window: WindowDraft::of(None),
             goal: String::new(),
             stack_pick: StackPick::default(),
             title: String::new(),
-            query: String::new(),
             graph_focus: None,
             canvas: PanZoom::with_fit_max(MULTIPLAN_FIT_MAX_SCALE),
         }
@@ -849,16 +663,51 @@ impl MultiplanTab {
         self.graph_focus = Some(next);
     }
 
+    pub fn walk_graph(&mut self, delta: isize) {
+        let Some(view) = self.analysis.as_ref() else {
+            return;
+        };
+        let Some(next) = self.graph_focus.as_deref().and_then(|from| view.graph.walk(from, delta))
+        else {
+            return;
+        };
+        if let Some(rect) = view.graph.rect_of(&next) {
+            self.canvas.reveal(rect);
+        }
+        self.graph_focus = Some(next);
+    }
+
+    fn known_lens(&self, analysis: &MultiplanAnalysis) -> MultiplanLens {
+        match &self.lens {
+            MultiplanLens::Repository(name)
+                if !analysis.graph.nodes.iter().any(|pr| &repository_label(pr).name == name) =>
+            {
+                MultiplanLens::All
+            }
+            lens => lens.clone(),
+        }
+    }
+
+    pub fn set_lens(&mut self, lens: MultiplanLens) -> Result<()> {
+        if let Some(view) = self.analysis.as_mut() {
+            view.with_lens(&lens)?;
+        }
+        self.lens = lens;
+        self.revalidate_graph_focus();
+        Ok(())
+    }
+
     pub fn end_graph_drag(&mut self) -> Option<String> {
         let click = self.canvas.end_drag()?;
         let graph = &self.analysis.as_ref()?.graph;
-        let slot = hit_test(&graph.scene.nodes, self.canvas.viewport().to_world(click))?;
+        let slot =
+            hit_test(graph.scene().nodes.as_slice(), self.canvas.viewport().to_world(click))?;
         graph.nodes().nth(slot).map(|node| node.row.id.clone())
     }
 
     pub fn settle_graph(&mut self, size: Point2) {
         if let Some(view) = self.analysis.as_ref() {
-            self.canvas.settle(&view.id, size, view.graph.scene.bounds);
+            self.canvas.settle(&view.id, size, view.graph.scene().bounds);
         }
     }
 
@@ -962,24 +811,14 @@ impl MultiplanTab {
         }
     }
 
-    pub fn repository_counts(&self) -> Vec<(MultiplanRepositoryLabel, usize)> {
-        let mut counts: Vec<(MultiplanRepositoryLabel, usize)> = Vec::new();
-        for row in self.analysis.iter().flat_map(|view| &view.board).flat_map(|group| &group.rows) {
-            match counts.iter_mut().find(|(label, _)| label.name == row.repository.name) {
-                Some((_, count)) => *count += 1,
-                None => counts.push((row.repository.clone(), 1)),
+    pub fn repositories(&self) -> Vec<MultiplanRepositoryLabel> {
+        let mut labels: Vec<MultiplanRepositoryLabel> = Vec::new();
+        for node in self.analysis.iter().flat_map(|view| view.graph.nodes()) {
+            if !labels.iter().any(|label| label.name == node.row.repository.name) {
+                labels.push(node.row.repository.clone());
             }
         }
-        counts
-    }
-
-    pub fn repository_filter(&self) -> Option<&str> {
-        self.repository_filter.as_deref()
-    }
-
-    pub fn toggle_repository_filter(&mut self, name: &str) {
-        let same = self.repository_filter.as_deref() == Some(name);
-        self.repository_filter = (!same).then(|| name.to_owned());
+        labels
     }
 
     pub fn toggle_window_enabled(&mut self) {
@@ -1079,10 +918,6 @@ impl MultiplanTab {
         self.nearby_selected.retain(|id| visible.contains(id));
     }
 
-    pub fn picked_pr(&self) -> Option<&str> {
-        self.approval_pr.as_deref()
-    }
-
     pub fn set_nearby(&mut self, nearby: Vec<MultiplanPr>) {
         self.nearby = nearby;
         self.nearby_loaded = true;
@@ -1131,40 +966,6 @@ impl MultiplanTab {
         self.snapshot.as_ref().and_then(|snapshot| snapshot.build_window.as_ref())
     }
 
-    pub fn query_is_empty(&self) -> bool {
-        self.query.is_empty()
-    }
-
-    pub fn set_query(&mut self, query: String) {
-        self.query = query;
-    }
-
-    fn row_visible(&self, row: &MultiplanRowView, needle: &str) -> bool {
-        row.matches(needle)
-            && self.repository_filter.as_deref().is_none_or(|name| row.repository.name == name)
-    }
-
-    pub fn visible_board(&self) -> Vec<MultiplanBoardView> {
-        let needle = self.query.trim().to_lowercase();
-        self.analysis
-            .iter()
-            .flat_map(|view| view.board.iter())
-            .filter_map(|group| {
-                let rows: Vec<_> = group
-                    .rows
-                    .iter()
-                    .filter(|row| self.row_visible(row, &needle))
-                    .cloned()
-                    .collect();
-                (!rows.is_empty()).then(|| MultiplanBoardView { rows, ..group.clone() })
-            })
-            .collect()
-    }
-
-    pub fn queue_total(&self) -> usize {
-        self.analysis.iter().flat_map(|view| &view.board).map(|group| group.rows.len()).sum()
-    }
-
     pub fn set_title(&mut self, title: String) {
         self.title = title;
     }
@@ -1207,14 +1008,11 @@ impl MultiplanTab {
     }
 
     pub fn neighbours(&self) -> Option<[(String, bool); 2]> {
-        let needle = self.query.trim().to_lowercase();
         let ids: Vec<&String> = self
             .analysis
             .iter()
-            .flat_map(|view| &view.board)
-            .flat_map(|group| &group.rows)
-            .filter(|row| self.row_visible(row, &needle))
-            .map(|row| &row.id)
+            .flat_map(|view| view.graph.nodes())
+            .map(|node| &node.row.id)
             .collect();
         let index = ids.iter().position(|id| self.approval_pr.as_ref() == Some(*id))?;
         let last = ids.len() - 1;
@@ -1328,14 +1126,14 @@ impl MultiplanTab {
         self.nearby.clear();
         self.nearby_selected.clear();
         self.nearby_loaded = false;
-        self.repository_filter = None;
         self.goal_editing = false;
         self.popover = None;
         self.reset_panel();
     }
 
     pub fn set_analysis(&mut self, analysis: &MultiplanAnalysis) -> Result<()> {
-        let view = MultiplanAnalysisView::build(analysis)?;
+        let lens = self.known_lens(analysis);
+        let view = MultiplanAnalysisView::build(analysis, &lens)?;
         if self.current.as_deref() != Some(view.id.as_str()) {
             return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
         }
@@ -1344,6 +1142,7 @@ impl MultiplanTab {
             return Ok(());
         }
         self.summaries.insert(view.id.clone(), ProgrammeSummary::of(analysis));
+        self.lens = lens;
         self.analysis = Some(view);
         self.revalidate_graph_focus();
         let current = &analysis.snapshot;
@@ -1356,8 +1155,6 @@ impl MultiplanTab {
             self.popover.take_if(|open| *open == MultiplanPopover::Window);
         }
         self.approval_pr.take_if(|id| !current.prs.iter().any(|pr| &pr.id == id));
-        let known = self.repository_counts();
-        self.repository_filter.take_if(|name| !known.iter().any(|(label, _)| &label.name == name));
         let advanced = previous.as_ref().is_none_or(|before| before.multiplan.revision != incoming);
         self.confirmed &= !advanced;
         self.open_pr_armed &= !advanced;

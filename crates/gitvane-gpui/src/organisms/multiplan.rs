@@ -12,14 +12,11 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_ADD_PREFIX, MULTIPLAN_ADD_PRS_ID, MULTIPLAN_ADD_SELECTED_ID,
-    MULTIPLAN_BOARD_SELECTOR, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR,
-    MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID,
-    MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_NEARBY_ROW_PREFIX,
-    MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NEXT_OPEN_PREFIX, MULTIPLAN_NEXT_SELECTOR,
-    MULTIPLAN_NODE_PREFIX, MULTIPLAN_OPEN_PREFIX, MULTIPLAN_REFRESH_ID,
-    MULTIPLAN_REPOSITORY_FILTER_PREFIX, MULTIPLAN_RETRY_ID, MULTIPLAN_SECTION_DEPENDENCIES_ID,
-    MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_SHOW_DEPENDENCIES_ID, MULTIPLAN_STACK_CANCEL_ID,
+    MULTIPLAN_ADD_PREFIX, MULTIPLAN_ADD_PRS_ID, MULTIPLAN_ADD_SELECTED_ID, MULTIPLAN_CREATE_ID,
+    MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID,
+    MULTIPLAN_GOAL_OPEN_ID, MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
+    MULTIPLAN_LENS_PREFIX, MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR,
+    MULTIPLAN_NODE_PREFIX, MULTIPLAN_REFRESH_ID, MULTIPLAN_RETRY_ID, MULTIPLAN_STACK_CANCEL_ID,
     MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
     MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
     MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX,
@@ -27,13 +24,13 @@ use crate::element_ids::{
     MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
-    CanvasBounds, MultiplanAction, MultiplanAnalysisView, MultiplanBoardView,
-    MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanPopover, MultiplanSection,
-    MultiplanTab, Rect, WindowField, stack_label,
+    CanvasBounds, DetailLevel, MultiplanAction, MultiplanAnalysisView, MultiplanGraphNodeView,
+    MultiplanGraphView, MultiplanLens, MultiplanLoad, MultiplanPopover, MultiplanTab, Rect,
+    WindowField, stack_label,
 };
 use crate::molecules::{
-    DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card,
-    multiplan_queue_row, panel_header, selectable_tab, step_circle,
+    DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card, panel_header,
+    selectable_tab, step_circle,
 };
 use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
 use crate::theme;
@@ -43,7 +40,6 @@ type Act = ActionHandler<MultiplanAction>;
 
 pub struct MultiplanHandlers<'a> {
     pub on_action: &'a Act,
-    pub search: &'a Entity<InputState>,
     pub nearby_search: &'a Entity<InputState>,
     pub canvas_bounds: &'a CanvasBounds,
     pub canvas_focus: &'a FocusHandle,
@@ -70,117 +66,6 @@ fn section(title: &'static str, count: Option<String>) -> Div {
         .p_3()
         .gap_2()
         .child(panel_header(title).p_0().children(count.map(count_badge)))
-}
-
-fn queue_group(
-    tab: &MultiplanTab,
-    graph: &MultiplanGraphView,
-    group: &MultiplanBoardView,
-    on: &Act,
-) -> Div {
-    v_flex()
-        .gap_1()
-        .child(
-            inline_row()
-                .child(badge(group.title.clone(), group.tone))
-                .child(count_badge(group.rows.len().to_string())),
-        )
-        .children(group.rows.iter().map(|row| {
-            multiplan_queue_row(
-                row,
-                graph.step_of(&row.id),
-                group.action,
-                (prefixed_id(MULTIPLAN_OPEN_PREFIX, &row.id), tab.picked_pr() == Some(&row.id)),
-                tap(on, MultiplanAction::Pick(row.id.clone())),
-            )
-        }))
-}
-
-fn work_queue(
-    tab: &MultiplanTab,
-    graph: &MultiplanGraphView,
-    search: &Entity<InputState>,
-    on: &Act,
-) -> Div {
-    let total = tab.queue_total();
-    let groups = tab.visible_board();
-    let matching: usize = groups.iter().map(|group| group.rows.len()).sum();
-    section(copy::MULTIPLAN_QUEUE, Some(copy::multiplan_matching(matching, total)))
-        .debug_selector(|| MULTIPLAN_BOARD_SELECTOR.to_owned())
-        .flex_1()
-        .child(div().w(px(theme::MULTIPLAN_SEARCH_WIDTH_PX)).child(input_field(search)))
-        .children((total > 0 && groups.is_empty()).then(|| muted_text(copy::MULTIPLAN_NO_MATCH)))
-        .children(groups.iter().map(|group| queue_group(tab, graph, group, on)))
-}
-
-fn do_next(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div {
-    let lead = view.next.first().map(|next| {
-        let id = &next.row.id;
-        v_flex()
-            .gap_2()
-            .child(
-                inline_row()
-                    .child(meta_text(next.row.repository.name.clone()))
-                    .child(meta_text(next.row.meta.clone())),
-            )
-            .child(SharedString::from(next.row.title.clone()))
-            .child(muted_text(next.why.clone()))
-            .child(div().flex().child(button(
-                ButtonKind::Primary,
-                prefixed_id(MULTIPLAN_NEXT_OPEN_PREFIX, id),
-                next.action,
-                press(tap(on, MultiplanAction::Pick(id.clone()))),
-            )))
-    });
-    let then = view.next.iter().skip(1).take(theme::MULTIPLAN_THEN_ROWS).map(|next| {
-        let id = &next.row.id;
-        multiplan_queue_row(
-            &next.row,
-            view.graph.step_of(id),
-            None,
-            (prefixed_id(MULTIPLAN_NEXT_OPEN_PREFIX, id), tab.picked_pr() == Some(id)),
-            tap(on, MultiplanAction::Pick(id.clone())),
-        )
-    });
-    section(copy::MULTIPLAN_NEXT, None)
-        .debug_selector(|| MULTIPLAN_NEXT_SELECTOR.to_owned())
-        .w(px(theme::MULTIPLAN_NEXT_WIDTH_PX))
-        .flex_none()
-        .children(view.next.is_empty().then(|| muted_text(copy::MULTIPLAN_NOTHING_NEXT)))
-        .children(lead)
-        .children((view.next.len() > 1).then(|| meta_text(copy::MULTIPLAN_THEN)))
-        .children(then)
-}
-
-fn critical_path(line: &str, on_show: ClickHandler) -> Div {
-    section(copy::MULTIPLAN_CRITICAL_PATH, None).child(muted_text(line.to_owned())).child(
-        div().flex().child(button(
-            ButtonKind::Ghost,
-            MULTIPLAN_SHOW_DEPENDENCIES_ID,
-            copy::MULTIPLAN_SHOW_DEPENDENCIES,
-            Some(on_show),
-        )),
-    )
-}
-
-fn repositories(tab: &MultiplanTab, on: &Act) -> Div {
-    let counts = tab.repository_counts();
-    section(copy::MULTIPLAN_REPOSITORIES, Some(counts.len().to_string())).children(
-        counts.into_iter().map(|(label, count)| {
-            let kind = if tab.repository_filter() == Some(label.name.as_str()) {
-                ButtonKind::Secondary
-            } else {
-                ButtonKind::Ghost
-            };
-            button(
-                kind,
-                prefixed_id(MULTIPLAN_REPOSITORY_FILTER_PREFIX, &label.name),
-                copy::multiplan_dotted(&label.name, &count.to_string()),
-                press(tap(on, MultiplanAction::RepositoryFilter(label.name.clone()))),
-            )
-            .when_some(label.path, |chip, path| chip.hint(path))
-        }),
-    )
 }
 
 fn goal_line(tab: &MultiplanTab, on: &Act) -> Div {
@@ -223,7 +108,7 @@ fn programme_page(
     on_stack: Option<ClickHandler>,
 ) -> Div {
     let on = handlers.on_action;
-    let empty = tab.section == MultiplanSection::Overview && view.graph.nodes().next().is_none();
+    let empty = view.graph.nodes().next().is_none() && tab.lens == MultiplanLens::All;
     let editor = (tab.popover == Some(MultiplanPopover::Window))
         .then(|| window_editor(tab, on).into_any_element());
     let add = |kind| add_popover(kind, tab, handlers.nearby_search, on);
@@ -248,7 +133,6 @@ fn programme_page(
                 .overflow_hidden()
                 .child(goal_line(tab, on)),
         )
-        .child(section_tabs(tab, on))
         .child(window_chip(
             tab,
             tap(on, MultiplanAction::Popover(MultiplanPopover::Window)),
@@ -266,50 +150,48 @@ fn programme_page(
                 tap(on, MultiplanAction::Refresh),
             ),
         ));
-    let body = match tab.section {
-        MultiplanSection::Overview if empty => empty_programme(on_stack.map(|on_stack| {
+    let body = if empty {
+        empty_programme(on_stack.map(|on_stack| {
             inline_row().child(add(ButtonKind::Primary)).child(stack_button(on_stack))
-        })),
-        MultiplanSection::Overview => div()
-            .flex()
-            .items_start()
-            .gap_3()
-            .child(work_queue(tab, &view.graph, handlers.search, on))
-            .child(
-                v_flex()
-                    .gap_3()
-                    .child(do_next(view, tab, on))
-                    .children(view.graph.path_line.as_deref().map(|line| {
-                        critical_path(
-                            line,
-                            tap(on, MultiplanAction::Section(MultiplanSection::Dependencies)),
-                        )
-                    }))
-                    .child(repositories(tab, on)),
-            ),
-        MultiplanSection::Dependencies => dependencies(
+        }))
+    } else {
+        v_flex().flex_1().gap_3().child(lens_tabs(tab, on)).child(dependencies(
             &view.graph,
             tab,
             handlers.canvas_bounds,
             handlers.canvas_focus,
             handlers.on_canvas,
-        ),
+        ))
     };
-    v_flex().gap_3().child(header).child(body)
+    v_flex().flex_1().gap_3().child(header).child(body)
 }
 
-fn graph_node(node: &MultiplanGraphNodeView, focused: bool, rect: Rect, scale: f32) -> Div {
+fn graph_node(
+    node: &MultiplanGraphNodeView,
+    focused: bool,
+    rect: Rect,
+    scale: f32,
+    detail: DetailLevel,
+) -> Div {
     let palette = theme::palette();
+    let (label, meta) = match detail {
+        DetailLevel::Far => (String::new(), String::new()),
+        DetailLevel::Mid | DetailLevel::Near => {
+            (node.row.title.clone(), node.row.repository.name.clone())
+        }
+    };
     flow_node_card(&FlowNodeCard {
         selector: prefixed_id(MULTIPLAN_NODE_PREFIX, &node.row.id),
         kind: &node.row.key,
-        label: &node.row.title,
-        meta: node.row.repository.name.clone(),
+        label: &label,
+        meta,
         accent: if node.on_path { palette.accent } else { palette.text_muted },
         bar: node.on_path,
         rect,
         selected: focused,
-        state: node.row.pills.first().map(|pill| (pill.tone, pill.label.as_str())),
+        state: (detail == DetailLevel::Near)
+            .then(|| node.row.pills.first().map(|pill| (pill.tone, pill.label.as_str())))
+            .flatten(),
         scale,
         label_lines: theme::MULTIPLAN_LABEL_LINES,
     })
@@ -354,9 +236,10 @@ fn dependencies(
     let scene = view.scene();
     let viewport = tab.canvas.viewport();
     let focus = tab.graph_focus();
+    let detail = DetailLevel::from_zoom(viewport.scale);
     let cards = visible_cards(scene, viewport, |slot, rect| {
         let node = view.nodes().nth(slot)?;
-        Some(graph_node(node, focus == Some(node.row.id.as_str()), rect, viewport.scale))
+        Some(graph_node(node, focus == Some(node.row.id.as_str()), rect, viewport.scale, detail))
     });
     let body = canvas_layers(viewport, scene, None, cards, bounds, on_canvas, false)
         .child(legend(view.path_line.as_deref()));
@@ -364,37 +247,42 @@ fn dependencies(
         .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
         .flex()
         .flex_col()
+        .flex_1()
         .gap_3()
         .children(view.nodes().next().is_none().then(|| muted_text(copy::MULTIPLAN_GRAPH_EMPTY)))
         .children(view.cycle_line.clone().map(|line| badge(line, BadgeTone::Danger)))
         .child(
             framed_canvas(focus_handle, bounds, body, on_canvas)
                 .min_w_0()
-                .h(px(theme::MULTIPLAN_GRAPH_HEIGHT_PX)),
+                .flex_1()
+                .min_h(px(theme::MULTIPLAN_GRAPH_HEIGHT_PX)),
         )
 }
 
-fn section_tabs(tab: &MultiplanTab, on: &Act) -> Div {
-    let sections = [
-        (
-            MultiplanSection::Overview,
-            MULTIPLAN_SECTION_OVERVIEW_ID,
-            copy::MULTIPLAN_SECTION_OVERVIEW,
-        ),
-        (
-            MultiplanSection::Dependencies,
-            MULTIPLAN_SECTION_DEPENDENCIES_ID,
-            copy::MULTIPLAN_SECTION_DEPENDENCIES,
-        ),
-    ];
-    div().flex().gap_2().children(sections.into_iter().map(|(section, id, label)| {
-        selectable_tab(
-            id.into(),
-            label,
-            tab.section == section,
-            tap(on, MultiplanAction::Section(section)),
-        )
-    }))
+fn lens_tabs(tab: &MultiplanTab, on: &Act) -> Div {
+    let fixed = [
+        (MultiplanLens::All, copy::MULTIPLAN_LENS_ALL),
+        (MultiplanLens::NeedsMe, copy::MULTIPLAN_LENS_NEEDS_ME),
+        (MultiplanLens::Blocked, copy::MULTIPLAN_LENS_BLOCKED),
+        (MultiplanLens::FailingCi, copy::MULTIPLAN_LENS_FAILING_CI),
+        (MultiplanLens::CriticalPath, copy::MULTIPLAN_LENS_CRITICAL_PATH),
+    ]
+    .map(|(lens, label)| (lens, label.to_owned(), None));
+    let repositories = tab
+        .repositories()
+        .into_iter()
+        .map(|label| (MultiplanLens::Repository(label.name.clone()), label.name, label.path));
+    div().flex().flex_wrap().gap_2().children(fixed.into_iter().chain(repositories).map(
+        |(lens, label, path)| {
+            button(
+                if tab.lens == lens { ButtonKind::Secondary } else { ButtonKind::Ghost },
+                prefixed_id(MULTIPLAN_LENS_PREFIX, &label),
+                label,
+                press(tap(on, MultiplanAction::Lens(lens))),
+            )
+            .when_some(path, |item, path| item.hint(path))
+        },
+    ))
 }
 
 fn create_form(tab: &MultiplanTab, on: &Act) -> Div {
@@ -668,6 +556,7 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                 .map(|_| skeleton_line(theme::MULTIPLAN_SKELETON_WIDTH_FRACTION)),
         ),
         MultiplanLoad::Loaded => v_flex()
+            .flex_1()
             .gap_3()
             .children(composing.then(|| {
                 let form = create_form(tab, on);
@@ -691,6 +580,7 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
         .debug_selector(|| MULTIPLAN_VIEW_SELECTOR.to_owned())
         .flex()
         .flex_col()
+        .flex_1()
         .gap_3()
         .child(body)
 }

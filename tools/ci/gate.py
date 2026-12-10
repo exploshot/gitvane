@@ -28,8 +28,11 @@ from urllib.parse import urlparse
 
 NIX_SOCKET = Path('/nix/var/nix/daemon-socket/socket')
 PROBE_DEFAULT_SECONDS = 120
-CONTAINER_INSPECT_FORMAT = '{{.State.Running}} {{.HostConfig.NetworkMode}} {{len .NetworkSettings.Networks}}'
+CONTAINER_INSPECT_FIELDS = ('{{.State.Running}}', '{{.HostConfig.NetworkMode}}', '{{len .NetworkSettings.Networks}}')
+CONTAINER_INSPECT_FORMAT = ' '.join(CONTAINER_INSPECT_FIELDS)
 NO_NETWORK_MODE = 'none'
+SHARED_NETWORK_PREFIX = 'container:'
+ENGINE_RESOLVE_NAME = 'registry.dagger.io'
 SILENCE_DEADLINE = contextvars.ContextVar('gate_silence_deadline', default=None)
 SILENCE_LOG = contextvars.ContextVar('gate_silence_log', default=None)
 SIGNAL_WAKEUP_FD = contextvars.ContextVar('gate_signal_wakeup_fd', default=None)
@@ -339,11 +342,23 @@ def engine_check(engine, docker_host, environment=None):
                 return f'Dagger engine unreachable at {engine} ({error}); recover: docker ps -a'
             if result.returncode:
                 return f'Dagger engine unreachable at {engine}; recover: docker ps -a'
-            running, network_mode, network_count = result.stdout.decode().split()
+            fields = result.stdout.decode().split()
+            if len(fields) != len(CONTAINER_INSPECT_FIELDS):
+                return f'Dagger engine inspect of {name} returned unexpected output {fields!r}; recover: docker inspect {name}'
+            running, network_mode, network_count = fields
             if running != 'true':
                 return f'Dagger engine unreachable at {engine}; recover: docker start {name}'
-            if network_mode == NO_NETWORK_MODE or network_count == '0':
-                return f'Dagger engine container {name} has no network at {engine}; recover: docker network connect bridge {name}'
+            if network_mode == NO_NETWORK_MODE:
+                return f'Dagger engine container {name} has network mode none at {engine}; recover: recreate the container with a network'
+            if network_count == '0' and not network_mode.startswith(SHARED_NETWORK_PREFIX):
+                return f'Dagger engine container {name} has no network attached at {engine}; recover: docker network connect bridge {name}'
+            try:
+                result = probe_command(
+                    ['docker', 'exec', name, 'nslookup', ENGINE_RESOLVE_NAME], environment)
+            except (OSError, subprocess.SubprocessError) as error:
+                return f'Dagger engine container {name} cannot resolve {ENGINE_RESOLVE_NAME} ({error}); recover: check the container DNS'
+            if result.returncode:
+                return f'Dagger engine container {name} cannot resolve {ENGINE_RESOLVE_NAME}; recover: check the container DNS'
         return None
     if parsed.scheme in {'tcp', 'http', 'https'}:
         try:

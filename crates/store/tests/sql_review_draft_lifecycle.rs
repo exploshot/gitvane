@@ -1,4 +1,4 @@
-use store::{AnchorState, ReviewDraftState, ReviewDraftVerdict};
+use store::{AnchorState, OutboxConflictReason, OutboxState, ReviewDraftVerdict};
 
 use crate::sql_support::{
     BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED, REVIEW_DRAFT_ID_SEED, draft_comment, open_store,
@@ -27,7 +27,7 @@ async fn a_discarded_review_draft_refuses_a_content_save() {
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     store.discard_review_draft(draft.id.clone(), DISCARDED_AT).await.expect("discard");
 
@@ -35,7 +35,10 @@ async fn a_discarded_review_draft_refuses_a_content_save() {
     assert!(refused.is_err());
 
     let stored = store.find_review_draft(draft.id.clone()).await.expect("draft lookup");
-    assert_eq!(stored.map(|record| record.state), Some(ReviewDraftState::Discarded));
+    assert_eq!(
+        stored.map(|record| record.state),
+        Some(OutboxState::Conflict(OutboxConflictReason::Discarded))
+    );
 }
 
 #[tokio::test]
@@ -44,26 +47,26 @@ async fn a_state_transition_rejects_a_mismatched_current_state() {
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
 
     let rejected = store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Submitting,
-            ReviewDraftState::Submitted,
+            OutboxState::Sending,
+            OutboxState::Sent,
             DISCARDED_AT,
         )
         .await;
     assert!(rejected.is_err());
     let unchanged = store.find_review_draft(draft.id.clone()).await.expect("draft lookup");
-    assert_eq!(unchanged.map(|record| record.state), Some(ReviewDraftState::Drafting));
+    assert_eq!(unchanged.map(|record| record.state), Some(OutboxState::Queued));
 
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             DISCARDED_AT,
         )
         .await
@@ -71,15 +74,15 @@ async fn a_state_transition_rejects_a_mismatched_current_state() {
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Submitting,
-            ReviewDraftState::Submitted,
+            OutboxState::Sending,
+            OutboxState::Sent,
             DISCARDED_AT + 1,
         )
         .await
         .expect("submitting to submitted");
 
     let submitted = store.find_review_draft(draft.id.clone()).await.expect("draft lookup");
-    assert_eq!(submitted.map(|record| record.state), Some(ReviewDraftState::Submitted));
+    assert_eq!(submitted.map(|record| record.state), Some(OutboxState::Sent));
 }
 
 #[tokio::test]
@@ -88,17 +91,20 @@ async fn discarding_a_draft_only_succeeds_from_drafting() {
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
 
     store.discard_review_draft(draft.id.clone(), DISCARDED_AT).await.expect("discard");
     let discarded = store.find_review_draft(draft.id.clone()).await.expect("draft lookup");
-    assert_eq!(discarded.map(|record| record.state), Some(ReviewDraftState::Discarded));
+    assert_eq!(
+        discarded.map(|record| record.state),
+        Some(OutboxState::Conflict(OutboxConflictReason::Discarded))
+    );
 
     let twice = store.discard_review_draft(draft.id.clone(), DISCARDED_AT + 1).await;
     assert!(twice.is_err());
 
-    let mut submitting = review_draft(&head, ReviewDraftState::Drafting);
+    let mut submitting = review_draft(&head, OutboxState::Queued);
     submitting.id = seeded_id(SECOND_DRAFT_SEED);
     store
         .save_review_draft(submitting.clone(), Vec::new())
@@ -107,8 +113,8 @@ async fn discarding_a_draft_only_succeeds_from_drafting() {
     store
         .transition_review_draft_state(
             submitting.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             DISCARDED_AT + 2,
         )
         .await
@@ -117,7 +123,7 @@ async fn discarding_a_draft_only_succeeds_from_drafting() {
     assert!(in_flight.is_err());
     let still_submitting =
         store.find_review_draft(submitting.id.clone()).await.expect("draft lookup");
-    assert_eq!(still_submitting.map(|record| record.state), Some(ReviewDraftState::Submitting));
+    assert_eq!(still_submitting.map(|record| record.state), Some(OutboxState::Sending));
 }
 
 #[tokio::test]
@@ -126,7 +132,7 @@ async fn a_draft_comment_can_be_deleted_by_identifier() {
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     let first = draft_comment(DRAFT_COMMENT_ID_SEED, &head);
     let second = draft_comment(SECOND_COMMENT_SEED, &head);
     store
@@ -160,7 +166,7 @@ async fn relocating_a_comment_moves_its_lines_and_marks_it_fresh() {
     let head = seeded_oid(HEAD_SEED);
     let stale_anchor = seeded_oid(STALE_ANCHOR_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     let comment = draft_comment(DRAFT_COMMENT_ID_SEED, &stale_anchor);
     store.save_review_draft(draft.clone(), vec![comment.clone()]).await.expect("draft written");
 
@@ -197,7 +203,7 @@ async fn a_review_draft_keeps_its_verdict_and_body_through_a_state_transition() 
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let mut draft = review_draft(&head, ReviewDraftState::Drafting);
+    let mut draft = review_draft(&head, OutboxState::Queued);
     draft.verdict = ReviewDraftVerdict::ChangesRequested;
     draft.body = "please tighten the bound".to_string();
     store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
@@ -205,8 +211,8 @@ async fn a_review_draft_keeps_its_verdict_and_body_through_a_state_transition() 
     store
         .transition_review_draft_state(
             seeded_id(REVIEW_DRAFT_ID_SEED).clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             DISCARDED_AT,
         )
         .await
@@ -217,7 +223,7 @@ async fn a_review_draft_keeps_its_verdict_and_body_through_a_state_transition() 
         .await
         .expect("draft lookup")
         .expect("draft present");
-    assert_eq!(stored.state, ReviewDraftState::Submitting);
+    assert_eq!(stored.state, OutboxState::Sending);
     assert_eq!(stored.verdict, ReviewDraftVerdict::ChangesRequested);
     assert_eq!(stored.body, "please tighten the bound");
 }
@@ -228,21 +234,21 @@ async fn a_content_save_against_a_submitting_draft_is_refused_and_body_is_unchan
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     let original_body = draft.body.clone();
     store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             DISCARDED_AT,
         )
         .await
         .expect("drafting to submitting");
 
     let mut stale_cached = draft.clone();
-    stale_cached.state = ReviewDraftState::Drafting;
+    stale_cached.state = OutboxState::Queued;
     stale_cached.body = MUTATED_STATE_BODY.to_string();
     stale_cached.updated_at = DISCARDED_AT + 1;
     let refused = store.save_review_draft(stale_cached.clone(), Vec::new()).await;
@@ -253,7 +259,7 @@ async fn a_content_save_against_a_submitting_draft_is_refused_and_body_is_unchan
         .await
         .expect("draft lookup")
         .expect("draft present");
-    assert_eq!(stored.state, ReviewDraftState::Submitting);
+    assert_eq!(stored.state, OutboxState::Sending);
     assert_eq!(stored.body, original_body);
 }
 
@@ -263,15 +269,15 @@ async fn an_unconfirmed_draft_refuses_content_autosave_and_keeps_its_comments() 
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     let original_body = draft.body.clone();
     let comment = draft_comment(DRAFT_COMMENT_ID_SEED, &head);
     store.save_review_draft(draft.clone(), vec![comment.clone()]).await.expect("draft written");
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             DISCARDED_AT,
         )
         .await
@@ -279,8 +285,8 @@ async fn an_unconfirmed_draft_refuses_content_autosave_and_keeps_its_comments() 
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Submitting,
-            ReviewDraftState::Unconfirmed,
+            OutboxState::Sending,
+            OutboxState::Uncertain,
             DISCARDED_AT + 1,
         )
         .await
@@ -288,14 +294,14 @@ async fn an_unconfirmed_draft_refuses_content_autosave_and_keeps_its_comments() 
 
     for attempt in 0..AUTOSAVE_ATTEMPTS {
         let mut repeated_autosave = draft.clone();
-        repeated_autosave.state = ReviewDraftState::Drafting;
+        repeated_autosave.state = OutboxState::Queued;
         repeated_autosave.body = format!("autosave attempt {attempt}");
         repeated_autosave.updated_at = DISCARDED_AT + 2 + attempt;
         let refused = store.save_review_draft(repeated_autosave.clone(), Vec::new()).await;
         assert!(refused.is_err());
     }
 
-    let expected_state = ReviewDraftState::Unconfirmed;
+    let expected_state = OutboxState::Uncertain;
     let stored = store
         .find_review_draft(draft.id.clone())
         .await
@@ -308,8 +314,8 @@ async fn an_unconfirmed_draft_refuses_content_autosave_and_keeps_its_comments() 
     let resubmit_attempt = store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             DISCARDED_AT + 10,
         )
         .await;
@@ -322,7 +328,7 @@ async fn a_create_carrying_a_non_drafting_state_stores_drafting() {
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Submitted);
+    let draft = review_draft(&head, OutboxState::Sent);
     store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
 
     let stored = store
@@ -330,7 +336,7 @@ async fn a_create_carrying_a_non_drafting_state_stores_drafting() {
         .await
         .expect("draft lookup")
         .expect("draft present");
-    assert_eq!(stored.state, ReviewDraftState::Drafting);
+    assert_eq!(stored.state, OutboxState::Queued);
 }
 
 #[tokio::test]
@@ -339,13 +345,13 @@ async fn an_unconfirmed_draft_can_be_confirmed_as_submitted() {
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             DISCARDED_AT,
         )
         .await
@@ -353,8 +359,8 @@ async fn an_unconfirmed_draft_can_be_confirmed_as_submitted() {
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Submitting,
-            ReviewDraftState::Unconfirmed,
+            OutboxState::Sending,
+            OutboxState::Uncertain,
             DISCARDED_AT + 1,
         )
         .await
@@ -370,7 +376,7 @@ async fn an_unconfirmed_draft_can_be_confirmed_as_submitted() {
         .await
         .expect("draft lookup")
         .expect("draft present");
-    assert_eq!(stored.state, ReviewDraftState::Submitted);
+    assert_eq!(stored.state, OutboxState::Sent);
 }
 
 #[tokio::test]
@@ -379,13 +385,13 @@ async fn an_unconfirmed_draft_can_be_reopened_to_drafting_for_a_deliberate_resub
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             DISCARDED_AT,
         )
         .await
@@ -393,8 +399,8 @@ async fn an_unconfirmed_draft_can_be_reopened_to_drafting_for_a_deliberate_resub
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Submitting,
-            ReviewDraftState::Unconfirmed,
+            OutboxState::Sending,
+            OutboxState::Uncertain,
             DISCARDED_AT + 1,
         )
         .await
@@ -410,13 +416,13 @@ async fn an_unconfirmed_draft_can_be_reopened_to_drafting_for_a_deliberate_resub
         .await
         .expect("draft lookup")
         .expect("draft present");
-    assert_eq!(stored.state, ReviewDraftState::Drafting);
+    assert_eq!(stored.state, OutboxState::Queued);
 
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             DISCARDED_AT + 3,
         )
         .await
@@ -429,7 +435,7 @@ async fn confirming_or_reopening_a_draft_that_is_not_unconfirmed_is_refused() {
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
 
     let confirm_attempt =
@@ -445,7 +451,7 @@ async fn confirming_or_reopening_a_draft_that_is_not_unconfirmed_is_refused() {
         .await
         .expect("draft lookup")
         .expect("draft present");
-    assert_eq!(stored.state, ReviewDraftState::Drafting);
+    assert_eq!(stored.state, OutboxState::Queued);
 }
 
 #[tokio::test]
@@ -454,14 +460,14 @@ async fn deleting_a_comment_on_a_submitting_draft_is_refused() {
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     let comment = draft_comment(DRAFT_COMMENT_ID_SEED, &head);
     store.save_review_draft(draft.clone(), vec![comment.clone()]).await.expect("draft written");
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             DISCARDED_AT,
         )
         .await
@@ -479,14 +485,14 @@ async fn relocating_a_comment_on_a_submitting_draft_is_refused() {
     let head = seeded_oid(HEAD_SEED);
     let stale_anchor = seeded_oid(STALE_ANCHOR_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     let comment = draft_comment(DRAFT_COMMENT_ID_SEED, &stale_anchor);
     store.save_review_draft(draft.clone(), vec![comment.clone()]).await.expect("draft written");
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             DISCARDED_AT,
         )
         .await
@@ -517,14 +523,14 @@ async fn conditional_relocation_refuses_a_submitting_draft() {
     let head = seeded_oid(HEAD_SEED);
     let stale_anchor = seeded_oid(STALE_ANCHOR_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     let comment = draft_comment(DRAFT_COMMENT_ID_SEED, &stale_anchor);
     store.save_review_draft(draft.clone(), vec![comment.clone()]).await.expect("draft written");
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             DISCARDED_AT,
         )
         .await
@@ -563,13 +569,13 @@ async fn appending_a_comment_to_a_submitting_draft_is_refused() {
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             DISCARDED_AT,
         )
         .await
@@ -591,11 +597,11 @@ async fn an_unconfirmed_draft_can_be_discarded_and_a_submitted_one_cannot() {
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let stuck = review_draft(&head, ReviewDraftState::Drafting);
+    let stuck = review_draft(&head, OutboxState::Queued);
     store.save_review_draft(stuck.clone(), Vec::new()).await.expect("draft written");
     for (expected, next, at) in [
-        (ReviewDraftState::Drafting, ReviewDraftState::Submitting, DISCARDED_AT),
-        (ReviewDraftState::Submitting, ReviewDraftState::Unconfirmed, DISCARDED_AT + 1),
+        (OutboxState::Queued, OutboxState::Sending, DISCARDED_AT),
+        (OutboxState::Sending, OutboxState::Uncertain, DISCARDED_AT + 1),
     ] {
         store
             .transition_review_draft_state(stuck.id.clone(), expected, next, at)
@@ -607,15 +613,17 @@ async fn an_unconfirmed_draft_can_be_discarded_and_a_submitted_one_cannot() {
         .await
         .expect("unconfirmed discarded");
     let discarded = store.find_review_draft(stuck.id.clone()).await.expect("draft lookup");
-    assert_eq!(discarded.map(|record| record.state), Some(ReviewDraftState::Discarded));
+    assert_eq!(
+        discarded.map(|record| record.state),
+        Some(OutboxState::Conflict(OutboxConflictReason::Discarded))
+    );
 
-    let mut landed = review_draft(&head, ReviewDraftState::Drafting);
+    let mut landed = review_draft(&head, OutboxState::Queued);
     landed.id = seeded_id(SECOND_DRAFT_SEED);
     store.save_review_draft(landed.clone(), Vec::new()).await.expect("second draft written");
-    for (expected, next) in [
-        (ReviewDraftState::Drafting, ReviewDraftState::Submitting),
-        (ReviewDraftState::Submitting, ReviewDraftState::Submitted),
-    ] {
+    for (expected, next) in
+        [(OutboxState::Queued, OutboxState::Sending), (OutboxState::Sending, OutboxState::Sent)]
+    {
         store
             .transition_review_draft_state(landed.id.clone(), expected, next, DISCARDED_AT + 3)
             .await
@@ -623,7 +631,7 @@ async fn an_unconfirmed_draft_can_be_discarded_and_a_submitted_one_cannot() {
     }
     assert!(store.discard_review_draft(landed.id.clone(), DISCARDED_AT + 4).await.is_err());
     let kept = store.find_review_draft(landed.id.clone()).await.expect("draft lookup");
-    assert_eq!(kept.map(|record| record.state), Some(ReviewDraftState::Submitted));
+    assert_eq!(kept.map(|record| record.state), Some(OutboxState::Sent));
 }
 
 #[tokio::test]
@@ -632,7 +640,7 @@ async fn beginning_a_submission_records_its_start_and_a_later_attempt_replaces_i
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     assert_eq!(
         store
@@ -654,8 +662,8 @@ async fn beginning_a_submission_records_its_start_and_a_later_attempt_replaces_i
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Submitting,
-            ReviewDraftState::Unconfirmed,
+            OutboxState::Sending,
+            OutboxState::Uncertain,
             DISCARDED_AT + 1,
         )
         .await
@@ -696,7 +704,7 @@ async fn a_missing_draft_row_is_not_found_while_a_null_start_is_none() {
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     assert_eq!(
         store

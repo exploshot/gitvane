@@ -1,4 +1,4 @@
-use store::{ReviewDraftState, StoredProviderKind};
+use store::{OutboxState, StoredProviderKind};
 
 use crate::sql_support::{
     DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
@@ -139,7 +139,7 @@ async fn a_review_draft_round_trips_with_its_comments() {
     let store = open_store(directory.path());
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     let comments =
         [draft_comment(DRAFT_COMMENT_ID_SEED, &head), draft_comment(SECOND_COMMENT_SEED, &head)];
 
@@ -157,7 +157,7 @@ async fn a_review_draft_round_trips_with_its_comments() {
         .expect("draft listing");
     assert_eq!(by_pull_request.len(), SINGLE_ROW);
     let by_state = store
-        .list_review_drafts_by_state(ReviewDraftState::Drafting)
+        .list_review_drafts_by_state(OutboxState::Queued)
         .await
         .expect("draft listing by state");
     assert_eq!(by_state.len(), SINGLE_ROW);

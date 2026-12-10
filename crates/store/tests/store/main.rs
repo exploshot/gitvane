@@ -73,6 +73,8 @@ mod multiplan;
 mod multiplan_goal_migration;
 #[path = "../multiplan_revisions.rs"]
 mod multiplan_revisions;
+#[path = "../outbox.rs"]
+mod outbox;
 #[cfg(unix)]
 #[path = "../owned_remote_data.rs"]
 mod owned_remote_data;

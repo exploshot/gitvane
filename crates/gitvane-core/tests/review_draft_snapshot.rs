@@ -17,10 +17,10 @@ use shared_types::review_draft_ipc::{
     SubmitReviewDraftRequest,
 };
 use store::{
-    CommitOid, CredentialReference, DiffSide, DraftCommentRecord, LocalDirectoryPath,
+    CommitOid, CredentialReference, DiffSide, DraftCommentRecord, LocalDirectoryPath, OutboxState,
     ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, PullRequestRecord,
     PullRequestState, RecordId, RepoRelativePath, RepositoryRecord, ReviewDraftRecord,
-    ReviewDraftState, ReviewDraftVerdict, StoredDeployment, StoredProviderKind,
+    ReviewDraftVerdict, StoredDeployment, StoredProviderKind,
 };
 
 const ORIGIN: &str = "https://github.com";
@@ -201,7 +201,7 @@ async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_tra
         worktree_id: None,
         base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
         head_oid: CommitOid::parse(HEAD_OID).expect("head oid"),
-        state: ReviewDraftState::Drafting,
+        state: OutboxState::Queued,
         verdict: ReviewDraftVerdict::Commented,
         body: INITIAL_BODY.to_owned(),
         updated_at: NOW,
@@ -302,7 +302,7 @@ async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_tra
         sql.find_review_draft(draft_id.clone()).await.expect("draft lookup").expect("draft");
     let persisted_comments = sql.list_draft_comments(draft_id).await.expect("comments lookup");
     assert!(persisted_comments.len() >= MIN_COMMENTS);
-    assert_eq!(persisted.state, ReviewDraftState::Submitted);
+    assert_eq!(persisted.state, OutboxState::Sent);
     assert_eq!(persisted.body, UPDATED_BODY);
     assert_eq!(submission.body, persisted.body);
     assert_eq!(submission.comments.len(), persisted_comments.len());
@@ -389,7 +389,7 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
         worktree_id: None,
         base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
         head_oid: CommitOid::parse(HEAD_OID).expect("head oid"),
-        state: ReviewDraftState::Drafting,
+        state: OutboxState::Queued,
         verdict: ReviewDraftVerdict::Commented,
         body: INITIAL_BODY.to_owned(),
         updated_at: NOW,

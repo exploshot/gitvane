@@ -6,9 +6,9 @@ use gitvane_core::review_drafts::{
 use providers::contract::time::Clock;
 use shared_errors::{Error, Result};
 use store::{
-    CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
-    ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId, RepositoryRecord,
-    ReviewDraftRecord, ReviewDraftState, ReviewDraftVerdict, StoredDeployment, StoredProviderKind,
+    CommitOid, CredentialReference, LocalDirectoryPath, OutboxState, ProviderAccountRecord,
+    ProviderHost, ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
+    RepositoryRecord, ReviewDraftRecord, ReviewDraftVerdict, StoredDeployment, StoredProviderKind,
 };
 
 const ORIGIN: &str = "https://github.com";
@@ -113,7 +113,7 @@ async fn anchor_reconciliation_without_relocations_does_not_read_the_clock() {
             worktree_id: None,
             base_oid: CommitOid::parse(&commit_oid).expect("base oid"),
             head_oid: CommitOid::parse(&commit_oid).expect("draft head oid"),
-            state: ReviewDraftState::Drafting,
+            state: OutboxState::Queued,
             verdict: ReviewDraftVerdict::Commented,
             body: String::new(),
             updated_at: NOW,

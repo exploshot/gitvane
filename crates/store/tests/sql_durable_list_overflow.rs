@@ -1,7 +1,7 @@
 use shared_errors::Error;
 use store::{
-    LocalDirectoryPath, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT,
-    RECORD_ID_LENGTH, REPOSITORY_LIST_LIMIT, REVIEW_DRAFT_LIST_LIMIT, RecordId, ReviewDraftState,
+    LocalDirectoryPath, OutboxState, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT,
+    RECORD_ID_LENGTH, REPOSITORY_LIST_LIMIT, REVIEW_DRAFT_LIST_LIMIT, RecordId,
     WORKTREE_LIST_LIMIT,
 };
 
@@ -132,7 +132,7 @@ async fn review_draft_lists_report_the_first_record_beyond_their_limit() {
     let store = open_store(directory.path());
     let head = seeded_oid(DRAFT_HEAD_SEED);
     seed_chain(&store, &head).await;
-    let mut record = review_draft(&head, ReviewDraftState::Drafting);
+    let mut record = review_draft(&head, OutboxState::Queued);
     let mut inserted = 0usize;
 
     for index in 0..REVIEW_DRAFT_LIST_LIMIT {
@@ -152,7 +152,7 @@ async fn review_draft_lists_report_the_first_record_beyond_their_limit() {
     );
     assert_eq!(
         store
-            .list_review_drafts_by_state(ReviewDraftState::Drafting)
+            .list_review_drafts_by_state(OutboxState::Queued)
             .await
             .expect("full state draft list")
             .len(),
@@ -171,7 +171,7 @@ async fn review_draft_lists_report_the_first_record_beyond_their_limit() {
         REVIEW_DRAFT_LIST_LIMIT,
     );
     assert_limit_error(
-        store.list_review_drafts_by_state(ReviewDraftState::Drafting).await,
+        store.list_review_drafts_by_state(OutboxState::Queued).await,
         "review_draft_list",
         REVIEW_DRAFT_LIST_LIMIT,
     );

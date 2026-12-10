@@ -284,7 +284,7 @@ class ShardedCargoTests(unittest.TestCase):
     def test_package_floor_is_the_pinned_population_less_the_skips(self):
         pinned = shards.lane_population.pinned_population('store', 'store_integration')
         self.assertGreater(pinned, 0)
-        self.assertLess(pinned, 1000)
+        self.assertLess(pinned, 2000)
         names = [f'module::test_{index}' for index in range(pinned)]
         item = binary('store', 'store_integration', names)
         self.assertEqual(shards.check_discovery([item], [item], 'package', []), pinned)

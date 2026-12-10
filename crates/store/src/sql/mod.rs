@@ -206,14 +206,14 @@ pub use types::{
     CREDENTIAL_REFERENCE_SCHEME, CommitOid, CredentialReference, DiffSide, LONG_OID_LENGTH,
     LocalDirectoryPath, MAX_PATH_BYTES, MAX_PROVIDER_HOST_BYTES,
     MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
-    ProviderHost, PullRequestInboxBucket, PullRequestInboxStatus, PullRequestProviderFailure,
-    PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState, PullRequestState,
-    PullRequestSyncFailure, PullRequestSyncStatus, RECORD_ID_BYTES, RECORD_ID_LENGTH, RecordId,
-    RepoRelativePath, ReviewDraftState, ReviewDraftVerdict, SHORT_OID_LENGTH, StoredDeployment,
-    StoredForeignStackTool, StoredProviderKind, StoredProviderRequestState,
-    StoredStackOperationKind, StoredStackOperationStateTag, StoredStackProvenanceTag,
-    StoredStackResolutionProvenance, StoredStackResolutionTier, StoredStackStepState,
-    WorktreePresence,
+    OutboxConflictReason, OutboxState, ProviderHost, PullRequestInboxBucket,
+    PullRequestInboxStatus, PullRequestProviderFailure, PullRequestReviewDecision,
+    PullRequestReviewerKind, PullRequestReviewerState, PullRequestState, PullRequestSyncFailure,
+    PullRequestSyncStatus, RECORD_ID_BYTES, RECORD_ID_LENGTH, RecordId, RepoRelativePath,
+    ReviewDraftVerdict, SHORT_OID_LENGTH, StoredDeployment, StoredForeignStackTool,
+    StoredProviderKind, StoredProviderRequestState, StoredStackOperationKind,
+    StoredStackOperationStateTag, StoredStackProvenanceTag, StoredStackResolutionProvenance,
+    StoredStackResolutionTier, StoredStackStepState, WorktreePresence,
 };
 pub(crate) use worker::payload_bytes_of;
 pub use worker::{

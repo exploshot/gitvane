@@ -1,7 +1,6 @@
 use shared_errors::Error;
 use store::{
-    AnchorState, MAX_DRAFT_COMMENTS_PER_DRAFT, RecordId, RepositoryProviderLinkOutcome,
-    ReviewDraftState,
+    AnchorState, MAX_DRAFT_COMMENTS_PER_DRAFT, OutboxState, RecordId, RepositoryProviderLinkOutcome,
 };
 
 use crate::sql_support::{
@@ -106,7 +105,7 @@ async fn advancing_a_head_stales_its_anchors_and_advances_its_drafting_reviews()
     let second_head = seeded_oid(SECOND_HEAD_SEED);
     seed_chain(&store, &first_head).await;
 
-    let draft = review_draft(&first_head, ReviewDraftState::Drafting);
+    let draft = review_draft(&first_head, OutboxState::Queued);
     let comments = [draft_comment(DRAFT_COMMENT_ID_SEED, &first_head)];
     let written =
         store.save_review_draft(draft.clone(), comments.to_vec()).await.expect("draft written");
@@ -156,13 +155,13 @@ async fn a_submitted_review_draft_is_not_advanced_by_a_head_reconciliation() {
     let second_head = seeded_oid(SECOND_HEAD_SEED);
     seed_chain(&store, &first_head).await;
 
-    let draft = review_draft(&first_head, ReviewDraftState::Drafting);
+    let draft = review_draft(&first_head, OutboxState::Queued);
     store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             BASE_TIMESTAMP + 1,
         )
         .await
@@ -170,8 +169,8 @@ async fn a_submitted_review_draft_is_not_advanced_by_a_head_reconciliation() {
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Submitting,
-            ReviewDraftState::Submitted,
+            OutboxState::Sending,
+            OutboxState::Sent,
             BASE_TIMESTAMP + 2,
         )
         .await
@@ -207,14 +206,14 @@ async fn a_submitted_review_drafts_comments_are_not_staled_by_a_head_reconciliat
     let second_head = seeded_oid(SECOND_HEAD_SEED);
     seed_chain(&store, &first_head).await;
 
-    let draft = review_draft(&first_head, ReviewDraftState::Drafting);
+    let draft = review_draft(&first_head, OutboxState::Queued);
     let comment = draft_comment(DRAFT_COMMENT_ID_SEED, &first_head);
     store.save_review_draft(draft.clone(), vec![comment.clone()]).await.expect("draft written");
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
+            OutboxState::Queued,
+            OutboxState::Sending,
             BASE_TIMESTAMP + 1,
         )
         .await
@@ -222,8 +221,8 @@ async fn a_submitted_review_drafts_comments_are_not_staled_by_a_head_reconciliat
     store
         .transition_review_draft_state(
             draft.id.clone(),
-            ReviewDraftState::Submitting,
-            ReviewDraftState::Submitted,
+            OutboxState::Sending,
+            OutboxState::Sent,
             BASE_TIMESTAMP + 2,
         )
         .await
@@ -258,7 +257,7 @@ async fn saving_a_review_draft_may_not_move_its_head_outside_the_reconcile_path(
     let second_head = seeded_oid(SECOND_HEAD_SEED);
     seed_chain(&store, &first_head).await;
 
-    let draft = review_draft(&first_head, ReviewDraftState::Drafting);
+    let draft = review_draft(&first_head, OutboxState::Queued);
     store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
 
     let mut moved = draft.clone();
@@ -286,7 +285,7 @@ async fn anchor_state_is_derived_from_the_draft_head_and_never_supplied() {
     let second_head = seeded_oid(SECOND_HEAD_SEED);
     seed_chain(&store, &first_head).await;
 
-    let draft = review_draft(&first_head, ReviewDraftState::Drafting);
+    let draft = review_draft(&first_head, OutboxState::Queued);
     let mut trailing = draft_comment(SECOND_COMMENT_SEED, &second_head);
     trailing.line_start = SECOND_COMMENT_LINE_START;
     trailing.line_end = SECOND_COMMENT_LINE_END;
@@ -309,7 +308,7 @@ async fn the_comment_ceiling_is_enforced_inside_the_writing_transaction() {
     let head = seeded_oid(FIRST_HEAD_SEED);
     seed_chain(&store, &head).await;
 
-    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    let draft = review_draft(&head, OutboxState::Queued);
     let over_ceiling =
         usize::try_from(MAX_DRAFT_COMMENTS_PER_DRAFT).expect("ceiling fits usize") + ONE_ROW;
     let comments: Vec<_> = (0..over_ceiling)

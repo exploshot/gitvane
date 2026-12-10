@@ -397,7 +397,7 @@ async fn review_tab_selected_resolution_refuses_to_move_an_unadmitted_provider_l
             worktree_id: None,
             base_oid: head_oid.clone(),
             head_oid,
-            state: store::ReviewDraftState::Drafting,
+            state: store::OutboxState::Queued,
             verdict: store::ReviewDraftVerdict::Commented,
             body: "fixture review body".to_owned(),
             updated_at: 1,

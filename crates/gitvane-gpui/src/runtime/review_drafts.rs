@@ -19,8 +19,9 @@ use gitvane_core::stack_journal::block_on;
 use providers::contract::time::SystemClock;
 use shared_errors::{Error, Result};
 use shared_types::WorkspaceReview;
+use shared_types::outbox::OutboxState;
 use shared_types::review_draft_ipc::{
-    AnchorContextHashRequest, AnchorStateDto, DraftCommentDto, ReviewDraftDto, ReviewDraftStateDto,
+    AnchorContextHashRequest, AnchorStateDto, DraftCommentDto, ReviewDraftDto,
     ReviewDraftVerdictDto, SaveReviewDraftRequest, SubmitReviewDraftRequest,
 };
 use workspace_runtime::blocking::run_blocking;
@@ -45,12 +46,8 @@ fn require_current_head(draft_head: &str, head: &str) -> Result<()> {
     if draft_head == head { Ok(()) } else { Err(refused(copy::REVIEW_DRAFT_HEAD_MOVED)) }
 }
 
-fn require_editable(state: ReviewDraftStateDto) -> Result<()> {
-    if state == ReviewDraftStateDto::Drafting {
-        Ok(())
-    } else {
-        Err(refused(copy::REVIEW_DRAFT_LOCKED))
-    }
+fn require_editable(state: OutboxState) -> Result<()> {
+    if state == OutboxState::Queued { Ok(()) } else { Err(refused(copy::REVIEW_DRAFT_LOCKED)) }
 }
 
 async fn anchored_comment(

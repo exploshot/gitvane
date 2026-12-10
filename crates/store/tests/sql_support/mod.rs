@@ -4,15 +4,15 @@ use shared_types::stack::STACK_SCHEMA_VERSION;
 use shared_types::{PrQuery, PrQueryState};
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
 use store::{
-    CommitOid, CredentialReference, DiffSide, DraftCommentRecord, LocalDirectoryPath,
+    CommitOid, CredentialReference, DiffSide, DraftCommentRecord, LocalDirectoryPath, OutboxState,
     ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord, PullRequestState,
     RECORD_ID_LENGTH, RecordId, RepoRelativePath, RepositoryRecord, ReviewDraftRecord,
-    ReviewDraftState, ReviewDraftVerdict, SHORT_OID_LENGTH, SavedPrViewRecord, SqlStore,
-    StackEdgeRecord, StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord,
-    StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
-    StackProvenanceRecord, StackRecord, StoredDeployment, StoredForeignStackTool,
-    StoredProviderKind, StoredStackOperationKind, StoredStackResolutionTier, StoredStackStepAction,
-    StoredStackStepState, WorktreePresence, WorktreeRecord,
+    ReviewDraftVerdict, SHORT_OID_LENGTH, SavedPrViewRecord, SqlStore, StackEdgeRecord,
+    StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
+    StackOperationStateRecord, StackOperationStepRecord, StackProvenanceRecord, StackRecord,
+    StoredDeployment, StoredForeignStackTool, StoredProviderKind, StoredStackOperationKind,
+    StoredStackResolutionTier, StoredStackStepAction, StoredStackStepState, WorktreePresence,
+    WorktreeRecord,
 };
 use tempfile::TempDir;
 
@@ -120,7 +120,7 @@ pub fn pull_request(head: &CommitOid) -> PullRequestRecord {
     }
 }
 
-pub fn review_draft(head: &CommitOid, state: ReviewDraftState) -> ReviewDraftRecord {
+pub fn review_draft(head: &CommitOid, state: OutboxState) -> ReviewDraftRecord {
     ReviewDraftRecord {
         id: seeded_id(REVIEW_DRAFT_ID_SEED),
         pull_request_id: seeded_id(PULL_REQUEST_ID_SEED),

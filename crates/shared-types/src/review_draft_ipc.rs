@@ -14,16 +14,6 @@ pub struct AnchorContextHashRequest {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum ReviewDraftStateDto {
-    Drafting,
-    Submitting,
-    Submitted,
-    Discarded,
-    Unconfirmed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub enum ReviewDraftVerdictDto {
     Approved,
     ChangesRequested,
@@ -64,7 +54,7 @@ pub struct ReviewDraftDto {
     pub worktree_id: Option<String>,
     pub base_oid: String,
     pub head_oid: String,
-    pub state: ReviewDraftStateDto,
+    pub state: crate::outbox::OutboxState,
     pub verdict: ReviewDraftVerdictDto,
     pub body: String,
     pub updated_at: i64,

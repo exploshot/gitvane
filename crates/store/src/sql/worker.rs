@@ -89,9 +89,9 @@ use crate::sql::stack_records::{
 use crate::sql::store;
 use crate::sql::subjects::STORE_SUBJECT;
 use crate::sql::types::{
-    AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, ProviderHost,
-    PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, ReviewDraftState,
-    StoredProviderKind, StoredStackStepState,
+    AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, OutboxState, ProviderHost,
+    PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, StoredProviderKind,
+    StoredStackStepState,
 };
 pub(crate) use payload::{PayloadBytes, payload_bytes_of};
 use shared_types::repository_configuration::RepositoryConfiguration;
@@ -2595,7 +2595,7 @@ impl SqlStore {
 
     pub async fn list_review_drafts_by_state(
         &self,
-        state: ReviewDraftState,
+        state: OutboxState,
     ) -> Result<Vec<ReviewDraftRecord>> {
         let durable = self.durable_handle();
         self.read(move || store::list_review_drafts_by_state(&durable.snapshot()?, state)).await
@@ -2625,8 +2625,8 @@ impl SqlStore {
     pub async fn transition_review_draft_state(
         &self,
         id: RecordId,
-        expected: ReviewDraftState,
-        next: ReviewDraftState,
+        expected: OutboxState,
+        next: OutboxState,
         updated_at: i64,
     ) -> Result<()> {
         let durable = self.durable_handle();
@@ -2652,8 +2652,8 @@ impl SqlStore {
             store::transition_review_draft_state(
                 &durable,
                 &id,
-                ReviewDraftState::Submitting,
-                ReviewDraftState::Unconfirmed,
+                OutboxState::Sending,
+                OutboxState::Uncertain,
                 recovered_at,
             )
         })

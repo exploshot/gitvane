@@ -11,11 +11,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
 use store::{
-    CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
-    ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
-    RepositoryProviderLinkOutcome, RepositoryRecord, ReviewDraftRecord, ReviewDraftState,
-    ReviewDraftVerdict, SqlStore, StoredDeployment, StoredProviderKind, WorktreePresence,
-    WorktreeRecord, open_app_sql_store,
+    CommitOid, CredentialReference, LocalDirectoryPath, OutboxState, ProviderAccountRecord,
+    ProviderHost, ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
+    RepositoryProviderLinkOutcome, RepositoryRecord, ReviewDraftRecord, ReviewDraftVerdict,
+    SqlStore, StoredDeployment, StoredProviderKind, WorktreePresence, WorktreeRecord,
+    open_app_sql_store,
 };
 use tempfile::TempDir;
 
@@ -1231,7 +1231,7 @@ async fn ungranted_link_relinks_the_only_live_matching_clone_and_rebinds_draft()
                 worktree_id: None,
                 base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
                 head_oid,
-                state: ReviewDraftState::Drafting,
+                state: OutboxState::Queued,
                 verdict: ReviewDraftVerdict::Pending,
                 body: "saved comment".to_string(),
                 updated_at: 1,
@@ -1382,7 +1382,7 @@ async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
         worktree_id: Some(old_worktrees[0].id.clone()),
         base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
         head_oid,
-        state: ReviewDraftState::Drafting,
+        state: OutboxState::Queued,
         verdict: ReviewDraftVerdict::Pending,
         body: "saved comment".to_string(),
         updated_at: 1,
@@ -1695,7 +1695,7 @@ async fn selected_resolution_preserves_missing_link_owned_outside_scope_and_its_
                 worktree_id: None,
                 base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
                 head_oid,
-                state: ReviewDraftState::Drafting,
+                state: OutboxState::Queued,
                 verdict: ReviewDraftVerdict::Pending,
                 body: "saved comment".to_string(),
                 updated_at: REVIEW_FIXTURE_TIMESTAMP,

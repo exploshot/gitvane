@@ -19,11 +19,11 @@ use shared_types::provider::{
 };
 use shared_types::{AnchorResolution, DiffSide, STACK_SCHEMA_VERSION};
 use store::{
-    CommitOid, CredentialReference, DraftCommentRecord, LocalDirectoryPath, ProviderAccountRecord,
-    ProviderHost, ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
-    RepoRelativePath, RepositoryRecord, ReviewDraftRecord, ReviewDraftState, ReviewDraftVerdict,
-    StackOperationRecord, StackOperationStateRecord, StackProvenanceRecord, StackRecord,
-    StoredDeployment, StoredProviderKind, StoredStackOperationKind,
+    CommitOid, CredentialReference, DraftCommentRecord, LocalDirectoryPath, OutboxState,
+    ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, PullRequestRecord,
+    PullRequestState, RecordId, RepoRelativePath, RepositoryRecord, ReviewDraftRecord,
+    ReviewDraftVerdict, StackOperationRecord, StackOperationStateRecord, StackProvenanceRecord,
+    StackRecord, StoredDeployment, StoredProviderKind, StoredStackOperationKind,
 };
 
 const HOST: &str = "git.example.test";
@@ -239,7 +239,7 @@ async fn deleted_draft_comment_is_not_reported_as_relocated() {
             worktree_id: None,
             base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
             head_oid: CommitOid::parse(HEAD_OID).expect("head oid"),
-            state: ReviewDraftState::Drafting,
+            state: OutboxState::Queued,
             verdict: ReviewDraftVerdict::Pending,
             body: "Review body".to_owned(),
             updated_at: INITIAL_TIMESTAMP,
@@ -334,7 +334,7 @@ async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
         worktree_id: None,
         base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
         head_oid: CommitOid::parse(HEAD_OID).expect("head oid"),
-        state: ReviewDraftState::Drafting,
+        state: OutboxState::Queued,
         verdict: ReviewDraftVerdict::Pending,
         body: "Review body".to_owned(),
         updated_at: INITIAL_TIMESTAMP,
@@ -464,7 +464,7 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
             worktree_id: None,
             base_oid: CommitOid::parse(&previous_head.to_string()).expect("base oid"),
             head_oid: CommitOid::parse(&target_head.to_string()).expect("target oid"),
-            state: ReviewDraftState::Drafting,
+            state: OutboxState::Queued,
             verdict: ReviewDraftVerdict::Pending,
             body: "Review body".to_owned(),
             updated_at: INITIAL_TIMESTAMP,

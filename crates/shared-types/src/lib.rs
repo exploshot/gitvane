@@ -110,6 +110,7 @@ pub mod repository_unavailable;
 pub use repository_insights::{
     MessageAvailability, MessageInsights, MessageUnavailableReason, MessageWarning, TicketPosition,
 };
+pub mod outbox;
 pub mod pull_request_issue_links;
 pub mod pull_request_snapshot;
 pub mod review_marks;
@@ -182,8 +183,8 @@ pub use pull_request_ipc::{
 pub use review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
     ReconcileReviewDraftAnchorsResponse, ReconcileReviewDraftSubmissionOutcome, ReviewDraftDto,
-    ReviewDraftReconciliationStatus, ReviewDraftStateDto, ReviewDraftVerdictDto,
-    SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
+    ReviewDraftReconciliationStatus, ReviewDraftVerdictDto, SaveReviewDraftRequest,
+    SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
 pub use saved_pr_view_ipc::{
     SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_MATCH_LIMIT, SavedPrViewDto, SavedPrViewInput,

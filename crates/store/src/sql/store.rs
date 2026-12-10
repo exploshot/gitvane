@@ -35,8 +35,8 @@ use crate::sql::repositories::saved_pr_view;
 use crate::sql::repositories::worktree;
 use crate::sql::subjects::REPOSITORY_PROVIDER_LINK_TABLE;
 use crate::sql::types::{
-    AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
-    ReviewDraftState, StoredProviderKind,
+    AnchorState, CommitOid, LocalDirectoryPath, OutboxConflictReason, OutboxState, ProviderHost,
+    PullRequestSyncFailure, RecordId, StoredProviderKind,
 };
 
 const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_repository_provider_link";
@@ -761,7 +761,7 @@ pub fn list_review_drafts_for_pull_request(
 
 pub fn list_review_drafts_by_state(
     snapshot: &Snapshot,
-    state: ReviewDraftState,
+    state: OutboxState,
 ) -> Result<Vec<ReviewDraftRecord>> {
     review_draft::list_by_state(snapshot, state)
 }
@@ -788,11 +788,22 @@ pub fn count_draft_comments(snapshot: &Snapshot, review_draft_id: &RecordId) -> 
     draft_comment::count_for_draft(snapshot, review_draft_id)
 }
 
+pub(crate) fn stage_review_draft_transition(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    id: &RecordId,
+    expected: OutboxState,
+    next: OutboxState,
+    updated_at: i64,
+) -> Result<()> {
+    review_draft::stage_transition_state(snapshot, writes, id, expected, next, updated_at)
+}
+
 pub(crate) fn transition_review_draft_state(
     engine: &DurableEngine,
     id: &RecordId,
-    expected: ReviewDraftState,
-    next: ReviewDraftState,
+    expected: OutboxState,
+    next: OutboxState,
     updated_at: i64,
 ) -> Result<()> {
     engine.commit_optimistic(|snapshot| {
@@ -861,7 +872,7 @@ pub(crate) fn discard_review_draft(
 ) -> Result<()> {
     engine.commit_optimistic(|snapshot| {
         let draft = review_draft::require_stored(snapshot, id)?.record;
-        if !matches!(draft.state, ReviewDraftState::Drafting | ReviewDraftState::Unconfirmed) {
+        if !matches!(draft.state, OutboxState::Queued | OutboxState::Uncertain) {
             return Err(Error::Validation { reason: format!("{DISCARD_STATE_CONFLICT}: {id}") });
         }
         let mut writes = WriteSet::new();
@@ -870,7 +881,7 @@ pub(crate) fn discard_review_draft(
             &mut writes,
             id,
             draft.state,
-            ReviewDraftState::Discarded,
+            OutboxState::Conflict(OutboxConflictReason::Discarded),
             discarded_at,
         )?;
         Ok((writes, ()))
@@ -886,8 +897,8 @@ pub(crate) fn confirm_review_draft_submission(
     transition_review_draft_state(
         engine,
         id,
-        ReviewDraftState::Unconfirmed,
-        ReviewDraftState::Submitted,
+        OutboxState::Uncertain,
+        OutboxState::Sent,
         confirmed_at,
     )
 }
@@ -900,8 +911,8 @@ pub(crate) fn reopen_unconfirmed_review_draft(
     transition_review_draft_state(
         engine,
         id,
-        ReviewDraftState::Unconfirmed,
-        ReviewDraftState::Drafting,
+        OutboxState::Uncertain,
+        OutboxState::Queued,
         reopened_at,
     )
 }

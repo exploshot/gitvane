@@ -45,6 +45,7 @@ fn fixture(agent_questions_enabled: bool) -> MultiplanSnapshot {
         stack_position: None,
         status: MultiplanPrStatus::WaitsYou,
         ci: MultiplanCiStatus::Unknown,
+        live_state: None,
         content_hash: hash('a'),
         steps: Vec::new(),
         verify_checks: Vec::new(),

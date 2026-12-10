@@ -3,6 +3,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 
+use crate::pull_request_ipc::{PrReviewDecision, PullRequestMergeability};
 use crate::repository_unavailable::RepositoryUnavailableReason;
 
 pub const MULTIPLAN_GOAL_MAX_CHARS: usize = 280;
@@ -198,6 +199,15 @@ pub struct MultiplanVerifyCheck {
     pub observed_at_ms: Option<i64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MultiplanPrLiveState {
+    pub review_decision: Option<PrReviewDecision>,
+    pub mergeable: Option<PullRequestMergeability>,
+    pub conflicts: Option<bool>,
+    pub fetched_at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanPr {
@@ -214,6 +224,7 @@ pub struct MultiplanPr {
     pub stack_position: Option<i64>,
     pub status: MultiplanPrStatus,
     pub ci: MultiplanCiStatus,
+    pub live_state: Option<MultiplanPrLiveState>,
     pub content_hash: String,
     pub steps: Vec<MultiplanStep>,
     pub verify_checks: Vec<MultiplanVerifyCheck>,

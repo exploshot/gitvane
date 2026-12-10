@@ -1030,6 +1030,7 @@ impl PrRow {
             stack_position: self.stack_position,
             status: status_from(&self.status)?,
             ci: ci_from(&self.ci)?,
+            live_state: None,
             content_hash: self.content_hash,
             steps: decode::<Vec<MultiplanStep>>(&self.steps_json)?,
             verify_checks: decode::<Vec<MultiplanVerifyCheck>>(&self.verify_checks_json)?,

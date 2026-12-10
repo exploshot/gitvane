@@ -20,6 +20,7 @@ use shared_types::multiplan::{
     MultiplanRepositoryState, MultiplanSnapshot, MultiplanUnavailableReason,
     MultiplanUnavailableRepository, MultiplanVerifyOutcome,
 };
+use shared_types::{PrReviewDecision, PullRequestMergeability};
 
 use crate::flow_execution::{self, FlowNodeRunner};
 use crate::flow_service::FlowService;
@@ -1296,6 +1297,10 @@ fn blocked_by_pr(
 fn failed(pr: &MultiplanPr) -> bool {
     pr.status == MultiplanPrStatus::NeedsFix
         || pr.ci == MultiplanCiStatus::Red
+        || pr.live_state.is_some_and(|live| {
+            live.review_decision == Some(PrReviewDecision::ChangesRequested)
+                || live.mergeable == Some(PullRequestMergeability::Conflicting)
+        })
         || pr.verify_checks.iter().any(|check| check.outcome == MultiplanVerifyOutcome::Failed)
 }
 

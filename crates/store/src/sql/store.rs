@@ -799,6 +799,16 @@ pub(crate) fn stage_review_draft_transition(
     review_draft::stage_transition_state(snapshot, writes, id, expected, next, updated_at)
 }
 
+pub(crate) fn stage_review_draft_begin_submission(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    id: &RecordId,
+    started_at: i64,
+) -> Result<()> {
+    review_draft::stage_begin_submission(snapshot, writes, id, started_at, Some(started_at))?;
+    Ok(())
+}
+
 pub(crate) fn transition_review_draft_state(
     engine: &DurableEngine,
     id: &RecordId,

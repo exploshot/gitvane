@@ -166,23 +166,34 @@ async fn a_transition_outside_the_table_is_refused_typed() {
     assert!(matches!(refused, Err(Error::OutboxTransitionRefused { .. })));
 }
 
-#[test]
-fn the_transition_table_has_no_exit_from_finished_states() {
-    let finished = [OutboxState::Sent, OutboxState::Conflict(OutboxConflictReason::Discarded)];
-    let targets = [
+fn all_states() -> Vec<OutboxState> {
+    vec![
         OutboxState::Queued,
         OutboxState::Sending,
         OutboxState::Uncertain,
         OutboxState::Sent,
         OutboxState::Conflict(OutboxConflictReason::HeadMoved),
-    ];
-    assert!(!finished.is_empty() && !targets.is_empty());
-    for from in finished {
-        assert!(from.is_finished());
-        for to in targets {
-            assert!(!from.can_transition_to(to));
+        OutboxState::Conflict(OutboxConflictReason::Rejected),
+        OutboxState::Conflict(OutboxConflictReason::Discarded),
+    ]
+}
+
+#[test]
+fn the_transition_table_has_no_exit_from_finished_states() {
+    let states = all_states();
+    let finished: Vec<OutboxState> =
+        states.iter().copied().filter(|state| state.is_finished()).collect();
+    assert!(!finished.is_empty() && finished.len() < states.len());
+    for from in &finished {
+        for to in &states {
+            assert!(!from.can_transition_to(*to));
         }
     }
+}
+
+#[test]
+fn an_uncertain_operation_cannot_resend_without_reconciling() {
+    assert!(!OutboxState::Uncertain.can_transition_to(OutboxState::Sending));
 }
 
 #[tokio::test]

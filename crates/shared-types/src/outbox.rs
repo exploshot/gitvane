@@ -29,7 +29,7 @@ impl OutboxState {
                 matches!(next, Self::Sent | Self::Uncertain | Self::Conflict(_))
             }
             Self::Uncertain => {
-                matches!(next, Self::Sending | Self::Sent | Self::Queued | Self::Conflict(_))
+                matches!(next, Self::Sent | Self::Queued | Self::Conflict(_))
             }
             Self::Conflict(OutboxConflictReason::Discarded) | Self::Sent => false,
             Self::Conflict(_) => {

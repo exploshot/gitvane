@@ -49,6 +49,7 @@ const modules = {
   '@dagger.io/dagger': { CacheSharingMode: { Locked: 'LOCKED' }, Container, Directory, dag, argument: noopDecorator, func: noopDecorator, object: noopDecorator },
   './failure-probe.js': {},
   './guest_image.js': {},
+  './nix_package.js': {},
   './sidecar_bundle.js': {},
   './resource-sizing.js': { sizeGate: () => ({ cargoJobs: 2 }) },
   './verify-lane-names.js': {},

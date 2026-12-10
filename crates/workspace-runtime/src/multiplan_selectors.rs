@@ -10,7 +10,8 @@ use store::{ProviderRepositoryRecord, PullRequestRecord, SqlStore};
 use crate::multiplan::analyse_multiplan;
 use crate::multiplan_actions::commit;
 use crate::multiplan_imports::{
-    included, open_provider_pull_requests, provider_identity, refresh_provider_facts,
+    OpenPullRequestScan, included, open_provider_pull_requests, provider_identity,
+    refresh_provider_facts,
 };
 use crate::multiplan_questions::{
     MAX_OPTION_BYTES, MAX_PROPOSAL_CANDIDATES, add_selector_proposal, answered_selector_choice,
@@ -21,6 +22,7 @@ const PATTERN_WILDCARD: char = '*';
 
 struct Candidate {
     key: String,
+    label: String,
     identity: ProviderPrIdentity,
 }
 
@@ -64,6 +66,7 @@ fn candidate(repository: &ProviderRepositoryRecord, record: &PullRequestRecord) 
             repository.full_path,
             record.number
         ),
+        label: format!("{}#{}", repository.full_path, record.number),
         identity: provider_identity(repository, record),
     }
 }
@@ -103,22 +106,21 @@ fn attach(snapshot: &mut MultiplanSnapshot, pr_index: usize, identity: ProviderP
     withdraw_selector_proposals(snapshot, &pr_id);
 }
 
-fn apply_selectors(
-    snapshot: &mut MultiplanSnapshot,
-    open: &[(ProviderRepositoryRecord, PullRequestRecord)],
-) -> Result<()> {
+fn apply_selectors(snapshot: &mut MultiplanSnapshot, scan: &OpenPullRequestScan) -> Result<()> {
     for index in 0..snapshot.prs.len() {
         let pr = &snapshot.prs[index];
-        if !has_selectors(pr) {
+        if !has_selectors(pr)
+            || selectors(pr).iter().any(|selector| scan.unusable.contains(&selector.repository))
+        {
             continue;
         }
         let pr_id = pr.id.clone();
-        let candidates = matching_candidates(snapshot, pr, open);
-        let keys: Vec<String> = candidates
-            .iter()
-            .take(MAX_PROPOSAL_CANDIDATES)
-            .map(|entry| entry.key.clone())
-            .collect();
+        let candidates = matching_candidates(snapshot, pr, &scan.open);
+        if candidates.len() > MAX_PROPOSAL_CANDIDATES {
+            return Err(refused(MultiplanRejection::SelectorTooBroad));
+        }
+        let keys: Vec<String> = candidates.iter().map(|entry| entry.key.clone()).collect();
+        let labels: Vec<String> = candidates.iter().map(|entry| entry.label.clone()).collect();
         match candidates.len() {
             0 => withdraw_selector_proposals(snapshot, &pr_id),
             1 => {
@@ -127,12 +129,10 @@ fn apply_selectors(
                 attach(snapshot, index, only.identity);
             }
             _ => {
-                let chosen = answered_selector_choice(snapshot, &pr_id, &keys)?.map(str::to_owned);
-                match chosen
-                    .and_then(|label| candidates.into_iter().find(|entry| entry.key == label))
-                {
+                let chosen = answered_selector_choice(snapshot, &pr_id, &keys)?;
+                match chosen.and_then(|position| candidates.into_iter().nth(position)) {
                     Some(entry) => attach(snapshot, index, entry.identity),
-                    None => add_selector_proposal(snapshot, &pr_id, &keys)?,
+                    None => add_selector_proposal(snapshot, &pr_id, &keys, &labels)?,
                 }
             }
         }
@@ -149,8 +149,8 @@ pub async fn refresh(
         .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
     let mut snapshot = stored.clone();
     if snapshot.prs.iter().any(has_selectors) {
-        let open = open_provider_pull_requests(store, &snapshot).await?;
-        apply_selectors(&mut snapshot, &open)?;
+        let scan = open_provider_pull_requests(store, &snapshot).await?;
+        apply_selectors(&mut snapshot, &scan)?;
     }
     refresh_provider_facts(store, &mut snapshot).await?;
     store::refresh_multiplan_content_hashes(&mut snapshot)?;

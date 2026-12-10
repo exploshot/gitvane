@@ -183,3 +183,47 @@ async fn answered_proposal_attaches_and_later_refresh_saves() {
         attached.questions.iter().all(|question| question.state != MultiplanQuestionState::Open)
     );
 }
+
+#[tokio::test]
+async fn incomplete_cache_keeps_answered_proposal_and_never_attaches() {
+    let (_directory, store, _repository, provider) = cached_provider_fixture(None, true).await;
+    ingest_second_match(&store, &provider).await;
+    let snapshot = selector_snapshot(&store);
+    let id = snapshot.multiplan.id.clone();
+    refresh(&store, &id, 5).await.expect("refresh");
+    let proposed = load_multiplan(&store, &id).expect("load").expect("multiplan");
+    let question = proposed.questions[0].clone();
+    let decline = question.options.last().expect("decline option");
+    answer_question(
+        &store,
+        MultiplanAnswerRequest {
+            multiplan_id: id.clone(),
+            pr_id: question.pr_id.clone(),
+            question_id: question.id.clone(),
+            option_id: decline.id.clone(),
+            note: None,
+            expected_revision: proposed.multiplan.revision,
+            expected_question_hash: question.content_hash.clone(),
+        },
+        LOCAL_DECISION_ACTOR,
+        6,
+    )
+    .expect("answer");
+    let answered_revision = revision(&store, &id);
+    store
+        .begin_pull_request_refresh(
+            store::PullRequestSyncScope {
+                provider_account_id: provider.provider_account_id.clone(),
+                provider_repository_id: provider.id.clone(),
+            },
+            7,
+        )
+        .await
+        .expect("begin refresh");
+    refresh(&store, &id, 8).await.expect("refresh with incomplete cache");
+    let stored = load_multiplan(&store, &id).expect("load").expect("multiplan");
+    assert!(matches!(stored.prs[0].source, MultiplanPrSource::Local { .. }));
+    assert_eq!(stored.decisions.len(), 1);
+    assert_eq!(stored.questions[0].state, MultiplanQuestionState::Answered);
+    assert_eq!(stored.multiplan.revision, answered_revision);
+}

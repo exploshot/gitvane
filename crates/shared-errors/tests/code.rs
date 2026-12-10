@@ -321,6 +321,11 @@ fn multiplan_rejections_have_distinct_registered_codes_and_classes() {
             "multiplan_invalid_question",
             ErrorClass::InvalidInput,
         ),
+        (
+            MultiplanRejection::SelectorTooBroad,
+            "multiplan_selector_too_broad",
+            ErrorClass::InvalidInput,
+        ),
         (MultiplanRejection::InvalidOption, "multiplan_invalid_option", ErrorClass::InvalidInput),
         (MultiplanRejection::InvalidState, "multiplan_invalid_state", ErrorClass::Conflict),
         (

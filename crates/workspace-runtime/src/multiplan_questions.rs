@@ -497,6 +497,7 @@ pub(crate) fn add_selector_proposal(
     snapshot: &mut MultiplanSnapshot,
     pr_id: &str,
     candidate_keys: &[String],
+    candidate_labels: &[String],
 ) -> Result<()> {
     let id = selector_proposal_id(pr_id, candidate_keys)?;
     withdraw_other_selector_proposals(snapshot, pr_id, Some(&id));
@@ -506,7 +507,7 @@ pub(crate) fn add_selector_proposal(
         }
         return Ok(());
     }
-    let mut labels: Vec<&str> = candidate_keys.iter().map(String::as_str).collect();
+    let mut labels: Vec<&str> = candidate_labels.iter().map(String::as_str).collect();
     labels.push(SELECTOR_DECLINE_OPTION);
     rule_question(
         snapshot,
@@ -549,7 +550,7 @@ pub(crate) fn answered_selector_choice<'a>(
     snapshot: &'a MultiplanSnapshot,
     pr_id: &str,
     candidate_keys: &[String],
-) -> Result<Option<&'a str>> {
+) -> Result<Option<usize>> {
     let id = selector_proposal_id(pr_id, candidate_keys)?;
     let Some(question) = snapshot
         .questions
@@ -562,11 +563,7 @@ pub(crate) fn answered_selector_choice<'a>(
     else {
         return Ok(None);
     };
-    Ok(question
-        .options
-        .iter()
-        .find(|option| option.id == decision.option_id)
-        .map(|option| option.label.as_str()))
+    Ok(question.options.iter().position(|option| option.id == decision.option_id))
 }
 
 pub fn propose_agent_question(

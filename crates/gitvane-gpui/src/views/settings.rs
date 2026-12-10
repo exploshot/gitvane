@@ -39,7 +39,7 @@ use crate::element_ids::{
     SETTINGS_MANAGED_RETRY_ID, SETTINGS_OPEN_FILE_ID, SETTINGS_UNAVAILABLE_SELECTOR,
     SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
-use crate::jobs::{BackgroundJobs, spawn_tracked, track};
+use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
@@ -438,10 +438,11 @@ impl SettingsView {
         };
         let messages = self.messages.clone();
         let connection_id = tracker.connection_id.clone();
-        spawn_tracked(
+        spawn_tracked_with(
             self.jobs.clone(),
             messages.clone(),
             None,
+            JobTracking::finished(),
             backend.tracker_email(tracker),
             cx,
             move |view, loaded, cx| {

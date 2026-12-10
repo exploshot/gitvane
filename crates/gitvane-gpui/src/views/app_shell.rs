@@ -21,7 +21,7 @@ use crate::copy;
 use crate::element_ids::{
     KEY_ENTER, KEY_ESCAPE, SHELL_STAGE_SELECTOR, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID,
 };
-use crate::jobs::{spawn_tracked, track};
+use crate::jobs::{JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction, deliver_from_task,
@@ -890,10 +890,11 @@ impl AppShell {
         };
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
-        spawn_tracked(
+        spawn_tracked_with(
             jobs,
             messages,
             Some(copy::JOB_LOADING_LOCAL_PRS),
+            JobTracking::finished(),
             work,
             cx,
             move |shell, outcome, cx| {

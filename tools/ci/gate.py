@@ -33,7 +33,7 @@ CONTAINER_INSPECT_FORMAT = ' '.join(CONTAINER_INSPECT_FIELDS)
 NO_NETWORK_MODE = 'none'
 SHARED_NETWORK_PREFIX = 'container:'
 ENGINE_RESOLVE_NAME = 'registry.dagger.io'
-ENGINE_RESOLVER = 'nslookup'
+ENGINE_RESOLVER = ('getent', 'hosts', ENGINE_RESOLVE_NAME)
 EXEC_UNAVAILABLE_STATUSES = (126, 127)
 SILENCE_DEADLINE = contextvars.ContextVar('gate_silence_deadline', default=None)
 SILENCE_LOG = contextvars.ContextVar('gate_silence_log', default=None)
@@ -356,11 +356,11 @@ def engine_check(engine, docker_host, environment=None):
                 return f'Dagger engine container {name} has no network attached at {engine}; recover: docker network connect bridge {name}'
             try:
                 result = probe_command(
-                    ['docker', 'exec', name, ENGINE_RESOLVER, ENGINE_RESOLVE_NAME], environment)
+                    ['docker', 'exec', name, *ENGINE_RESOLVER], environment)
             except (OSError, subprocess.SubprocessError) as error:
                 return f'Dagger engine container {name} cannot resolve {ENGINE_RESOLVE_NAME} ({error}); recover: check the container DNS'
             if result.returncode in EXEC_UNAVAILABLE_STATUSES:
-                return f'Dagger engine container {name} cannot run {ENGINE_RESOLVER} (exit {result.returncode}: {result.stderr.decode().strip()}); recover: docker exec {name} which {ENGINE_RESOLVER}'
+                return f'Dagger engine container {name} cannot run {ENGINE_RESOLVER[0]} (exit {result.returncode}: {result.stderr.decode().strip()}); recover: docker exec {name} which {ENGINE_RESOLVER[0]}'
             if result.returncode:
                 return f'Dagger engine container {name} cannot resolve {ENGINE_RESOLVE_NAME} ({result.stderr.decode().strip()}); recover: check the container DNS'
         return None

@@ -1523,7 +1523,7 @@ class GateSupervisorTests(unittest.TestCase):
         with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
             with mock.patch.object(gate, 'probe_command', side_effect=results):
                 failure = gate.engine_check('docker-container://engine', '')
-        self.assertIn(f'cannot run {gate.ENGINE_RESOLVER}', failure)
+        self.assertIn(f'cannot run {gate.ENGINE_RESOLVER[0]}', failure)
         self.assertIn('executable file not found', failure)
         self.assertNotIn('cannot resolve', failure)
 

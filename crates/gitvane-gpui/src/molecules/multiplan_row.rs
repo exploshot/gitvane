@@ -4,8 +4,8 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb, transparent_black};
 
 use crate::atoms::{
-    Avatar, BadgeTone, ClickHandler, TooltipExt, avatar, badge, inline_row, meta_text, press,
-    pressable, secondary_button, selected_wash, status_dot,
+    Avatar, ClickHandler, TooltipExt, avatar, inline_row, meta_text, press, pressable,
+    secondary_button, selected_wash, status_dot,
 };
 use crate::element_ids::{MULTIPLAN_ROW_ID_SUFFIX, multiplan_row_selector};
 use crate::model::MultiplanRowView;
@@ -41,19 +41,19 @@ pub fn multiplan_queue_row(
         .gap_2()
         .children(step.map(step_circle))
         .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(SharedString::from(row.title.clone()))
-                .child(meta_text(row.meta.clone())),
-        )
-        .child(badge(row.repository.name.clone(), BadgeTone::Neutral).flex_none())
-        .children(row.pills.first().map(|pill| {
-            inline_row()
-                .flex_none()
-                .child(status_dot(pill.tone.color()))
-                .child(meta_text(pill.label.clone()))
-        }));
+            v_flex().flex_1().min_w_0().child(SharedString::from(row.title.clone())).child(
+                inline_row()
+                    .flex_wrap()
+                    .child(meta_text(row.repository.name.clone()))
+                    .child(meta_text(row.meta.clone()))
+                    .children(row.pills.first().map(|pill| {
+                        inline_row()
+                            .flex_none()
+                            .child(status_dot(pill.tone.color()))
+                            .child(meta_text(pill.label.clone()))
+                    })),
+            ),
+        );
     pressable(
         selected_wash(
             div().min_h(px(theme::MULTIPLAN_QUEUE_ROW_HEIGHT_PX)).flex().items_center().gap_2(),

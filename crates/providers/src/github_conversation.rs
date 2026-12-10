@@ -27,7 +27,6 @@ const MAX_CONVERSATION_PAGES: usize = 100;
 const THREADS_SUBJECT: &str = "review threads";
 const THREAD_COMMENTS_SUBJECT: &str = "review thread comments";
 const CONVERSATION_PAGES_SUBJECT: &str = "conversation pages";
-const LAST_EDITED_FIELD: &str = "lastEditedAt";
 const THREAD_NODE_FIELD: &str = "thread";
 const PENDING_REVIEW_FIELD: &str = "pending review";
 
@@ -43,39 +42,11 @@ pub struct GithubConversation {
     pub issue_comments: Vec<GithubReviewComment>,
 }
 
-fn changed_threads(
-    threads: Vec<GithubReviewThread>,
-    since: &Timestamp,
-) -> Result<Vec<GithubReviewThread>> {
-    let mut changed = Vec::new();
-    for thread in threads {
-        if thread_changed_since(&thread, since)? {
-            changed.push(thread);
-        }
-    }
-    Ok(changed)
-}
-
-fn thread_changed_since(thread: &GithubReviewThread, since: &Timestamp) -> Result<bool> {
-    for comment in &thread.comments {
-        if comment.comment.created_at > *since {
-            return Ok(true);
-        }
-        if let Some(edited) = &comment.detail.last_edited_at
-            && Timestamp::parse(edited, LAST_EDITED_FIELD)? > *since
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 impl GithubAdapter {
     pub async fn conversation(
         &self,
         repository: &RepositoryIdentity,
         number: u64,
-        since: Option<&Timestamp>,
     ) -> Result<GithubConversation> {
         let base = self.repository_path(repository).await?;
         let number_segment = positive_number(number)?;
@@ -88,10 +59,6 @@ impl GithubAdapter {
             self.collect_pages(&reviews_path, parse_review),
             self.collect_pages(&issue_path, parse_issue_comment),
         )?;
-        let threads = match since {
-            Some(since) => changed_threads(threads, since)?,
-            None => threads,
-        };
         let (pending, reviews): (Vec<_>, Vec<_>) =
             reviews.into_iter().partition(|review| review.verdict == ReviewVerdict::Pending);
         let mut pending = pending.into_iter();

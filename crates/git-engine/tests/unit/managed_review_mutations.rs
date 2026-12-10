@@ -24,6 +24,7 @@ impl Fixture {
             base: Oid::from_str("1111111111111111111111111111111111111111").unwrap(),
             head: Oid::from_str("1111111111111111111111111111111111111111").unwrap(),
             head_ref: "refs/pull/7/head".to_owned(),
+            range_commits: 0,
         };
         let repo = open_or_init(&directory, &path, &request).unwrap();
         let blob = repo.blob(b"fixture\n").unwrap();

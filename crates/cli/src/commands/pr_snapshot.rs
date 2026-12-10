@@ -1,12 +1,20 @@
-use gitvane_core::cli_provider::LinkedAccount;
+use std::sync::Arc;
+
+use gitvane_core::cli_provider::{HeadlessConnection, LinkedAccount};
 use gitvane_core::pull_request_snapshots::{
-    list_snapshot_manifests_impl, pin_pull_request_impl, read_snapshot_manifest_impl,
-    unpin_pull_request_impl,
+    SnapshotSyncTarget, snapshot_key, sync_pull_request_impl,
 };
+use providers::contract::time::{Clock, SystemClock};
 use shared_errors::Error;
 use shared_types::pull_request_snapshot::PullRequestSnapshotStatus;
+use workspace_runtime::pull_request_snapshot::{
+    list_pull_request_snapshots, pin_pull_request_snapshot, read_pull_request_snapshot,
+    unpin_pull_request_snapshot,
+};
 
+use crate::data_dir;
 use crate::reply::{Failure, Output};
+use crate::target::Local;
 
 const PIN_COMMAND: &str = "pr.pin";
 const UNPIN_COMMAND: &str = "pr.unpin";
@@ -43,11 +51,31 @@ fn manifest_text(status: &PullRequestSnapshotStatus) -> String {
 }
 
 pub async fn pin(
-    store: &store::SqlStore,
+    local: &Local,
+    store: &Arc<store::SqlStore>,
     linked: &LinkedAccount,
+    connection: HeadlessConnection,
     number: u64,
 ) -> Result<Output, Failure> {
-    let manifest = pin_pull_request_impl(store, linked, number).await?;
+    let key = snapshot_key(linked, store, number).await?;
+    pin_pull_request_snapshot(
+        store,
+        key,
+        linked.account.id.as_str().to_owned(),
+        SystemClock.unix_seconds()?,
+    )
+    .await?;
+    let manifest = sync_pull_request_impl(
+        SnapshotSyncTarget {
+            scheduler: local.scheduler().clone(),
+            app_data_dir: data_dir::app_data_dir()?,
+            store: Arc::clone(store),
+            connection: Arc::new(connection),
+        },
+        linked,
+        number,
+    )
+    .await?;
     Output::new(PIN_COMMAND, &manifest, manifest_text(&manifest))
 }
 
@@ -56,7 +84,8 @@ pub async fn unpin(
     linked: &LinkedAccount,
     number: u64,
 ) -> Result<Output, Failure> {
-    let removed = unpin_pull_request_impl(store, linked, number).await?;
+    let removed =
+        unpin_pull_request_snapshot(store, snapshot_key(linked, store, number).await?).await?;
     let text = if removed { UNPINNED_TEXT } else { ALREADY_UNPINNED_TEXT };
     Output::new(UNPIN_COMMAND, &removed, text.to_owned())
 }
@@ -69,16 +98,20 @@ pub async fn snapshot(
     match number {
         Some(number) => {
             let manifest =
-                read_snapshot_manifest_impl(store, linked, number).await?.ok_or_else(|| {
-                    Error::RecordNotFound {
+                read_pull_request_snapshot(store, snapshot_key(linked, store, number).await?)
+                    .await?
+                    .ok_or_else(|| Error::RecordNotFound {
                         table: store::PULL_REQUEST_SNAPSHOT_TABLE,
                         detail: NOT_PINNED.to_owned(),
-                    }
-                })?;
+                    })?;
             Output::new(SNAPSHOT_COMMAND, &manifest, manifest_text(&manifest))
         }
         None => {
-            let manifests = list_snapshot_manifests_impl(store, linked).await?;
+            let manifests = list_pull_request_snapshots(
+                store,
+                linked.cached_repository(store).await?.id.as_str().to_owned(),
+            )
+            .await?;
             let text = manifests.iter().map(manifest_text).collect();
             Output::new(SNAPSHOT_LIST_COMMAND, &manifests, text)
         }

@@ -743,10 +743,16 @@ async fn prepare_repository(
     ),
     Error,
 > {
-    let identity = managed_review_identity(connection, &target.account, &target.repository)?;
+    let identity =
+        managed_review_identity(&connection.adapter, &target.account, &target.repository)?;
     let number = u64::try_from(target.pull_request.number)
         .map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
-    let request = crate::review_analysis::managed_review_request(&identity, scope, number)?;
+    let request = crate::review_analysis::managed_review_request(
+        &identity,
+        &scope.base_oid,
+        &scope.head_oid,
+        number,
+    )?;
     let root =
         tokio::task::spawn_blocking(move || git_engine::ManagedReviewRoot::open(&app_data_dir))
             .await

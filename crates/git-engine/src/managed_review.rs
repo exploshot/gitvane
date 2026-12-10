@@ -41,6 +41,7 @@ pub const MAX_LOCATOR_DEPTH: usize = 32;
 pub const MAX_LOCATOR_SEGMENT_BYTES: usize = 255;
 pub const MAX_REQUESTED_COMMITS: usize = 2;
 pub const FETCH_DEPTH: i32 = 1;
+pub const MAX_RANGE_COMMITS: usize = 1000;
 pub const MAX_REF_FALLBACKS: usize = 1;
 pub const MAX_FETCH_BYTES: usize = 128 * 1024 * 1024;
 pub const MAX_FETCH_OBJECTS: usize = 100_000;
@@ -226,11 +227,20 @@ pub struct ManagedReviewRequest {
     pub base: Oid,
     pub head: Oid,
     pub head_ref: String,
+    pub range_commits: usize,
 }
 impl ManagedReviewRequest {
+    fn fetch_depth(&self) -> Result<i32> {
+        i32::try_from(self.range_commits)
+            .map(|commits| commits.max(FETCH_DEPTH))
+            .map_err(|_| budget(Budget::ObjectCount))
+    }
     fn kind(&self) -> Result<&'static str> {
         if self.remote.host != self.key.host || self.base.is_zero() || self.head.is_zero() {
             return Err(refused(Rejection::IdentityMismatch));
+        }
+        if self.range_commits > MAX_RANGE_COMMITS {
+            return Err(budget(Budget::ObjectCount));
         }
         let (kind, number) = if let Some(value) = self.head_ref.strip_prefix(GITHUB_HEAD_PREFIX) {
             (PROVIDER_GITHUB, value)
@@ -766,7 +776,7 @@ fn prepare(
     let repo = open_or_init(&directory, &path, request)?;
     let _activity = storage::activity_lease(&directory)?;
     usage_cache::measure(root, &path, &directory)?;
-    if pinned(&repo, request)? {
+    if pinned(&repo, request)? && range_complete(&repo, request, control)? {
         pin(&repo, request, control)?;
         usage_cache::measure(root, &path, &directory)?;
         let cleanup_lock = Lock::acquire(&root.directory, &ManagedReviewControl::new())?;
@@ -789,7 +799,7 @@ fn prepare(
             if missing.contains(&oid) {
                 continue;
             }
-            if published_commit(&repo, oid)? {
+            if request.range_commits == 0 && published_commit(&repo, oid)? {
                 copy_commit(&repo, &staged, oid, control, &mut staged_usage)?;
                 copied = true;
             } else {
@@ -1170,10 +1180,59 @@ fn verify_pair(
             .map_err(storage)?;
         *counts.entry(repo.path().to_owned()).or_insert(0) += 1;
     }
-    for oid in [request.base, request.head] {
-        collect_commit(repo, oid, control)?;
-    }
+    request_objects(repo, request, control)?;
     Ok(())
+}
+fn range_oids(
+    repo: &Repository,
+    request: &ManagedReviewRequest,
+    control: &ManagedReviewControl,
+) -> Result<Vec<Oid>> {
+    if request.range_commits == 0 {
+        return Ok(Vec::new());
+    }
+    let mut walk = repo.revwalk().map_err(corrupt)?;
+    walk.push(request.head).map_err(|_| refused(Rejection::MissingCommit))?;
+    walk.hide(request.base).map_err(|_| refused(Rejection::MissingCommit))?;
+    let mut oids = Vec::with_capacity(request.range_commits);
+    for item in walk {
+        control.check()?;
+        if oids.len() == request.range_commits {
+            return Err(budget(Budget::ObjectCount));
+        }
+        oids.push(item.map_err(|_| refused(Rejection::MissingCommit))?);
+    }
+    if oids.len() != request.range_commits {
+        return Err(refused(Rejection::MissingCommit));
+    }
+    Ok(oids)
+}
+fn range_complete(
+    repo: &Repository,
+    request: &ManagedReviewRequest,
+    control: &ManagedReviewControl,
+) -> Result<bool> {
+    match range_oids(repo, request, control) {
+        Ok(_) => Ok(true),
+        Err(Error::ReviewRepository { reason: Rejection::MissingCommit }) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+fn request_objects(
+    repo: &Repository,
+    request: &ManagedReviewRequest,
+    control: &ManagedReviewControl,
+) -> Result<BTreeSet<Oid>> {
+    let mut objects = BTreeSet::new();
+    let commits =
+        [request.base, request.head].into_iter().chain(range_oids(repo, request, control)?);
+    for oid in commits {
+        objects.extend(collect_commit(repo, oid, control)?);
+        if objects.len() > MAX_FETCH_OBJECTS {
+            return Err(budget(Budget::ObjectCount));
+        }
+    }
+    Ok(objects)
 }
 fn copy_commit(
     from: &Repository,
@@ -1287,11 +1346,7 @@ fn install_verified_pack(
     control: &ManagedReviewControl,
 ) -> Result<()> {
     usage_cache::invalidate(to.path())?;
-    let mut objects = collect_commit(from, request.base, control)?;
-    objects.extend(collect_commit(from, request.head, control)?);
-    if objects.len() > MAX_FETCH_OBJECTS {
-        return Err(budget(Budget::ObjectCount));
-    }
+    let objects = request_objects(from, request, control)?;
     let pack_directory = child_directory(stage, VERIFIED_PACK_DIRECTORY, true)?;
     let mut builder = from.packbuilder().map_err(corrupt)?;
     builder.set_threads(PACK_THREADS);
@@ -1529,7 +1584,7 @@ fn fetch(
         let mut options = FetchOptions::new();
         options
             .remote_callbacks(callbacks)
-            .depth(FETCH_DEPTH)
+            .depth(request.fetch_depth()?)
             .download_tags(AutotagOption::None)
             .prune(FetchPrune::Off)
             .update_fetchhead(false)

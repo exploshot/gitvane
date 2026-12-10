@@ -288,7 +288,7 @@ impl LinkedAccount {
         Ok(LinkedSyncReport { summary, stale_remote_url: mapped.stale_remote_url })
     }
 
-    async fn repository_identity(
+    pub(crate) async fn repository_identity(
         &self,
         sql: &SqlStore,
         connection: &HeadlessConnection,

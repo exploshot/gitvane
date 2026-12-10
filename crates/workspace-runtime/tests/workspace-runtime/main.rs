@@ -172,6 +172,8 @@ mod preview_configuration;
 mod profile_writer;
 #[path = "../pull_request_inbox_gate.rs"]
 mod pull_request_inbox_gate;
+#[path = "../pull_request_snapshot_sync.rs"]
+mod pull_request_snapshot_sync;
 #[path = "../read_invalidation.rs"]
 mod read_invalidation;
 #[path = "../read_lane_isolation.rs"]

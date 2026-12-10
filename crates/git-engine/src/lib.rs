@@ -49,6 +49,8 @@ mod local_pull_request;
 mod local_pull_request_merge;
 #[cfg(unix)]
 pub mod managed_review;
+#[cfg(unix)]
+mod managed_review_commits;
 mod merge;
 mod merge_cleanup;
 mod merge_discard;
@@ -525,3 +527,5 @@ pub use managed_review::{
     ManagedReviewRequest, ManagedReviewRoot, ensure_managed_review_repository,
     open_managed_review_repository,
 };
+#[cfg(unix)]
+pub use managed_review_commits::managed_review_commit_nodes;

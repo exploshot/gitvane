@@ -131,6 +131,21 @@ pub enum PrCommand {
         #[command(subcommand)]
         command: crate::commands::pr_issue::PrIssueCommand,
     },
+    #[command(about = "Pin a cached pull request for offline review")]
+    Pin {
+        #[arg(help = "Pull request number")]
+        number: u64,
+    },
+    #[command(about = "Unpin a pull request from offline review")]
+    Unpin {
+        #[arg(help = "Pull request number")]
+        number: u64,
+    },
+    #[command(about = "Show the offline snapshot manifest of one or every pinned pull request")]
+    Snapshot {
+        #[arg(help = "Pull request number; omit to list every pinned pull request")]
+        number: Option<u64>,
+    },
     #[command(about = "Create a pull request after a preview and confirmation")]
     Create {
         #[command(flatten)]
@@ -879,6 +894,18 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             let linked = linked_account(&sql, local).await?;
             let result = linked.show(&sql, id).await?;
             Output::new(SHOW_COMMAND, &result, crate::views::pull_request_show(&result))
+        }
+        PrCommand::Pin { number } => {
+            let linked = linked_account(&sql, local).await?;
+            crate::commands::pr_snapshot::pin(&sql, &linked, number).await
+        }
+        PrCommand::Unpin { number } => {
+            let linked = linked_account(&sql, local).await?;
+            crate::commands::pr_snapshot::unpin(&sql, &linked, number).await
+        }
+        PrCommand::Snapshot { number } => {
+            let linked = linked_account(&sql, local).await?;
+            crate::commands::pr_snapshot::snapshot(&sql, &linked, number).await
         }
         PrCommand::Sync { token } => {
             let linked = linked_account(&sql, local).await?;

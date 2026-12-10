@@ -149,3 +149,13 @@ fn repository_hulls_stay_apart() {
         && second.y < first.y + first.height;
     assert!(!overlaps);
 }
+
+#[test]
+fn cards_follow_the_drawn_order_within_a_step() {
+    let mut analysis = analysis();
+    analysis.graph.nodes.reverse();
+    let scene = MultiplanScene::build(&analysis, &MultiplanLens::All);
+    assert_eq!(ids(&scene), ["a1", "w3", "w2", "a2", "w1", "a3"]);
+    let rows: Vec<f32> = scene.scene.nodes.iter().map(|rect| rect.y).collect();
+    assert!(rows[0] < rows[1] && rows[1] < rows[2]);
+}

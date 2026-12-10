@@ -73,7 +73,7 @@ impl MultiplanScene {
             .filter(|(pr, _)| admits(pr))
             .map(|(pr, step)| (step, pr))
             .collect();
-        visible.sort_by_key(|(step, _)| *step);
+        visible.sort_by_cached_key(|(step, pr)| (*step, repository_label(pr).name));
         let mut column = 0;
         let mut previous_step: Option<usize> = None;
         let mut bands: BTreeMap<String, BTreeMap<usize, Vec<usize>>> = BTreeMap::new();

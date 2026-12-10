@@ -81,6 +81,7 @@ pub(crate) fn fixture() -> MultiplanSnapshot {
             label: "Implement".to_owned(),
             done: false,
             evidence: None,
+            selector: None,
         }],
         verify_checks: vec![MultiplanVerifyCheck {
             id: "check-1".to_owned(),

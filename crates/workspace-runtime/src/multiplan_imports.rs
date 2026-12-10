@@ -10,8 +10,8 @@ use shared_types::multiplan::{
     ProviderPrIdentity,
 };
 use store::{
-    LocalDirectoryPath, PullRequestState, PullRequestSyncScope, PullRequestSyncStatus, RecordId,
-    SqlStore,
+    LocalDirectoryPath, PullRequestRecord, PullRequestState, PullRequestSyncScope,
+    PullRequestSyncStatus, RecordId, SqlStore,
 };
 
 use crate::multiplan_actions::{checked_analysis, commit, new_snapshot, save_new};
@@ -72,7 +72,7 @@ fn ensure_group(snapshot: &mut MultiplanSnapshot) {
     }
 }
 
-fn included(snapshot: &MultiplanSnapshot, identity: &ProviderPrIdentity) -> bool {
+pub(crate) fn included(snapshot: &MultiplanSnapshot, identity: &ProviderPrIdentity) -> bool {
     snapshot.prs.iter().any(|pr| matches!(&pr.source, MultiplanPrSource::Provider { identity: existing } if existing == identity))
 }
 
@@ -202,7 +202,10 @@ fn live_state(record: &store::PullRequestRecord) -> MultiplanPrLiveState {
     }
 }
 
-async fn refresh_provider_facts(store: &SqlStore, snapshot: &mut MultiplanSnapshot) -> Result<()> {
+pub(crate) async fn refresh_provider_facts(
+    store: &SqlStore,
+    snapshot: &mut MultiplanSnapshot,
+) -> Result<()> {
     let mut released = Vec::new();
     for pr in &mut snapshot.prs {
         let MultiplanPrSource::Provider { identity } = &pr.source else {
@@ -272,10 +275,10 @@ pub async fn current_analysis(
     crate::multiplan::analyse_multiplan(&snapshot, current_pr_id)
 }
 
-pub async fn nearby(store: &SqlStore, multiplan_id: &str) -> Result<Vec<MultiplanPr>> {
-    let snapshot =
-        crate::multiplan::load_and_analyse_multiplan(store, multiplan_id, None)?.snapshot;
-    let mut candidates = Vec::new();
+pub(crate) async fn open_provider_pull_requests(
+    store: &SqlStore,
+) -> Result<Vec<(store::ProviderRepositoryRecord, PullRequestRecord)>> {
+    let mut open = Vec::new();
     for account in store.list_provider_accounts().await? {
         let repositories = store.list_provider_repositories(account.id).await?;
         if repositories.has_more {
@@ -303,15 +306,9 @@ pub async fn nearby(store: &SqlStore, multiplan_id: &str) -> Result<Vec<Multipla
                     break;
                 }
                 for pr in cache.items {
-                    let candidate = provider_candidate(store, &snapshot, &repository, &pr).await?;
-                    let MultiplanPrSource::Provider { identity } = &candidate.source else {
+                    open.push((repository.clone(), pr));
+                    if open.len() > MAX_CANDIDATES {
                         return Err(refused(MultiplanRejection::InvalidState));
-                    };
-                    if !included(&snapshot, identity) {
-                        candidates.push(candidate);
-                        if candidates.len() > MAX_CANDIDATES {
-                            return Err(refused(MultiplanRejection::InvalidState));
-                        }
                     }
                 }
                 match cache.next_cursor {
@@ -319,6 +316,22 @@ pub async fn nearby(store: &SqlStore, multiplan_id: &str) -> Result<Vec<Multipla
                     None => break,
                 }
             }
+        }
+    }
+    Ok(open)
+}
+
+pub async fn nearby(store: &SqlStore, multiplan_id: &str) -> Result<Vec<MultiplanPr>> {
+    let snapshot =
+        crate::multiplan::load_and_analyse_multiplan(store, multiplan_id, None)?.snapshot;
+    let mut candidates = Vec::new();
+    for (repository, pr) in open_provider_pull_requests(store).await? {
+        let candidate = provider_candidate(store, &snapshot, &repository, &pr).await?;
+        let MultiplanPrSource::Provider { identity } = &candidate.source else {
+            return Err(refused(MultiplanRejection::InvalidState));
+        };
+        if !included(&snapshot, identity) {
+            candidates.push(candidate);
         }
     }
     candidates.sort_by(|left, right| left.key.cmp(&right.key).then_with(|| left.id.cmp(&right.id)));

@@ -1,0 +1,146 @@
+use shared_types::multiplan::{
+    MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
+    MultiplanQuestionState, MultiplanRepository, MultiplanRepositoryState, MultiplanSelector,
+    MultiplanSelectorMatch, MultiplanSize, MultiplanSnapshot, MultiplanStep,
+};
+use store::{
+    SqlStore, load_multiplan, refresh_multiplan_content_hashes, save_multiplan_at_revision,
+};
+use workspace_runtime::multiplan_actions::create;
+use workspace_runtime::multiplan_selectors::refresh;
+
+use crate::multiplan_imports::cached_provider_fixture;
+
+const TITLE_TOKEN: &str = "parent";
+
+fn selector_snapshot(store: &SqlStore) -> MultiplanSnapshot {
+    let mut snapshot = create(store, "Release".to_owned(), 1).expect("create").snapshot;
+    let multiplan_id = snapshot.multiplan.id.clone();
+    snapshot.multiplan.repository_ids.push("repository".to_owned());
+    snapshot.groups.push(MultiplanGroup {
+        id: "group".to_owned(),
+        multiplan_id: multiplan_id.clone(),
+        label: "Group".to_owned(),
+        order: 0,
+    });
+    snapshot.prs.push(MultiplanPr {
+        id: "pr".to_owned(),
+        multiplan_id,
+        key: "GV-1".to_owned(),
+        source: MultiplanPrSource::Local { branch_ref: "refs/heads/feature".to_owned() },
+        repository_id: "repository".to_owned(),
+        repository: MultiplanRepository::unresolved("repository"),
+        repository_state: MultiplanRepositoryState::Available,
+        group_id: "group".to_owned(),
+        title: "Feature".to_owned(),
+        stack_id: None,
+        stack_position: None,
+        status: MultiplanPrStatus::NotStarted,
+        ci: MultiplanCiStatus::Green,
+        live_state: None,
+        content_hash: String::new(),
+        steps: vec![MultiplanStep {
+            id: "step".to_owned(),
+            label: "Land".to_owned(),
+            done: false,
+            evidence: None,
+            selector: Some(MultiplanSelector {
+                repository: "owner/repository".to_owned(),
+                matcher: MultiplanSelectorMatch::TitleToken { token: TITLE_TOKEN.to_owned() },
+            }),
+        }],
+        verify_checks: Vec::new(),
+        size: MultiplanSize::S,
+        estimated_minutes: Some(5),
+        updated_at_ms: 1,
+    });
+    snapshot.multiplan.revision += 1;
+    refresh_multiplan_content_hashes(&mut snapshot).expect("hashes");
+    save_multiplan_at_revision(store, snapshot.clone(), snapshot.multiplan.revision - 1)
+        .expect("save");
+    snapshot
+}
+
+async fn ingest_second_match(store: &SqlStore, provider: &store::ProviderRepositoryRecord) {
+    let first = store
+        .find_pull_request_by_provider_repository_and_number(provider.id.clone(), 1)
+        .await
+        .expect("first lookup")
+        .expect("first");
+    let mut second = first.clone();
+    second.remote_pull_request_id = "remote-second".to_owned();
+    second.number = 2;
+    second.title = "Parent second".to_owned();
+    let scope = store::PullRequestSyncScope {
+        provider_account_id: provider.provider_account_id.clone(),
+        provider_repository_id: provider.id.clone(),
+    };
+    let sync = store.begin_pull_request_refresh(scope.clone(), 3).await.expect("refresh");
+    let items = [first, second]
+        .into_iter()
+        .map(|record| store::PullRequestObservation {
+            remote_pull_request_id: record.remote_pull_request_id,
+            number: record.number,
+            title: record.title,
+            state: record.state,
+            head_oid: record.head_oid,
+            base_oid: record.base_oid,
+            author: record.author,
+            labels: record.labels,
+            review_decision: record.review_decision,
+            provider_updated_at: record.provider_updated_at,
+            reviewers: None,
+            facts: record.facts,
+            display: record.display,
+        })
+        .collect();
+    store
+        .ingest_pull_request_page(store::PullRequestPage {
+            scope,
+            generation: sync.generation,
+            expected_revision: sync.revision,
+            items,
+            next_cursor: None,
+            observed_at: 4,
+        })
+        .await
+        .expect("complete refresh");
+}
+
+fn revision(store: &SqlStore, multiplan_id: &str) -> i64 {
+    load_multiplan(store, multiplan_id).expect("load").expect("multiplan").multiplan.revision
+}
+
+#[tokio::test]
+async fn single_match_attaches_and_unchanged_refresh_writes_no_revision() {
+    let (_directory, store, _repository, _provider) = cached_provider_fixture(None, true).await;
+    let snapshot = selector_snapshot(&store);
+    let id = snapshot.multiplan.id.clone();
+    let refreshed = refresh(&store, &id, 5).await.expect("refresh");
+    assert!(matches!(refreshed.snapshot.prs[0].source, MultiplanPrSource::Provider { .. }));
+    let attached_revision = revision(&store, &id);
+    assert_eq!(attached_revision, snapshot.multiplan.revision + 1);
+    refresh(&store, &id, 6).await.expect("second refresh");
+    assert_eq!(revision(&store, &id), attached_revision);
+}
+
+#[tokio::test]
+async fn two_matches_create_one_proposal_and_no_attachment() {
+    let (_directory, store, _repository, provider) = cached_provider_fixture(None, true).await;
+    ingest_second_match(&store, &provider).await;
+    let snapshot = selector_snapshot(&store);
+    let id = snapshot.multiplan.id.clone();
+    refresh(&store, &id, 5).await.expect("refresh");
+    let stored = load_multiplan(&store, &id).expect("load").expect("multiplan");
+    assert!(matches!(stored.prs[0].source, MultiplanPrSource::Local { .. }));
+    let proposals: Vec<_> = stored
+        .questions
+        .iter()
+        .filter(|question| question.state == MultiplanQuestionState::Open)
+        .collect();
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].options.len(), 3);
+    let proposed_revision = stored.multiplan.revision;
+    refresh(&store, &id, 6).await.expect("repeat refresh");
+    assert_eq!(revision(&store, &id), proposed_revision);
+}

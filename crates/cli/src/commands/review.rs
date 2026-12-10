@@ -121,7 +121,7 @@ fn review_path(path: &std::path::Path) -> Result<&str, Error> {
     path.to_str().ok_or_else(|| Error::Validation { reason: REVIEW_PATH_INVALID.to_owned() })
 }
 
-fn read_refusal(reason: git_engine::LocalPullRequestReadRefusal) -> Error {
+fn read_refusal(reason: impl std::fmt::Debug) -> Error {
     Error::LocalReviewRefused { reason: format!("{reason:?}") }
 }
 
@@ -144,7 +144,7 @@ fn open_review(
     let threads = match git_engine::list_local_review_threads(path, id, &record.revision_oid)? {
         git_engine::ListLocalReviewThreadsOutcome::Listed { threads, .. } => threads,
         git_engine::ListLocalReviewThreadsOutcome::Refused(reason) => {
-            return Err(Error::LocalReviewRefused { reason: format!("{reason:?}") });
+            return Err(read_refusal(reason));
         }
     };
     Ok(LocalReviewDetail { record, threads })
@@ -312,7 +312,7 @@ pub async fn run(
                             Ok(LocalReviewRecord::from(value))
                         }
                         git_engine::CreateLocalPullRequestOutcome::Refused(reason) => {
-                            Err(Error::LocalReviewRefused { reason: format!("{reason:?}") })
+                            Err(read_refusal(reason))
                         }
                     }
                 })
@@ -325,14 +325,10 @@ pub async fn run(
         }
         ReviewCommand::List => {
             let path = review_path(local.path())?;
-            let records = match git_engine::list_local_pull_requests(path)? {
-                git_engine::ListLocalPullRequestsOutcome::Listed(values) => {
-                    values.into_iter().map(LocalReviewRecord::from).collect::<Vec<_>>()
-                }
-                git_engine::ListLocalPullRequestsOutcome::Refused(reason) => {
-                    return Err(read_refusal(reason).into());
-                }
-            };
+            let records = gitvane_core::repository_pull_requests::local_pull_request_records(path)?
+                .into_iter()
+                .map(LocalReviewRecord::from)
+                .collect::<Vec<_>>();
             let text = records
                 .iter()
                 .map(|record| {
@@ -410,7 +406,7 @@ pub async fn run(
                             open_review(path, &id)
                         }
                         git_engine::LocalReviewThreadMutationOutcome::Refused(reason) => {
-                            Err(Error::LocalReviewRefused { reason: format!("{reason:?}") })
+                            Err(read_refusal(reason))
                         }
                     }
                 })

@@ -36,7 +36,6 @@ const GRANT_PREVIEW_COMMAND: &str = "agent.tool.grant-preview";
 const GRANT_APPROVE_COMMAND: &str = "agent.tool.grant-approve";
 const SERVER_COMMAND: &str = "agent.tool.server";
 const SCOPE_COMMAND: &str = "agent.tool.scope";
-const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const TOOL_LIST_INVALID: &str = "tool list must be a JSON array of known tools";
 const TOOL_LIST_TOO_LARGE: &str = "tool list exceeds the input size limit";
 const TOOL_RESULT_TOO_LARGE: &str = "tool result exceeds the output size limit";
@@ -112,10 +111,7 @@ pub async fn run(command: ToolCommand, target: &Target) -> Result<Output, Failur
             );
         }
     };
-    let repository_path = local
-        .path()
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() })?;
+    let repository_path = local.repository_path()?;
     let root = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&root)?);
     let service = tooling_service(local.scope(), store);

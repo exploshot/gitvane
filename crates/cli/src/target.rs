@@ -357,9 +357,7 @@ impl Target {
 
     pub fn repository_path(&self) -> Result<&str, Failure> {
         match self {
-            Self::Local(local) => local.path.to_str().ok_or_else(|| {
-                Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }.into()
-            }),
+            Self::Local(local) => local.repository_path(),
             Self::Remote(remote) => Ok(&remote.repository_path),
         }
     }
@@ -1181,6 +1179,12 @@ impl Local {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn repository_path(&self) -> Result<&str, Failure> {
+        self.path
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }.into())
     }
 
     pub fn common_directory(&self) -> &Path {

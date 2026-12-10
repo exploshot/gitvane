@@ -80,6 +80,7 @@ mod model_form;
 mod multiplan;
 mod multiplan_approval;
 mod multiplan_panel;
+mod multiplan_scene;
 mod node_canvas;
 mod operations;
 mod ownership_gaps;
@@ -357,10 +358,9 @@ pub use menu_highlight::{HighlightStep, MenuHighlight};
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
 pub use multiplan::{
-    GraphKey, GraphMove, MultiplanAction, MultiplanAnalysisView, MultiplanBoardView,
-    MultiplanChoice, MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanNextView,
-    MultiplanPopover, MultiplanRepositoryLabel, MultiplanRowView, MultiplanSection, MultiplanTab,
-    WindowField, available_stacks,
+    GraphKey, GraphMove, MultiplanAction, MultiplanAnalysisView, MultiplanChoice,
+    MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanPopover,
+    MultiplanRepositoryLabel, MultiplanRowView, MultiplanTab, WindowField, available_stacks,
 };
 pub use multiplan_approval::{
     MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,
@@ -371,6 +371,7 @@ pub use multiplan_panel::{
     MultiplanPanelView, MultiplanQuestionView, MultiplanRepositoryNotice, MultiplanVerifyCheckView,
     QuestionAction, RepositoryAction,
 };
+pub use multiplan_scene::{MultiplanLens, MultiplanScene, MultiplanSceneCard};
 pub use node_canvas::{
     Anchor, CULL_MARGIN_PX, CanvasBounds, CardEdge, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom,
     Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, canvas_centre, dashed, hit_test,

@@ -208,7 +208,7 @@ pub use message_card::{
 };
 pub use messages_trigger::{MessagesTrigger, messages_trigger};
 pub use mode_pill::mode_pill;
-pub use multiplan_row::{multiplan_queue_row, step_circle};
+pub use multiplan_row::step_circle;
 pub use name_prompt::{NamePromptIds, name_prompt};
 pub use option_row::{muted_row, option_row, recovery_row};
 pub use outlined_card::outlined_card;

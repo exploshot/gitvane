@@ -75,6 +75,7 @@ impl Fixture {
             base,
             head,
             head_ref: "refs/pull/7/head".to_owned(),
+            range_commits: 0,
         };
         Self {
             _temp: temp,

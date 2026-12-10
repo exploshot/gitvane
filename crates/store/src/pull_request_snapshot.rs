@@ -65,7 +65,10 @@ impl SqlStore {
             let key = manifest_key(&manifest.key);
             let mut writes = WriteSet::new();
             let version = match snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &key)? {
-                Some(existing) if existing.value.head_oid == manifest.head_oid => {
+                Some(existing)
+                    if existing.value.head_oid == manifest.head_oid
+                        && existing.value.base_oid == manifest.base_oid =>
+                {
                     return Ok((writes, existing.value));
                 }
                 Some(existing) => existing.version,

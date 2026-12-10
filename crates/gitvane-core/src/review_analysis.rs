@@ -104,6 +104,7 @@ pub fn managed_review_request(
             identity.scope().instance().kind(),
             number,
         ),
+        range_commits: 0,
     })
 }
 

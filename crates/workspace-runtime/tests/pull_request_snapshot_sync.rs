@@ -23,6 +23,9 @@ const PINNED_AT: i64 = 1_700_000_000;
 const SYNCED_AT: i64 = 1_700_000_100;
 const FIRST_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const MOVED_HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const FIRST_COMMIT: &str = "dddddddddddddddddddddddddddddddddddddddd";
+const SECOND_COMMIT: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const MIN_COMMITS: usize = 3;
 const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const FILES_VALIDATOR: &str = "\"files-etag\"";
 
@@ -95,6 +98,7 @@ impl SnapshotSource for FixtureSource {
 
     fn files(
         &self,
+        _head_oid: &str,
         _validator: Option<&str>,
     ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderChangedFile>>> {
         Box::pin(async move {
@@ -105,13 +109,8 @@ impl SnapshotSource for FixtureSource {
         })
     }
 
-    fn threads(
-        &self,
-        _validator: Option<&str>,
-    ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderReviewComment>>> {
-        Box::pin(
-            async move { Ok(SnapshotFetch::Fresh { value: vec![comment("c1")], validator: None }) },
-        )
+    fn threads(&self) -> SnapshotFuture<'_, Vec<ProviderReviewComment>> {
+        Box::pin(async move { Ok(vec![comment("c1")]) })
     }
 
     fn checks(&self, head_oid: &str) -> SnapshotFuture<'_, Vec<ProviderCheck>> {
@@ -121,7 +120,9 @@ impl SnapshotSource for FixtureSource {
 
     fn commits(&self, head_oid: &str, _base_oid: &str) -> SnapshotFuture<'_, Vec<CommitNode>> {
         let head_oid = head_oid.to_owned();
-        Box::pin(async move { Ok(vec![commit(&head_oid)]) })
+        Box::pin(
+            async move { Ok(vec![commit(&head_oid), commit(FIRST_COMMIT), commit(SECOND_COMMIT)]) },
+        )
     }
 }
 
@@ -231,13 +232,14 @@ async fn sync_completes_every_resource_and_a_moved_head_flips_availability() {
     let files: Vec<ProviderChangedFile> =
         store.read_pull_request_snapshot_bodies(key.clone()).await.expect("files");
     assert_eq!(files.len(), 2);
+    let commits: Vec<CommitNode> =
+        store.read_pull_request_snapshot_bodies(key.clone()).await.expect("commits");
+    assert!(commits.len() >= MIN_COMMITS);
 
     let record = store.read_pull_request_snapshot(key.clone()).await.expect("manifest");
     assert_eq!(record.expect("pinned").head_oid, FIRST_HEAD);
 
     source.move_head(MOVED_HEAD);
-    let repository = RecordId::parse(&key.provider_repository_id).expect("repository id");
-    cache_head(&store, &repository, MOVED_HEAD).await;
     let moved =
         read_pull_request_snapshot(&store, key.clone()).await.expect("read").expect("pinned");
     assert!(!moved.available_offline);

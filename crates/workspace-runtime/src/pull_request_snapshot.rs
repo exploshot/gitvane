@@ -42,13 +42,11 @@ pub trait SnapshotSource: Send + Sync {
 
     fn files(
         &self,
+        head_oid: &str,
         validator: Option<&str>,
     ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderChangedFile>>>;
 
-    fn threads(
-        &self,
-        validator: Option<&str>,
-    ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderReviewComment>>>;
+    fn threads(&self) -> SnapshotFuture<'_, Vec<ProviderReviewComment>>;
 
     fn checks(&self, head_oid: &str) -> SnapshotFuture<'_, Vec<ProviderCheck>>;
 
@@ -218,11 +216,14 @@ async fn refresh_metadata(
             let state = SnapshotResourceState { fetched_at: Some(now), complete: true, ..previous };
             record_state(store, &manifest.key, &manifest.head_oid, state).await
         }
-        SnapshotFetch::Fresh { value, validator } if value.head_oid == manifest.head_oid => {
+        SnapshotFetch::Fresh { value, validator }
+            if value.head_oid == manifest.head_oid && value.base_oid == manifest.base_oid =>
+        {
             let state = completed(SnapshotResource::Metadata, validator, now);
             record_state(store, &manifest.key, &manifest.head_oid, state).await
         }
         SnapshotFetch::Fresh { value, validator } => {
+            align_cached_pull_request(store, &manifest.key, &value, now).await?;
             let mut resources = initial_resources(now);
             resources.retain(|state| state.resource != SnapshotResource::Metadata);
             resources.push(completed(SnapshotResource::Metadata, validator, now));
@@ -238,6 +239,24 @@ async fn refresh_metadata(
                 .await
         }
     }
+}
+
+async fn align_cached_pull_request(
+    store: &store::SqlStore,
+    key: &PullRequestSnapshotKey,
+    metadata: &SnapshotMetadata,
+    now: i64,
+) -> Result<(), Error> {
+    let mut record =
+        cached_pull_request(store, key).await?.ok_or_else(|| Error::RecordNotFound {
+            table: store::PULL_REQUEST_TABLE,
+            detail: PULL_REQUEST_NOT_FOUND.to_owned(),
+        })?;
+    record.head_oid = store::CommitOid::parse(&metadata.head_oid)?;
+    record.base_oid = metadata.base_oid.as_deref().map(store::CommitOid::parse).transpose()?;
+    record.fetched_at = now;
+    store.upsert_pull_request(record).await?;
+    Ok(())
 }
 
 fn missing_base() -> Error {
@@ -263,13 +282,13 @@ pub async fn sync_pull_request_snapshot(
     job.report(1, Some(SYNC_STEPS))?;
 
     let previous = resource_state(&manifest, SnapshotResource::FilesAndDiff)?;
-    let files = source.files(previous.validator.as_deref()).await?;
+    let files = source.files(&head_oid, previous.validator.as_deref()).await?;
     refresh_bodies(store, key, &head_oid, SnapshotResource::FilesAndDiff, &previous, files, now)
         .await?;
     job.report(2, Some(SYNC_STEPS))?;
 
     let previous = resource_state(&manifest, SnapshotResource::Threads)?;
-    let threads = source.threads(previous.validator.as_deref()).await?;
+    let threads = SnapshotFetch::Fresh { value: source.threads().await?, validator: None };
     refresh_bodies(store, key, &head_oid, SnapshotResource::Threads, &previous, threads, now)
         .await?;
     job.report(3, Some(SYNC_STEPS))?;
@@ -281,26 +300,13 @@ pub async fn sync_pull_request_snapshot(
     job.report(4, Some(SYNC_STEPS))?;
 
     let commits_state = resource_state(&manifest, SnapshotResource::Commits)?;
-    let contents_state = resource_state(&manifest, SnapshotResource::FileContents)?;
-    if !(commits_state.complete && contents_state.complete) {
-        let base_oid = manifest.base_oid.as_deref().ok_or_else(missing_base)?;
-        let commits = SnapshotFetch::Fresh {
-            value: source.commits(&head_oid, base_oid).await?,
-            validator: None,
-        };
-        refresh_bodies(
-            store,
-            key,
-            &head_oid,
-            SnapshotResource::Commits,
-            &commits_state,
-            commits,
-            now,
-        )
+    let base_oid = manifest.base_oid.as_deref().ok_or_else(missing_base)?;
+    let commits =
+        SnapshotFetch::Fresh { value: source.commits(&head_oid, base_oid).await?, validator: None };
+    refresh_bodies(store, key, &head_oid, SnapshotResource::Commits, &commits_state, commits, now)
         .await?;
-        record_state(store, key, &head_oid, completed(SnapshotResource::FileContents, None, now))
-            .await?;
-    }
+    record_state(store, key, &head_oid, completed(SnapshotResource::FileContents, None, now))
+        .await?;
     job.report(SYNC_STEPS, Some(SYNC_STEPS))?;
 
     let synced = store.read_pull_request_snapshot(key.clone()).await?.ok_or_else(|| {

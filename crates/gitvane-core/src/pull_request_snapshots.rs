@@ -14,9 +14,7 @@ use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewC
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_snapshot::{
-    SnapshotFetch, SnapshotFuture, SnapshotMetadata, SnapshotSource, list_pull_request_snapshots,
-    pin_pull_request_snapshot, read_pull_request_snapshot, run_pull_request_snapshot_sync,
-    unpin_pull_request_snapshot,
+    SnapshotFetch, SnapshotFuture, SnapshotMetadata, SnapshotSource, run_pull_request_snapshot_sync,
 };
 
 use crate::cli_provider::{HeadlessConnection, LinkedAccount};
@@ -29,52 +27,13 @@ const SNAPSHOT_PAGE_LIMIT: &str = "provider listing exceeds the snapshot page li
 const SNAPSHOT_PAGE_CURSOR_REPEATED: &str = "provider listing repeated a page cursor";
 const SNAPSHOT_HEAD_MOVED: &str = "pull request head moved while the snapshot was syncing";
 
-async fn snapshot_key(
+pub async fn snapshot_key(
     linked: &LinkedAccount,
     store: &store::SqlStore,
     number: u64,
 ) -> Result<PullRequestSnapshotKey, Error> {
     let repository = linked.cached_repository(store).await?;
     Ok(PullRequestSnapshotKey { provider_repository_id: repository.id.as_str().to_owned(), number })
-}
-
-pub async fn pin_pull_request_impl(
-    store: &store::SqlStore,
-    linked: &LinkedAccount,
-    number: u64,
-) -> Result<PullRequestSnapshotStatus, Error> {
-    let key = snapshot_key(linked, store, number).await?;
-    pin_pull_request_snapshot(
-        store,
-        key,
-        linked.account.id.as_str().to_owned(),
-        SystemClock.unix_seconds()?,
-    )
-    .await
-}
-
-pub async fn unpin_pull_request_impl(
-    store: &store::SqlStore,
-    linked: &LinkedAccount,
-    number: u64,
-) -> Result<bool, Error> {
-    unpin_pull_request_snapshot(store, snapshot_key(linked, store, number).await?).await
-}
-
-pub async fn read_snapshot_manifest_impl(
-    store: &store::SqlStore,
-    linked: &LinkedAccount,
-    number: u64,
-) -> Result<Option<PullRequestSnapshotStatus>, Error> {
-    read_pull_request_snapshot(store, snapshot_key(linked, store, number).await?).await
-}
-
-pub async fn list_snapshot_manifests_impl(
-    store: &store::SqlStore,
-    linked: &LinkedAccount,
-) -> Result<Vec<PullRequestSnapshotStatus>, Error> {
-    let repository = linked.cached_repository(store).await?;
-    list_pull_request_snapshots(store, repository.id.as_str().to_owned()).await
 }
 
 pub struct SnapshotSyncTarget {
@@ -194,27 +153,25 @@ impl AdapterSnapshotSource {
     }
 
     async fn commit_oids(&self) -> Result<Vec<String>, Error> {
-        let mut oids = Vec::new();
-        let mut cursor = PageCursor::First;
-        for _ in 0..MAX_SNAPSHOT_PAGES {
+        let first = self
+            .adapter()
+            .change_request_commit_oids(&self.repository_identity, self.number, PageCursor::First)
+            .await?;
+        collect_pages((first.items, first.next.map(String::from)), |cursor| async move {
             let page = self
                 .adapter()
                 .change_request_commit_oids(&self.repository_identity, self.number, cursor)
                 .await?;
-            let next = page.cursor();
-            oids.extend(page.items);
-            match next {
-                Some(following) => cursor = following,
-                None => return Ok(oids),
-            }
-        }
-        Err(Error::Validation { reason: SNAPSHOT_PAGE_LIMIT.to_owned() })
+            Ok((page.items, page.next.map(String::from)))
+        })
+        .await
     }
 
     async fn pin_objects(&self, head_oid: &str, base_oid: &str) -> Result<Vec<CommitNode>, Error> {
-        let request =
-            managed_review_request(&self.review_identity, base_oid, head_oid, self.number)?;
         let oids = self.commit_oids().await?;
+        let mut request =
+            managed_review_request(&self.review_identity, base_oid, head_oid, self.number)?;
+        request.range_commits = oids.len();
         let credentials = self
             .adapter()
             .review_repository_credentials(&self.review_identity, &self.login)
@@ -259,8 +216,10 @@ impl SnapshotSource for AdapterSnapshotSource {
 
     fn files(
         &self,
+        head_oid: &str,
         validator: Option<&str>,
     ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderChangedFile>>> {
+        let head_oid = head_oid.to_owned();
         let validator = validator.map(str::to_owned);
         Box::pin(async move {
             let fetched = self
@@ -284,43 +243,25 @@ impl SnapshotSource for AdapterSnapshotSource {
                             Ok((page.items, page.next_cursor))
                         })
                         .await?;
+                    self.current_request(&head_oid).await?;
                     Ok(SnapshotFetch::Fresh { value: items, validator })
                 }
             }
         })
     }
 
-    fn threads(
-        &self,
-        validator: Option<&str>,
-    ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderReviewComment>>> {
-        let validator = validator.map(str::to_owned);
+    fn threads(&self) -> SnapshotFuture<'_, Vec<ProviderReviewComment>> {
         Box::pin(async move {
-            let fetched = self
+            let first = self
                 .adapter()
-                .comments_if_changed(
-                    &self.repository_identity,
-                    self.number,
-                    PageCursor::First,
-                    None,
-                    validator.as_deref(),
-                )
+                .comments(&self.repository_identity, self.number, PageCursor::First)
                 .await?;
-            match fetched {
-                ConditionalFetch::NotModified => Ok(SnapshotFetch::NotModified),
-                ConditionalFetch::Fresh { value, validator } => {
-                    let items =
-                        collect_pages((value.items, value.next_cursor), |cursor| async move {
-                            let page = self
-                                .adapter()
-                                .comments(&self.repository_identity, self.number, cursor)
-                                .await?;
-                            Ok((page.items, page.next_cursor))
-                        })
-                        .await?;
-                    Ok(SnapshotFetch::Fresh { value: items, validator })
-                }
-            }
+            collect_pages((first.items, first.next_cursor), |cursor| async move {
+                let page =
+                    self.adapter().comments(&self.repository_identity, self.number, cursor).await?;
+                Ok((page.items, page.next_cursor))
+            })
+            .await
         })
     }
 

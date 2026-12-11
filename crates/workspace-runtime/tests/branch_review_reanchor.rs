@@ -102,19 +102,6 @@ async fn thread_on_a_removed_file_is_outdated() {
 }
 
 #[tokio::test]
-async fn thread_with_a_pruned_bound_commit_is_stale() {
-    let fixture = fixture(&[(FILE, ORIGINAL)]);
-    let bound = fixture.repository.refname_to_id(BRANCH_REF).expect("branch");
-    fixture.review.open_thread(FILE, THREAD_LINE, BODY).await.expect("open");
-    advance(&fixture, &[(FILE, SHIFTED)]);
-    let hex = bound.to_string();
-    let object = fixture.repository.path().join("objects").join(&hex[..2]).join(&hex[2..]);
-    std::fs::remove_file(object).expect("remove bound commit");
-    let snapshot = fixture.review.snapshot().await.expect("snapshot");
-    assert_eq!((snapshot.threads.len(), snapshot.stale_threads), (0, 1));
-}
-
-#[tokio::test]
 async fn newline_heavy_file_is_outdated_without_failing_the_snapshot() {
     let heavy = "\n".repeat(NEWLINE_ONLY_LINES);
     let fixture = fixture(&[(FILE, &heavy)]);

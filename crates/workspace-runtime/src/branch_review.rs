@@ -3,7 +3,9 @@ use std::sync::Arc;
 use providers::contract::time::{Clock, SystemClock};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, LocalReviewRefusal, Result, TeamDocumentRejection};
+use shared_errors::{
+    Error, LocalReviewRefusal, Result, ReviewAnchorRejection, TeamDocumentRejection,
+};
 use shared_types::{
     AnchorPathMapping, DiffFileStatus, DiffSide, LocalReviewAnchorOutcome, LocalReviewAuthor,
     ReviewAnchor,
@@ -29,6 +31,10 @@ const BRANCH_TOO_LONG: &str = "branch name is too long";
 const MAX_BRANCH_BYTES: usize = 128;
 const EMPTY_PATH: &str = "review path must be set";
 const MAX_RETAINED_ANCHORS_PER_THREAD: usize = 8;
+const ORPHANED_AT_HEAD: &str = "anchor could not be reconciled at the current head";
+const SIZE_REJECTIONS: &[ReviewAnchorRejection] = &[ReviewAnchorRejection::RevisionTooLarge];
+const RANGE_REJECTIONS: &[ReviewAnchorRejection] =
+    &[ReviewAnchorRejection::RevisionTooLarge, ReviewAnchorRejection::LineRangeOutsideRevision];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BranchReviewComment {
@@ -142,9 +148,12 @@ fn readable_text(
     }
 }
 
-fn outdated_on_rejection<T>(result: Result<T>) -> Result<Option<T>> {
+fn outdated_on_rejection<T>(
+    result: Result<T>,
+    outdating: &[ReviewAnchorRejection],
+) -> Result<Option<T>> {
     match result {
-        Err(Error::ReviewAnchor { .. }) => Ok(None),
+        Err(Error::ReviewAnchor { reason }) if outdating.contains(&reason) => Ok(None),
         other => other.map(Some),
     }
 }
@@ -153,17 +162,28 @@ fn renamed_path(repository: &str, bound: &str, head: &str, path: &str) -> Result
     let inventory = match git_engine::ReviewDiffFileEvidence::exact_tree_to_tree_review_inventory(
         repository, bound, head,
     ) {
-        Err(Error::Diff { .. }) => return Ok(None),
+        Err(Error::ReviewDiffInventoryBudget { .. }) => return Ok(None),
         other => other?,
     };
-    Ok(inventory
+    inventory
         .into_iter()
         .find(|file| {
             file.status == DiffFileStatus::Renamed
                 && file.old_path.as_deref() == Some(path.as_bytes())
         })
         .and_then(|file| file.new_path)
-        .and_then(|bytes| String::from_utf8(bytes).ok()))
+        .map(|bytes| {
+            String::from_utf8(bytes)
+                .map_err(|_| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })
+        })
+        .transpose()
+}
+
+fn orphaned_at(stored: &ReviewAnchor, head: &str) -> ThreadAnchor {
+    ThreadAnchor {
+        anchor: ReviewAnchor { head_oid: head.to_owned(), ..stored.clone() },
+        outcome: LocalReviewAnchorOutcome::Orphaned { reason: ORPHANED_AT_HEAD.to_owned() },
+    }
 }
 
 fn digest_id(parts: &[&str]) -> Result<String> {
@@ -207,6 +227,7 @@ impl BranchReview {
         let mut reanchored_threads = 0;
         let mut outdated_threads = 0;
         let mut stale_threads = 0;
+        let mut changed = false;
         let document = self.load::<Threads>()?;
         let source = git_engine::RevisionBlobSource::open(&self.path)?;
         let head_reader = source.revision(&head)?;
@@ -232,12 +253,24 @@ impl BranchReview {
                         continue;
                     };
                     let Some(moved) = self.reconcile(&source, &head_reader, &head, stored)? else {
+                        document.add_thread_anchor(&thread.id, &orphaned_at(&stored.anchor, &head))?;
+                        document.prune_thread_anchors(
+                            &thread.id,
+                            MAX_RETAINED_ANCHORS_PER_THREAD,
+                            &head,
+                        )?;
                         outdated_threads += 1;
+                        changed = true;
                         continue;
                     };
                     document.add_thread_anchor(&thread.id, &moved)?;
-                    self.prune_anchors(&document, &source, &thread.id, &head)?;
+                    document.prune_thread_anchors(
+                        &thread.id,
+                        MAX_RETAINED_ANCHORS_PER_THREAD,
+                        &head,
+                    )?;
                     reanchored_threads += 1;
+                    changed = true;
                     place_of(&moved.anchor)
                 }
             };
@@ -256,7 +289,7 @@ impl BranchReview {
                     .collect(),
             });
         }
-        if reanchored_threads > 0 {
+        if changed {
             self.persist(&document)?;
         }
         let verdicts = self
@@ -276,29 +309,6 @@ impl BranchReview {
         })
     }
 
-    fn prune_anchors(
-        &self,
-        document: &ReviewThreadDocument,
-        source: &git_engine::RevisionBlobSource,
-        thread: &str,
-        head: &str,
-    ) -> Result<()> {
-        let mut retained = 0;
-        document.prune_thread_anchors(thread, |stored| {
-            if stored.anchor.head_oid == head {
-                return Ok(true);
-            }
-            if retained >= MAX_RETAINED_ANCHORS_PER_THREAD
-                || !source.has_commit(&stored.anchor.head_oid)?
-            {
-                return Ok(false);
-            }
-            retained += 1;
-            Ok(true)
-        })?;
-        Ok(())
-    }
-
     fn reconcile(
         &self,
         source: &git_engine::RevisionBlobSource,
@@ -316,26 +326,31 @@ impl BranchReview {
         let Some(text) = readable_text(&source.revision(bound)?, path)? else {
             return Ok(None);
         };
-        let Some(previous) = outdated_on_rejection(git_engine::RevisionText::from_text(&text))?
+        let Some(previous) =
+            outdated_on_rejection(git_engine::RevisionText::from_text(&text), SIZE_REJECTIONS)?
         else {
             return Ok(None);
         };
-        let Some(anchor) = outdated_on_rejection(git_engine::build_anchor(
-            &git_engine::AnchorRequest {
-                file_path: path,
-                side: DiffSide::New,
-                line_start: stored.anchor.line_start,
-                line_end: stored.anchor.line_end,
-                base_oid: bound,
-                head_oid: bound,
-            },
-            &previous,
-        ))?
+        let Some(anchor) = outdated_on_rejection(
+            git_engine::build_anchor(
+                &git_engine::AnchorRequest {
+                    file_path: path,
+                    side: DiffSide::New,
+                    line_start: stored.anchor.line_start,
+                    line_end: stored.anchor.line_end,
+                    base_oid: bound,
+                    head_oid: bound,
+                },
+                &previous,
+            ),
+            RANGE_REJECTIONS,
+        )?
         else {
             return Ok(None);
         };
         let (renames, next_text) = match readable_text(head_reader, path)? {
             Some(text) => (Vec::new(), Some(text)),
+            None if head_reader.path_entry_exists(path)? => return Ok(None),
             None => match renamed_path(&self.path, bound, head, path)? {
                 Some(next_path) => {
                     let text = readable_text(head_reader, &next_path)?;
@@ -345,14 +360,14 @@ impl BranchReview {
                 None => (Vec::new(), None),
             },
         };
-        let next = match next_text {
-            Some(text) => {
-                match outdated_on_rejection(git_engine::RevisionText::from_text(&text))? {
-                    Some(next) => Some(next),
-                    None => return Ok(None),
-                }
-            }
-            None => None,
+        let next = match next_text
+            .map(|text| {
+                outdated_on_rejection(git_engine::RevisionText::from_text(&text), SIZE_REJECTIONS)
+            })
+            .transpose()?
+        {
+            Some(None) => return Ok(None),
+            other => other.flatten(),
         };
         let transition = shared_types::HeadTransition {
             previous_base_oid: bound.to_owned(),
@@ -361,14 +376,15 @@ impl BranchReview {
             next_head_oid: head.to_owned(),
             renames,
         };
-        let Some(resolution) = outdated_on_rejection(git_engine::reconcile_anchor(
-            &git_engine::AnchorReconciliationRequest {
+        let Some(resolution) = outdated_on_rejection(
+            git_engine::reconcile_anchor(&git_engine::AnchorReconciliationRequest {
                 anchor: &anchor,
                 transition: &transition,
                 previous: &previous,
                 next: next.as_ref(),
-            },
-        ))?
+            }),
+            SIZE_REJECTIONS,
+        )?
         else {
             return Ok(None);
         };

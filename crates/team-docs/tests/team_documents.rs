@@ -110,25 +110,34 @@ fn snapshot_of_another_kind_is_rejected() -> Result<()> {
 }
 
 #[test]
-fn pruning_removes_only_rejected_anchors_of_the_named_thread() -> Result<()> {
+fn pruning_keeps_the_current_head_and_the_newest_anchors_of_the_named_thread() -> Result<()> {
     let threads = ReviewThreadDocument::new(FIRST_PEER)?;
-    let with_head = |thread: &str, head: &str| -> Result<()> {
+    let placed = |head: &str, outcome: shared_types::LocalReviewAnchorOutcome| {
         let mut placed = anchor();
         placed.anchor.head_oid = head.to_owned();
-        if threads.threads()?.iter().any(|open| open.id == thread) {
-            threads.add_thread_anchor(thread, &placed)
-        } else {
-            threads.open_thread(thread, &placed)
-        }
+        placed.outcome = outcome;
+        placed
     };
-    with_head("t1", "old")?;
-    with_head("t1", "new")?;
-    with_head("t2", "old")?;
-    let pruned =
-        threads.prune_thread_anchors("t1", |stored| Ok(stored.anchor.head_oid == "new"))?;
+    let moved = |head: &str, previous: &str| {
+        placed(
+            head,
+            shared_types::LocalReviewAnchorOutcome::Moved {
+                previous: placed(previous, shared_types::LocalReviewAnchorOutcome::Kept).anchor,
+            },
+        )
+    };
+    threads.open_thread("t1", &placed("h0", shared_types::LocalReviewAnchorOutcome::Kept))?;
+    threads.add_thread_anchor("t1", &moved("h1", "h0"))?;
+    threads.add_thread_anchor("t1", &moved("h2", "h1"))?;
+    threads.open_thread("t2", &placed("h0", shared_types::LocalReviewAnchorOutcome::Kept))?;
+    let pruned = threads.prune_thread_anchors("t1", 2, "h2")?;
     let open = threads.threads()?;
-    let anchors =
-        |id: &str| open.iter().find(|thread| thread.id == id).map(|thread| thread.anchors.len());
-    assert_eq!((pruned, anchors("t1"), anchors("t2")), (1, Some(1), Some(1)));
+    let heads = |id: &str| {
+        open.iter()
+            .find(|thread| thread.id == id)
+            .map(|thread| thread.anchors.iter().map(|a| a.anchor.head_oid.clone()).collect())
+            .unwrap_or_else(Vec::<String>::new)
+    };
+    assert_eq!((pruned, heads("t1"), heads("t2")), (1, vec!["h2".to_owned(), "h1".to_owned()], vec!["h0".to_owned()]));
     Ok(())
 }

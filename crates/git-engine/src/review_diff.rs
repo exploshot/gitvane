@@ -801,11 +801,7 @@ fn unexpected_callback_order(callback: &'static str) -> Error {
 }
 
 fn inventory_budget_error() -> Error {
-    Error::Diff {
-        detail: format!(
-            "review diff inventory exceeded the {MAX_REVIEW_DIFF_PATCH_BYTES}-byte budget"
-        ),
-    }
+    Error::ReviewDiffInventoryBudget { limit: MAX_REVIEW_DIFF_PATCH_BYTES }
 }
 
 fn review_evidence_bytes(content_bytes: usize, structure_bytes: usize) -> Result<usize, Error> {

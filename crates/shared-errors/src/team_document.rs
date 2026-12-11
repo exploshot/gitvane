@@ -10,6 +10,10 @@ pub enum TeamDocumentRejection {
     InvalidIdentifier,
     #[error("team document update depends on a version this replica no longer holds")]
     OutdatedUpdate,
+    #[error("team document peer is not trusted")]
+    UntrustedPeer,
+    #[error("team document peer request is malformed")]
+    MalformedPeerRequest,
     #[error("team document edge key is malformed")]
     MalformedEdge,
     #[error("team document edge endpoint is not a node")]

@@ -22,6 +22,7 @@ zip = { workspace = true }
 tempfile = { workspace = true }
 image = { workspace = true }
 git-engine = { workspace = true }
+iroh = { workspace = true }
 shared-errors = { workspace = true }
 store = { workspace = true }
 keyring = { workspace = true }

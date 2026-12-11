@@ -47,16 +47,90 @@ pub async fn sync_team_document(
     gate: Arc<dyn MutationAdmission>,
     request: TeamDocumentSyncRequest,
 ) -> Result<TeamDocumentSyncOutcome, Error> {
-    let common = admission.common().to_path_buf();
     let identity = SyncIdentity {
         remote_name: &request.remote_name,
         document: &request.document,
         peer: request.peer,
     };
+    run_publication_job(scope, admission, scheduler, gate, &identity, move |path, checkpoint| {
+        synchronise(path, &request, credentials.as_ref(), checkpoint)
+    })
+    .await
+}
+
+#[derive(Clone)]
+pub struct TeamDocumentReplica {
+    pub scope: Arc<RepositoryScope>,
+    pub admission: Arc<RepositoryAdmission>,
+    pub scheduler: GitScheduler,
+    pub gate: Arc<dyn MutationAdmission>,
+    pub peer: u64,
+}
+
+#[derive(Serialize)]
+struct ConvergeIdentity<'a> {
+    document: &'a str,
+    peer: u64,
+    merges_remote: bool,
+}
+
+impl TeamDocumentReplica {
+    pub async fn converge(
+        &self,
+        document: String,
+        remote: Option<Vec<u8>>,
+    ) -> Result<Vec<u8>, Error> {
+        let identity = ConvergeIdentity {
+            document: &document,
+            peer: self.peer,
+            merges_remote: remote.is_some(),
+        };
+        let peer = self.peer;
+        let name = document.clone();
+        run_publication_job(
+            Arc::clone(&self.scope),
+            Arc::clone(&self.admission),
+            &self.scheduler,
+            Arc::clone(&self.gate),
+            &identity,
+            move |path, checkpoint| {
+                checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
+                let merged = GraphDocument::new(peer)?;
+                merge_local_updates(path, &name, peer, &merged, &mut Vec::new())?;
+                if let Some(remote) = &remote {
+                    merged.merge(remote)?;
+                }
+                let snapshot = merged.snapshot()?;
+                git_engine::publish_team_document(path, &name, &peer_ref_name(peer), &snapshot)?;
+                Ok(snapshot)
+            },
+        )
+        .await
+    }
+}
+
+async fn run_publication_job<T, W>(
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    scheduler: &GitScheduler,
+    gate: Arc<dyn MutationAdmission>,
+    identity: &impl Serialize,
+    work: W,
+) -> Result<T, Error>
+where
+    T: Serialize + Clone + Send + 'static,
+    W: FnOnce(
+            &str,
+            &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
+        ) -> Result<T, Error>
+        + Send
+        + 'static,
+{
+    let common = admission.common().to_path_buf();
     let job = crate::jobs::mutation_submission_job(crate::jobs::named_job_for_request(
         COMMAND_NAME,
         &common,
-        &identity,
+        identity,
     )?)?;
     scheduler
         .run(
@@ -80,7 +154,7 @@ pub async fn sync_team_document(
                 let synced = git_engine::with_repository_binding(
                     admission.canonical(),
                     admission.metadata(),
-                    || synchronise(path, &request, credentials.as_ref(), &checkpoint),
+                    || work(path, &checkpoint),
                 );
                 match (synced, publication.finish()) {
                     (Ok(outcome), Ok(())) => Ok(outcome),
@@ -94,6 +168,23 @@ pub async fn sync_team_document(
             },
         )
         .await
+}
+
+fn merge_local_updates(
+    path: &str,
+    document_name: &str,
+    peer: u64,
+    document: &GraphDocument,
+    skipped: &mut Vec<String>,
+) -> Result<usize, Error> {
+    let own_ref = git_engine::team_document_ref_name(document_name, &peer_ref_name(peer))?;
+    let reads = git_engine::read_team_document_updates(path, document_name)?;
+    if let Some(own) = reads.skipped.iter().find(|entry| entry.ref_name == own_ref) {
+        return Err(Error::Validation {
+            reason: format!("{OWN_REF_UNREADABLE}: {}: {}", own.ref_name, own.reason),
+        });
+    }
+    merge_reads(document, reads, &own_ref, skipped)
 }
 
 fn merge_reads(
@@ -128,14 +219,8 @@ fn synchronise(
     let mut skipped = Vec::new();
     git_engine::fetch_team_documents(path, &request.remote_name, credentials, request.environment)?;
     git_engine::seed_team_document_ref(path, &request.remote_name, &request.document, &peer)?;
-    let own_ref = git_engine::team_document_ref_name(&request.document, &peer)?;
-    let reads = git_engine::read_team_document_updates(path, &request.document)?;
-    if let Some(own) = reads.skipped.iter().find(|entry| entry.ref_name == own_ref) {
-        return Err(Error::Validation {
-            reason: format!("{OWN_REF_UNREADABLE}: {}: {}", own.ref_name, own.reason),
-        });
-    }
-    let merged_updates = merge_reads(&document, reads, &own_ref, &mut skipped)?;
+    let merged_updates =
+        merge_local_updates(path, &request.document, request.peer, &document, &mut skipped)?;
     git_engine::publish_team_document(path, &request.document, &peer, &document.snapshot()?)?;
     git_engine::push_team_document(
         path,

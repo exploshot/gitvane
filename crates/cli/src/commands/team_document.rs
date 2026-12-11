@@ -84,11 +84,11 @@ async fn sync(target: &Target, document: String, remote: String) -> Result<Outpu
     };
     let (outcome, warning) = local.team_document_sync(request).await?;
     let text = format!(
-        "{SYNC_COMPLETE} {} as peer {}: {} update(s) merged, {} node(s)",
+        "{SYNC_COMPLETE} {} as peer {}: {} update(s) merged, {} record(s)",
         outcome.document,
         peer_ref_name(peer),
         outcome.merged_updates,
-        outcome.nodes
+        outcome.records
     );
     let warning = match (warning, outcome.skipped.is_empty()) {
         (warning, true) => warning,

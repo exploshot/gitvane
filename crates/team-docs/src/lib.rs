@@ -13,12 +13,13 @@ use loro::{ExportMode, LoroDoc, LoroError};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 
 pub use document::{
-    ContainerShape, MAX_DOCUMENT_BYTES, SCHEMA_VERSION, Schema, TeamDocument, TeamDocumentKind,
+    ContainerShape, MAX_DOCUMENT_BYTES, NAME_SEPARATOR, ReplicaDocument, SCHEMA_VERSION, Schema,
+    TeamDocument, TeamDocumentKind, open_document,
 };
-pub use multiplan::{MultiplanDocument, MultiplanMember};
-pub use read_marks::ReadMarksDocument;
+pub use multiplan::{Multiplan, MultiplanDocument, MultiplanMember};
+pub use read_marks::{ReadMarks, ReadMarksDocument};
 pub use review_state::{ReviewState, ReviewStateDocument, ReviewVerdict};
-pub use review_threads::{ReviewThread, ReviewThreadComment, ReviewThreadDocument};
+pub use review_threads::{ReviewThread, ReviewThreadComment, ReviewThreadDocument, Threads};
 pub use threads::{
     PostBackRequest, ProviderThread, ThreadComment, ThreadDocument, ThreadOrigin, ThreadRecord,
 };

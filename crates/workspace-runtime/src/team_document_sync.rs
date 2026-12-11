@@ -5,7 +5,7 @@ use crate::transport::LazyPublication;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, TeamDocumentRejection};
 use std::sync::Arc;
-use team_docs::GraphDocument;
+use team_docs::ReplicaDocument;
 
 const COMMAND_NAME: &str = "team_document_sync";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
@@ -16,7 +16,7 @@ const SETTLEMENT_OPERATION: &str = "team_document_sync";
 pub struct TeamDocumentSyncOutcome {
     pub document: String,
     pub merged_updates: usize,
-    pub nodes: usize,
+    pub records: usize,
     pub skipped: Vec<SkippedTeamDocument>,
 }
 
@@ -100,11 +100,12 @@ impl TeamDocumentReplica {
             &identity,
             move |path, checkpoint| {
                 checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
-                let merged = GraphDocument::new(peer)?;
-                merge_local_updates(path, &name, peer, &merged, &mut Vec::new())?;
+                let merged = team_docs::open_document(&name, peer)?;
+                merge_local_updates(path, &name, peer, merged.as_ref(), &mut Vec::new())?;
                 if let Some(remote) = &remote {
                     merged.merge(remote)?;
                 }
+                fold_local_store(&name, merged.as_ref())?;
                 let snapshot = merged.snapshot()?;
                 git_engine::publish_team_document(path, &name, &peer_ref_name(peer), &snapshot)?;
                 Ok(snapshot)
@@ -179,7 +180,7 @@ fn merge_local_updates(
     path: &str,
     document_name: &str,
     peer: u64,
-    document: &GraphDocument,
+    document: &dyn ReplicaDocument,
     skipped: &mut Vec<SkippedTeamDocument>,
 ) -> Result<usize, Error> {
     let own_peer = peer_ref_name(peer);
@@ -193,7 +194,7 @@ fn merge_local_updates(
 }
 
 fn merge_reads(
-    document: &GraphDocument,
+    document: &dyn ReplicaDocument,
     reads: git_engine::TeamDocumentReads,
     own_peer: &str,
     skipped: &mut Vec<SkippedTeamDocument>,
@@ -217,6 +218,16 @@ fn merge_reads(
     Ok(merged)
 }
 
+fn fold_local_store(name: &str, document: &dyn ReplicaDocument) -> Result<(), Error> {
+    let store = store::open_peer_sql_store(&crate::app_data::app_data_dir()?)?;
+    store::merge_team_snapshot(&store, name, |stored| {
+        for update in stored {
+            document.merge(update)?;
+        }
+        document.snapshot()
+    })
+}
+
 fn synchronise(
     path: &str,
     request: &TeamDocumentSyncRequest,
@@ -225,12 +236,18 @@ fn synchronise(
 ) -> Result<TeamDocumentSyncOutcome, Error> {
     checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
     let peer = peer_ref_name(request.peer);
-    let document = GraphDocument::new(request.peer)?;
+    let document = team_docs::open_document(&request.document, request.peer)?;
     let mut skipped = Vec::new();
     git_engine::fetch_team_documents(path, &request.remote_name, credentials, request.environment)?;
     git_engine::seed_team_document_ref(path, &request.remote_name, &request.document, &peer)?;
-    let merged_updates =
-        merge_local_updates(path, &request.document, request.peer, &document, &mut skipped)?;
+    let merged_updates = merge_local_updates(
+        path,
+        &request.document,
+        request.peer,
+        document.as_ref(),
+        &mut skipped,
+    )?;
+    fold_local_store(&request.document, document.as_ref())?;
     git_engine::publish_team_document(path, &request.document, &peer, &document.snapshot()?)?;
     git_engine::push_team_document(
         path,
@@ -244,7 +261,7 @@ fn synchronise(
     Ok(TeamDocumentSyncOutcome {
         document: request.document.clone(),
         merged_updates,
-        nodes: document.nodes().len(),
+        records: document.record_count(),
         skipped,
     })
 }

@@ -42,7 +42,6 @@ pub mod pull_request_inbox;
 pub mod pull_request_inbox_watch;
 pub mod pull_request_issue_links;
 pub mod pull_request_snapshots;
-pub mod team_thread_post_back;
 pub mod pull_request_sync;
 pub mod pull_request_teams;
 pub mod pull_requests;
@@ -78,6 +77,7 @@ pub mod stack_submission;
 pub mod stack_submission_recovery;
 pub mod stack_submission_session;
 pub mod stack_submission_sources;
+pub mod team_thread_post_back;
 pub mod user_layers;
 
 pub use agent_mcp::rpc;

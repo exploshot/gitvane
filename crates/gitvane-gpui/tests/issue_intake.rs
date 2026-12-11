@@ -183,7 +183,7 @@ fn missing_connection_and_loading_have_their_own_notices() {
 }
 
 #[test]
-fn the_no_connection_notice_waits_for_the_provider_load() {
+fn the_no_connection_notice_holds_while_the_provider_loads() {
     let mut model = IssuesModel::default();
     let generation = model.begin_refresh();
     let mut empty = listing(true);
@@ -192,7 +192,7 @@ fn the_no_connection_notice_waits_for_the_provider_load() {
     let Some((provider_generation, None)) = model.begin_provider() else {
         panic!("expected a first provider page");
     };
-    assert_eq!(model.body(), IssuesBody::Loading);
+    assert_eq!(model.body(), IssuesBody::Unconnected);
     model.apply_provider(provider_generation, None, false);
     assert_eq!(model.body(), IssuesBody::Unconnected);
 }
@@ -220,11 +220,12 @@ fn only_the_latest_load_is_applied() {
     let mut model = loaded(true);
     let stale = model.begin_refresh();
     let latest = model.begin_refresh();
+    let shown = model.body();
     let mut replacement = listing(true);
     replacement.issues.truncate(1);
     assert!(!model.apply(stale, listing(true), false));
     assert!(!model.apply_failed(stale, false));
-    assert_eq!(model.body(), IssuesBody::Loading);
+    assert_eq!(model.body(), shown);
     assert!(model.apply(latest, replacement, false));
     assert_eq!(rows(&model).len(), 1);
 }

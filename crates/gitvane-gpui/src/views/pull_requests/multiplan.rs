@@ -171,6 +171,11 @@ impl PullRequestPanel {
                     panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
                     return;
                 }
+                if let Some(cycle) = panel.multiplan.cycle_line().map(str::to_owned) {
+                    panel.messages.update(cx, |messages, cx| {
+                        messages.push(copy::MULTIPLAN_CYCLE_FOUND, Some(cycle), cx)
+                    });
+                }
                 panel.load_multiplan_nearby(generation, cx);
                 panel.load_multiplan_history(cx);
             },

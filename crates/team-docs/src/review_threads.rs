@@ -14,6 +14,8 @@ const COMMENT_META: &str = "comment_meta";
 const RESOLVED: &str = "resolved";
 const STRUCTURED_ANCHOR_OPEN: char = '{';
 const FLAT_ANCHOR_SEPARATOR: char = ':';
+const THREADS_SCHEMA_VERSION: u32 = 2;
+const LEGACY_LINE_OUT_OF_RANGE: &str = "legacy anchor line is out of range";
 pub const MAX_REVIEW_THREADS: usize = 64;
 pub const MAX_COMMENTS_PER_THREAD: usize = 32;
 pub const MAX_COMMENT_BODY_BYTES: usize = 2 * 1024;
@@ -22,6 +24,7 @@ pub struct Threads;
 
 impl Schema for Threads {
     const KIND: TeamDocumentKind = TeamDocumentKind::Threads;
+    const VERSION: u32 = THREADS_SCHEMA_VERSION;
     const CONTAINERS: &'static [ContainerShape] = &[
         ContainerShape { name: THREADS, parts: 2, position_last: false, allowed_last: &[] },
         ContainerShape { name: COMMENTS, parts: 4, position_last: false, allowed_last: &[] },
@@ -60,17 +63,27 @@ impl ThreadAnchor {
         let malformed = || rejected(TeamDocumentRejection::MalformedRecord);
         let (head, place) = text.split_once(FLAT_ANCHOR_SEPARATOR).ok_or_else(malformed)?;
         let (path, line) = place.rsplit_once(FLAT_ANCHOR_SEPARATOR).ok_or_else(malformed)?;
-        let line: u32 = line.parse().map_err(|_| malformed())?;
-        Ok(Self::kept(ReviewAnchor {
-            file_path: path.to_owned(),
-            side: DiffSide::New,
-            line_start: line,
-            line_end: line,
-            base_oid: head.to_owned(),
-            head_oid: head.to_owned(),
-            context_hash: String::new(),
-            target_hash: String::new(),
-        }))
+        let line: u64 = line.parse().map_err(|_| malformed())?;
+        let (line, outcome) = match u32::try_from(line) {
+            Ok(line) => (line, LocalReviewAnchorOutcome::Kept),
+            Err(_) => (
+                0,
+                LocalReviewAnchorOutcome::Orphaned { reason: LEGACY_LINE_OUT_OF_RANGE.to_owned() },
+            ),
+        };
+        Ok(Self {
+            outcome,
+            anchor: ReviewAnchor {
+                file_path: path.to_owned(),
+                side: DiffSide::New,
+                line_start: line,
+                line_end: line,
+                base_oid: head.to_owned(),
+                head_oid: head.to_owned(),
+                context_hash: String::new(),
+                target_hash: String::new(),
+            },
+        })
     }
 }
 
@@ -161,9 +174,7 @@ impl ReviewThreadDocument {
         if thread.comments.len() > MAX_COMMENTS_PER_THREAD {
             return Err(rejected(TeamDocumentRejection::CommentLimit));
         }
-        for anchor in &thread.anchors {
-            self.put(THREADS, &join(&[&thread.id, &anchor.encode()?]))?;
-        }
+        let mut written = Vec::with_capacity(thread.comments.len());
         for comment in &thread.comments {
             require_identifier(&comment.id)?;
             require_identifier(&comment.author)?;
@@ -172,6 +183,14 @@ impl ReviewThreadDocument {
                 .meta
                 .as_ref()
                 .ok_or_else(|| rejected(TeamDocumentRejection::MalformedRecord))?;
+            written.push((comment, meta));
+        }
+        let anchors =
+            thread.anchors.iter().map(|anchor| anchor.encode()).collect::<Result<Vec<_>>>()?;
+        for anchor in &anchors {
+            self.put(THREADS, &join(&[&thread.id, anchor]))?;
+        }
+        for (comment, meta) in written {
             self.write_comment(&thread.id, &comment.id, &comment.author, &comment.body, meta)?;
         }
         if thread.resolved {

@@ -6,6 +6,7 @@ use store::SqlStore;
 use team_docs::{CommentMeta, ReviewThread, ReviewThreadComment, ThreadAnchor, Threads};
 
 use crate::branch_review::{ReviewScope, load_scoped, persist_scoped};
+use crate::local_review_quality::{thread, thread_refusal};
 use crate::repository_scope::RepositoryAdmission;
 
 const IMPORTED_HUMAN_AUTHOR: &str = "human";
@@ -19,8 +20,12 @@ pub struct LocalReviewImportReport {
     pub skipped: usize,
 }
 
-fn refusal(reason: impl std::fmt::Debug) -> Error {
+fn read_refusal(reason: impl std::fmt::Debug) -> Error {
     Error::LocalReviewRefused { reason: format!("{reason:?}") }
+}
+
+fn thread_refused(reason: git_engine::LocalReviewThreadRefusal) -> Error {
+    read_refusal(thread_refusal(reason))
 }
 
 fn author_name(author: &LocalReviewAuthor) -> String {
@@ -65,11 +70,15 @@ pub fn import_local_pull_request_threads(
                 detail: REVIEW_MISSING.to_owned(),
             });
         }
-        git_engine::OpenLocalPullRequestOutcome::Refused(reason) => return Err(refusal(reason)),
+        git_engine::OpenLocalPullRequestOutcome::Refused(reason) => {
+            return Err(read_refusal(reason));
+        }
     };
     let manifest = match git_engine::list_local_review_threads(path, id, &record.revision_oid)? {
         git_engine::ListLocalReviewThreadsOutcome::Listed { threads, .. } => threads,
-        git_engine::ListLocalReviewThreadsOutcome::Refused(reason) => return Err(refusal(reason)),
+        git_engine::ListLocalReviewThreadsOutcome::Refused(reason) => {
+            return Err(thread_refused(reason));
+        }
     };
     let scope = ReviewScope::LocalPullRequest {
         root: git_engine::first_parent_root(path, &record.base_oid)?,
@@ -78,12 +87,12 @@ pub fn import_local_pull_request_threads(
     let document = load_scoped::<Threads>(store, &scope)?;
     let existing = document.threads()?;
     let mut report = LocalReviewImportReport { imported: 0, skipped: 0 };
-    for thread in manifest {
-        if existing.iter().any(|present| present.id == thread.id) {
+    for manifest_thread in manifest {
+        if existing.iter().any(|present| present.id == manifest_thread.id) {
             report.skipped += 1;
             continue;
         }
-        document.import_thread(&converted(thread))?;
+        document.import_thread(&converted(thread(manifest_thread)))?;
         report.imported += 1;
     }
     if report.imported > 0 {

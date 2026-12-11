@@ -17,6 +17,7 @@ use crate::team_identity::device_identity;
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LOCAL_PULL_REQUEST_SCOPE_PREFIX: &str = "local-pull-request:";
 const LINE_OUT_OF_RANGE: &str = "review line is out of range";
+const PLACE_SEPARATOR: char = ':';
 const UNANCHORED_HASH: &str = "";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const BRANCH_TOO_LONG: &str = "branch name is too long";
@@ -120,7 +121,7 @@ fn human_meta() -> Result<CommentMeta> {
 }
 
 fn place_of(anchor: &ReviewAnchor) -> String {
-    format!("{}:{}", anchor.file_path, anchor.line_start)
+    format!("{}{PLACE_SEPARATOR}{}", anchor.file_path, anchor.line_start)
 }
 
 fn readable_text(
@@ -177,6 +178,12 @@ impl BranchReview {
         let head_reader = source.revision(&head)?;
         for thread in document.threads()? {
             let place = match thread.anchors.iter().find(|stored| stored.anchor.head_oid == head) {
+                Some(current)
+                    if matches!(current.outcome, LocalReviewAnchorOutcome::Orphaned { .. }) =>
+                {
+                    outdated_threads += 1;
+                    continue;
+                }
                 Some(current) => place_of(&current.anchor),
                 None => {
                     let mut available = None;
@@ -243,7 +250,9 @@ impl BranchReview {
     ) -> Result<Option<ThreadAnchor>> {
         let bound = stored.anchor.head_oid.as_str();
         let path = stored.anchor.file_path.as_str();
-        if stored.anchor.side != DiffSide::New {
+        if stored.anchor.side != DiffSide::New
+            || matches!(stored.outcome, LocalReviewAnchorOutcome::Orphaned { .. })
+        {
             return Ok(None);
         }
         let Some(text) = readable_text(&source.revision(bound)?, path)? else {

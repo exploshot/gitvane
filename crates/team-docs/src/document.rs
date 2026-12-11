@@ -5,7 +5,7 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 
 use crate::{Multiplan, ReadMarks, ReviewState, Threads, rejected};
 
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 1;
 
 pub(crate) const SEPARATOR: char = '\u{1f}';
 const META: &str = "meta";
@@ -97,6 +97,7 @@ pub struct ContainerShape {
 
 pub trait Schema {
     const KIND: TeamDocumentKind;
+    const VERSION: u32 = SCHEMA_VERSION;
     const CONTAINERS: &'static [ContainerShape];
 }
 
@@ -108,7 +109,7 @@ pub struct TeamDocument<S: Schema> {
 impl<S: Schema> TeamDocument<S> {
     pub fn new(peer: u64) -> Result<Self> {
         let document = Self::bare(peer)?;
-        document.put(META, &format!("{}{VERSION_MARK}{SCHEMA_VERSION}", S::KIND.as_str()))?;
+        document.put(META, &format!("{}{VERSION_MARK}{}", S::KIND.as_str(), S::VERSION))?;
         document.commit();
         Ok(document)
     }
@@ -172,7 +173,7 @@ impl<S: Schema> TeamDocument<S> {
             })
             .collect::<Result<Vec<u32>>>()?;
         match versions.into_iter().max() {
-            Some(version) if version <= SCHEMA_VERSION => Ok(()),
+            Some(version) if version <= S::VERSION => Ok(()),
             Some(_) => Err(rejected(TeamDocumentRejection::UnsupportedSchema)),
             None => Err(rejected(TeamDocumentRejection::Decode)),
         }

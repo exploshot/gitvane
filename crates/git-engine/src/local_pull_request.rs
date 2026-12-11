@@ -3,7 +3,7 @@ use std::str;
 
 use git2::{Commit, ErrorCode, ObjectType, Oid, Reference, Repository, Signature, Time};
 use serde::{Deserialize, Serialize};
-use shared_errors::Error;
+use shared_errors::{Error, LocalReviewRefusal};
 use shared_types::{AnchorResolution, DiffLineOrigin, DiffSide, HeadTransition, ReviewAnchor};
 
 use crate::{
@@ -212,6 +212,16 @@ pub enum LocalReviewThreadRefusal {
     Corrupt(LocalPullRequestCorruption),
 }
 
+impl From<&LocalReviewThreadRefusal> for LocalReviewRefusal {
+    fn from(refusal: &LocalReviewThreadRefusal) -> Self {
+        match refusal {
+            LocalReviewThreadRefusal::Changed { .. } => Self::Changed,
+            LocalReviewThreadRefusal::PullRequestMissing => Self::PullRequestMissing,
+            LocalReviewThreadRefusal::Corrupt(_) => Self::Corrupt,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListLocalReviewThreadsOutcome {
     Listed { revision_oid: String, threads: Vec<LocalReviewThread> },
@@ -222,6 +232,15 @@ pub enum ListLocalReviewThreadsOutcome {
 pub enum LocalPullRequestCreateRefusal {
     AlreadyExists { observed_revision_oid: Option<String> },
     Busy,
+}
+
+impl From<&LocalPullRequestCreateRefusal> for LocalReviewRefusal {
+    fn from(refusal: &LocalPullRequestCreateRefusal) -> Self {
+        match refusal {
+            LocalPullRequestCreateRefusal::AlreadyExists { .. } => Self::AlreadyExists,
+            LocalPullRequestCreateRefusal::Busy => Self::Busy,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -275,6 +294,15 @@ impl std::fmt::Display for LocalPullRequestCorruption {
 pub enum LocalPullRequestReadRefusal {
     NamespaceLimit { observed_at_least: usize, max: usize },
     Corrupt(LocalPullRequestCorruption),
+}
+
+impl From<&LocalPullRequestReadRefusal> for LocalReviewRefusal {
+    fn from(refusal: &LocalPullRequestReadRefusal) -> Self {
+        match refusal {
+            LocalPullRequestReadRefusal::NamespaceLimit { .. } => Self::NamespaceLimit,
+            LocalPullRequestReadRefusal::Corrupt(_) => Self::Corrupt,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

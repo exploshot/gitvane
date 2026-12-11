@@ -856,11 +856,11 @@ fn existing_suggestion_thread(
             _ => LocalAgentReviewAvailability::RepositoryUnavailable,
         })?;
     Ok(threads.into_iter().find(|thread| thread.id == suggestion.id).map(|thread| {
-        thread.anchor.file_path == suggestion.file_path
+        !matches!(thread.anchor_outcome, LocalReviewAnchorOutcome::Orphaned { .. })
+            && thread.anchor.file_path == suggestion.file_path
             && thread.anchor.side == suggestion.side
             && thread.anchor.line_start == suggestion.line
             && thread.anchor.line_end == suggestion.line
-            && !matches!(thread.anchor_outcome, LocalReviewAnchorOutcome::Orphaned { .. })
             && thread.comments.first().is_some_and(|comment| {
                 comment.id == format!("{}{COMMENT_ID_SUFFIX}", suggestion.id)
                     && comment.body == suggestion_body(suggestion)

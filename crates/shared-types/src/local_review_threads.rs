@@ -149,3 +149,19 @@ pub enum LocalReviewThreadRefusal {
     },
     AnchorOutsideDiff,
 }
+
+impl From<&LocalReviewThreadRefusal> for shared_errors::LocalReviewRefusal {
+    fn from(refusal: &LocalReviewThreadRefusal) -> Self {
+        match refusal {
+            LocalReviewThreadRefusal::Changed { .. } => Self::Changed,
+            LocalReviewThreadRefusal::PullRequestNotOpen => Self::PullRequestNotOpen,
+            LocalReviewThreadRefusal::ThreadMissing => Self::ThreadMissing,
+            LocalReviewThreadRefusal::DuplicateThread
+            | LocalReviewThreadRefusal::DuplicateComment => Self::Duplicate,
+            LocalReviewThreadRefusal::ThreadLimit { .. }
+            | LocalReviewThreadRefusal::CommentLimit { .. }
+            | LocalReviewThreadRefusal::BodyTooLarge { .. } => Self::Limit,
+            LocalReviewThreadRefusal::AnchorOutsideDiff => Self::AnchorOutsideDiff,
+        }
+    }
+}

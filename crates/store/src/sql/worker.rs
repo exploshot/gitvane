@@ -867,6 +867,7 @@ pub fn open_cli_bus_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
 }
 
 fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<SqlStore> {
+    crate::secure_fs::create_private_file(&path)?;
     let durable = Arc::new(DurableEngine::open(&path)?);
     let writer_lanes =
         Arc::new(LaneQueue::new([WORKER_QUEUE_CAPACITY, MAINTENANCE_QUEUE_CAPACITY]));

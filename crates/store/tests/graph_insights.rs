@@ -1,4 +1,3 @@
-use redb::ReadableDatabase;
 use shared_types::{CommitNode, GraphLayoutRow, Signature};
 
 fn node(position: usize, timestamp: i64) -> CommitNode {
@@ -111,7 +110,7 @@ fn heat_cache_is_repository_scoped_and_rebuildable() {
 }
 
 #[test]
-fn v14_cache_migrates_through_both_insight_steps() {
+fn v14_cache_is_refused_for_rebuild_instead_of_migrated() {
     use redb::TableDefinition;
 
     let directory = tempfile::tempdir().expect("directory");
@@ -125,15 +124,9 @@ fn v14_cache_migrates_through_both_insight_steps() {
     }
     write.commit().expect("commit old version");
     drop(database);
-    let migrated = store::open_or_create(&path).expect("migration");
-    let read = migrated.begin_read().expect("read");
-    let meta = read.open_table(TableDefinition::<&str, u32>::new("meta")).expect("metadata");
-    let version = meta.get("schema_version").expect("version read").expect("version").value();
-    assert_eq!(version, store::SCHEMA_VERSION);
-    read.open_table(TableDefinition::<&[u8], &[u8]>::new("graph_date_cache_v1"))
-        .expect("date table");
-    read.open_table(TableDefinition::<(&[u8], &str), &[u8]>::new("graph_heat_cache_v1"))
-        .expect("heat table");
-    read.open_table(TableDefinition::<&[u8], &[u8]>::new("coupling_cache_v1"))
-        .expect("coupling table");
+    assert!(matches!(
+        store::open_or_create(&path),
+        Err(shared_errors::Error::Migration { version_found: 14, version_expected })
+            if version_expected == store::SCHEMA_VERSION
+    ));
 }

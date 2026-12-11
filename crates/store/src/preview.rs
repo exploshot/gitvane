@@ -17,6 +17,7 @@ use crate::engine::{
     PREVIEW_CAPACITY_GUARD, PREVIEW_MAPPINGS, PREVIEW_SESSIONS, PREVIEW_SETTINGS,
     PREVIEW_VM_OWNERSHIP, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
+use crate::error::store_failure;
 use crate::sql::repositories::pull_request::find_stored;
 use crate::{CommitOid, RecordId};
 
@@ -146,11 +147,7 @@ fn session_missing() -> Error {
 }
 
 fn corrupt(table: &str) -> Error {
-    Error::Store {
-        operation: SESSION_OPERATION,
-        table: table.to_owned(),
-        detail: INVALID_RECORD.to_owned(),
-    }
+    store_failure(SESSION_OPERATION, table, INVALID_RECORD)
 }
 
 fn valid_identity(identity: &PreviewIdentity) -> Result<()> {

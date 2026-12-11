@@ -6,6 +6,7 @@ use crate::engine::{
     OUTBOX_OPERATIONS, OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY, RecordKey, RecordVersion, Snapshot,
     WriteSet,
 };
+use crate::error::store_failure;
 use crate::sql::{
     RecordId, ReviewDraftRecord,
     store::{
@@ -48,16 +49,14 @@ fn require_set(fields: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn codec_error(operation: &'static str, source: serde_json::Error) -> Error {
-    Error::Store { operation, table: OUTBOX_TABLE.to_owned(), detail: source.to_string() }
-}
-
 fn encode_entry(entry: &OutboxEntry) -> Result<String> {
-    serde_json::to_string(entry).map_err(|source| codec_error(CODEC_ENCODE, source))
+    serde_json::to_string(entry)
+        .map_err(|source| store_failure(CODEC_ENCODE, OUTBOX_TABLE, &source.to_string()))
 }
 
 fn decode_entry(encoded: &str) -> Result<OutboxEntry> {
-    serde_json::from_str(encoded).map_err(|source| codec_error(CODEC_DECODE, source))
+    serde_json::from_str(encoded)
+        .map_err(|source| store_failure(CODEC_DECODE, OUTBOX_TABLE, &source.to_string()))
 }
 
 fn stored_entries(snapshot: &Snapshot, pull_request_id: &str) -> Result<Vec<OutboxEntry>> {

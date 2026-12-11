@@ -215,7 +215,7 @@ fn repository_eviction_invalidates_usage() {
         .set_len(MAX_REPOSITORY_BYTES + 1)
         .unwrap();
     let target = ManagedReviewKey::parse("github.com", "456").unwrap();
-    storage::reserve(&fixture.root, &target, &BTreeSet::new()).unwrap();
+    storage::reserve(&fixture.root, &target, &BTreeSet::new(), MAX_SANDBOX_BYTES).unwrap();
     assert!(!fixture.path.exists());
     assert!(!usage_cache::is_recorded(&fixture.path).unwrap());
 }

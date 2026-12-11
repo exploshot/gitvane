@@ -74,6 +74,10 @@ fn provider_command_tree_parses_all_requested_paths() {
         &["gv", "pr", "labels"],
         &["gv", "pr", "create"],
         &["gv", "review", "local"],
+        &["gv", "pr", "issue"],
+        &["gv", "pr", "pin"],
+        &["gv", "pr", "unpin"],
+        &["gv", "pr", "snapshot"],
     ];
     let tree = Cli::command();
     let mut requested = BTreeSet::new();

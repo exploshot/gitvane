@@ -268,6 +268,10 @@ fn names_secondary_rate_limit(body: &[u8]) -> bool {
         .any(|marker| lowered.windows(marker.len()).any(|window| window == *marker))
 }
 
+pub fn is_write_refusal_status(status: StatusCode) -> bool {
+    matches!(status.as_u16(), NOT_FOUND | CONFLICT | UNPROCESSABLE)
+}
+
 pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<ConnectionFailure> {
     let code = status.as_u16();
     if status.is_success() {

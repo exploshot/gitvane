@@ -59,7 +59,8 @@ use conditional::{
 use diagnostics::{
     BodyExpectation, ConnectionFailure, CredentialSource, ErrorSignature, WriteDelivery,
     classify_conditional_response, classify_response, classify_transport,
-    is_body_secondary_rate_limit, is_secondary_rate_limit, status_delivery,
+    is_body_secondary_rate_limit, is_secondary_rate_limit, is_write_refusal_status,
+    status_delivery,
 };
 use headers::{
     HeaderReading, RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS,
@@ -1600,7 +1601,7 @@ impl ApiClient {
         if !response.status.is_success() && attempted.delivery == WriteDelivery::Unconfirmed {
             return Ok(WriteOutcome::uncertain());
         }
-        self.check_status(&url, &response)
+        self.check_write_status(&url, &response)
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
         if response.status == StatusCode::NO_CONTENT && response.body.is_empty() {
             return Ok(confirmed_outcome(Value::Null, attempted.post_commit_fault));
@@ -2183,6 +2184,23 @@ impl ApiClient {
 
     fn check_status(&self, url: &Url, response: &HttpResponse) -> Result<()> {
         self.check_status_as(url, response, self.call(None))
+    }
+
+    fn check_write_status(&self, url: &Url, response: &HttpResponse) -> Result<()> {
+        let provider = self.scope().instance().kind().label().to_owned();
+        match classify_response(response.status, &response.headers, &response.body) {
+            Some(ConnectionFailure::Authorization) => {
+                Err(Error::ProviderPermissionDenied { provider })
+            }
+            Some(failure) if is_write_refusal_status(response.status) => {
+                Err(Error::ProviderRefused {
+                    provider,
+                    status_code: response.status.as_u16(),
+                    detail: failure.detail().to_owned(),
+                })
+            }
+            _ => self.check_status(url, response),
+        }
     }
 
     fn check_status_as(&self, url: &Url, response: &HttpResponse, call: SpendCall) -> Result<()> {

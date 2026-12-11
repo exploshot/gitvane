@@ -10,7 +10,7 @@ const REPOSITORY_NOT_CACHED: &str =
 const ACCOUNT_TABLE: &str = "provider_account";
 const REPOSITORY_TABLE: &str = "provider_repository";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct PullRequestSnapshotUsage {
     pub store_bytes: u64,
     pub sandbox_bytes: Option<u64>,

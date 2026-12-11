@@ -4,6 +4,7 @@ use gitvane_core::cli_provider::{HeadlessConnection, LinkedAccount};
 use gitvane_core::pull_request_snapshots::{
     SnapshotSyncTarget, snapshot_key, sync_pull_request_impl,
 };
+use gitvane_core::snapshot_quota::pull_request_snapshot_usage;
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::Error;
 use shared_types::pull_request_snapshot::PullRequestSnapshotStatus;
@@ -19,6 +20,7 @@ use crate::target::Local;
 const PIN_COMMAND: &str = "pr.pin";
 const UNPIN_COMMAND: &str = "pr.unpin";
 const SNAPSHOT_COMMAND: &str = "pr.snapshot";
+const USAGE_COMMAND: &str = "pr.snapshot-usage";
 const SNAPSHOT_LIST_COMMAND: &str = "pr.snapshot-list";
 const NOT_PINNED: &str = "pull request is not pinned";
 const UNPINNED_TEXT: &str = "pull request unpinned\n";
@@ -116,4 +118,24 @@ pub async fn snapshot(
             Output::new(SNAPSHOT_LIST_COMMAND, &manifests, text)
         }
     }
+}
+
+pub async fn usage(
+    store: &store::SqlStore,
+    linked: &LinkedAccount,
+    number: u64,
+) -> Result<Output, Failure> {
+    let usage = pull_request_snapshot_usage(
+        store,
+        data_dir::app_data_dir()?,
+        snapshot_key(linked, store, number).await?,
+    )
+    .await?
+    .ok_or_else(|| Error::RecordNotFound {
+        table: store::PULL_REQUEST_SNAPSHOT_TABLE,
+        detail: NOT_PINNED.to_owned(),
+    })?;
+    let sandbox = usage.sandbox_bytes.map_or_else(|| MISSING_VALUE.to_owned(), |b| b.to_string());
+    let text = format!("store {} sandbox {sandbox}\n", usage.store_bytes);
+    Output::new(USAGE_COMMAND, &usage, text)
 }

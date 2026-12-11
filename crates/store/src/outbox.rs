@@ -1,6 +1,7 @@
 use shared_errors::{Error, Result};
 use shared_types::outbox::{
-    OutboxAnchorResolution, OutboxEnqueue, OutboxEntry, OutboxOperation, OutboxState,
+    OutboxAnchorResolution, OutboxConflictReason, OutboxEnqueue, OutboxEntry, OutboxOperation,
+    OutboxState,
 };
 
 use crate::SqlStore;
@@ -192,9 +193,21 @@ impl SqlStore {
         require_consistent_head(&enqueue)?;
         self.durable().commit_optimistic(|snapshot| {
             let index_key = sequence_key(&pull_request_id, &enqueue.idempotency_key);
-            if snapshot.get(&OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY, &index_key)?.is_some()
-                || collides_with_draft(snapshot, &pull_request_id, &enqueue.idempotency_key)?
-            {
+            if let Some(index) = snapshot.get(&OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY, &index_key)? {
+                let live = snapshot
+                    .get(&OUTBOX_OPERATIONS, &operation_key(&pull_request_id, index.value))?
+                    .is_some();
+                return Err(if live {
+                    Error::OutboxDuplicateIdempotencyKey {
+                        idempotency_key: enqueue.idempotency_key.clone(),
+                    }
+                } else {
+                    Error::OutboxIdempotencyKeyAlreadySent {
+                        idempotency_key: enqueue.idempotency_key.clone(),
+                    }
+                });
+            }
+            if collides_with_draft(snapshot, &pull_request_id, &enqueue.idempotency_key)? {
                 return Err(Error::OutboxDuplicateIdempotencyKey {
                     idempotency_key: enqueue.idempotency_key.clone(),
                 });
@@ -276,6 +289,13 @@ impl SqlStore {
             let mut writes = WriteSet::new();
             if next.is_finished() {
                 writes.delete_if(&OUTBOX_OPERATIONS, &key, stored.version)?;
+                if next == OutboxState::Conflict(OutboxConflictReason::Discarded) {
+                    writes.delete_if(
+                        &OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY,
+                        &sequence_key(&pull_request_id, &idempotency_key),
+                        index.version,
+                    )?;
+                }
             } else {
                 writes.put_if(&OUTBOX_OPERATIONS, &key, stored.version, &encode_entry(&entry)?)?;
             }

@@ -295,7 +295,7 @@ async fn finished_operations_leave_the_outbox_and_keep_their_key_reserved() {
         .expect("enqueued");
     let reused =
         store.enqueue_outbox(pull_request.clone(), comment("second", "head"), BASE_TIMESTAMP).await;
-    assert!(matches!(reused, Err(Error::OutboxDuplicateIdempotencyKey { .. })));
+    assert!(matches!(reused, Err(Error::OutboxIdempotencyKeyAlreadySent { .. })));
     let listed = store.list_outbox(pull_request).await.expect("listed");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].idempotency_key, "third");

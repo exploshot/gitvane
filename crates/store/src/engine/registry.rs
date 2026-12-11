@@ -221,6 +221,12 @@ pub const MCP_SERVER_ACTIVATIONS: Keyspace<StoredMcpServerActivation> =
 pub const AGENT_EGRESS_HOST_APPROVALS: Keyspace<()> =
     Keyspace::new("durable.agent_egress_host_approvals", &[0x3A, 0x06], 1, DurabilityClass::Synced);
 
+pub const TEAM_TRUSTED_DEVICES: Keyspace<()> =
+    Keyspace::new("durable.team_trusted_devices", &[0x3E, 0x01], 1, DurabilityClass::Synced);
+
+pub const TEAM_CHANGE_LOG: Keyspace<Vec<u8>> =
+    Keyspace::new("durable.team_change_log", &[0x3E, 0x02], 1, DurabilityClass::Synced);
+
 pub const LOCAL_TASK_LAUNCH_PROFILE: Keyspace<LocalTaskLaunchOverride> =
     Keyspace::new("durable.local_task_launch_profile", &[0x4A, 0x01], 1, DurabilityClass::Synced);
 
@@ -791,6 +797,8 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         MCP_TOOL_APPROVALS.descriptor(),
         MCP_SERVER_ACTIVATIONS.descriptor(),
         AGENT_EGRESS_HOST_APPROVALS.descriptor(),
+        TEAM_TRUSTED_DEVICES.descriptor(),
+        TEAM_CHANGE_LOG.descriptor(),
         LOCAL_TASK_LAUNCH_PROFILE.descriptor(),
         CONFLICT_AGENT_DRAFTS.descriptor(),
         CONFLICT_AGENT_DRAFT_BY_OPERATION.descriptor(),
@@ -991,6 +999,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     MCP_TOOL_APPROVALS.prefix(),
     MCP_SERVER_ACTIVATIONS.prefix(),
     AGENT_EGRESS_HOST_APPROVALS.prefix(),
+    TEAM_TRUSTED_DEVICES.prefix(),
+    TEAM_CHANGE_LOG.prefix(),
     LOCAL_TASK_LAUNCH_PROFILE.prefix(),
     CONFLICT_AGENT_DRAFTS.prefix(),
     CONFLICT_AGENT_DRAFT_BY_OPERATION.prefix(),

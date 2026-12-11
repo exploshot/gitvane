@@ -122,8 +122,7 @@ impl BranchReview {
             });
         }
         let verdicts = self
-            .load_state()
-            .await?
+            .load_state()?
             .verdicts(&head)?
             .into_iter()
             .map(|(reviewer, verdict)| BranchReviewVerdict { reviewer, verdict: verdict.as_str() })

@@ -253,7 +253,8 @@ impl BranchReview {
                         continue;
                     };
                     let Some(moved) = self.reconcile(&source, &head_reader, &head, stored)? else {
-                        document.add_thread_anchor(&thread.id, &orphaned_at(&stored.anchor, &head))?;
+                        document
+                            .add_thread_anchor(&thread.id, &orphaned_at(&stored.anchor, &head))?;
                         document.prune_thread_anchors(
                             &thread.id,
                             MAX_RETAINED_ANCHORS_PER_THREAD,

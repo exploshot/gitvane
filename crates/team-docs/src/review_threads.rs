@@ -275,7 +275,8 @@ impl ReviewThreadDocument {
                 older.push((key.clone(), anchor));
             }
         }
-        let doomed = newest_first(older, |(_, anchor)| anchor).split_off(keep.saturating_sub(current));
+        let doomed =
+            newest_first(older, |(_, anchor)| anchor).split_off(keep.saturating_sub(current));
         for (key, _) in &doomed {
             self.remove(THREADS, key)?;
         }

@@ -138,6 +138,9 @@ fn pruning_keeps_the_current_head_and_the_newest_anchors_of_the_named_thread() -
             .map(|thread| thread.anchors.iter().map(|a| a.anchor.head_oid.clone()).collect())
             .unwrap_or_else(Vec::<String>::new)
     };
-    assert_eq!((pruned, heads("t1"), heads("t2")), (1, vec!["h2".to_owned(), "h1".to_owned()], vec!["h0".to_owned()]));
+    assert_eq!(
+        (pruned, heads("t1"), heads("t2")),
+        (1, vec!["h2".to_owned(), "h1".to_owned()], vec!["h0".to_owned()])
+    );
     Ok(())
 }

@@ -1093,29 +1093,6 @@ fn pin(
 #[derive(Default)]
 struct ObjectWalk {
     seen: BTreeSet<Oid>,
-    verified_trees: BTreeMap<Oid, (usize, Totals)>,
-}
-
-#[derive(Clone, Copy, Default)]
-struct Totals {
-    bytes: u64,
-    entries: usize,
-}
-
-impl Totals {
-    fn add(&mut self, other: Totals) -> Result<()> {
-        self.bytes =
-            self.bytes.checked_add(other.bytes).ok_or_else(|| budget(Budget::DiskBytes))?;
-        self.entries =
-            self.entries.checked_add(other.entries).ok_or_else(|| budget(Budget::TreeEntries))?;
-        if self.bytes > MAX_REPOSITORY_BYTES {
-            return Err(budget(Budget::DiskBytes));
-        }
-        if self.entries > MAX_TREE_ENTRIES {
-            return Err(budget(Budget::TreeEntries));
-        }
-        Ok(())
-    }
 }
 
 fn verify_object(
@@ -1144,63 +1121,62 @@ fn verify_object(
     Ok(size as u64)
 }
 
-fn visit_tree(
-    repo: &Repository,
-    odb: &git2::Odb<'_>,
-    oid: Oid,
-    depth: usize,
-    control: &ManagedReviewControl,
-    walk: &mut ObjectWalk,
-) -> Result<Totals> {
-    control.check()?;
-    if depth > MAX_TREE_DEPTH {
-        return Err(budget(Budget::TreeDepth));
-    }
-    if let Some((verified_depth, totals)) = walk.verified_trees.get(&oid) {
-        if *verified_depth >= depth {
-            return Ok(*totals);
-        }
-    }
-    let mut totals = Totals::default();
-    totals.add(Totals { bytes: verify_object(odb, oid, ObjectType::Tree, walk)?, entries: 0 })?;
-    let tree = repo.find_tree(oid).map_err(corrupt)?;
-    totals.add(Totals { bytes: 0, entries: tree.len() })?;
-    let mut children = BTreeSet::new();
-    for entry in tree.iter() {
-        if entry.filemode() == GITLINK_MODE {
-            continue;
-        }
-        let kind = entry.kind().ok_or_else(|| refused(Rejection::CorruptRepository))?;
-        if !children.insert(entry.id()) {
-            continue;
-        }
-        let child = match kind {
-            ObjectType::Tree => visit_tree(repo, odb, entry.id(), depth + 1, control, walk)?,
-            ObjectType::Blob => Totals {
-                bytes: verify_object(odb, entry.id(), ObjectType::Blob, walk)?,
-                entries: 0,
-            },
-            _ => return Err(refused(Rejection::CorruptRepository)),
-        };
-        totals.add(child)?;
-    }
-    walk.verified_trees.insert(oid, (depth, totals));
-    Ok(totals)
-}
-
 fn collect_commit(
     repo: &Repository,
     oid: Oid,
     control: &ManagedReviewControl,
     walk: &mut ObjectWalk,
 ) -> Result<()> {
-    control.check()?;
     let odb = repo.odb().map_err(corrupt)?;
-    let mut totals = Totals::default();
-    totals
-        .add(Totals { bytes: verify_object(&odb, oid, ObjectType::Commit, walk)?, entries: 0 })?;
-    let commit = repo.find_commit(oid).map_err(corrupt)?;
-    totals.add(visit_tree(repo, &odb, commit.tree_id(), 0, control, walk)?)
+    let mut counted: BTreeMap<(Oid, ObjectType), usize> = BTreeMap::new();
+    let mut pending = vec![(oid, ObjectType::Commit, 0)];
+    let mut entries = 0_usize;
+    let mut bytes = 0_u64;
+    while let Some((oid, kind, depth)) = pending.pop() {
+        control.check()?;
+        if depth > MAX_TREE_DEPTH {
+            return Err(budget(Budget::TreeDepth));
+        }
+        let covered = counted.get(&(oid, kind)).is_some_and(|previous| *previous >= depth);
+        if covered {
+            continue;
+        }
+        let first = counted.insert((oid, kind), depth).is_none();
+        let size = verify_object(&odb, oid, kind, walk)?;
+        if first {
+            bytes = bytes.checked_add(size).ok_or_else(|| budget(Budget::DiskBytes))?;
+        }
+        if bytes > MAX_REPOSITORY_BYTES {
+            return Err(budget(Budget::DiskBytes));
+        }
+        match kind {
+            ObjectType::Commit => {
+                let commit = repo.find_commit(oid).map_err(corrupt)?;
+                pending.push((commit.tree_id(), ObjectType::Tree, depth));
+            }
+            ObjectType::Tree => {
+                let tree = repo.find_tree(oid).map_err(corrupt)?;
+                entries =
+                    entries.checked_add(tree.len()).ok_or_else(|| budget(Budget::TreeEntries))?;
+                if entries > MAX_TREE_ENTRIES {
+                    return Err(budget(Budget::TreeEntries));
+                }
+                for entry in tree.iter() {
+                    if entry.filemode() == GITLINK_MODE {
+                        continue;
+                    }
+                    let kind = entry.kind().ok_or_else(|| refused(Rejection::CorruptRepository))?;
+                    if !matches!(kind, ObjectType::Tree | ObjectType::Blob) {
+                        return Err(refused(Rejection::CorruptRepository));
+                    }
+                    pending.push((entry.id(), kind, depth + usize::from(kind == ObjectType::Tree)));
+                }
+            }
+            ObjectType::Blob => {}
+            _ => return Err(refused(Rejection::CorruptRepository)),
+        }
+    }
+    Ok(())
 }
 fn verify_pair(
     repo: &Repository,

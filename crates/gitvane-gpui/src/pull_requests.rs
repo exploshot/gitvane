@@ -29,7 +29,6 @@ use providers::contract::time::{Clock, SystemClock};
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::run_background_pass;
 use shared_errors::{Error, Result};
-use workspace_runtime::jobs::GitScheduler;
 use shared_types::flow::FlowExecution;
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanApprovalReceipt, MultiplanAskRequest,
@@ -47,6 +46,7 @@ use shared_types::stack::StackListing;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, Notify};
+use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::multiplan::{analyse_multiplan_at_revision, multiplan_history, now_ms};
 use workspace_runtime::multiplan_actions::{
     QuestionCommand, apply_question_command, create, goal_set, mark_read_now, window_set,

@@ -126,7 +126,9 @@ impl RepositoryView {
                     Some(repository) => self.take_offline(OfflineSet::Repository(repository), cx),
                     None => self.report_operation_error(
                         copy::TAKE_OFFLINE_FAILED,
-                        &Error::Validation { reason: copy::PR_ACTION_NO_REPOSITORY.to_owned() },
+                        &Error::Validation {
+                            reason: copy::PR_TAKE_REPOSITORY_NO_REPOSITORY.to_owned(),
+                        },
                         cx,
                     ),
                 }

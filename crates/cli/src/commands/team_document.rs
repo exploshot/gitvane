@@ -3,7 +3,7 @@ use crate::target::Target;
 use clap::Subcommand;
 use git_engine::Converged;
 use providers::team_document_iroh::{
-    TEAM_RELAY_URL_ENV, TeamDocumentEndpoint, TeamDocumentReplica,
+    PeerSyncOutcome, TEAM_RELAY_URL_ENV, TeamDocumentEndpoint, TeamDocumentReplica,
 };
 use serde::Serialize;
 use shared_errors::{Error, TeamDocumentRejection};

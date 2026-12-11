@@ -32,14 +32,13 @@ use crate::messages::{
 };
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, LocalPullRequestGroup,
-    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxAction,
-    OutboxConflictView, PrFacet, PrListSort, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestBarState, PullRequestCardState, PullRequestCommand, PullRequestKey,
-    PullRequestNotice, PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState,
-    QuestionAction, QueueItem, Rect, RepositoryAction, RepositoryOfflineMarks,
-    RepositoryPullRequestsAction, ReviewTarget, SavedPullRequests, SourceState, SplitDrag,
-    SplitLayout, SplitSide, check_items, cursor_target, escape_step, filter_chips,
-    has_review_targets, is_browsable, local_pull_request_count, outbox_conflict_views,
+    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxList, PrFacet, PrListSort,
+    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCardState,
+    PullRequestCommand, PullRequestKey, PullRequestNotice, PullRequestRowView,
+    PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
+    RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
+    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
+    escape_step, filter_chips, has_review_targets, is_browsable, local_pull_request_count,
     pull_request_notices, review_targets, row_has_conflicts, sync_failure_detail,
 };
 use crate::organisms::{
@@ -56,6 +55,7 @@ use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
 use gpui_base::v_flex;
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 mod local;
 mod multiplan;
@@ -163,8 +163,7 @@ pub struct PullRequestPanel {
     ci: Option<CiInsightsBody>,
     offline: RepositoryOfflineMarks,
     offline_generation: u64,
-    outbox: Vec<OutboxConflictView>,
-    outbox_generation: u64,
+    outbox: OutboxList,
 }
 
 #[derive(Clone, Copy)]
@@ -216,8 +215,7 @@ impl PullRequestPanel {
             ci: None,
             offline: RepositoryOfflineMarks::new(),
             offline_generation: 0,
-            outbox: Vec::new(),
-            outbox_generation: 0,
+            outbox: OutboxList::default(),
         };
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
@@ -496,11 +494,9 @@ impl PullRequestPanel {
     }
 
     fn load_outbox(&mut self, cx: &mut Context<Self>) {
-        self.outbox_generation += 1;
-        let generation = self.outbox_generation;
+        let generation = self.outbox.begin();
         let Some(row) = self.selected_row().filter(|row| row_has_conflicts(&self.offline, row))
         else {
-            self.outbox.clear();
             return;
         };
         let work = self.runtime.outbox_entries(
@@ -509,27 +505,24 @@ impl PullRequestPanel {
             row.number,
         );
         self.spawn_tracked(None, work, cx, move |panel, outcome, cx| {
-            if generation != panel.outbox_generation {
+            if !panel.outbox.admits(generation) {
                 return;
             }
             match outcome {
-                Ok(entries) => panel.outbox = outbox_conflict_views(&entries),
-                Err(error) => {
-                    panel.outbox.clear();
-                    panel.report_error(copy::OUTBOX_LOAD_FAILED, &error, cx);
-                }
+                Ok(entries) => panel.outbox.set(&entries),
+                Err(error) => panel.report_error(copy::OUTBOX_LOAD_FAILED, &error, cx),
             }
         });
     }
 
-    fn resolve_outbox(&mut self, action: OutboxAction, cx: &mut Context<Self>) {
+    fn resolve_outbox(&mut self, operation: PullRequestSnapshotOperation, cx: &mut Context<Self>) {
         let Some(row) = self.selected_row() else {
             return;
         };
         let work = self.runtime.resolve_outbox(
             row.connection_id.clone(),
             row.repository_remote_id.clone(),
-            action,
+            operation,
         );
         self.spawn_tracked(copy::JOB_RESOLVING_OUTBOX, work, cx, |panel, outcome, cx| {
             if let Err(error) = outcome {
@@ -632,7 +625,6 @@ impl PullRequestPanel {
     fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {
         self.selected = Some(key.to_owned());
         self.bar.reset();
-        self.outbox.clear();
         self.load_outbox(cx);
         self.load_ci(cx);
         cx.notify();
@@ -1074,7 +1066,8 @@ impl Render for PullRequestPanel {
                 this.bar_action(bar, cx)
             }
         });
-        let on_outbox: ActionHandler<OutboxAction> = forward(cx.entity(), Self::resolve_outbox);
+        let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
+            forward(cx.entity(), Self::resolve_outbox);
         let selected = self.selected_row();
         let detail_body = match (multiplan_detail_body, &selected) {
             (Some(body), _) => body,
@@ -1086,7 +1079,7 @@ impl Render for PullRequestPanel {
                     comparison: None,
                     bar: self.bar.view(false),
                     confirmation: self.bar.confirmation(row),
-                    outbox: Some(OutboxConflicts { views: &self.outbox, on_action: &on_outbox }),
+                    outbox: OutboxConflicts { views: self.outbox.views(), on_action: &on_outbox },
                 },
                 &on_bar,
             ),

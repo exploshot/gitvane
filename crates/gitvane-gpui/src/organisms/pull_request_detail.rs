@@ -15,10 +15,9 @@ use crate::element_ids::{
     REPO_PR_OPEN_BROWSER_ID,
 };
 use crate::model::{
-    CiInsightsBody, ComparisonView, ManagementConfirmation, OutboxAction, OutboxConflictView,
-    PreviewPanelView, PreviewSide, PullRequestBarAction, PullRequestBarView, PullRequestControl,
-    PullRequestRowView, RepositoryPullRequestsAction, ReviewTarget, control_block, initials,
-    state_pill,
+    CiInsightsBody, ComparisonView, ManagementConfirmation, OutboxConflictView, PreviewPanelView,
+    PreviewSide, PullRequestBarAction, PullRequestBarView, PullRequestControl, PullRequestRowView,
+    RepositoryPullRequestsAction, ReviewTarget, control_block, initials, state_pill,
 };
 use crate::molecules::{
     assignee_stack, control_button, empty_state, outbox_conflict_row, pull_request_action_bar,
@@ -29,10 +28,11 @@ use crate::organisms::{
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 pub struct OutboxConflicts<'a> {
     pub views: &'a [OutboxConflictView],
-    pub on_action: &'a ActionHandler<OutboxAction>,
+    pub on_action: &'a ActionHandler<PullRequestSnapshotOperation>,
 }
 
 pub struct PullRequestDetail<'a> {
@@ -42,7 +42,7 @@ pub struct PullRequestDetail<'a> {
     pub comparison: Option<&'a ComparisonView>,
     pub bar: PullRequestBarView,
     pub confirmation: Option<ManagementConfirmation>,
-    pub outbox: Option<OutboxConflicts<'a>>,
+    pub outbox: OutboxConflicts<'a>,
 }
 
 fn section(title: &'static str, body: impl IntoElement) -> Div {
@@ -277,7 +277,7 @@ pub fn pull_request_detail(
         ),
         div()
             .children(sections(row, &detail.bar, on_action))
-            .children(detail.outbox.as_ref().and_then(outbox_section))
+            .children(outbox_section(&detail.outbox))
             .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
             .children(
                 detail

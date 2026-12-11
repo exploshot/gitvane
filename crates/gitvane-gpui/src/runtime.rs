@@ -86,7 +86,7 @@ use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowExecution, FlowPackage};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::history_reorder::HistoryReorderPreflight;
-use shared_types::outbox::ReplayReport;
+use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{
@@ -161,6 +161,7 @@ use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::{PreviewReview, PreviewService};
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
 use workspace_runtime::review_inventory::LocalReviewFile;
@@ -177,7 +178,9 @@ use crate::model::{
     StackOutcome, StackPlan, commit_range,
 };
 use crate::preview_host::{self, PreviewHost};
-use crate::pull_requests::{ProviderRequestMode, load_offline_marks};
+use crate::pull_requests::{
+    ProviderRequestMode, load_offline_marks, load_outbox_entries, resolve_outbox_operation,
+};
 use crate::remote::RemoteRuntime;
 
 mod local_review;
@@ -1073,6 +1076,44 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             load_repository_pull_requests_page(&providers?.environment, &repository, state, page)
                 .await
+        })
+    }
+
+    pub fn outbox_entries(
+        &self,
+        connection_id: String,
+        repository_remote_id: String,
+        number: u64,
+    ) -> RuntimeFuture<Vec<OutboxEntry>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            load_outbox_entries(
+                &providers?.environment,
+                &connection_id,
+                &repository_remote_id,
+                number,
+            )
+            .await
+        })
+    }
+
+    pub fn resolve_outbox(
+        &self,
+        connection_id: String,
+        repository_remote_id: String,
+        operation: PullRequestSnapshotOperation,
+    ) -> RuntimeFuture<OutboxEntry> {
+        let providers = self.providers();
+        let scheduler = self.session.scheduler();
+        run_on(&self.handle, async move {
+            resolve_outbox_operation(
+                &providers?.environment,
+                scheduler,
+                &connection_id,
+                &repository_remote_id,
+                operation,
+            )
+            .await
         })
     }
 

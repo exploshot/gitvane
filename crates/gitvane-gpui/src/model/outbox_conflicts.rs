@@ -1,57 +1,41 @@
-use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState};
+use shared_types::outbox::{
+    OutboxAnchorResolution, OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState,
+};
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 use crate::copy;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutboxResolution {
-    ReAnchor,
-    SendAsGeneral,
-    Retry,
-    Discard,
-}
-
-impl OutboxResolution {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::ReAnchor => copy::OUTBOX_RE_ANCHOR,
-            Self::SendAsGeneral => copy::OUTBOX_SEND_AS_GENERAL,
-            Self::Retry => copy::OUTBOX_RETRY,
-            Self::Discard => copy::OUTBOX_DISCARD,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutboxAction {
-    pub pull_request_id: String,
-    pub idempotency_key: String,
-    pub resolution: OutboxResolution,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct OutboxConflictView {
-    pub pull_request_id: String,
     pub idempotency_key: String,
     pub summary: String,
     pub reason: &'static str,
-    pub resolutions: Vec<OutboxResolution>,
+    pub actions: Vec<(PullRequestSnapshotOperation, &'static str)>,
 }
 
-impl OutboxConflictView {
-    pub fn actions(&self) -> Vec<(OutboxAction, &'static str)> {
-        self.resolutions
-            .iter()
-            .map(|resolution| {
-                (
-                    OutboxAction {
-                        pull_request_id: self.pull_request_id.clone(),
-                        idempotency_key: self.idempotency_key.clone(),
-                        resolution: *resolution,
-                    },
-                    resolution.label(),
-                )
-            })
-            .collect()
+#[derive(Debug, Default)]
+pub struct OutboxList {
+    views: Vec<OutboxConflictView>,
+    generation: u64,
+}
+
+impl OutboxList {
+    pub fn begin(&mut self) -> u64 {
+        self.views.clear();
+        self.generation += 1;
+        self.generation
+    }
+
+    pub fn admits(&self, generation: u64) -> bool {
+        generation == self.generation
+    }
+
+    pub fn set(&mut self, entries: &[OutboxEntry]) {
+        self.views = outbox_conflict_views(entries);
+    }
+
+    pub fn views(&self) -> &[OutboxConflictView] {
+        &self.views
     }
 }
 
@@ -78,14 +62,44 @@ fn summary(operation: &OutboxOperation) -> String {
     }
 }
 
-fn resolutions(operation: &OutboxOperation) -> Vec<OutboxResolution> {
-    let anchored = operation
-        .is_anchored()
-        .then_some([OutboxResolution::ReAnchor, OutboxResolution::SendAsGeneral]);
+fn actions(entry: &OutboxEntry) -> Vec<(PullRequestSnapshotOperation, &'static str)> {
+    let pull_request_id = &entry.pull_request_id;
+    let idempotency_key = &entry.idempotency_key;
+    let resolve = |resolution, label| {
+        (
+            PullRequestSnapshotOperation::OutboxResolve {
+                pull_request_id: pull_request_id.clone(),
+                idempotency_key: idempotency_key.clone(),
+                resolution,
+            },
+            label,
+        )
+    };
+    let anchored = entry.operation.is_anchored().then(|| {
+        [
+            resolve(OutboxAnchorResolution::ReAnchor, copy::OUTBOX_RE_ANCHOR),
+            resolve(OutboxAnchorResolution::SendAsGeneral, copy::OUTBOX_SEND_AS_GENERAL),
+        ]
+    });
     anchored
         .into_iter()
         .flatten()
-        .chain([OutboxResolution::Retry, OutboxResolution::Discard])
+        .chain([
+            (
+                PullRequestSnapshotOperation::OutboxRetry {
+                    pull_request_id: pull_request_id.clone(),
+                    idempotency_key: idempotency_key.clone(),
+                },
+                copy::OUTBOX_RETRY,
+            ),
+            (
+                PullRequestSnapshotOperation::OutboxDiscard {
+                    pull_request_id: pull_request_id.clone(),
+                    idempotency_key: idempotency_key.clone(),
+                },
+                copy::OUTBOX_DISCARD,
+            ),
+        ])
         .collect()
 }
 
@@ -95,11 +109,10 @@ pub fn outbox_conflict_views(entries: &[OutboxEntry]) -> Vec<OutboxConflictView>
         .filter_map(|entry| match entry.state {
             OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded => {
                 Some(OutboxConflictView {
-                    pull_request_id: entry.pull_request_id.clone(),
                     idempotency_key: entry.idempotency_key.clone(),
                     summary: summary(&entry.operation),
                     reason: reason_label(reason),
-                    resolutions: resolutions(&entry.operation),
+                    actions: actions(entry),
                 })
             }
             OutboxState::Queued

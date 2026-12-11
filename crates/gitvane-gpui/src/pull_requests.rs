@@ -4,7 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use gitvane_core::cli_provider::{CreatedPullRequest, LinkedAccount};
+use gitvane_core::cli_provider::{
+    CreatedPullRequest, LinkedAccount, linked_account_for_repository,
+};
 use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequests, load_dashboard_pull_requests, poll_dashboard_pull_requests,
     restore_dashboard_accounts, sweep_dashboard_pull_requests,
@@ -37,9 +39,7 @@ use shared_types::multiplan::{
     MultiplanBuildWindow, MultiplanPr, MultiplanQuestionTransitionRequest, MultiplanQueuedBuild,
     ProviderPrIdentity,
 };
-use shared_types::outbox::{
-    OutboxAnchorResolution, OutboxConflictReason, OutboxEntry, OutboxState,
-};
+use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState};
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
 use shared_types::saved_pr_view_ipc::{
@@ -49,6 +49,7 @@ use shared_types::stack::StackListing;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, Notify};
+use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::multiplan::{analyse_multiplan_at_revision, multiplan_history, now_ms};
 use workspace_runtime::multiplan_actions::{
     QuestionCommand, apply_question_command, create, goal_set, mark_read_now, window_set,
@@ -68,8 +69,7 @@ use workspace_runtime::pull_request_snapshot_remote::{
 
 use crate::copy;
 use crate::model::{
-    OfflineMarks, OutboxAction, OutboxResolution, RepositoryOfflineMarks, ReviewTarget,
-    SavedSnapshot, SavedViewEntry,
+    OfflineMarks, RepositoryOfflineMarks, ReviewTarget, SavedSnapshot, SavedViewEntry,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
@@ -347,16 +347,7 @@ impl PullRequestRuntime {
     ) -> RuntimeFuture<Vec<OutboxEntry>> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
-            let account = connected_account(&environment, &connection_id).await?;
-            let store = environment.store();
-            let record = find_offline_repository(store, &account, &repository_remote_id).await?;
-            let mut entries = Vec::new();
-            for (entry_number, entry) in store.list_repository_outbox(record.id).await? {
-                if pull_request_number(entry_number)? == number {
-                    entries.push(entry);
-                }
-            }
-            Ok(entries)
+            load_outbox_entries(&environment, &connection_id, &repository_remote_id, number).await
         })
     }
 
@@ -364,33 +355,19 @@ impl PullRequestRuntime {
         &self,
         connection_id: String,
         repository_remote_id: String,
-        action: OutboxAction,
+        operation: PullRequestSnapshotOperation,
     ) -> RuntimeFuture<OutboxEntry> {
         let environment = Arc::clone(&self.environment);
-        let target = self.repositories().and_then(|repositories| {
-            Ok(SnapshotServiceTarget {
-                scheduler: repositories.session.scheduler(),
-                app_data_dir: workspace_runtime::app_data::app_data_dir()?,
-                store: Arc::clone(environment.store()),
-            })
-        });
+        let scheduler = self.repositories().map(|repositories| repositories.session.scheduler());
         run_on(&self.handle, async move {
-            let target = target?;
-            let linked =
-                linked_account(&environment, &connection_id, &repository_remote_id).await?;
-            let operation = snapshot_operation(action);
-            let result = execute_snapshot_operation(
-                target,
-                &linked,
-                None,
-                SpendCaller::ManualRefresh,
+            resolve_outbox_operation(
+                &environment,
+                scheduler?,
+                &connection_id,
+                &repository_remote_id,
                 operation,
             )
-            .await?;
-            match result {
-                PullRequestSnapshotResult::OutboxTransitioned(entry) => Ok(entry),
-                _ => Err(Error::Validation { reason: copy::OUTBOX_RESULT_UNEXPECTED.to_owned() }),
-            }
+            .await
         })
     }
 
@@ -615,25 +592,40 @@ impl PullRequestRuntime {
     }
 }
 
-fn snapshot_operation(action: OutboxAction) -> PullRequestSnapshotOperation {
-    let OutboxAction { pull_request_id, idempotency_key, resolution } = action;
-    match resolution {
-        OutboxResolution::ReAnchor => PullRequestSnapshotOperation::OutboxResolve {
-            pull_request_id,
-            idempotency_key,
-            resolution: OutboxAnchorResolution::ReAnchor,
-        },
-        OutboxResolution::SendAsGeneral => PullRequestSnapshotOperation::OutboxResolve {
-            pull_request_id,
-            idempotency_key,
-            resolution: OutboxAnchorResolution::SendAsGeneral,
-        },
-        OutboxResolution::Retry => {
-            PullRequestSnapshotOperation::OutboxRetry { pull_request_id, idempotency_key }
-        }
-        OutboxResolution::Discard => {
-            PullRequestSnapshotOperation::OutboxDiscard { pull_request_id, idempotency_key }
-        }
+pub async fn load_outbox_entries(
+    environment: &ProviderEnvironment,
+    connection_id: &str,
+    repository_remote_id: &str,
+    number: u64,
+) -> Result<Vec<OutboxEntry>> {
+    let account = connected_account(environment, connection_id).await?;
+    let store = environment.store();
+    let record = find_offline_repository(store, &account, repository_remote_id).await?;
+    Ok(repository_outbox(store, &record)
+        .await?
+        .into_iter()
+        .filter_map(|(entry_number, entry)| (entry_number == number).then_some(entry))
+        .collect())
+}
+
+pub async fn resolve_outbox_operation(
+    environment: &ProviderEnvironment,
+    scheduler: GitScheduler,
+    connection_id: &str,
+    repository_remote_id: &str,
+    operation: PullRequestSnapshotOperation,
+) -> Result<OutboxEntry> {
+    let target = SnapshotServiceTarget {
+        scheduler,
+        app_data_dir: workspace_runtime::app_data::app_data_dir()?,
+        store: Arc::clone(environment.store()),
+    };
+    let linked = linked_account(environment, connection_id, repository_remote_id).await?;
+    match execute_snapshot_operation(target, &linked, None, SpendCaller::ManualRefresh, operation)
+        .await?
+    {
+        PullRequestSnapshotResult::OutboxTransitioned(entry) => Ok(entry),
+        _ => Err(Error::Validation { reason: copy::OUTBOX_RESULT_UNEXPECTED.to_owned() }),
     }
 }
 
@@ -662,24 +654,21 @@ async fn linked_account(
     let store = environment.store();
     let repository =
         find_offline_repository(store, &provider_account_id, repository_remote_id).await?;
-    let account = store
-        .find_provider_account(store::RecordId::parse(&provider_account_id)?)
+    linked_account_for_repository(store, environment.provider(), &provider_account_id, repository)
         .await?
-        .ok_or_else(|| Error::RecordNotFound {
-            table: store::PROVIDER_ACCOUNT_TABLE,
-            detail: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned(),
-        })?;
-    let profile = store::list_provider_profiles(store)?
-        .profiles
+        .ok_or_else(|| Error::Validation { reason: copy::OUTBOX_PROFILE_MISSING.to_owned() })
+}
+
+async fn repository_outbox(
+    store: &store::SqlStore,
+    repository: &store::ProviderRepositoryRecord,
+) -> Result<Vec<(u64, OutboxEntry)>> {
+    store
+        .list_repository_outbox(repository.id.clone())
+        .await?
         .into_iter()
-        .find(|profile| profile.account.connection_id == connection_id)
-        .ok_or_else(|| Error::Validation { reason: copy::OUTBOX_PROFILE_MISSING.to_owned() })?;
-    Ok(LinkedAccount {
-        profile,
-        account,
-        full_path: repository.full_path,
-        linked_remote_id: Some(repository.remote_repository_id),
-    })
+        .map(|(number, entry)| Ok((pull_request_number(number)?, entry)))
+        .collect()
 }
 
 pub async fn load_offline_marks(
@@ -705,8 +694,7 @@ pub async fn load_offline_marks(
             mark.synced_at =
                 status.manifest.resources.iter().filter_map(|state| state.fetched_at).min();
         }
-        for (number, entry) in store.list_repository_outbox(record.id).await? {
-            let number = pull_request_number(number)?;
+        for (number, entry) in repository_outbox(store, &record).await? {
             match entry.state {
                 OutboxState::Queued => marks.entry(number).or_default().queued += 1,
                 OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded => {

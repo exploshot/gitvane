@@ -385,9 +385,7 @@ pub use operations::{
     finish_plan, integration_commits_line, integration_label, integration_slug, recovery_plan,
     recovery_rows, session_from_outcome, session_rows, submit_plan, undo_offer,
 };
-pub use outbox_conflicts::{
-    OutboxAction, OutboxConflictView, OutboxResolution, outbox_conflict_views,
-};
+pub use outbox_conflicts::{OutboxConflictView, OutboxList, outbox_conflict_views};
 pub use ownership_gaps::{
     OwnershipEffect, OwnershipGapsModel, OwnershipInputs, OwnershipLine, OwnershipRows,
     ownership_window_start,

@@ -415,31 +415,18 @@ pub async fn linked_remote_account(
         return Ok(None);
     };
     let account_id = store::RecordId::parse(&repository.provider_account_id)?;
-    let Some(account) = sql.find_provider_account(account_id.clone()).await? else {
-        return Ok(None);
-    };
     let Some(cached) =
         sql.find_provider_repository_by_full_path(account_id, repository.full_path.clone()).await?
     else {
         return Ok(None);
     };
-    let mut matching = Vec::new();
-    for profile in store::list_provider_profiles(sql)?.profiles {
-        if service.connected_account_id(&profile.account.connection_id).await.as_deref()
-            == Some(repository.provider_account_id.as_str())
-        {
-            matching.push(profile);
-        }
-    }
-    let [profile] = matching.as_slice() else {
-        return Ok(None);
-    };
-    Ok(Some(gitvane_core::cli_provider::LinkedAccount {
-        profile: profile.clone(),
-        account,
-        full_path: cached.full_path,
-        linked_remote_id: Some(cached.remote_repository_id),
-    }))
+    Ok(gitvane_core::cli_provider::linked_account_for_repository(
+        sql,
+        service,
+        &repository.provider_account_id,
+        cached,
+    )
+    .await?)
 }
 const HOTSPOTS_COMMAND: &str = "insights.hotspots";
 const OWNERS_COMMAND: &str = "insights.owners";
